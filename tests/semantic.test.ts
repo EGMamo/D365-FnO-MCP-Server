@@ -1,0 +1,433 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { getMeta, META_KEYS, openDb, RELATIONS_VERSION, type Database } from '../src/indexer/db.js';
+import { buildIndex } from '../src/indexer/buildIndex.js';
+import { parseAxDataEntityJoins, parseAxDataEntityRelations, parseAxTableRelations } from '../src/indexer/parser.js';
+import {
+  getEntityRelationships,
+  relationsStatus,
+  resolveBusinessTerm,
+  type EntityRelationshipsResult,
+} from '../src/indexer/semantic.js';
+import { registerSemanticTools } from '../src/tools/semantic.js';
+import { fakeToolServer, type ToolResult } from './helpers/toolHarness.js';
+
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const NS = 'xmlns:i="http://www.w3.org/2001/XMLSchema-instance"';
+
+const field = (name: string, label = '') =>
+  `<AxTableField i:type="AxTableFieldString"><Name>${name}</Name>${label ? `<Label>${label}</Label>` : ''}</AxTableField>`;
+
+const tableRelation = (name: string, related: string, type: string, card: string, relCard: string, pairs: [string, string][]) => `
+  <AxTableRelation>
+    <Name>${name}</Name>
+    <Cardinality>${card}</Cardinality>
+    <RelatedTable>${related}</RelatedTable>
+    <RelatedTableCardinality>${relCard}</RelatedTableCardinality>
+    <RelationshipType>${type}</RelationshipType>
+    <Constraints>
+      ${pairs
+        .map(
+          ([f, r]) =>
+            `<AxTableRelationConstraint xmlns="" i:type="AxTableRelationConstraintField"><Name>${f}</Name><Field>${f}</Field><RelatedField>${r}</RelatedField></AxTableRelationConstraint>`
+        )
+        .join('')}
+    </Constraints>
+  </AxTableRelation>`;
+
+const table = (name: string, label: string, fields: string[], relations: string[] = [], extra = '') =>
+  `<AxTable ${NS}><Name>${name}</Name><Label>${label}</Label>${extra}<Fields>${fields.join('')}</Fields><Relations>${relations.join('')}</Relations></AxTable>`;
+
+const entityField = (name: string, ds: string, df: string) =>
+  `<AxDataEntityViewField i:type="AxDataEntityViewMappedField"><Name>${name}</Name><DataField>${df}</DataField><DataSource>${ds}</DataSource></AxDataEntityViewField>`;
+
+const entity = (opts: {
+  name: string;
+  label: string;
+  publicName: string;
+  collection: string;
+  root: string;
+  fields: string[];
+  relations?: string;
+  embedded?: string;
+}) => `<AxDataEntityView ${NS}>
+  <Name>${opts.name}</Name>
+  <Label>${opts.label}</Label>
+  <IsPublic>Yes</IsPublic>
+  <PublicEntityName>${opts.publicName}</PublicEntityName>
+  <PublicCollectionName>${opts.collection}</PublicCollectionName>
+  <Fields>${opts.fields.join('')}</Fields>
+  <Relations>${opts.relations ?? ''}</Relations>
+  <ViewMetadata>
+    <Name>Metadata</Name>
+    <DataSources>
+      <AxQuerySimpleRootDataSource>
+        <Name>${opts.root}</Name>
+        <Table>${opts.root}</Table>
+        <DataSources>${opts.embedded ?? ''}</DataSources>
+      </AxQuerySimpleRootDataSource>
+    </DataSources>
+  </ViewMetadata>
+</AxDataEntityView>`;
+
+let root: string;
+let db: Database;
+
+function stage(type: string, name: string, xml: string) {
+  const dir = path.join(root, 'AppPkg', 'AppModel', type);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${name}.xml`), xml);
+}
+
+beforeAll(async () => {
+  root = fs.mkdtempSync(path.join(testDir, '.tmp-semantic-'));
+
+  const labelDir = path.join(root, 'AppPkg', 'AppModel', 'AxLabelFile', 'LabelResources', 'en-US');
+  fs.mkdirSync(labelDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(labelDir, 'Sem.en-US.label.txt'),
+    [
+      'Customers=Customers',
+      'CustomersV3=Customers V3',
+      'CustAccount=Customer account',
+      'SalesOrders=Sales orders',
+      'SalesLines=Sales order lines',
+      'Parties=Global address book',
+      'CustGroups=Customer groups',
+      'CustomerType=Customer',
+      'Organization=Organization',
+    ].join('\n') + '\n'
+  );
+
+  stage('AxTable', 'DirPartyTable', table('DirPartyTable', '@Sem:Parties', [field('Name')]));
+  stage(
+    'AxTable',
+    'CustTable',
+    table('CustTable', '@Sem:Customers', [field('AccountNum', '@Sem:CustAccount'), field('Party'), field('CustGroup')], [
+      tableRelation('DirPartyTable_FK', 'DirPartyTable', 'Association', 'ZeroMore', 'ExactlyOne', [['Party', 'RecId']]),
+    ])
+  );
+  stage('AxTable', 'MyCustGroup', table('MyCustGroup', '@Sem:CustGroups', [field('GroupId')]));
+  // A table extension adds a relation to the customer table.
+  stage(
+    'AxTableExtension',
+    'CustTable.MyExt',
+    `<AxTableExtension ${NS}><Name>CustTable.MyExt</Name><Fields /><Relations>${tableRelation('MyCustGroup', 'MyCustGroup', 'Association', 'ZeroMore', 'ZeroOne', [['CustGroup', 'GroupId']])}</Relations></AxTableExtension>`
+  );
+  stage(
+    'AxTable',
+    'SalesTable',
+    table('SalesTable', '@Sem:SalesOrders', [field('SalesId'), field('CustAccount', '@Sem:CustAccount')], [
+      tableRelation('CustTable', 'CustTable', 'Association', 'ZeroMore', 'ExactlyOne', [['CustAccount', 'AccountNum']]),
+    ])
+  );
+  stage(
+    'AxTable',
+    'SalesLine',
+    table('SalesLine', '@Sem:SalesLines', [field('SalesId'), field('ItemId')], [
+      tableRelation('SalesTable', 'SalesTable', 'Composition', 'ZeroMore', 'ExactlyOne', [['SalesId', 'SalesId']]),
+    ])
+  );
+  stage('AxEnum', 'CustVendorType', `<AxEnum ${NS}><Name>CustVendorType</Name><EnumValues><AxEnumValue><Name>Customer</Name><Label>@Sem:CustomerType</Label><Value>0</Value></AxEnumValue><AxEnumValue><Name>Vendor</Name><Value>1</Value></AxEnumValue></EnumValues></AxEnum>`);
+
+  stage(
+    'AxDataEntityView',
+    'CustCustomerV3Entity',
+    entity({
+      name: 'CustCustomerV3Entity',
+      label: '@Sem:CustomersV3',
+      publicName: 'CustomerV3',
+      collection: 'CustomersV3',
+      root: 'CustTable',
+      fields: [entityField('CustomerAccount', 'CustTable', 'AccountNum'), entityField('CustomerGroupId', 'CustTable', 'CustGroup'), entityField('PartyName', 'DirPartyTable', 'Name')],
+      embedded: `<AxQuerySimpleEmbeddedDataSource>
+        <Name>DirPartyTable</Name>
+        <Table>DirPartyTable</Table>
+        <JoinMode>OuterJoin</JoinMode>
+        <Relations>
+          <AxQuerySimpleDataSourceRelation>
+            <Name>QueryDataSourceRelation1</Name>
+            <JoinDataSource>CustTable</JoinDataSource>
+            <JoinRelationName>DirPartyTable_FK</JoinRelationName>
+          </AxQuerySimpleDataSourceRelation>
+        </Relations>
+      </AxQuerySimpleEmbeddedDataSource>`,
+    })
+  );
+  stage(
+    'AxDataEntityView',
+    'SalesOrderHeaderV2Entity',
+    entity({
+      name: 'SalesOrderHeaderV2Entity',
+      label: '@Sem:SalesOrders',
+      publicName: 'SalesOrderHeaderV2',
+      collection: 'SalesOrderHeadersV2',
+      root: 'SalesTable',
+      fields: [entityField('SalesOrderNumber', 'SalesTable', 'SalesId'), entityField('OrderingCustomerAccountNumber', 'SalesTable', 'CustAccount')],
+    })
+  );
+  stage(
+    'AxDataEntityView',
+    'SalesOrderLineV2Entity',
+    entity({
+      name: 'SalesOrderLineV2Entity',
+      label: '@Sem:SalesLines',
+      publicName: 'SalesOrderLineV2',
+      collection: 'SalesOrderLinesV2',
+      root: 'SalesLine',
+      fields: [entityField('SalesOrderNumber', 'SalesLine', 'SalesId'), entityField('ItemNumber', 'SalesLine', 'ItemId')],
+      relations: `<AxDataEntityViewRelation>
+        <Name>SalesOrderHeader</Name>
+        <Cardinality>ZeroMore</Cardinality>
+        <RelatedDataEntity>SalesOrderHeaderV2Entity</RelatedDataEntity>
+        <RelatedDataEntityCardinality>ExactlyOne</RelatedDataEntityCardinality>
+        <RelatedDataEntityRole>SalesOrderHeader</RelatedDataEntityRole>
+        <RelationshipType>Composition</RelationshipType>
+        <Role>SalesOrderLines</Role>
+        <Constraints>
+          <AxDataEntityViewRelationConstraint xmlns="" i:type="AxDataEntityViewRelationConstraintField">
+            <Name>SalesOrderNumber</Name>
+            <Field>SalesOrderNumber</Field>
+            <RelatedField>SalesOrderNumber</RelatedField>
+          </AxDataEntityViewRelationConstraint>
+        </Constraints>
+      </AxDataEntityViewRelation>`,
+    })
+  );
+  stage(
+    'AxDataEntityView',
+    'MyCustGroupEntity',
+    entity({
+      name: 'MyCustGroupEntity',
+      label: '@Sem:CustGroups',
+      publicName: 'MyCustomerGroup',
+      collection: 'MyCustomerGroups',
+      root: 'MyCustGroup',
+      fields: [entityField('GroupId', 'MyCustGroup', 'GroupId')],
+    })
+  );
+
+  db = openDb(':memory:');
+  await buildIndex(db, root, true);
+});
+
+afterAll(() => {
+  db.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+const ok = (result: ReturnType<typeof getEntityRelationships>): EntityRelationshipsResult => {
+  if ('error' in result) throw new Error(result.error);
+  return result;
+};
+
+describe('relation parsing', () => {
+  it('reads table relations with field and fixed constraints', () => {
+    const xml = `<AxTable ${NS}><Name>T</Name><Relations><AxTableRelation><Name>R</Name><RelatedTable>U</RelatedTable><RelationshipType>Association</RelationshipType>
+      <Constraints>
+        <AxTableRelationConstraint xmlns="" i:type="AxTableRelationConstraintField"><Name>A</Name><Field>A</Field><RelatedField>B</RelatedField></AxTableRelationConstraint>
+        <AxTableRelationConstraint xmlns="" i:type="AxTableRelationConstraintRelatedFixed"><Name>K</Name><RelatedField>Kind</RelatedField><Value>2</Value></AxTableRelationConstraint>
+      </Constraints></AxTableRelation></Relations></AxTable>`;
+    expect(parseAxTableRelations(xml)).toEqual([
+      {
+        name: 'R',
+        related: 'U',
+        cardinality: '',
+        relatedCardinality: '',
+        relationshipType: 'Association',
+        role: '',
+        relatedRole: '',
+        constraints: [
+          { kind: 'field', field: 'A', relatedField: 'B', value: '' },
+          { kind: 'relatedFixed', field: '', relatedField: 'Kind', value: '2' },
+        ],
+      },
+    ]);
+  });
+
+  it('reads entity relations and the joins of nested data sources', () => {
+    const xml = fs.readFileSync(path.join(root, 'AppPkg', 'AppModel', 'AxDataEntityView', 'CustCustomerV3Entity.xml'), 'utf8');
+    expect(parseAxDataEntityRelations(xml)).toEqual([]);
+    expect(parseAxDataEntityJoins(xml)).toEqual([
+      {
+        parentDataSource: 'CustTable',
+        parentTable: 'CustTable',
+        dataSource: 'DirPartyTable',
+        table: 'DirPartyTable',
+        joinMode: 'OuterJoin',
+        relationName: 'DirPartyTable_FK',
+        constraints: [],
+      },
+    ]);
+  });
+});
+
+describe('relation extraction', () => {
+  it('stores relations under the base object, extensions included, and records the version', () => {
+    const rows = db
+      .prepare(`SELECT kind, owner, name, related FROM ax_relations ORDER BY kind, owner, name`)
+      .all() as { kind: string; owner: string; name: string; related: string }[];
+    expect(rows).toEqual([
+      { kind: 'datasource', owner: 'CustCustomerV3Entity', name: 'DirPartyTable', related: 'DirPartyTable' },
+      { kind: 'entity', owner: 'SalesOrderLineV2Entity', name: 'SalesOrderHeader', related: 'SalesOrderHeaderV2Entity' },
+      { kind: 'table', owner: 'CustTable', name: 'DirPartyTable_FK', related: 'DirPartyTable' },
+      { kind: 'table', owner: 'CustTable', name: 'MyCustGroup', related: 'MyCustGroup' },
+      { kind: 'table', owner: 'SalesLine', name: 'SalesTable', related: 'SalesTable' },
+      { kind: 'table', owner: 'SalesTable', name: 'CustTable', related: 'CustTable' },
+    ]);
+    expect(getMeta(db, META_KEYS.relationsVersion)).toBe(String(RELATIONS_VERSION));
+    expect(relationsStatus(db)).toEqual({ available: true, note: null });
+  });
+
+  it('re-reads unchanged tables once when the index predates relation extraction', async () => {
+    db.exec(`DELETE FROM ax_relations`);
+    db.prepare(`DELETE FROM ax_meta WHERE key = ?`).run(META_KEYS.relationsVersion);
+    expect(relationsStatus(db).note).toMatch(/index command again/);
+
+    const stats = await buildIndex(db, root, false);
+    expect(stats.updated).toBeGreaterThanOrEqual(9);
+    expect((db.prepare(`SELECT COUNT(*) AS n FROM ax_relations`).get() as { n: number }).n).toBe(6);
+
+    // Once recorded, the next incremental run skips them again.
+    const again = await buildIndex(db, root, false);
+    expect(again.updated).toBe(0);
+  });
+});
+
+describe('get_entity_relationships', () => {
+  it('finds the header of a lines entity from its declared relation', () => {
+    const result = ok(getEntityRelationships(db, 'SalesOrderLineV2Entity'));
+    const header = result.relationships.find((r) => r.toEntity === 'SalesOrderHeaderV2Entity');
+    expect(header).toMatchObject({
+      kind: 'lines-header',
+      source: 'entity-relation',
+      direction: 'outgoing',
+      relation: 'SalesOrderHeader',
+      toPublicEntityName: 'SalesOrderHeaderV2',
+      joinFields: [{ field: 'SalesOrderNumber', relatedField: 'SalesOrderNumber' }],
+    });
+    // The table relation SalesLine -> SalesTable links the same pair, so it is not listed again.
+    expect(result.relationships.filter((r) => r.toEntity === 'SalesOrderHeaderV2Entity')).toHaveLength(1);
+  });
+
+  it('finds the lines of a header entity and its customer lookup, mapping table fields to entity fields', () => {
+    const result = ok(getEntityRelationships(db, 'SalesOrderHeadersV2'));
+    expect(result.entity.name).toBe('SalesOrderHeaderV2Entity');
+    expect(result.relationships[0]).toMatchObject({
+      kind: 'header-lines',
+      toEntity: 'SalesOrderLineV2Entity',
+      direction: 'incoming',
+      joinFields: [{ field: 'SalesOrderNumber', relatedField: 'SalesOrderNumber' }],
+    });
+    expect(result.relationships.find((r) => r.toEntity === 'CustCustomerV3Entity')).toMatchObject({
+      kind: 'lookup',
+      source: 'table-relation',
+      relation: 'SalesTable.CustTable',
+      toTable: 'CustTable',
+      joinFields: [
+        { field: 'OrderingCustomerAccountNumber', relatedField: 'CustomerAccount', tableField: 'CustAccount', relatedTableField: 'AccountNum' },
+      ],
+    });
+  });
+
+  it('includes relations added by table extensions and reports tables without an entity', () => {
+    const result = ok(getEntityRelationships(db, 'CustCustomerV3Entity'));
+    expect(result.relationships.find((r) => r.toTable === 'MyCustGroup')).toMatchObject({
+      kind: 'lookup',
+      toEntity: 'MyCustGroupEntity',
+      joinFields: [{ field: 'CustomerGroupId', relatedField: 'GroupId' }],
+    });
+    expect(result.relationships.find((r) => r.toTable === 'DirPartyTable')).toMatchObject({ toEntity: null });
+    // Incoming lookups (sales orders referencing customers) only on request.
+    expect(result.relationships.some((r) => r.toEntity === 'SalesOrderHeaderV2Entity')).toBe(false);
+    const withIncoming = ok(getEntityRelationships(db, 'CustCustomerV3Entity', { includeIncoming: true }));
+    expect(withIncoming.relationships.find((r) => r.toEntity === 'SalesOrderHeaderV2Entity')).toMatchObject({
+      kind: 'referenced-by',
+      direction: 'incoming',
+      joinFields: [{ field: 'CustomerAccount', relatedField: 'OrderingCustomerAccountNumber' }],
+    });
+  });
+
+  it('resolves data source joins through the table relation they name', () => {
+    const result = ok(getEntityRelationships(db, 'CustCustomerV3Entity'));
+    expect(result.dataSources).toEqual([
+      {
+        dataSource: 'DirPartyTable',
+        table: 'DirPartyTable',
+        parentDataSource: 'CustTable',
+        parentTable: 'CustTable',
+        joinMode: 'OuterJoin',
+        relationName: 'DirPartyTable_FK',
+        joinFields: [{ parentField: 'Party', field: 'RecId' }],
+      },
+    ]);
+  });
+
+  it('follows more hops with depth', () => {
+    const result = ok(getEntityRelationships(db, 'SalesOrderLineV2Entity', { depth: 2 }));
+    expect(result.relationships.some((r) => r.depth === 2 && r.from === 'SalesOrderHeaderV2Entity' && r.toEntity === 'CustCustomerV3Entity')).toBe(true);
+    const limited = ok(getEntityRelationships(db, 'SalesOrderLineV2Entity', { depth: 3, limit: 1 }));
+    expect(limited.relationships).toHaveLength(1);
+    expect(limited.truncated).toBe(true);
+  });
+
+  it('reports an unknown entity with suggestions instead of guessing', () => {
+    const result = getEntityRelationships(db, 'SalesOrderLineEntity');
+    expect(result).toHaveProperty('error');
+    expect((result as { error: string }).error).toContain('SalesOrderLineV2Entity');
+  });
+});
+
+describe('resolve_business_term', () => {
+  it("resolves 'customer' to the customer entities, public ones over the customer table first", () => {
+    const result = resolveBusinessTerm(db, 'customer');
+    expect(result.entities[0]).toMatchObject({ name: 'CustCustomerV3Entity', confidence: 'high' });
+    expect(result.entities[0].matchedBy.map((m) => m.source)).toEqual(expect.arrayContaining(['backing-table']));
+    expect(result.tables[0]).toMatchObject({ name: 'CustTable', label: 'Customers', entities: ['CustCustomerV3Entity'] });
+    expect(result.fields).toEqual(
+      expect.arrayContaining([expect.objectContaining({ object: 'CustTable', field: 'AccountNum', label: 'Customer account' })])
+    );
+    expect(result.enums).toEqual(expect.arrayContaining([expect.objectContaining({ enum: 'CustVendorType', value: 'Customer' })]));
+  });
+
+  it("resolves 'sales order' to the header before the lines", () => {
+    const result = resolveBusinessTerm(db, 'sales orders');
+    expect(result.entities.map((e) => e.name).slice(0, 2)).toEqual(['SalesOrderHeaderV2Entity', 'SalesOrderLineV2Entity']);
+    expect(result.entities[0].confidence).toBe('high');
+  });
+
+  it('matches public names when no label does', () => {
+    const result = resolveBusinessTerm(db, 'MyCustomerGroup');
+    expect(result.entities[0]).toMatchObject({ name: 'MyCustGroupEntity' });
+    expect(result.entities[0].matchedBy[0].source).toBe('public-name');
+  });
+
+  it('says so when nothing matches', () => {
+    const result = resolveBusinessTerm(db, 'spaceship');
+    expect(result.entities).toEqual([]);
+    expect(result.notes.join(' ')).toMatch(/Nothing in the index matches/);
+  });
+});
+
+describe('semantic tools', () => {
+  const handlers = new Map<string, (args: Record<string, unknown>) => Promise<ToolResult>>();
+  beforeAll(() => registerSemanticTools(fakeToolServer(handlers), db));
+
+  it('returns JSON from both tools and an error for an unknown entity', async () => {
+    const rel = await handlers.get('get_entity_relationships')!({ entity: 'SalesOrderLineV2Entity', depth: 1, includeIncoming: false, limit: 50, language: 'en-US' });
+    expect(JSON.parse(rel.content[0].text).entity.name).toBe('SalesOrderLineV2Entity');
+    const missing = await handlers.get('get_entity_relationships')!({ entity: 'Nope', depth: 1, includeIncoming: false, limit: 50, language: 'en-US' });
+    expect(missing.isError).toBe(true);
+    const term = await handlers.get('resolve_business_term')!({ term: 'customer', language: 'en-US', limit: 5 });
+    expect(JSON.parse(term.content[0].text).entities[0].name).toBe('CustCustomerV3Entity');
+  });
+
+  it('degrades on an index without ax_relations', () => {
+    const bare = openDb(':memory:');
+    bare.exec('DROP TABLE ax_relations');
+    expect(relationsStatus(bare).available).toBe(false);
+    bare.close();
+  });
+});

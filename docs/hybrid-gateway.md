@@ -240,6 +240,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Owner-routed | `get_form_datasources` | By `formName` (Form). |
 | Owner-routed | `get_query_datasources` | By `queryName` (Query). |
 | Owner-routed | `get_data_entity_details` | By `entityName` (DataEntity). |
+| Owner-routed | `get_entity_relationships` | By `entity` (DataEntity, AOT name). A public entity or collection name is not found locally, so it goes to the hosted server. |
 | Owner-routed | `get_method_signature` | By `className` (Class). |
 | Owner-routed | `get_method_source` | By `objectName`, among the given `objectType` or Class, Table, Form and DataEntity. |
 | Owner-routed | `get_element_xml` | By `name` and `type`. |
@@ -274,6 +275,7 @@ At the time of writing the forwarded tools of the hosted server are:
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
 - Code quality: `get_bp_findings`.
+- Semantic layer: `resolve_business_term`.
 - Traces, telemetry and batch analysis: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`,
   `get_top_methods`, `search_trace`, `generate_kql_query`, `analyze_batch_class`.
 - Release plans: `search_release_plans`, `check_feature_impact`.
@@ -292,7 +294,7 @@ machines), replaced when you move to a new application version. `setup` does not
 
 The gateway opens the file read-only and lays the custom index over it through views on a second
 connection: each of `ax_objects`, `ax_fields`, `ax_methods`, `ax_enum_values`, `ax_datasources`,
-`ax_form_controls`, `ax_properties`, `ax_security_grants`, `ax_labels`, `ax_label_sources` and
+`ax_form_controls`, `ax_properties`, `ax_security_grants`, `ax_relations`, `ax_labels`, `ax_label_sources` and
 `ax_xref` reads the standard rows followed by the custom rows. Custom ids are offset by 2^40 so the
 two never collide, and a custom object with the same type and name as a standard one (an
 overlayered object) hides the standard row with its fields, methods and cross-references. A custom
@@ -308,6 +310,8 @@ and nothing is sent upstream for it, which also means a private prefix no longer
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
 - Code quality: `get_bp_findings` (findings are those imported into the standard index).
+- Semantic layer: `resolve_business_term` (custom labels are matched only when no standard label matches,
+  because the label full-text table is not layered).
 
 These keep going to the hosted server: the index tools (`get_index_stats`, `get_index_staleness`,
 `get_usage_snapshot_status`), which describe the hosted index; the trace, telemetry, batch and

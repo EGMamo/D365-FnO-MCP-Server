@@ -174,6 +174,7 @@ export function parseAxTable(xml: string, _name?: string, _pkg?: string) {
     fields,
     methods,
     indexes,
+    relations: collectRelations(node(root['Relations']), 'AxTableRelation'),
     extends: text(root['Extends']),
     label: text(root['Label']),
     saveDataPerCompany: !isNo(root['SaveDataPerCompany']),
@@ -200,6 +201,7 @@ export function parseAxTableExtension(xml: string, _name?: string, _pkg?: string
   return {
     fields: collectTableFields(node(root['Fields'])),
     indexes: nodes(node(root['Indexes'])['AxTableIndex']).map((i) => text(i['Name'])).filter(Boolean),
+    relations: collectRelations(node(root['Relations']), 'AxTableRelation'),
   };
 }
 
@@ -643,6 +645,11 @@ export function parseAxDataEntity(xml: string, _name?: string, _pkg?: string) {
     stagingTable: text(root['DataManagementStagingTable']),
     primaryKey: text(root['PrimaryKey']),
     isPublic: isYes(root['IsPublic']),
+    isReadOnly: isYes(root['IsReadOnly']),
+    entityCategory: text(root['EntityCategory']),
+    label: text(root['Label']),
+    relations: collectRelations(node(root['Relations']), 'AxDataEntityViewRelation'),
+    joins: entityJoinsOf(root),
     properties: root,
   };
 }
@@ -905,4 +912,154 @@ export function parseLabels(content: string, labelFileId?: string) {
 function labelKey(id: string, labelFileId?: string): string {
   if (id.startsWith('@')) return id.slice(1);
   return labelFileId ? `${labelFileId}:${id}` : id;
+}
+
+/** One condition of a relation: a field pair, or a field fixed to a value on either side. */
+export interface AxRelationConstraint {
+  /** `field` (field = relatedField), `fixed` (field = value) or `relatedFixed` (relatedField = value). */
+  kind: 'field' | 'fixed' | 'relatedFixed';
+  field: string;
+  relatedField: string;
+  value: string;
+}
+
+/** An `AxTableRelation` or `AxDataEntityViewRelation`: a declared link to another table or entity. */
+export interface AxRelation {
+  name: string;
+  /** The related table (table relations) or data entity (entity relations). */
+  related: string;
+  cardinality: string;
+  relatedCardinality: string;
+  /** Association, Composition, Aggregation, Link, Specialization... as written in the AOT. */
+  relationshipType: string;
+  role: string;
+  relatedRole: string;
+  constraints: AxRelationConstraint[];
+}
+
+/** How an embedded data source of an entity (or view) joins its parent data source. */
+export interface AxDataSourceJoin {
+  /** The parent data source and its table. */
+  parentDataSource: string;
+  parentTable: string;
+  /** The joined (child) data source and its table. */
+  dataSource: string;
+  table: string;
+  joinMode: string;
+  /** Table relation the join uses when `UseRelations` is on and no explicit fields are given. */
+  relationName: string;
+  /** `field` is on the parent data source, `relatedField` on the joined one. */
+  constraints: AxRelationConstraint[];
+}
+
+function constraintKind(typeName: string): AxRelationConstraint['kind'] {
+  const t = typeName.toLowerCase();
+  if (t.endsWith('relatedfixed')) return 'relatedFixed';
+  if (t.endsWith('fixed')) return 'fixed';
+  return 'field';
+}
+
+/** Constraints of a relation, in the generic (`i:type`) and the typed-element form. */
+function relationConstraints(constraintsNode: XmlNode, elementPrefix: string): AxRelationConstraint[] {
+  const out: AxRelationConstraint[] = [];
+  for (const key of Object.keys(constraintsNode)) {
+    if (!key.startsWith(elementPrefix)) continue;
+    for (const c of nodes(constraintsNode[key])) {
+      const typeName = key === elementPrefix ? text(typeAttr(c)) : key;
+      out.push({
+        kind: constraintKind(typeName),
+        field: text(c['Field']),
+        relatedField: text(c['RelatedField']),
+        value: text(c['Value'] ?? c['ValueStr']),
+      });
+    }
+  }
+  return out;
+}
+
+/** `<Relations>` of a table, table extension, entity or entity extension. */
+function collectRelations(relationsNode: XmlNode, element: 'AxTableRelation' | 'AxDataEntityViewRelation'): AxRelation[] {
+  const relatedKey = element === 'AxTableRelation' ? 'RelatedTable' : 'RelatedDataEntity';
+  const relatedCardinalityKey = element === 'AxTableRelation' ? 'RelatedTableCardinality' : 'RelatedDataEntityCardinality';
+  const relatedRoleKey = element === 'AxTableRelation' ? 'RelatedTableRole' : 'RelatedDataEntityRole';
+  const constraintElement = element === 'AxTableRelation' ? 'AxTableRelationConstraint' : 'AxDataEntityViewRelationConstraint';
+  const relations: AxRelation[] = [];
+  for (const key of Object.keys(relationsNode)) {
+    // AxTableRelation, plus typed forms such as AxTableRelationForeignKey.
+    if (!key.startsWith(element)) continue;
+    for (const r of nodes(relationsNode[key])) {
+      const related = text(r[relatedKey]);
+      if (!related) continue;
+      relations.push({
+        name: text(r['Name']),
+        related,
+        cardinality: text(r['Cardinality']),
+        relatedCardinality: text(r[relatedCardinalityKey]),
+        relationshipType: text(r['RelationshipType']),
+        role: text(r['Role']),
+        relatedRole: text(r[relatedRoleKey]),
+        constraints: relationConstraints(node(r['Constraints']), constraintElement),
+      });
+    }
+  }
+  return relations;
+}
+
+/** Declared relations of an `AxTable` or `AxTableExtension`. */
+export function parseAxTableRelations(xml: string): AxRelation[] {
+  const parsed = parser.parse(xml) as XmlNode;
+  const root = node(parsed['AxTable'] ?? parsed['AxTableExtension']);
+  return collectRelations(node(root['Relations']), 'AxTableRelation');
+}
+
+/** Declared relations (OData navigation) of an `AxDataEntityView` or `AxDataEntityViewExtension`. */
+export function parseAxDataEntityRelations(xml: string): AxRelation[] {
+  const parsed = parser.parse(xml) as XmlNode;
+  const root = node(parsed['AxDataEntityView'] ?? parsed['AxDataEntityViewExtension']);
+  return collectRelations(node(root['Relations']), 'AxDataEntityViewRelation');
+}
+
+/** Every parent/child join among the nested data sources of an entity's `ViewMetadata`. */
+export function parseAxDataEntityJoins(xml: string): AxDataSourceJoin[] {
+  const parsed = parser.parse(xml) as XmlNode;
+  return entityJoinsOf(node(parsed['AxDataEntityView'] ?? parsed['AxDataEntityViewExtension']));
+}
+
+function entityJoinsOf(root: XmlNode): AxDataSourceJoin[] {
+  const joins: AxDataSourceJoin[] = [];
+  const walk = (dsNode: XmlNode, parent: { name: string; table: string } | null, depth: number) => {
+    if (depth > 10) return;
+    for (const key of Object.keys(dsNode)) {
+      if (!key.startsWith('AxQuery')) continue;
+      for (const ds of nodes(dsNode[key])) {
+        const current = { name: text(ds['Name']), table: text(ds['Table']) };
+        if (parent && current.table) {
+          const relationsNode = node(ds['Relations']);
+          let relationName = '';
+          const constraints: AxRelationConstraint[] = [];
+          for (const relKey of Object.keys(relationsNode)) {
+            if (!relKey.startsWith('AxQuery')) continue;
+            for (const rel of nodes(relationsNode[relKey])) {
+              const field = text(rel['Field']);
+              const relatedField = text(rel['RelatedField']);
+              if (field || relatedField) constraints.push({ kind: 'field', field, relatedField, value: '' });
+              relationName ||= text(rel['JoinRelationName']);
+            }
+          }
+          joins.push({
+            parentDataSource: parent.name,
+            parentTable: parent.table,
+            dataSource: current.name,
+            table: current.table,
+            joinMode: text(ds['JoinMode']) || 'InnerJoin',
+            relationName,
+            constraints,
+          });
+        }
+        walk(node(ds['DataSources']), current, depth + 1);
+      }
+    }
+  };
+  for (const vm of nodes(root['ViewMetadata'])) walk(node(vm['DataSources']), null, 0);
+  return joins;
 }
