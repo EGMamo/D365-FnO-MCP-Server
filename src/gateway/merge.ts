@@ -104,7 +104,7 @@ export function dedupeAcrossSides<T extends object>(rows: readonly T[], keyOf: (
     .map((row) => (isLocal(row) && hostedKeys.has(keyOf(row)) ? { ...row, shadowedHosted: true } : row));
 }
 
-const MATCH_RANK: Record<MatchReason, number> = { exact: 0, prefix: 1, substring: 2, token: 3 };
+const MATCH_RANK: Record<MatchReason, number> = { exact: 0, prefix: 1, substring: 2, token: 3, member: 4 };
 
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -116,7 +116,7 @@ const textOf = (value: unknown): string => (typeof value === 'string' ? value : 
 export function rankSearchHits<T extends object>(query: string, rows: readonly T[]): T[] {
   const named = rows.map((row) => {
     const fields = row as Record<string, unknown>;
-    return { name: textOf(fields.name), type: textOf(fields.type), package: textOf(fields.package) };
+    return { name: textOf(fields.name), type: textOf(fields.type), package: textOf(fields.package), member: fields.member, memberType: fields.memberType };
   });
   const explained = explainSearchHits(query, named);
   return rows
