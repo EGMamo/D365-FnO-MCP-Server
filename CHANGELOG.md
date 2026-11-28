@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `search_symbols` finds fields and methods: when no object name matches, it lists the objects whose field or method
+  name contains the term (each row names the `member` and its `memberType`). A custom field such as a NoYes flag on
+  a table extension used to give `[]`, which sent agents to grep the metadata folder instead.
 - Visual Studio extension: ships Node.js and the Node gateway for custom models inside the VSIX, so custom
   objects reach Copilot without installing `d365-fno-mcp-server` (before, a missing command left Copilot with the
   hosted index only). `NodeGatewayCommand` still runs your own build.

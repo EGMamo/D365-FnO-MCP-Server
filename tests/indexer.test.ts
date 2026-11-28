@@ -315,6 +315,17 @@ describe('buildIndex with fixtures', () => {
     expect(names('%')).toEqual([]);
   });
 
+  it('finds the objects that own a matching field or method when no object name matches', () => {
+    const hits = searchSymbols(db, 'accountnum') as { name: string; type: string; member?: string; memberType?: string }[];
+    expect(hits.find((hit) => hit.name === 'SampleTable')).toMatchObject({ type: 'Table', member: 'AccountNum', memberType: 'Field' });
+    expect(hits.every((hit) => typeof hit.member === 'string')).toBe(true);
+    // An object name match wins: no member rows are mixed into a normal name search.
+    expect((searchSymbols(db, 'SampleTable') as { member?: string }[]).some((hit) => hit.member)).toBe(false);
+    expect(searchSymbols(db, 'AccountNum', 'Class')).toEqual(
+      (searchSymbols(db, 'AccountNum') as { type: string }[]).filter((hit) => hit.type === 'Class')
+    );
+  });
+
   it('looks names up case-insensitively, preferring the exact spelling', () => {
     expect(getObjectByName(db, 'sampletable', 'Table')?.name).toBe('SampleTable');
     expect(getObjectByName(db, 'SampleTable', 'Class')).toBeNull();

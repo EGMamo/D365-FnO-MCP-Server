@@ -72,7 +72,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   );
   server.tool(
     'search_symbols',
-    'Search indexed AOT metadata for an object name or term. Full-text prefix matching searches names, object types, and packages, prioritizes exact name matches, and falls back to substring name matching when full-text finds nothing. Use a type filter to narrow results; inspect matches with the matching get_* tool or get_element_xml.',
+    'Search indexed AOT metadata for an object name or term. Full-text prefix matching searches names, object types, and packages, prioritizes exact name matches, and falls back to substring name matching when full-text finds nothing. When no object name matches, it lists the objects with a field or method whose name contains the term (each row then names the member, e.g. a custom field on a table extension). Use a type filter to narrow results; inspect matches with the matching get_* tool or get_element_xml.',
     {
       query: z
         .string()
@@ -100,7 +100,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     async ({ query, type, limit, explain }) => {
       const results = dbUtils.searchSymbols(db, query, type, limit);
       if (explain) {
-        const explained = explainSearchHits(query, results as { name: string; type: string; package: string; id: number }[]).map(
+        const explained = explainSearchHits(query, results as { name: string; type: string; package: string; id: number; member?: string; memberType?: string }[]).map(
           ({ hit, match, explanation }) => ({ ...hit, match, explanation })
         );
         return { content: [{ type: 'text', text: JSON.stringify(explained) }] };

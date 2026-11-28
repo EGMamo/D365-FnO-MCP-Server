@@ -67,7 +67,7 @@ export function analyzeImpact(db: Database, name: string, type: string, maxDepth
   return { root: { type, name: header.name }, maxDepth, levels, totals: { objects: total, byType }, truncated, caveat: CAVEAT };
 }
 
-export type MatchReason = 'exact' | 'prefix' | 'substring' | 'token';
+export type MatchReason = 'exact' | 'prefix' | 'substring' | 'token' | 'member';
 
 export interface ExplainedHit<T extends { name: string; type: string; package: string }> {
   hit: T;
@@ -86,6 +86,15 @@ export function explainSearchHits<T extends { name: string; type: string; packag
 ): ExplainedHit<T>[] {
   const q = query.trim().toLowerCase();
   return hits.map((hit) => {
+    const { member, memberType } = hit as { member?: unknown; memberType?: unknown };
+    if (typeof member === 'string') {
+      const kind = typeof memberType === 'string' ? memberType.toLowerCase() : 'member';
+      return {
+        hit,
+        match: 'member',
+        explanation: `No object name matched; ${hit.type} ${hit.name} has the ${kind} ${member}, whose name contains "${query}".`,
+      };
+    }
     const n = hit.name.toLowerCase();
     if (n === q) return { hit, match: 'exact', explanation: `Name equals "${query}" (case-insensitive); exact matches rank first.` };
     if (n.startsWith(q)) return { hit, match: 'prefix', explanation: `Name starts with "${query}"; ranked by full-text relevance.` };
