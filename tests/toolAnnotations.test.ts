@@ -21,6 +21,7 @@ import { registerMetadataTools } from '../src/tools/metadata.js';
 import { registerTaskGuidanceTool } from '../src/tools/knowledge.js';
 import { registerReleasePlanTools } from '../src/tools/releasePlans.js';
 import { registerSecurityTools } from '../src/tools/security.js';
+import { registerSemanticTools } from '../src/tools/semantic.js';
 import { registerTelemetryTools } from '../src/tools/telemetry.js';
 import { registerTraceTools } from '../src/tools/traces.js';
 import { registerWorkspaceTools } from '../src/tools/workspace.js';
@@ -171,6 +172,7 @@ function createServer(db: Database, root: string): McpServer {
   registerWithKnowledgeFilter(server, () => null, () => {
     registerMetadataTools(server, db, { sourceFilesAvailable: true });
     registerLabelsTools(server, db);
+    registerSemanticTools(server, db);
     registerTraceTools(server, db);
     registerTelemetryTools(server, db);
     registerCodeQualityTools(server, db);
