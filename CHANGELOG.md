@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Semantic layer: `get_query_patterns`.** Curated, reviewed recipes in
+  `d365-fno-assistant-knowledge/query-patterns/` (YAML header naming entities, tables, terms and channels, then
+  markdown) for reading customers, sales orders, purchase orders, released products and on-hand, plus general
+  OData rules (cross-company, keys, enum literals, paging). The tool finds recipes by entity (AOT, public or
+  collection name), term (directly or through the glossary) or slug, lists every object a recipe names with
+  `inIndex`, and returns the general rules under `seeAlso`. Registered by the server only; the hybrid gateway
+  forwards it. No index schema change.
 - **Semantic layer: entity sections.** `get_data_entity_details` and `check_entity_odata_readiness` take
   `includeRelationships` and `includeBusinessTerms` (both off by default, so existing output is unchanged).
   `relationships` lists the entity's direct neighbours with kind and join fields (from `ax_relations`, as
