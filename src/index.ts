@@ -95,6 +95,10 @@ async function run(argv: string[]): Promise<CliResult> {
         }),
       };
     }
+    case 'index-odata-metadata': {
+      const { indexODataMetadataCommand } = await import('./cli/index-odata-metadata-command.js');
+      return { code: await indexODataMetadataCommand({ file: flagString(flags, 'file'), dbPath: flagString(flags, 'db-path') }) };
+    }
     case 'index-docs': {
       const { indexDocsCommand } = await import('./cli/index-docs-command.js');
       const maxPages = flagString(flags, 'max-pages');

@@ -109,6 +109,9 @@ Commands:
       --products <a,b>       Product names to keep (default: Finance, SCM, Commerce, Project Operations, HR, cross-app)
       --all-products         Keep every product in the feed
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
+  index-odata-metadata       Import a saved OData $metadata file to cross-check get_entity_relationships (offline)
+      --file <path>          The saved response of GET https://<environment>/data/$metadata
+      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-docs                 Store a documentation site for search_docs and get_doc_page (network unless --from-dir)
       --url <url>            Start page to crawl (same site, HTML pages, robots.txt respected)
       --scope <prefix>       Only crawl URLs starting with this (default: the start page's folder)
