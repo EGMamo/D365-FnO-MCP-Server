@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Semantic layer: optional OData `$metadata` import.** `index-odata-metadata --file <metadata.xml>` reads a
+  saved `GET /data/$metadata` response (offline; the server never calls an environment) into three new tables,
+  `ax_odata_entity_types`, `ax_odata_navigation` and `ax_odata_imports` (provenance: file, time, SHA-256), created
+  by the first import. With an import, `get_entity_relationships` adds an `odata` section that cross-checks the
+  relations declared on the entity against the service's navigation properties. **Additive schema change**: no
+  existing table changes and `INDEX_SCHEMA_VERSION` stays the same, so bundles without the tables stay valid and
+  the tools behave as before on them.
 - **Semantic layer: `get_query_patterns`.** Curated, reviewed recipes in
   `d365-fno-assistant-knowledge/query-patterns/` (YAML header naming entities, tables, terms and channels, then
   markdown) for reading customers, sales orders, purchase orders, released products and on-hand, plus general
