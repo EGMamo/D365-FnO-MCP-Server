@@ -195,17 +195,34 @@ jobs:
           swap reset
           exit 1
 
+      # The swap can still restart production's container, which then downloads and validates
+      # the bundle again (about 8 minutes). Meanwhile /live answers 200 and /health 503
+      # "starting", so wait as long as the staging wait does. Swapping back means running the
+      # previous release's startup, which is no faster, so do it only if the new release stops
+      # answering /live (it hangs or crashes) or never gets ready.
       - name: Verify production, or swap back
         run: |
           URL="https://${{ steps.hosts.outputs.production }}"
-          for _ in $(seq 1 30); do
-            if curl -fsS "$URL/health" >/dev/null 2>&1; then
-              curl -fsS "$URL/health"; echo
+          LIVE_FAILURES=0
+          REASON="Production did not report healthy within 30 minutes of the swap; swapping back."
+          for _ in $(seq 1 180); do
+            if curl -fsS --max-time 15 "$URL/health" >/dev/null 2>&1; then
+              curl -fsS --max-time 15 "$URL/health"; echo
               exit 0
+            fi
+            if curl -fsS --max-time 15 "$URL/live" >/dev/null 2>&1; then
+              LIVE_FAILURES=0
+            else
+              LIVE_FAILURES=$((LIVE_FAILURES + 1))
+              # About 3 minutes of /live failures (container start included) means the release is broken.
+              if [ "$LIVE_FAILURES" -ge 12 ]; then
+                REASON="Production stopped answering /live after the swap; swapping back."
+                break
+              fi
             fi
             sleep 10
           done
-          echo "Production did not report healthy after the swap; swapping back." >&2
+          echo "$REASON" >&2
           az webapp deployment slot swap \
             --resource-group "${{ vars.RESOURCE_GROUP }}" --name "${{ vars.WEBAPP_NAME }}" \
             --slot "$SLOT" --target-slot production

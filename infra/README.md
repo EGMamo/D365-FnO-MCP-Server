@@ -208,8 +208,10 @@ again, which takes minutes, so the workflow swaps in two phases: `--action previ
 production's settings to `staging` (its warm-up accepts the 503 that `/health` answers while the
 bundle loads, `WEBSITE_SWAP_WARMUP_PING_STATUSES=200,503`), the workflow waits until `staging`'s
 `/health` answers 200, and only then completes the swap; if it never does, it cancels the swap
-(`--action reset`) and production is untouched. If production is not
-healthy after the swap, the workflow swaps back. It then stops `staging` while production is
+(`--action reset`) and production is untouched. Production can still restart after the swap and
+load the bundle again, answering `/live` 200 and `/health` 503 meanwhile, so the workflow waits up
+to 30 minutes for `/health`. It swaps back only if production never gets ready, or stops answering
+`/live` for about 3 minutes: swapping back starts the previous release, which loads the bundle again too. It then stops `staging` while production is
 healthy (otherwise it leaves `staging` running and warns), and the next deployment starts it again.
 
 Disk: each App Service instance has a 15 GB host disk for images and container data that is not
