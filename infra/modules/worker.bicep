@@ -247,18 +247,31 @@ resource scheduler 'Microsoft.Logic/workflows@2019-05-01' = {
         }
       }
       actions: {
+        // What the last poll of the run command saw; Report_outcome judges the run by these.
+        Init_run_state: {
+          type: 'InitializeVariable'
+          inputs: { variables: [{ name: 'runState', type: 'string', value: 'NotStarted' }] }
+        }
+        Init_run_exit_code: {
+          type: 'InitializeVariable'
+          runAfter: { Init_run_state: ['Succeeded'] }
+          inputs: { variables: [{ name: 'runExitCode', type: 'integer', value: -1 }] }
+        }
         Start_worker: {
           type: 'Http'
+          runAfter: { Init_run_exit_code: ['Succeeded'] }
           inputs: {
             method: 'POST'
             uri: '${armBase}/start?api-version=${computeApiVersion}'
             authentication: armAuth
           }
         }
+        // The PUT answers 201 with an Azure-AsyncOperation header, which the Http action does not
+        // follow: it returns as soon as the run command is created, not when the script ends. So the
+        // run is started asynchronously and Wait_for_acquisition polls it to the end.
         Run_acquisition: {
           type: 'Http'
           runAfter: { Start_worker: ['Succeeded'] }
-          limit: { timeout: 'PT${runTimeoutHours}H' }
           inputs: {
             method: 'PUT'
             uri: '${armBase}/runCommands/acquire?api-version=${computeApiVersion}'
@@ -270,16 +283,61 @@ resource scheduler 'Microsoft.Logic/workflows@2019-05-01' = {
                 parameters: [
                   { name: 'RunId', value: 'scheduled-@{formatDateTime(trigger().scheduledTime, \'yyyyMMddTHHmmZ\')}' }
                 ]
-                asyncExecution: false
-                treatFailureAsDeploymentFailure: true
+                asyncExecution: true
+                treatFailureAsDeploymentFailure: false
                 timeoutInSeconds: runTimeoutHours * 3600
+              }
+            }
+          }
+        }
+        // Poll every five minutes until the script reaches a final state. The loop's own limits sit
+        // past the run command timeout, so the run command, not the loop, ends a hung run.
+        Wait_for_acquisition: {
+          type: 'Until'
+          runAfter: { Run_acquisition: ['Succeeded'] }
+          expression: '@or(equals(variables(\'runState\'), \'Succeeded\'), equals(variables(\'runState\'), \'Failed\'), equals(variables(\'runState\'), \'TimedOut\'), equals(variables(\'runState\'), \'Canceled\'))'
+          limit: {
+            count: runTimeoutHours * 12 + 12
+            timeout: 'PT${runTimeoutHours + 1}H'
+          }
+          actions: {
+            Pause: {
+              type: 'Wait'
+              inputs: { interval: { count: 5, unit: 'Minute' } }
+            }
+            Get_run_state: {
+              type: 'Http'
+              runAfter: { Pause: ['Succeeded'] }
+              inputs: {
+                method: 'GET'
+                uri: '${armBase}/runCommands/acquire?$expand=instanceView&api-version=${computeApiVersion}'
+                authentication: armAuth
+                retryPolicy: { type: 'exponential', count: 6, interval: 'PT30S' }
+              }
+            }
+            Set_run_state: {
+              type: 'SetVariable'
+              runAfter: { Get_run_state: ['Succeeded'] }
+              inputs: {
+                name: 'runState'
+                value: '@{coalesce(body(\'Get_run_state\')?[\'properties\']?[\'instanceView\']?[\'executionState\'], \'Unknown\')}'
+              }
+            }
+            Set_run_exit_code: {
+              type: 'SetVariable'
+              runAfter: { Set_run_state: ['Succeeded'] }
+              inputs: {
+                name: 'runExitCode'
+                value: '@coalesce(body(\'Get_run_state\')?[\'properties\']?[\'instanceView\']?[\'exitCode\'], -1)'
               }
             }
           }
         }
         Deallocate_worker: {
           type: 'Http'
-          runAfter: { Run_acquisition: ['Succeeded', 'Failed', 'TimedOut', 'Skipped'] }
+          runAfter: {
+            Wait_for_acquisition: ['Succeeded', 'Failed', 'TimedOut', 'Skipped']
+          }
           inputs: {
             method: 'POST'
             uri: '${armBase}/deallocate?api-version=${computeApiVersion}'
@@ -289,10 +347,12 @@ resource scheduler 'Microsoft.Logic/workflows@2019-05-01' = {
         Report_outcome: {
           type: 'If'
           runAfter: { Deallocate_worker: ['Succeeded', 'Failed'] }
+          // The script succeeded only when the run command finished as Succeeded with exit code 0.
           // A failed deallocation fails the run too, so a VM left running raises the alert.
           expression: {
             and: [
-              { equals: ['@actions(\'Run_acquisition\').status', 'Succeeded'] }
+              { equals: ['@variables(\'runState\')', 'Succeeded'] }
+              { equals: ['@variables(\'runExitCode\')', 0] }
               { equals: ['@actions(\'Deallocate_worker\').status', 'Succeeded'] }
             ]
           }
