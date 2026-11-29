@@ -1,6 +1,7 @@
 import type { Database } from './db.js';
 import { getMeta, getObjectHeader, META_KEYS, RELATIONS_VERSION, suggestObjectNames } from './db.js';
 import type { AxRelationConstraint } from './parser.js';
+import { odataEntityType, odataImport } from './odataMetadata.js';
 import { curatedGlossary, matchGlossary, resolveGlossaryEntry, type GlossaryEntry } from './glossary.js';
 import { matchScore, normalize, termForms } from './termMatch.js';
 
@@ -247,12 +248,37 @@ export interface DataSourceJoinSummary {
   joinFields: { parentField: string; field: string }[];
 }
 
+/** A navigation property from an imported `$metadata` document, matched to the derived relationships. */
+export interface ODataNavigationCheck {
+  name: string;
+  /** Target EntityType (public entity name) and the AOT entity behind it, when the index has one. */
+  targetType: string;
+  targetEntity: string | null;
+  isCollection: boolean;
+  constraints: { property: string; referencedProperty: string }[];
+  /** Whether a relation declared on the entity (source entity-relation) has this name or role. */
+  derived: boolean;
+}
+
+/** Present when a `$metadata` document was imported with index-odata-metadata. */
+export interface ODataCrossCheck {
+  origin: string;
+  importedAt: string;
+  entityType: string | null;
+  entitySet: string;
+  keyFields: string[];
+  navigation: ODataNavigationCheck[];
+  /** Declared entity relations that the metadata has no navigation property for. */
+  notInMetadata: string[];
+}
+
 export interface EntityRelationshipsResult {
   entity: EntitySummary;
   relationships: Relationship[];
   dataSources: DataSourceJoinSummary[];
   truncated: boolean;
   notes: string[];
+  odata?: ODataCrossCheck;
 }
 
 export interface EntityRelationshipOptions {
@@ -658,12 +684,43 @@ export function getEntityRelationships(
     );
   }
 
+  const odata = odataCrossCheck(db, entity, relationships);
+  if (odata && !odata.entityType) notes.push(`The imported $metadata has no entity type '${entity.publicEntityName || entity.name}'; it may not be public in that environment.`);
   return {
     entity: summary(entity),
     relationships,
     dataSources: dataSourceJoins(db, entity.name),
     truncated,
     notes,
+    ...(odata ? { odata } : {}),
+  };
+}
+
+/** Compares the relations declared on the entity with the navigation properties of an imported $metadata document. */
+function odataCrossCheck(db: Database, entity: EntityRecord, relationships: Relationship[]): ODataCrossCheck | null {
+  const imported = odataImport(db);
+  if (!imported) return null;
+  const type = odataEntityType(db, entity.publicEntityName);
+  const declared = relationships.filter((r) => r.depth === 1 && r.source === 'entity-relation' && r.direction === 'outgoing');
+  const namesOf = (r: Relationship) => [r.relation, r.role, r.relatedRole].filter((n): n is string => !!n).map((n) => n.toLowerCase());
+  const navigation: ODataNavigationCheck[] = (type?.navigation ?? []).map((nav) => ({
+    name: nav.name,
+    targetType: nav.targetType,
+    targetEntity: findEntity(db, nav.targetType)?.name ?? null,
+    isCollection: nav.isCollection,
+    constraints: nav.constraints,
+    derived: declared.some((r) => namesOf(r).includes(nav.name.toLowerCase())),
+  }));
+  const navNames = new Set(navigation.map((n) => n.name.toLowerCase()));
+  const notInMetadata = type ? declared.filter((r) => !namesOf(r).some((n) => navNames.has(n))).map((r) => r.relation) : [];
+  return {
+    origin: imported.origin,
+    importedAt: imported.importedAt,
+    entityType: type?.name ?? null,
+    entitySet: type?.entitySet ?? '',
+    keyFields: type?.keyFields ?? [],
+    navigation,
+    notInMetadata: [...new Set(notInMetadata)],
   };
 }
 
