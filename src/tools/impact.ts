@@ -67,7 +67,7 @@ export function analyzeImpact(db: Database, name: string, type: string, maxDepth
   return { root: { type, name: header.name }, maxDepth, levels, totals: { objects: total, byType }, truncated, caveat: CAVEAT };
 }
 
-export type MatchReason = 'exact' | 'prefix' | 'substring' | 'token' | 'member';
+export type MatchReason = 'exact' | 'prefix' | 'substring' | 'token' | 'member' | 'glossary';
 
 export interface ExplainedHit<T extends { name: string; type: string; package: string }> {
   hit: T;
@@ -86,7 +86,14 @@ export function explainSearchHits<T extends { name: string; type: string; packag
 ): ExplainedHit<T>[] {
   const q = query.trim().toLowerCase();
   return hits.map((hit) => {
-    const { member, memberType } = hit as { member?: unknown; memberType?: unknown };
+    const { member, memberType, glossaryTerm } = hit as { member?: unknown; memberType?: unknown; glossaryTerm?: unknown };
+    if (typeof glossaryTerm === 'string') {
+      return {
+        hit,
+        match: 'glossary',
+        explanation: `No object or member name matched; the curated glossary maps "${query}" (term '${glossaryTerm}') to ${hit.type} ${hit.name}.`,
+      };
+    }
     if (typeof member === 'string') {
       const kind = typeof memberType === 'string' ? memberType.toLowerCase() : 'member';
       return {

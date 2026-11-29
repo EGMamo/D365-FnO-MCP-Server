@@ -7,6 +7,7 @@ import { createTraceSchema } from './traces.js';
 import { createReleasePlanSchema } from './releasePlans.js';
 import { createDocsSchema } from './docs.js';
 import { createBpSchema } from './bpFindings.js';
+import { searchGlossary } from './glossary.js';
 
 export type Database = DatabaseSync;
 
@@ -1192,7 +1193,10 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
   likeParams.push(limit);
   const named = db.prepare(likeSql).all(...likeParams);
   if (named.length > 0) return named;
-  return searchMembers(db, query, type, limit);
+  const members = searchMembers(db, query, type, limit);
+  if (members.length > 0) return members;
+  // A business term no name contains ('open PO', 'supplier'): the curated glossary's objects, each row naming the term.
+  return searchGlossary(db, query, type, limit);
 }
 
 /**
