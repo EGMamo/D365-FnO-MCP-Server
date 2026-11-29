@@ -56,7 +56,6 @@ public sealed class McpGateway : IAsyncDisposable
     private string upstreamEndpoint = string.Empty;
     private string apiKey = string.Empty;
     private string? sdkVersion;
-    private volatile IReadOnlySet<string>? allowedTools;
 
     public McpGateway(HttpClient upstreamClient, IWorkspaceContextProvider contextProvider, IVisualStudioProjects? projects = null)
     {
@@ -68,16 +67,6 @@ public sealed class McpGateway : IAsyncDisposable
     public Uri? Endpoint { get; private set; }
 
     public string BearerToken { get; private set; } = string.Empty;
-
-    /// <summary>
-    /// Tools offered to Visual Studio; null offers all of them. Others are left out of
-    /// tools/list and refused on tools/call. Takes effect on the next request.
-    /// </summary>
-    public IReadOnlySet<string>? AllowedTools
-    {
-        get => this.allowedTools;
-        set => this.allowedTools = value;
-    }
 
     /// <summary>When set, <see cref="AddToProjectToolName"/> adds only files inside this folder.</summary>
     public string? CustomMetadataDirectory { get; init; }
@@ -262,12 +251,6 @@ public sealed class McpGateway : IAsyncDisposable
 
         string? method = (string?)request?["method"];
         string? calledTool = method == "tools/call" ? (string?)request?["params"]?["name"] : null;
-        if (calledTool is not null && !ToolSelection.IsAllowed(this.allowedTools, calledTool))
-        {
-            await WriteErrorAsync(context, request?["id"], cancellationToken, -32602, $"Tool '{calledTool}' is turned off in the D365 F&O MCP extension (Extensions > D365 F&O MCP > Select Tools...).");
-            return;
-        }
-
         if (calledTool == ContextToolName)
         {
             await this.WriteContextResultAsync(context, request?["id"], cancellationToken);
@@ -341,28 +324,19 @@ public sealed class McpGateway : IAsyncDisposable
         JsonNode? responseBody = ConnectionTester.ParseRpcBody(responseText, response.Content.Headers.ContentType?.MediaType);
         if (responseBody?["result"]?["tools"] is JsonArray tools)
         {
-            IReadOnlySet<string>? allowed = this.allowedTools;
             for (int i = tools.Count - 1; i >= 0; i--)
             {
                 string? name = (string?)tools[i]?["name"];
-                if (name is ContextToolName or AddToProjectToolName or BuildProjectToolName or null || !ToolSelection.IsAllowed(allowed, name))
+                if (name is ContextToolName or AddToProjectToolName or BuildProjectToolName or null)
                 {
                     tools.RemoveAt(i);
                 }
             }
 
-            if (ToolSelection.IsAllowed(allowed, ContextToolName))
-            {
-                tools.Add(ContextTool());
-            }
-
-            if (this.projects is not null && ToolSelection.IsAllowed(allowed, AddToProjectToolName))
+            tools.Add(ContextTool());
+            if (this.projects is not null)
             {
                 tools.Add(AddToProjectTool());
-            }
-
-            if (this.projects is not null && ToolSelection.IsAllowed(allowed, BuildProjectToolName))
-            {
                 tools.Add(BuildProjectTool());
             }
         }
@@ -685,17 +659,6 @@ public sealed class McpGateway : IAsyncDisposable
                 }),
                 ["structuredContent"] = data.DeepClone(),
             },
-        };
-        await WriteJsonAsync(context.Response, response.ToJsonString(), cancellationToken);
-    }
-
-    private static async Task WriteErrorAsync(HttpListenerContext context, JsonNode? id, CancellationToken cancellationToken, int code, string message)
-    {
-        var response = new JsonObject
-        {
-            ["jsonrpc"] = "2.0",
-            ["id"] = id?.DeepClone(),
-            ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
         };
         await WriteJsonAsync(context.Response, response.ToJsonString(), cancellationToken);
     }

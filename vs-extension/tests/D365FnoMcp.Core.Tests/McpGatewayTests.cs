@@ -240,7 +240,7 @@ public class McpGatewayTests
     }
 
     [Fact]
-    public async Task OffersOnlyAllowedTools()
+    public async Task OffersEveryToolAndForwardsEveryCall()
     {
         var upstream = new Upstream();
         await using var gateway = new McpGateway(new HttpClient(upstream), new ContextProvider());
@@ -257,22 +257,11 @@ public class McpGatewayTests
         const string list = """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""";
         IEnumerable<string?> Names(JsonNode body) => body["result"]!["tools"]!.AsArray().Select(tool => (string?)tool!["name"]);
 
-        gateway.AllowedTools = new HashSet<string> { McpGateway.ContextToolName };
-        Assert.Equal(new[] { McpGateway.ContextToolName }, Names(await Post(list)));
+        Assert.Equal(new[] { "metadata_search", McpGateway.ContextToolName }, Names(await Post(list)));
 
         int before = upstream.RequestCount;
-        JsonNode refused = await Post("""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"metadata_search","arguments":{}}}""");
-        Assert.Equal(-32602, (int)refused["error"]!["code"]!);
-        Assert.Equal(9, (int)refused["id"]!);
-        Assert.Equal(before, upstream.RequestCount);
-
-        gateway.AllowedTools = new HashSet<string> { "metadata_search" };
-        Assert.Equal(new[] { "metadata_search" }, Names(await Post(list)));
-        JsonNode contextRefused = await Post("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workspace_get_context","arguments":{}}}""");
-        Assert.NotNull(contextRefused["error"]);
-
-        gateway.AllowedTools = null;
-        Assert.Equal(new[] { "metadata_search", McpGateway.ContextToolName }, Names(await Post(list)));
+        await Post("""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"metadata_search","arguments":{}}}""");
+        Assert.Equal(before + 1, upstream.RequestCount);
     }
 
     [Fact]
