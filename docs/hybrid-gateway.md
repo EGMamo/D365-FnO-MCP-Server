@@ -276,7 +276,8 @@ At the time of writing the forwarded tools of the hosted server are:
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
 - Code quality: `get_bp_findings`.
-- Semantic layer: `resolve_business_term`.
+- Semantic layer: `resolve_business_term`, `get_query_patterns` (the recipes ship with the server, so it is
+  always forwarded, also with a standard index).
 - Traces, telemetry and batch analysis: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`,
   `get_top_methods`, `search_trace`, `generate_kql_query`, `analyze_batch_class`.
 - Release plans: `search_release_plans`, `check_feature_impact`.

@@ -11,7 +11,7 @@ it can be copied into its own repo/package whenever that decision is made (not y
 
 | Placeholder | Meaning | Example |
 |---|---|---|
-| `<Prefix>` | Your model's object prefix | `Zel`, `Con`, `Fab` |
+| `<Prefix>` | Your model's object prefix | `Con`, `Fab` |
 | `<Model>` | Your model/package name | `MyCompany-Core` |
 | `<LabelFile>` | Your label file id | `MyCoreLabels` |
 
@@ -48,6 +48,15 @@ concerns one topic.
 | `resources/24-form-patterns-ui-layout.md` | Web client logical/physical split, selecting form patterns and subpatterns, ArrangeMethod/ColumnsMode/sizing, pattern property ownership |
 | `resources/25-arrival-journals-to-product-receipts.md` | Batch-posting arrival journals, then product receipts per PO with the journal's packing slip id; registered-quantity and idempotency gotchas (API names to verify) |
 | `resources/26-sales-orders-from-excel.md` | Creating sales orders from an uploaded Excel file: Data management import first, then staging, EPPlus reading, SalesTable/SalesLine creation and idempotency (API names to verify) |
+
+## Query patterns
+
+`query-patterns/*.md` are short worked recipes for reading one entity or business concept (OData
+`$filter`/`$select`/`$expand`, keys, cross-company, enum literals, and the X++ select that does the same),
+served by the `get_query_patterns` tool rather than as resources. Each starts with a YAML header:
+`entities` and `tables` (AOT names the recipe uses, checked against the index on every call), `terms`
+(business terms it answers) and `channels` (`odata`, `xpp`). A recipe with no entities, tables or terms
+holds general rules and is offered with every answer. Standard object names only.
 
 Each topic starts with a YAML header (`appliesTo`, `match`, `filter`, `rank`, `note`) that the
 server's knowledge filter uses to annotate index tool results; see "Knowledge filter" in the
