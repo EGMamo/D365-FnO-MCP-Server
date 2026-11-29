@@ -234,7 +234,7 @@ export async function startServer(): Promise<void> {
       });
       return;
     }
-    const prepared = prepareArtifactBackedIndex(options);
+    const prepared = await prepareArtifactBackedIndex(options);
     servedArtifact = describeArtifact('local', prepared.pointerRevision, prepared.bundle.manifest);
     logger.info('Activated validated artifact bundle', {
       source: 'local',

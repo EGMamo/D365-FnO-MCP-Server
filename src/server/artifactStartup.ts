@@ -7,11 +7,11 @@ import type {
 } from '../indexer/artifactContract.js';
 import { DEFAULT_REQUIRED_CAPABILITIES } from '../indexer/capabilityCoverage.js';
 import {
-  activateValidatedArtifactBundle,
+  activateValidatedArtifactBundleAsync,
   artifactBundleDirectory,
-  stageAndActivateArtifactBundle,
+  stageAndActivateArtifactBundleAsync,
   type ValidatedArtifactBundle,
-  validateArtifactBundle,
+  validateArtifactBundleAsync,
 } from '../indexer/artifactBundle.js';
 import { readArtifactPointers, writePinnedArtifactPointers } from '../indexer/artifactPointers.js';
 import type { AzureBlobArtifactStore } from '../indexer/azureBlobArtifactStore.js';
@@ -42,13 +42,16 @@ function startupPolicy(options: ArtifactStartupOptions): ArtifactCompatibilityPo
   };
 }
 
-/** Validates and stages the active immutable bundle before the hosted DB is opened read-only. */
-export function prepareArtifactBackedIndex(options: ArtifactStartupOptions): PreparedArtifactIndex {
+/**
+ * Validates and stages the active immutable bundle before the hosted DB is opened read-only.
+ * Asynchronous so the already listening server keeps answering `/live` and `/health` meanwhile.
+ */
+export async function prepareArtifactBackedIndex(options: ArtifactStartupOptions): Promise<PreparedArtifactIndex> {
   const pointers = readArtifactPointers(options.storePath);
   if (!pointers.active) {
     throw new Error('The configured artifact store has no active validated bundle.');
   }
-  const bundle = stageAndActivateArtifactBundle(
+  const bundle = await stageAndActivateArtifactBundleAsync(
     artifactBundleDirectory(options.storePath, pointers.active.bundleId),
     options.indexDbPath,
     startupPolicy(options)
@@ -209,7 +212,7 @@ async function materializeWithSignal(
   let bundle: ValidatedArtifactBundle | null = null;
   if (fs.existsSync(localDirectory)) {
     try {
-      bundle = validateArtifactBundle(localDirectory, policy);
+      bundle = await validateArtifactBundleAsync(localDirectory, policy, signal);
     } catch {
       fs.rmSync(localDirectory, { recursive: true, force: true });
     }
@@ -229,7 +232,7 @@ async function materializeWithSignal(
   // This process owns the local bundle and serves the index read-only, so link instead of copying.
   // A reused bundle skipped the capacity check, so a fallback copy checks its own room.
   const validated = bundle;
-  activateValidatedArtifactBundle(validated, options.indexDbPath, {
+  await activateValidatedArtifactBundleAsync(validated, options.indexDbPath, {
     link: true,
     beforeCopy: () => assertFreeSpace(validated.manifest, indexDirectory, validated.manifest.index.bytes, freeBytes),
   });

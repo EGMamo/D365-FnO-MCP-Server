@@ -205,7 +205,7 @@ describe('prepare-bundle', () => {
     );
 
     expect(status.state).toBe('succeeded');
-    const prepared = prepareArtifactBackedIndex({
+    const prepared = await prepareArtifactBackedIndex({
       storePath: storeRoot,
       indexDbPath: path.join(root, 'api', 'd365_index.db'),
       serverVersion: VERSION,
