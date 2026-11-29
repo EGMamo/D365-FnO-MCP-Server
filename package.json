@@ -86,6 +86,7 @@
     "agents",
     "d365-fno-assistant-knowledge/README.md",
     "d365-fno-assistant-knowledge/resources/*.md",
+    "d365-fno-assistant-knowledge/query-patterns/*.md",
     ".env.example",
     "README.md",
     "llms-install.md",
