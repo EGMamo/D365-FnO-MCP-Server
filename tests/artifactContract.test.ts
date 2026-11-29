@@ -16,7 +16,9 @@ import {
   artifactBundleDirectory,
   createArtifactBundle,
   stageAndActivateArtifactBundle,
+  stageAndActivateArtifactBundleAsync,
   validateArtifactBundle,
+  validateArtifactBundleAsync,
 } from '../src/indexer/artifactBundle.js';
 import {
   promoteArtifactBundle,
@@ -219,6 +221,55 @@ describe('Azure artifact contract', () => {
     expect(() => validateArtifactBundle(bundle.directory, policy)).toThrow(/size or SHA-256/);
   });
 
+  /** Counts event-loop timer turns while `work` runs; 0 means it blocked the loop throughout. */
+  async function timerTurnsDuring<T>(work: () => Promise<T>): Promise<{ value: T; turns: number }> {
+    let turns = 0;
+    const ticker = setInterval(() => {
+      turns += 1;
+    }, 1);
+    try {
+      const value = await work();
+      return { value, turns };
+    } finally {
+      clearInterval(ticker);
+    }
+  }
+
+  it('validates and activates a bundle without blocking the event loop, so probes keep answering', async () => {
+    const bundle = createBundle();
+    const databaseFile = path.join(bundle.directory, ARTIFACT_DATABASE_FILE);
+
+    // The synchronous validator holds the loop for its whole run: no timer can fire.
+    const blocking = await timerTurnsDuring(async () => validateArtifactBundle(bundle.directory, policy));
+    expect(blocking.turns).toBe(0);
+
+    const validated = await timerTurnsDuring(() => validateArtifactBundleAsync(bundle.directory, policy));
+    expect(validated.turns).toBeGreaterThan(0);
+    expect(validated.value.manifest).toEqual(bundle.manifest);
+
+    // The worker's reads of the database reach the same verdict as the in-process ones.
+    const target = path.join(root, 'runtime', 'active.db');
+    const activated = await timerTurnsDuring(() => stageAndActivateArtifactBundleAsync(bundle.directory, target, policy));
+    expect(activated.turns).toBeGreaterThan(0);
+    expect(fs.readFileSync(target).equals(fs.readFileSync(databaseFile))).toBe(true);
+    expect(fs.readdirSync(path.dirname(target)).sort()).toEqual(['active.db']);
+  });
+
+  it('rejects a tampered bundle asynchronously, as the synchronous validator does', async () => {
+    const bundle = createBundle();
+    const databaseFile = path.join(bundle.directory, ARTIFACT_DATABASE_FILE);
+    // Same size, different bytes: only the streamed hash can tell.
+    const bytes = fs.readFileSync(databaseFile);
+    bytes[bytes.length - 1] ^= 0xff;
+    fs.writeFileSync(databaseFile, bytes);
+    await expect(validateArtifactBundleAsync(bundle.directory, policy)).rejects.toThrow(
+      /database size or SHA-256 does not match/
+    );
+
+    fs.appendFileSync(databaseFile, 'corrupt');
+    await expect(validateArtifactBundleAsync(bundle.directory, policy)).rejects.toThrow(/size or SHA-256/);
+  });
+
   it('rejects a manifest whose content no longer matches its bundle identity', () => {
     const bundle = createBundle();
     const manifestFile = path.join(bundle.directory, 'manifest.json');
@@ -366,7 +417,7 @@ describe('Azure artifact contract', () => {
     expect(fs.existsSync(lock)).toBe(false);
   });
 
-  it('makes hosted startup require an active pointer and the configured complete capabilities', () => {
+  it('makes hosted startup require an active pointer and the configured complete capabilities', async () => {
     const target = path.join(root, 'runtime', 'active.db');
     const startup = {
       storePath: root,
@@ -374,7 +425,7 @@ describe('Azure artifact contract', () => {
       serverVersion: '0.1.0',
       indexSchemaVersion: INDEX_SCHEMA_VERSION,
     };
-    expect(() => prepareArtifactBackedIndex(startup)).toThrow(/no active validated bundle/);
+    await expect(prepareArtifactBackedIndex(startup)).rejects.toThrow(/no active validated bundle/);
 
     const unlabelled: CapabilityInventory = {
       ...capabilities,
@@ -382,20 +433,20 @@ describe('Azure artifact contract', () => {
     };
     const partialBundle = createBundle(FIRST_TIME, unlabelled);
     promoteArtifactBundle(root, partialBundle.manifest.bundleId, 0, policy, FIRST_TIME);
-    expect(() => prepareArtifactBackedIndex({ ...startup, requiredCapabilities: ['labelsResources'] })).toThrow(
+    await expect(prepareArtifactBackedIndex({ ...startup, requiredCapabilities: ['labelsResources'] })).rejects.toThrow(
       /labelsResources is not complete/
     );
     expect(fs.existsSync(target)).toBe(false);
 
     const bundle = createBundle(SECOND_TIME);
     promoteArtifactBundle(root, bundle.manifest.bundleId, 1, policy, SECOND_TIME);
-    expect(() =>
+    await expect(
       prepareArtifactBackedIndex({ ...startup, requiredCapabilities: [...DEFAULT_REQUIRED_CAPABILITIES, 'reports'] })
-    ).toThrow(/reports is not complete/);
+    ).rejects.toThrow(/reports is not complete/);
     expect(fs.existsSync(target)).toBe(false);
 
     // By default only what the indexer covers completely is required, which is nothing yet.
-    const prepared = prepareArtifactBackedIndex(startup);
+    const prepared = await prepareArtifactBackedIndex(startup);
     expect(prepared.bundle.manifest.bundleId).toBe(bundle.manifest.bundleId);
     expect(prepared.pointerRevision).toBe(2);
     expect(fs.existsSync(target)).toBe(true);

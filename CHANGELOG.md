@@ -187,6 +187,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The hosted API stopped answering `/live` and `/health` while it started.** Bundle validation hashed the
+  multi-GB index and ran SQLite `quick_check` on the main thread, so a restarting replica answered no probe
+  until the bundle was ready (minutes on App Service) and `/health` went straight from timing out to 200,
+  never 503. Startup now hashes as a stream and inspects the database in a worker thread, and the activation
+  copy and fsync are asynchronous, so `/live` answers 200 and `/health` 503 `starting` throughout.
+
 - **Scheduled acquisitions never ran.** The worker scheduler's `Run_acquisition` step returned as soon as Azure
   created the run command (201 with an `Azure-AsyncOperation` header, which the Logic App Http action does not
   follow), so the VM was deallocated about a second later, before the script started, and the run was still
