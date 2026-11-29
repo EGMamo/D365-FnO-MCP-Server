@@ -21,6 +21,8 @@ import { explainSearchHits } from '../src/tools/impact.js';
 import { findQueryPatternsDir, loadQueryPatterns, parseQueryPattern } from '../src/knowledge/queryPatterns.js';
 import { getQueryPatterns, type QueryPatternsResult } from '../src/indexer/queryPatterns.js';
 import { findKnowledgeDir } from '../src/tools/knowledge.js';
+import { odataImport, parseODataMetadata, publishODataMetadata } from '../src/indexer/odataMetadata.js';
+import { indexODataMetadataCommand } from '../src/cli/index-odata-metadata-command.js';
 import { fakeToolServer, type ToolResult } from './helpers/toolHarness.js';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -595,6 +597,92 @@ describe('get_query_patterns', () => {
     expect(getQueryPatterns(db, patterns, { slug: 'nope' })).toHaveProperty('error');
     expect(getQueryPatterns(db, patterns, { entity: 'NoSuchEntity' })).toHaveProperty('error');
     expect(run({ term: 'spaceship' }).notes.join(' ')).toMatch(/No curated recipe/);
+  });
+});
+
+const METADATA = `<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="Microsoft.Dynamics.DataEntities" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="SalesOrderLineV2">
+        <Key><PropertyRef Name="dataAreaId" /><PropertyRef Name="SalesOrderNumber" /></Key>
+        <Property Name="dataAreaId" Type="Edm.String" />
+        <Property Name="SalesOrderNumber" Type="Edm.String" />
+        <NavigationProperty Name="SalesOrderHeader" Type="Microsoft.Dynamics.DataEntities.SalesOrderHeaderV2" Partner="SalesOrderLines">
+          <ReferentialConstraint Property="SalesOrderNumber" ReferencedProperty="SalesOrderNumber" />
+        </NavigationProperty>
+        <NavigationProperty Name="Product" Type="Microsoft.Dynamics.DataEntities.ReleasedProductV2" />
+      </EntityType>
+      <EntityType Name="SalesOrderHeaderV2">
+        <Key><PropertyRef Name="dataAreaId" /><PropertyRef Name="SalesOrderNumber" /></Key>
+        <Property Name="SalesOrderNumber" Type="Edm.String" />
+        <NavigationProperty Name="SalesOrderLines" Type="Collection(Microsoft.Dynamics.DataEntities.SalesOrderLineV2)" Partner="SalesOrderHeader" />
+      </EntityType>
+      <EntityContainer Name="Container">
+        <EntitySet Name="SalesOrderLinesV2" EntityType="Microsoft.Dynamics.DataEntities.SalesOrderLineV2" />
+        <EntitySet Name="SalesOrderHeadersV2" EntityType="Microsoft.Dynamics.DataEntities.SalesOrderHeaderV2" />
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>`;
+
+describe('OData $metadata import', () => {
+  it('parses entity types, sets, keys and navigation properties', () => {
+    const types = parseODataMetadata(METADATA);
+    expect(types.map((t) => [t.name, t.entitySet, t.keyFields])).toEqual([
+      ['SalesOrderLineV2', 'SalesOrderLinesV2', ['dataAreaId', 'SalesOrderNumber']],
+      ['SalesOrderHeaderV2', 'SalesOrderHeadersV2', ['dataAreaId', 'SalesOrderNumber']],
+    ]);
+    expect(types[1].navigation[0]).toMatchObject({ name: 'SalesOrderLines', targetType: 'SalesOrderLineV2', isCollection: true });
+    expect(types[0].navigation[0].constraints).toEqual([{ property: 'SalesOrderNumber', referencedProperty: 'SalesOrderNumber' }]);
+    expect(() => parseODataMetadata('<html />')).toThrow(/edmx/);
+  });
+
+  it('leaves get_entity_relationships unchanged without an import, and cross-checks with one', () => {
+    const scratch = openDb(':memory:');
+    try {
+      expect(odataImport(scratch)).toBeNull();
+    } finally {
+      scratch.close();
+    }
+    expect(ok(getEntityRelationships(db, 'SalesOrderLineV2Entity'))).not.toHaveProperty('odata');
+
+    publishODataMetadata(db, 'file:metadata.xml', METADATA, parseODataMetadata(METADATA));
+    try {
+      const result = ok(getEntityRelationships(db, 'SalesOrderLineV2Entity'));
+      expect(result.odata).toMatchObject({ origin: 'file:metadata.xml', entityType: 'SalesOrderLineV2', entitySet: 'SalesOrderLinesV2', notInMetadata: [] });
+      expect(result.odata!.navigation).toEqual([
+        expect.objectContaining({ name: 'SalesOrderHeader', targetEntity: 'SalesOrderHeaderV2Entity', derived: true }),
+        expect.objectContaining({ name: 'Product', targetEntity: null, derived: false }),
+      ]);
+      const missing = ok(getEntityRelationships(db, 'CustCustomerV3Entity'));
+      expect(missing.odata!.entityType).toBeNull();
+      expect(missing.notes.join(' ')).toMatch(/no entity type 'CustomerV3'/);
+    } finally {
+      db.exec('DELETE FROM ax_odata_navigation; DELETE FROM ax_odata_entity_types; DELETE FROM ax_odata_imports;');
+    }
+  });
+
+  it('imports a file with the CLI command and replaces the previous import', async () => {
+    const dir = fs.mkdtempSync(path.join(testDir, '.tmp-odata-'));
+    try {
+      const file = path.join(dir, 'metadata.xml');
+      fs.writeFileSync(file, METADATA);
+      const dbPath = path.join(dir, 'index.db');
+      expect(await indexODataMetadataCommand({ file, dbPath })).toBe(0);
+      expect(await indexODataMetadataCommand({ file, dbPath })).toBe(0);
+      const stored = openDb(dbPath);
+      try {
+        expect(odataImport(stored)).toMatchObject({ origin: 'file:metadata.xml', entityTypes: 2, navigation: 3 });
+      } finally {
+        stored.close();
+      }
+      expect(await indexODataMetadataCommand({ dbPath })).toBe(1);
+      fs.writeFileSync(file, '<nope/>');
+      expect(await indexODataMetadataCommand({ file, dbPath })).toBe(1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

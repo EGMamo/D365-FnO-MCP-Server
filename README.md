@@ -259,6 +259,9 @@ Commands:
       --products <a,b>       Product names to keep (default: Finance, SCM, Commerce, Project Operations, HR, cross-app)
       --all-products         Keep every product in the feed
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
+  index-odata-metadata       Import a saved OData $metadata file to cross-check get_entity_relationships (offline)
+      --file <path>          The saved response of GET https://<environment>/data/$metadata
+      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-docs                 Store a documentation site for search_docs and get_doc_page (network unless --from-dir)
       --url <url>            Start page to crawl (same site, HTML pages, robots.txt respected)
       --scope <prefix>       Only crawl URLs starting with this (default: the start page's folder)
@@ -842,6 +845,25 @@ failure and long-running queries for the analysed class.
 
 Query shapes and field names are adapted from Microsoft's Dynamics-365-FastTrack-FSCM-Telemetry-Samples
 (MIT License, Copyright (c) Microsoft Corporation).
+
+## Optional OData metadata
+
+`index-odata-metadata` imports a `$metadata` document you saved from an environment
+(`GET https://<environment>/data/$metadata`, signed in as usual). The server still never connects to an
+environment: the command only reads the file. With an import, `get_entity_relationships` adds an `odata`
+section: the entity's entity type, entity set and key as the service publishes them, each navigation
+property with its target entity and referential constraints, whether a relation declared on the entity
+matches it (`derived`), and the declared relations the service does not publish (`notInMetadata`).
+
+```text
+d365-fno-mcp-server index-odata-metadata --file ./metadata.xml --db-path ./d365_index.db
+```
+
+Each import replaces the previous one in one transaction and records the file name, time and SHA-256.
+The data lives in three tables of their own (`ax_odata_entity_types`, `ax_odata_navigation`,
+`ax_odata_imports`), created by the first import; an index without them behaves as before. The metadata
+reflects the configuration of the environment it came from, so import one from an environment on the
+same application version as the index.
 
 ## Optional release plans
 
