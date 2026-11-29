@@ -117,26 +117,6 @@ internal sealed class ExtensionServices : IWorkspaceContextProvider, IVisualStud
         }
     }
 
-    /// <summary>Saves the allowed tools and applies them to the running gateway without restarting it.</summary>
-    public async Task SetAllowedToolsAsync(List<string>? allowedTools, CancellationToken cancellationToken)
-    {
-        await this.gatewayLock.WaitAsync(cancellationToken);
-        try
-        {
-            ExtensionSettings settings = this.Settings.Load();
-            settings.AllowedTools = allowedTools;
-            this.Settings.Save(settings);
-            if (this.gateway is not null)
-            {
-                this.gateway.AllowedTools = ToolSelection.ToSet(allowedTools);
-            }
-        }
-        finally
-        {
-            this.gatewayLock.Release();
-        }
-    }
-
     public async Task WriteOutputAsync(string text, CancellationToken cancellationToken)
     {
         await this.outputLock.WaitAsync(cancellationToken);
@@ -337,7 +317,6 @@ internal sealed class ExtensionServices : IWorkspaceContextProvider, IVisualStud
         NodeGatewayProcess? node = await this.StartNodeGatewayAsync(settings, customFolder, configuration, serverUrl, apiKey, cancellationToken);
         var created = new McpGateway(this.GatewayHttp, this, this)
         {
-            AllowedTools = ToolSelection.ToSet(settings.AllowedTools),
             CustomMetadataDirectory = node is null || string.IsNullOrWhiteSpace(customFolder) ? null : customFolder,
         };
         try

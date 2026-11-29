@@ -33,7 +33,6 @@ internal sealed class ExtensionEntrypoint : Microsoft.VisualStudio.Extensibility
             MenuChild.Command<SelectXppConfigurationCommand>(),
             MenuChild.Command<SetCustomModelsCommand>(),
             MenuChild.Command<CrossReferencesCommand>(),
-            MenuChild.Command<SelectToolsCommand>(),
             MenuChild.Command<TestConnectionCommand>(),
         ],
     };
