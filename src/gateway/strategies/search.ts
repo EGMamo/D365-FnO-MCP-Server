@@ -69,8 +69,8 @@ function localList(result: CallToolResult): unknown[] {
   return Array.isArray(json) ? json : [];
 }
 
-/** `type|name` in lower case: the identity of an AOT object. */
-const objectKey = (row: TaggedRow): string => `${textOf(row.type)}|${textOf(row.name)}`.toLowerCase();
+/** `type|name` in lower case: the identity of an AOT object (and of the member a member hit names). */
+const objectKey = (row: TaggedRow): string => `${textOf(row.type)}|${textOf(row.name)}|${textOf(row.member)}`.toLowerCase();
 
 /** A search hit as dbUtils.searchSymbols returns it. */
 interface SymbolHit {
@@ -87,7 +87,7 @@ interface SymbolHit {
 function addExplanations(query: string, rows: TaggedRow[]): TaggedRow[] {
   const explained = explainSearchHits(
     query,
-    rows.map((row) => ({ name: textOf(row.name), type: textOf(row.type), package: textOf(row.package) }))
+    rows.map((row) => ({ name: textOf(row.name), type: textOf(row.type), package: textOf(row.package), member: row.member, memberType: row.memberType }))
   );
   return rows.map((row, index) =>
     typeof row.match === 'string' && typeof row.explanation === 'string'

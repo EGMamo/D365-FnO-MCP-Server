@@ -49,7 +49,7 @@ is `extension-v`, not `v`, because `v*` tags deploy the API.
 ```text
 Copilot in Visual Studio
         |
-        | http://127.0.0.1:<random>/mcp
+        | http://localhost:<random>/mcp
         | per-process bearer token
         v
 Visual Studio extension gateway
@@ -84,10 +84,35 @@ Visual Studio extension gateway
 ## Custom models
 
 The hosted index holds only standard and ISV metadata. To let Copilot see your own tables,
-extensions, classes, labels and security objects, set **Extensions > D365 F&O MCP > Set Custom
-Models Folder...** to the folder that holds your custom models (`<Package>/<Model>/Ax<Type>/` below
-it, as in `PackagesLocalDirectory`). It also asks for your private name prefixes, for example
-`Contoso,Fabrikam`. Leave the folder empty to turn this off again.
+extensions, classes, labels and security objects, the extension indexes your custom models on this
+machine.
+
+By default it follows Visual Studio's XPP configuration (**Dynamics 365 > Manage local XPP
+configurations**, stored in `%LOCALAPPDATA%\Microsoft\Dynamics365\XPPConfig\<name>__<version>.json`).
+It indexes that configuration's "Folder for your own custom metadata" (`ModelStoreFolder`), whatever
+the folder is called, and sends its application version to the hosted server. With several
+configurations it follows the one you selected in **Extensions > D365 F&O MCP > Select XPP
+Configuration...**, or else the one ticked Current (Visual Studio records it in the registry value
+`HKCU\Software\Microsoft\Dynamics\AX7\Development\Configurations\CurrentMetadataConfig`), or else the
+most recently saved one. When you tick another configuration Current or edit one, the gateway
+restarts for it within a few seconds. Each configuration keeps its own index under
+`%LOCALAPPDATA%\D365FnoMcp\indexes`, so a switch back does not index from scratch. Only the
+configuration in use is served.
+
+To index another folder instead, set **Extensions > D365 F&O MCP > Set Custom Models Folder...** to the
+folder that holds your package folders (`<Package>/<Model>/Ax<Type>/` below it). The folder is checked
+whenever you set or change it. It must hold at least one model with AOT XML, and the prompt lists the
+packages found and warns when the folder differs from the XPP configuration's. The command also asks for
+your private name prefixes, for example `Contoso,Fabrikam`. Leave the folder empty to follow the XPP
+configuration again.
+
+**Extensions > D365 F&O MCP > Import Cross-References...** is a developer option and is off by default.
+When it is on, each time the gateway starts it imports the compiler references that touch your custom
+models from the XPP configuration's cross-reference database (for example `XRef_<config>` on
+`(LocalDB)\MSSQLLocalDB`). `find_usages` then lists call sites in custom code ahead of the hosted ones.
+It needs an ODBC driver for SQL Server (the `msnodesqlv8` driver ships with the extension). A
+database without snapshot isolation is read with locks, which can hold a compile's writes until the
+read ends. Progress and errors go to the Output pane.
 
 With a folder set, the extension starts the Node hybrid gateway described in
 [Hybrid gateway](hybrid-gateway.md) as a child process and forwards to it instead of to Azure:
@@ -95,7 +120,7 @@ With a folder set, the extension starts the Node hybrid gateway described in
 ```text
 Copilot in Visual Studio
         |
-        | http://127.0.0.1:<random>/mcp, per-process bearer token
+        | http://localhost:<random>/mcp, per-process bearer token
         v
 Visual Studio extension gateway      tool selection, workspace_* tools (context, add to project, build)
         |
@@ -125,15 +150,17 @@ Azure MCP API
   generators) run in the Node gateway over the standard and custom models together, and are not
   sent to Azure. The file is only read. See [Standard index](hybrid-gateway.md#standard-index).
 - **Select Tools...** also lists `local_index_status`, the Node gateway's report on the custom index.
-- If the Node gateway does not start (no Node.js, command not found, an invalid folder), the
+- If the Node gateway does not start (command not found, an invalid folder), the
   extension forwards to Azure as before and writes the reason to the **D365 F&O MCP** Output pane.
   If the Node gateway stops later, the next connection starts both gateways again.
 
-The extension needs Node.js 24 or later and the server's CLI on the `PATH` (`npm link` in a clone of
-this repository; the package is not on npm yet). To run it another way, set `NodeGatewayCommand` in
+The extension ships its own Node.js and Node gateway (in the VSIX, under `node-gateway`), so nothing has
+to be installed. To run your own build instead, set `NodeGatewayCommand` in
 `%LOCALAPPDATA%\D365FnoMcp\settings.json`, for example
 `"\"C:\\Program Files\\nodejs\\node.exe\" C:\\tools\\d365\\dist\\src\\index.js"`; the
-extension appends `gateway`.
+extension appends `gateway`. Left at its default, `d365-fno-mcp-server`, the shipped copy is used; a VSIX
+built without the bundle (a local `dotnet build` that skipped `node scripts/bundle-vs-node-gateway.mjs`)
+runs `d365-fno-mcp-server` from the `PATH`.
 
 You can still run the Node gateway by hand for other clients on the same machine, such as Claude
 Code, Copilot CLI or VS Code: it is a separate process with its own port and token (see
