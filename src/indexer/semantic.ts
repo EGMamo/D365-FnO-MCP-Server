@@ -1019,3 +1019,100 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
     notes,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Optional sections for get_data_entity_details and check_entity_odata_readiness
+// ---------------------------------------------------------------------------
+
+/** One direct neighbour of an entity, without the depth and cardinality detail get_entity_relationships gives. */
+export interface RelationshipBrief {
+  kind: RelationshipKind;
+  relation: string;
+  source: Relationship['source'];
+  toEntity: string | null;
+  toPublicEntityName: string | null;
+  toTable: string;
+  joinFields: JoinField[];
+}
+
+export interface EntityTerm {
+  term: string;
+  /** glossary (a curated entry names the entity or its root table), entity-label or table-label. */
+  source: 'glossary' | 'entity-label' | 'table-label';
+  description?: string;
+  note?: string;
+}
+
+export interface EntitySemanticSections {
+  relationships?: { items: RelationshipBrief[]; truncated: boolean; notes: string[] };
+  businessTerms?: EntityTerm[];
+}
+
+export interface EntitySemanticOptions {
+  relationships?: boolean;
+  businessTerms?: boolean;
+  language?: string;
+  /** Maximum relationships listed (default 25). */
+  limit?: number;
+  glossary?: GlossaryEntry[];
+}
+
+/** The business terms an entity answers to: its own label, its root table's label, and curated glossary entries. */
+export function entityBusinessTerms(db: Database, entity: EntitySummary & { id?: number | bigint }, language = 'en-US', glossary = curatedGlossary()): EntityTerm[] {
+  const terms: EntityTerm[] = [];
+  const seen = new Set<string>();
+  const add = (term: EntityTerm) => {
+    const key = normalize(term.term);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    terms.push(term);
+  };
+  if (entity.label) add({ term: entity.label, source: 'entity-label' });
+  if (entity.rootTable) {
+    const table = getObjectHeader(db, entity.rootTable, 'Table');
+    const label = table ? labelText(db, propertiesOf(db, table.id).label ?? '', language) : '';
+    if (label) add({ term: label, source: 'table-label' });
+  }
+  const entityName = entity.name.toLowerCase();
+  const rootTable = entity.rootTable.toLowerCase();
+  for (const entry of glossary) {
+    const names = (entry.entities ?? []).some((e) => e.toLowerCase() === entityName);
+    const overTable = !!rootTable && (entry.tables ?? []).some((t) => t.toLowerCase() === rootTable);
+    if (names || overTable) add({ term: entry.term, source: 'glossary', description: entry.description, ...(entry.note ? { note: entry.note } : {}) });
+  }
+  return terms;
+}
+
+/**
+ * The optional `relationships` and `businessTerms` sections of an entity tool, both derived from the index
+ * (relations, labels) and the curated glossary. Null when the entity is not in the index.
+ */
+export function entitySemanticSections(db: Database, entityName: string, options: EntitySemanticOptions): EntitySemanticSections | null {
+  const language = options.language ?? 'en-US';
+  const entity = findEntity(db, entityName, language);
+  if (!entity) return null;
+  const sections: EntitySemanticSections = {};
+  if (options.relationships) {
+    const limit = Math.min(Math.max(options.limit ?? 25, 1), 200);
+    const result = getEntityRelationships(db, entity.name, { depth: 1, includeIncoming: false, limit, language });
+    if ('error' in result) {
+      sections.relationships = { items: [], truncated: false, notes: [result.error] };
+    } else {
+      sections.relationships = {
+        items: result.relationships.map(({ kind, relation, source, toEntity, toPublicEntityName, toTable, joinFields }) => ({
+          kind,
+          relation,
+          source,
+          toEntity,
+          toPublicEntityName,
+          toTable,
+          joinFields,
+        })),
+        truncated: result.truncated,
+        notes: [...result.notes, 'Direct neighbours only; get_entity_relationships gives cardinality, incoming lookups and more hops.'],
+      };
+    }
+  }
+  if (options.businessTerms) sections.businessTerms = entityBusinessTerms(db, entity, language, options.glossary);
+  return sections;
+}
