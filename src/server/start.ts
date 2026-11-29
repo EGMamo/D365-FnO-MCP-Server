@@ -16,6 +16,8 @@ import { logger } from '../utils/logger.js';
 import { registerMetadataTools } from '../tools/metadata.js';
 import { registerLabelsTools } from '../tools/labels.js';
 import { registerSemanticTools } from '../tools/semantic.js';
+import { registerQueryPatternTools } from '../tools/queryPatterns.js';
+import { findQueryPatternsDir, loadQueryPatterns } from '../knowledge/queryPatterns.js';
 import { registerSecurityTools } from '../tools/security.js';
 import { registerEntityTools } from '../tools/entities.js';
 import { registerTraceTools } from '../tools/traces.js';
@@ -114,6 +116,7 @@ export async function startServer(): Promise<void> {
   // Index tool results pass through the knowledge base (filter, rank, annotate). Embeddings load
   // in the background; until then, and without the model, topic header rules still apply.
   const knowledgeDir = findKnowledgeDir();
+  const queryPatterns = loadQueryPatterns(findQueryPatternsDir(knowledgeDir));
   const knowledgeFilter = config.knowledgeFilter ? startKnowledgeFilter(knowledgeDir) : { current: () => null };
 
   /**
@@ -148,6 +151,7 @@ export async function startServer(): Promise<void> {
       });
       registerLabelsTools(server, db);
       registerSemanticTools(server, db);
+      registerQueryPatternTools(server, db, queryPatterns);
       registerTraceTools(server, db);
       registerTelemetryTools(server, db);
       registerCodeQualityTools(server, db);

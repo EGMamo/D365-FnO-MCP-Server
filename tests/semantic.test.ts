@@ -18,6 +18,9 @@ import { registerEntityTools } from '../src/tools/entities.js';
 import { searchSymbols } from '../src/indexer/db.js';
 import { curatedGlossary, glossaryHealth, matchGlossary, searchGlossary, type GlossaryEntry } from '../src/indexer/glossary.js';
 import { explainSearchHits } from '../src/tools/impact.js';
+import { findQueryPatternsDir, loadQueryPatterns, parseQueryPattern } from '../src/knowledge/queryPatterns.js';
+import { getQueryPatterns, type QueryPatternsResult } from '../src/indexer/queryPatterns.js';
+import { findKnowledgeDir } from '../src/tools/knowledge.js';
 import { fakeToolServer, type ToolResult } from './helpers/toolHarness.js';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -544,6 +547,54 @@ describe('entity tools: relationships and businessTerms sections', () => {
     expect(readiness).not.toHaveProperty('businessTerms');
     const bare = JSON.parse((await handlers.get('check_entity_odata_readiness')!({ entityName: 'SalesOrderLineV2Entity' })).content[0].text);
     expect(bare).not.toHaveProperty('relationships');
+  });
+});
+
+describe('get_query_patterns', () => {
+  const patterns = loadQueryPatterns(findQueryPatternsDir(findKnowledgeDir()));
+  const run = (options: Parameters<typeof getQueryPatterns>[2]): QueryPatternsResult => {
+    const result = getQueryPatterns(db, patterns, options);
+    if ('error' in result) throw new Error(result.error);
+    return result;
+  };
+
+  it('ships valid recipes, with one general recipe', () => {
+    expect(patterns.length).toBeGreaterThanOrEqual(5);
+    expect(patterns.filter((p) => p.general).map((p) => p.slug)).toEqual(['00-odata-basics']);
+    expect(() => parseQueryPattern('bad', '# no header')).toThrow(/YAML header/);
+    expect(() => parseQueryPattern('bad', '---\nchannels: [sql]\n---\n# x')).toThrow(/channels/);
+  });
+
+  it('finds the recipe of an entity by public name, with its objects checked against the index', () => {
+    const result = run({ entity: 'SalesOrderHeadersV2' });
+    expect(result.patterns[0]).toMatchObject({ slug: '20-sales-orders', score: 1, matchedBy: ['entity'] });
+    expect(result.patterns[0].body).toMatch(/SalesStatus::Backorder/);
+    expect(result.patterns[0].objects).toEqual(
+      expect.arrayContaining([
+        { type: 'DataEntity', name: 'SalesOrderHeaderV2Entity', inIndex: true },
+        { type: 'Table', name: 'SalesTable', inIndex: true },
+      ])
+    );
+    expect(result.seeAlso.map((p) => p.slug)).toEqual(['00-odata-basics']);
+    expect(result.seeAlso[0]).not.toHaveProperty('body');
+  });
+
+  it('finds recipes by term, through the glossary, and flags names this index lacks', () => {
+    expect(run({ term: 'open sales orders' }).patterns[0]).toMatchObject({ slug: '20-sales-orders', matchedBy: expect.arrayContaining(['term']) });
+    expect(run({ term: 'debtor' }).patterns[0]).toMatchObject({ slug: '10-customers', matchedBy: ['glossary'] });
+    const po = run({ term: 'open PO' });
+    expect(po.patterns[0].slug).toBe('30-purchase-orders');
+    expect(po.notes.join(' ')).toMatch(/30-purchase-orders: not in this index.*Table PurchTable/);
+  });
+
+  it('lists every recipe without arguments, reads one by slug, and rejects unknown names', () => {
+    const all = run({});
+    expect(all.patterns).toEqual([]);
+    expect(all.seeAlso.length).toBe(patterns.length);
+    expect(run({ slug: '00-odata-basics' }).patterns[0].body).toMatch(/cross-company=true/);
+    expect(getQueryPatterns(db, patterns, { slug: 'nope' })).toHaveProperty('error');
+    expect(getQueryPatterns(db, patterns, { entity: 'NoSuchEntity' })).toHaveProperty('error');
+    expect(run({ term: 'spaceship' }).notes.join(' ')).toMatch(/No curated recipe/);
   });
 });
 
