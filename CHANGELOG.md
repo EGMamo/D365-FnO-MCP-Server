@@ -17,6 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ranked entities, tables, fields and enums, matched on labels and names). The relation extraction has its
   own version (`relations_version` in `ax_meta`), so the index schema version and the artifact contract are
   unchanged; the next `index` run re-reads every table, entity and their extensions once to fill it.
+- `search_symbols` finds fields and methods: when no object name matches, it lists the objects whose field or method
+  name contains the term (each row names the `member` and its `memberType`). A custom field such as a NoYes flag on
+  a table extension used to give `[]`, which sent agents to grep the metadata folder instead.
+- Visual Studio extension: ships Node.js and the Node gateway for custom models inside the VSIX, so custom
+  objects reach Copilot without installing `d365-fno-mcp-server` (before, a missing command left Copilot with the
+  hosted index only). `NodeGatewayCommand` still runs your own build.
+- Visual Studio extension: follows the XPP configuration ticked Current (Manage local XPP configurations, read
+  from the registry value `CurrentMetadataConfig`). It indexes
+  that configuration's custom metadata folder, whatever its name, and sends its version. It keeps one index
+  per configuration and restarts for a switch. **Select XPP Configuration...** pins one. **Set Custom Models
+  Folder...** now overrides it and is validated whenever it is set or changed.
+- Hybrid gateway: `D365_GATEWAY_XREF_CONNECTION_STRING` imports the compiler references that touch the custom
+  models into the custom index after indexing, so `find_usages` lists call sites in custom code. In Visual Studio
+  this is **Import Cross-References...**, off by default, using the XPP configuration's cross-reference database.
+
 - `D365_ALLOWED_HOSTS` (comma-separated Host header values) for the main server: when set, requests with
   any other Host are refused with 403 before rate limiting and auth, closing the DNS-rebinding window
   the gateway already closed for itself.
