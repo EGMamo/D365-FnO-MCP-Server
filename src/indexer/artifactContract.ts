@@ -316,6 +316,18 @@ export function sha256File(file: string): string {
   return hash.digest('hex');
 }
 
+/**
+ * Streams the file through SHA-256 so the event loop keeps serving between chunks. Startup hashes
+ * multi-GB bundles; the synchronous `sha256File` would freeze `/live` and `/health` for the whole read.
+ */
+export async function sha256FileAsync(file: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(file, { highWaterMark: 1024 * 1024, signal })) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest('hex');
+}
+
 export function computeBundleId(manifest: Omit<ArtifactManifest, 'bundleId'>): string {
   return `sha256:${sha256Buffer(canonicalJson(manifest))}`;
 }

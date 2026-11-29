@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { activateIndexFile } from './indexActivation.js';
+import { Worker } from 'node:worker_threads';
+import { activateIndexFile, activateIndexFileAsync } from './indexActivation.js';
 import { snapshotIndex } from './indexSnapshot.js';
 import {
   ARTIFACT_CONTRACT_NAME,
@@ -22,6 +23,7 @@ import {
   parseArtifactManifest,
   parseValidationReport,
   sha256File,
+  sha256FileAsync,
 } from './artifactContract.js';
 import { getMeta, META_KEYS } from './db.js';
 
@@ -80,37 +82,98 @@ function assertIsoDate(value: string, label: string): void {
   if (!Number.isFinite(Date.parse(value))) throw new Error(`${label} must be an ISO timestamp.`);
 }
 
-function inspectBundledDatabase(file: string, manifest: ArtifactManifest): void {
+/** What bundle validation reads from the bundled SQLite database. */
+interface BundledDatabaseFacts {
+  quickCheck: string;
+  objectCount: number;
+  schemaVersion: number;
+  applicationVersion: string | null;
+}
+
+function readBundledDatabaseFacts(file: string): BundledDatabaseFacts {
   const database = new DatabaseSync(file, { readOnly: true });
   try {
     const quickCheck = Object.values(
       database.prepare('PRAGMA quick_check').get() as Record<string, string>
     )[0];
-    if (quickCheck !== 'ok') throw new Error(`Bundled SQLite quick_check reported: ${quickCheck}`);
     const objectCount = Number(
       (database.prepare('SELECT COUNT(*) AS count FROM ax_objects').get() as { count: number | bigint })
         .count
     );
-    if (objectCount !== manifest.index.stats.objects) {
-      throw new Error(
-        `Bundled index object count ${objectCount} does not match manifest count ${manifest.index.stats.objects}.`
-      );
-    }
-    const schemaVersion = Number(getMeta(database, META_KEYS.schemaVersion));
-    if (schemaVersion !== manifest.index.schemaVersion) {
-      throw new Error(
-        `Bundled index schema ${schemaVersion} does not match manifest schema ${manifest.index.schemaVersion}.`
-      );
-    }
-    const applicationVersion = getMeta(database, META_KEYS.appVersion);
-    if (applicationVersion !== manifest.d365.applicationVersion) {
-      throw new Error(
-        `Bundled index application version ${applicationVersion ?? '<missing>'} does not match ` +
-          `manifest version ${manifest.d365.applicationVersion}.`
-      );
-    }
+    return {
+      quickCheck,
+      objectCount,
+      schemaVersion: Number(getMeta(database, META_KEYS.schemaVersion)),
+      applicationVersion: getMeta(database, META_KEYS.appVersion),
+    };
   } finally {
     database.close();
+  }
+}
+
+/**
+ * The same reads as `readBundledDatabaseFacts`, in a worker thread. `PRAGMA quick_check` reads every
+ * page of a multi-GB database and node:sqlite only runs synchronously, so on the main thread it would
+ * stop the HTTP server from answering `/live` and `/health` while a replica starts. The worker is
+ * evaluated from a string so it starts the same way from TypeScript source and from `dist`.
+ */
+const DATABASE_FACTS_WORKER = `
+const { parentPort, workerData } = require('node:worker_threads');
+const { DatabaseSync } = require('node:sqlite');
+const database = new DatabaseSync(workerData.file, { readOnly: true });
+const meta = (key) => {
+  const row = database.prepare('SELECT value FROM ax_meta WHERE key = ?').get(key);
+  return row ? row.value : null;
+};
+try {
+  parentPort.postMessage({
+    quickCheck: Object.values(database.prepare('PRAGMA quick_check').get())[0],
+    objectCount: Number(database.prepare('SELECT COUNT(*) AS count FROM ax_objects').get().count),
+    schemaVersion: Number(meta(workerData.schemaVersionKey)),
+    applicationVersion: meta(workerData.appVersionKey),
+  });
+} finally {
+  database.close();
+}
+`;
+
+function readBundledDatabaseFactsInWorker(file: string): Promise<BundledDatabaseFacts> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(DATABASE_FACTS_WORKER, {
+      eval: true,
+      workerData: { file, schemaVersionKey: META_KEYS.schemaVersion, appVersionKey: META_KEYS.appVersion },
+      // node:sqlite is experimental on some supported Node versions; its warning belongs to the parent once.
+      execArgv: [...process.execArgv, '--no-warnings=ExperimentalWarning'],
+    });
+    let facts: BundledDatabaseFacts | null = null;
+    worker.once('message', (message: BundledDatabaseFacts) => {
+      facts = message;
+    });
+    worker.once('error', reject);
+    worker.once('exit', (code) => {
+      if (facts) resolve(facts);
+      else reject(new Error(`Bundled database inspection worker exited with code ${code} before reporting.`));
+    });
+  });
+}
+
+function assertBundledDatabaseFacts(facts: BundledDatabaseFacts, manifest: ArtifactManifest): void {
+  if (facts.quickCheck !== 'ok') throw new Error(`Bundled SQLite quick_check reported: ${facts.quickCheck}`);
+  if (facts.objectCount !== manifest.index.stats.objects) {
+    throw new Error(
+      `Bundled index object count ${facts.objectCount} does not match manifest count ${manifest.index.stats.objects}.`
+    );
+  }
+  if (facts.schemaVersion !== manifest.index.schemaVersion) {
+    throw new Error(
+      `Bundled index schema ${facts.schemaVersion} does not match manifest schema ${manifest.index.schemaVersion}.`
+    );
+  }
+  if (facts.applicationVersion !== manifest.d365.applicationVersion) {
+    throw new Error(
+      `Bundled index application version ${facts.applicationVersion ?? '<missing>'} does not match ` +
+        `manifest version ${manifest.d365.applicationVersion}.`
+    );
   }
 }
 
@@ -320,10 +383,16 @@ export function createArtifactBundle(
   }
 }
 
-export function validateArtifactBundle(
-  directory: string,
-  policy: ArtifactCompatibilityPolicy
-): ValidatedArtifactBundle {
+interface BundleFiles {
+  directory: string;
+  manifest: ArtifactManifest;
+  validationReport: ArtifactValidationReport;
+  databaseFile: string;
+  reportFile: string;
+}
+
+/** The cheap checks: files present, manifest identity and compatibility, passing report. */
+function readBundleFiles(directory: string, policy: ArtifactCompatibilityPolicy): BundleFiles {
   const resolved = path.resolve(directory);
   const manifestFile = path.join(resolved, ARTIFACT_MANIFEST_FILE);
   const reportFile = path.join(resolved, ARTIFACT_VALIDATION_FILE);
@@ -338,21 +407,64 @@ export function validateArtifactBundle(
     throw new Error(`Artifact directory must be named ${expectedDirectory}.`);
   }
   assertArtifactCompatible(manifest, policy);
-  const report = parseValidationReport(readJson(reportFile));
-  if (report.status !== 'passed') throw new Error('Artifact validation report is not passing.');
+  const validationReport = parseValidationReport(readJson(reportFile));
+  if (validationReport.status !== 'passed') throw new Error('Artifact validation report is not passing.');
+  return { directory: resolved, manifest, validationReport, databaseFile, reportFile };
+}
 
-  const databaseBytes = fs.statSync(databaseFile).size;
-  const databaseHash = sha256File(databaseFile);
-  if (databaseBytes !== manifest.index.bytes || databaseHash !== manifest.index.sha256) {
-    throw new Error('Artifact database size or SHA-256 does not match the manifest.');
+function assertFileMatches(
+  label: string,
+  bytes: number,
+  sha256: string,
+  expected: { bytes: number; sha256: string }
+): void {
+  if (bytes !== expected.bytes || sha256 !== expected.sha256) {
+    throw new Error(`Artifact ${label} size or SHA-256 does not match the manifest.`);
   }
-  const reportBytes = fs.statSync(reportFile).size;
-  const reportHash = sha256File(reportFile);
-  if (reportBytes !== manifest.validationReport.bytes || reportHash !== manifest.validationReport.sha256) {
-    throw new Error('Artifact validation report size or SHA-256 does not match the manifest.');
-  }
-  inspectBundledDatabase(databaseFile, manifest);
-  return { directory: resolved, manifest, validationReport: report };
+}
+
+export function validateArtifactBundle(
+  directory: string,
+  policy: ArtifactCompatibilityPolicy
+): ValidatedArtifactBundle {
+  const files = readBundleFiles(directory, policy);
+  const { manifest } = files;
+  assertFileMatches('database', fs.statSync(files.databaseFile).size, sha256File(files.databaseFile), manifest.index);
+  assertFileMatches(
+    'validation report',
+    fs.statSync(files.reportFile).size,
+    sha256File(files.reportFile),
+    manifest.validationReport
+  );
+  assertBundledDatabaseFacts(readBundledDatabaseFacts(files.databaseFile), manifest);
+  return { directory: files.directory, manifest, validationReport: files.validationReport };
+}
+
+/**
+ * The same checks as `validateArtifactBundle`, without blocking the event loop: files are hashed as
+ * streams and the SQLite inspection runs in a worker thread. A serving process validates through this,
+ * so its liveness and readiness probes keep answering while a multi-GB bundle is checked.
+ */
+export async function validateArtifactBundleAsync(
+  directory: string,
+  policy: ArtifactCompatibilityPolicy,
+  signal?: AbortSignal
+): Promise<ValidatedArtifactBundle> {
+  const files = readBundleFiles(directory, policy);
+  const { manifest } = files;
+  const databaseBytes = (await fs.promises.stat(files.databaseFile)).size;
+  // A size mismatch is cheaper to report than a multi-GB hash.
+  if (databaseBytes !== manifest.index.bytes) assertFileMatches('database', databaseBytes, '', manifest.index);
+  assertFileMatches('database', databaseBytes, await sha256FileAsync(files.databaseFile, signal), manifest.index);
+  assertFileMatches(
+    'validation report',
+    (await fs.promises.stat(files.reportFile)).size,
+    await sha256FileAsync(files.reportFile, signal),
+    manifest.validationReport
+  );
+  signal?.throwIfAborted();
+  assertBundledDatabaseFacts(await readBundledDatabaseFactsInWorker(files.databaseFile), manifest);
+  return { directory: files.directory, manifest, validationReport: files.validationReport };
 }
 
 export function stageAndActivateArtifactBundle(
@@ -397,7 +509,7 @@ const ACTIVATION_LOCK_STALE_AFTER_MS = 60_000;
  * rename-and-cleanup sequence is not safe when two replicas activate into the same path. A lock
  * whose recorded process is gone is taken over, so a crashed replica cannot block every restart.
  */
-function withActivationLock<T>(target: string, action: () => T): T {
+function acquireActivationLock(target: string): () => void {
   const lock = `${target}.lock`;
   let descriptor: number;
   try {
@@ -424,16 +536,36 @@ function withActivationLock<T>(target: string, action: () => T): T {
     descriptor = fs.openSync(lock, 'wx', 0o600);
   }
   fs.writeFileSync(descriptor, JSON.stringify({ pid: process.pid, createdAt: Date.now() }), { encoding: 'utf8' });
-  try {
-    return action();
-  } finally {
+  return () => {
     try {
       fs.closeSync(descriptor);
     } catch {
       // Already closed.
     }
     fs.rmSync(lock, { force: true });
+  };
+}
+
+function withActivationLock<T>(target: string, action: () => T): T {
+  const release = acquireActivationLock(target);
+  try {
+    return action();
+  } finally {
+    release();
   }
+}
+
+async function withActivationLockAsync<T>(target: string, action: () => Promise<T>): Promise<T> {
+  const release = acquireActivationLock(target);
+  try {
+    return await action();
+  } finally {
+    release();
+  }
+}
+
+function activationCandidate(target: string): string {
+  return path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${Date.now()}.candidate`);
 }
 
 /**
@@ -449,10 +581,7 @@ export function activateValidatedArtifactBundle(
   const target = path.resolve(targetDatabase);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const source = path.join(validated.directory, ARTIFACT_DATABASE_FILE);
-  const candidate = path.join(
-    path.dirname(target),
-    `.${path.basename(target)}.${process.pid}.${Date.now()}.candidate`
-  );
+  const candidate = activationCandidate(target);
   withActivationLock(target, () => {
     try {
       if (options.link && tryHardLink(source, candidate)) {
@@ -475,4 +604,48 @@ export function activateValidatedArtifactBundle(
     }
   });
   return validated;
+}
+
+/**
+ * `activateValidatedArtifactBundle` for a serving process: the fallback copy, its re-hash and the
+ * fsync before the rename all run off the event loop, so a replica stays live while it activates.
+ */
+export async function activateValidatedArtifactBundleAsync(
+  validated: ValidatedArtifactBundle,
+  targetDatabase: string,
+  options: ActivateArtifactBundleOptions = {}
+): Promise<ValidatedArtifactBundle> {
+  const target = path.resolve(targetDatabase);
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+  const source = path.join(validated.directory, ARTIFACT_DATABASE_FILE);
+  const candidate = activationCandidate(target);
+  await withActivationLockAsync(target, async () => {
+    try {
+      if (options.link && tryHardLink(source, candidate)) {
+        // As in the synchronous path: a link shares the bytes validation just hashed.
+        if ((await fs.promises.stat(candidate)).size !== validated.manifest.index.bytes) {
+          throw new Error('Artifact database size changed after validation.');
+        }
+      } else {
+        options.beforeCopy?.();
+        await fs.promises.copyFile(source, candidate, fs.constants.COPYFILE_EXCL);
+        if ((await sha256FileAsync(candidate)) !== validated.manifest.index.sha256) {
+          throw new Error('Staged artifact database SHA-256 changed during local copy.');
+        }
+      }
+      await activateIndexFileAsync(candidate, target);
+    } finally {
+      await fs.promises.rm(candidate, { force: true });
+    }
+  });
+  return validated;
+}
+
+/** Validates and activates without blocking the event loop; see `validateArtifactBundleAsync`. */
+export async function stageAndActivateArtifactBundleAsync(
+  directory: string,
+  targetDatabase: string,
+  policy: ArtifactCompatibilityPolicy
+): Promise<ValidatedArtifactBundle> {
+  return activateValidatedArtifactBundleAsync(await validateArtifactBundleAsync(directory, policy), targetDatabase);
 }

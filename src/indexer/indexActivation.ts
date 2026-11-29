@@ -48,3 +48,30 @@ export function activateIndexFile(candidatePath: string, targetPath: string): vo
   fs.renameSync(candidate, target);
   fsyncDirectory(path.dirname(target));
 }
+
+/**
+ * `activateIndexFile` without blocking the event loop: flushing a freshly copied or downloaded
+ * multi-GB candidate can take a while, and a serving process must keep answering probes meanwhile.
+ */
+export async function activateIndexFileAsync(candidatePath: string, targetPath: string): Promise<void> {
+  const candidate = path.resolve(candidatePath);
+  const target = path.resolve(targetPath);
+  if (path.dirname(candidate) !== path.dirname(target)) {
+    throw new Error('The index candidate must be staged next to the target for atomic activation.');
+  }
+  if (!(await fs.promises.stat(candidate)).isFile()) throw new Error(`Index candidate is not a file: ${candidate}`);
+
+  let handle: fs.promises.FileHandle | undefined;
+  try {
+    handle = await fs.promises.open(candidate, 'r+');
+    await handle.sync();
+  } catch {
+    // Read-only filesystems or exotic files; the rename proceeds either way.
+  } finally {
+    await handle?.close();
+  }
+
+  for (const suffix of ['-wal', '-shm']) await fs.promises.rm(`${target}${suffix}`, { force: true });
+  await fs.promises.rename(candidate, target);
+  fsyncDirectory(path.dirname(target));
+}
