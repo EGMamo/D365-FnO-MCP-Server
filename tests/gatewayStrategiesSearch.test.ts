@@ -173,6 +173,16 @@ describe('search_symbols', () => {
     expect(warningsOf(result)).toEqual([]);
   });
 
+  it('finds a custom field through the object that declares it, one row per member', async () => {
+    const { run } = setup(
+      [{ type: 'TableExtension', name: 'InventTable.ContosoShop', package: 'ContosoPkg', fields: [{ name: 'ContosoSellable' }, { name: 'ContosoSellableFrom' }] }],
+      json([])
+    );
+    const rows = rowsOf(await run('search_symbols', { query: 'ContosoSellable', explain: true }));
+    expect(rows.map((row) => row.member)).toEqual(['ContosoSellable', 'ContosoSellableFrom']);
+    expect(rows[0]).toMatchObject({ name: 'InventTable.ContosoShop', type: 'TableExtension', memberType: 'Field', source: 'local', match: 'member' });
+  });
+
   it('treats a plain-text hosted answer as a miss, without a warning', async () => {
     const { run } = setup(localObjects, plain('Nothing found.'));
     const result = await run('search_symbols', { query: 'ContosoWidget' });

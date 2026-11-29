@@ -1109,7 +1109,32 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
   }
   likeSql += ` ORDER BY length(name), name LIMIT ?`;
   likeParams.push(limit);
-  return db.prepare(likeSql).all(...likeParams);
+  const named = db.prepare(likeSql).all(...likeParams);
+  if (named.length > 0) return named;
+  return searchMembers(db, query, type, limit);
+}
+
+/**
+ * Objects with a field or method whose name contains `query`, for a search no object name matches: a field
+ * such as InventTable.ZelSellable lives on a table or table extension, so a search for it finds that object.
+ * Each row names the member (`member`, `memberType`); exact member names first, then shorter ones.
+ */
+export function searchMembers(db: Database, query: string, type?: string, limit: number = 20) {
+  const typeFilter = type ? ` AND o.type = ?` : '';
+  const sql = `
+    SELECT * FROM (
+    SELECT o.name, o.type, o.package, o.id, f.name AS member, 'Field' AS memberType
+    FROM ax_fields f JOIN ax_objects o ON o.id = f.object_id
+    WHERE f.name LIKE ? ESCAPE '\\'${typeFilter}
+    UNION ALL
+    SELECT o.name, o.type, o.package, o.id, m.name AS member, 'Method' AS memberType
+    FROM ax_methods m JOIN ax_objects o ON o.id = m.object_id
+    WHERE m.name LIKE ? ESCAPE '\\'${typeFilter}
+    )
+    ORDER BY member = ? COLLATE NOCASE DESC, length(member), member, name LIMIT ?`;
+  const pattern = likeContains(query);
+  const params: SQLInputValue[] = type ? [pattern, type, pattern, type, query, limit] : [pattern, pattern, query, limit];
+  return db.prepare(sql).all(...params);
 }
 
 export interface ObjectRow {
