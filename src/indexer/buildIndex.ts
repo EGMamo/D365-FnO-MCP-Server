@@ -17,6 +17,34 @@ const MAX_PRUNE_ERROR_RATIO = 0.5;
 /** Minimum share of the already-indexed objects a scan must overlap before pruning is allowed. */
 const MIN_SCANNED_OBJECT_RATIO = 0.5;
 
+/** Object types whose files declare relations; re-read once by an index that predates `ax_relations`. */
+const RELATION_SOURCE_TYPES = new Set(['Table', 'TableExtension', 'DataEntity', 'DataEntityExtension']);
+
+function tableRelationRows(owner: string, relations: parser.AxRelation[]): dbUtils.RelationInput[] {
+  return relations.map((r) => ({ kind: 'table', owner, ...r }));
+}
+
+function entityRelationRows(owner: string, relations: parser.AxRelation[]): dbUtils.RelationInput[] {
+  return relations.map((r) => ({ kind: 'entity', owner, ...r }));
+}
+
+function entityJoinRows(owner: string, joins: parser.AxDataSourceJoin[]): dbUtils.RelationInput[] {
+  return joins.map((j) => ({
+    kind: 'datasource',
+    owner,
+    name: j.dataSource,
+    related: j.table,
+    constraints: j.constraints,
+    extra: {
+      parentDataSource: j.parentDataSource,
+      parentTable: j.parentTable,
+      dataSource: j.dataSource,
+      joinMode: j.joinMode,
+      relationName: j.relationName,
+    },
+  }));
+}
+
 /** Files written per transaction. */
 const INDEX_BATCH_FILES = 500;
 
@@ -177,6 +205,9 @@ export async function buildIndex(
   // rows drops them and rebuilds the FTS table once at the end instead; a run
   // that stopped before that rebuild left rows the search tables do not know about.
   const builtSchema = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.schemaVersion) ?? 0);
+  // An index filled before relations were extracted re-reads the files that declare them, once.
+  const builtRelations = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.relationsVersion) ?? 0);
+  const rereadRelations = builtRelations < dbUtils.RELATIONS_VERSION;
   const relabel = builtSchema < dbUtils.LABEL_IDS_SCHEMA_VERSION;
   const ftsPending = dbUtils.getMeta(db, dbUtils.META_KEYS.ftsPending) === '1';
   const hasLabels = db.prepare(`SELECT 1 FROM ax_labels LIMIT 1`).get() !== undefined;
@@ -227,6 +258,7 @@ export async function buildIndex(
             saveDataPerCompany: parsed.saveDataPerCompany,
             indexes: parsed.indexes.join(','),
           });
+          writer.upsertRelations(objectId, tableRelationRows(file.name, parsed.relations));
           if (parsed.extends) {
             xrefs.push({ fromType: 'Table', fromName: file.name, toType: 'Table', toName: parsed.extends, xrefKind: 'extends' });
           }
@@ -242,6 +274,7 @@ export async function buildIndex(
           writer.upsertFields(objectId, parsed.fields);
           writer.upsertProperties(objectId, { indexes: parsed.indexes.join(',') });
           const baseTable = file.name.split('.')[0];
+          writer.upsertRelations(objectId, tableRelationRows(baseTable || file.name, parsed.relations));
           if (baseTable && baseTable !== file.name) {
             xrefs.push({ fromType: 'TableExtension', fromName: file.name, toType: 'Table', toName: baseTable, xrefKind: 'extends' });
           }
@@ -263,6 +296,13 @@ export async function buildIndex(
         case 'MenuItemOutputExtension': {
           if (file.type === 'EnumExtension') {
             writer.upsertEnumValues(objectId, parser.parseAxEnum(content, file.name, file.package).values);
+          }
+          if (file.type === 'DataEntityExtension') {
+            const baseEntity = file.name.split('.')[0] || file.name;
+            writer.upsertRelations(objectId, [
+              ...entityRelationRows(baseEntity, parser.parseAxDataEntityRelations(content)),
+              ...entityJoinRows(baseEntity, parser.parseAxDataEntityJoins(content)),
+            ]);
           }
           // Extensions are named Base.Suffix; link them to the object they extend.
           const baseType = file.type.slice(0, -'Extension'.length);
@@ -372,7 +412,14 @@ export async function buildIndex(
             stagingTable: parsed.stagingTable,
             primaryKey: parsed.primaryKey,
             isPublic: parsed.isPublic,
+            isReadOnly: parsed.isReadOnly,
+            entityCategory: parsed.entityCategory,
+            label: parsed.label,
           });
+          writer.upsertRelations(objectId, [
+            ...entityRelationRows(file.name, parsed.relations),
+            ...entityJoinRows(file.name, parsed.joins),
+          ]);
           for (const ds of parsed.dataSources) {
             if (ds.table) {
               xrefs.push({ fromType: 'DataEntity', fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
@@ -568,7 +615,8 @@ export async function buildIndex(
           // mtime suggests the content is unchanged. Any mtime change counts, not
           // only a newer one: restoring an older copy keeps that copy's time.
           const samePath = existing?.file_path === file.filePath;
-          if (!force && existing && samePath && existing.file_mtime === file.mtime) {
+          const reread = rereadRelations && RELATION_SOURCE_TYPES.has(file.type);
+          if (!force && !reread && existing && samePath && existing.file_mtime === file.mtime) {
             stats.skipped++;
             continue;
           }
@@ -691,6 +739,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     }
     dbUtils.setMeta(db, dbUtils.META_KEYS.indexDurationMs, String(durationMs));
     dbUtils.setMeta(db, dbUtils.META_KEYS.schemaVersion, String(dbUtils.INDEX_SCHEMA_VERSION));
+    dbUtils.setMeta(db, dbUtils.META_KEYS.relationsVersion, String(dbUtils.RELATIONS_VERSION));
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');

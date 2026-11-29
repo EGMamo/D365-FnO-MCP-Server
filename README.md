@@ -673,6 +673,9 @@ Security (roles, duties, privileges and menu items are indexed, including role/d
 Data entities and agent exposure (previews only; table and entity keys are read from the stored XML):
 `check_entity_odata_readiness` (public names, key backed by a unique index, unsupported fields, OData URL, granting privileges/roles), `create_data_entity` (read-only entity for a table, keyed on its natural key), `create_security_privilege` (menu item and data entity grants with view/maintain presets), `create_readonly_role_for_entities` (privilege + duty + role granting Read on a list of entities, e.g. for an AI agent), `create_odata_action` (entity extension with a `[SysODataActionAttribute]` method)
 
+Semantic layer (derived from the index; relations need an index built by this version):
+`get_entity_relationships` (an entity's neighbours with kind such as header-lines, lines-header, lookup or extends, cardinality and join fields, from relations declared on the entity, on its root table and table extensions, and table inheritance; plus how its own data sources join; `depth` up to 3), `resolve_business_term` (a plain term such as "customer" or "sales order" to ranked entities, tables, fields and enums, each with the label or name that matched and a confidence)
+
 Performance traces (after `index-trace`; see below):
 `list_trace_sessions`, `find_n_plus_one` (method lines with many cheap statements), `find_slow_sql` (slowest statements by max or total time, with table indexes), `get_top_methods` (by exclusive, inclusive or database time), `search_trace` (methods, SQL text and tables)
 

@@ -193,10 +193,51 @@ describe('layered index case-insensitive shadowing', () => {
   });
 });
 
+describe('layered relations', () => {
+  const extensionWithRelation = `<?xml version="1.0" encoding="utf-8"?><AxTableExtension xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>SampleStandardTable.Contoso</Name><Fields /><Relations><AxTableRelation><Name>ContosoGroup</Name><RelatedTable>ContosoGroupTable</RelatedTable><RelationshipType>Association</RelationshipType><Constraints><AxTableRelationConstraint xmlns="" i:type="AxTableRelationConstraintField"><Name>AccountNum</Name><Field>AccountNum</Field><RelatedField>GroupId</RelatedField></AxTableRelationConstraint></Constraints></AxTableRelation></Relations></AxTableExtension>`;
+
+  async function customIndex(name: string) {
+    const customDir = fs.mkdtempSync(path.join(root, `${name}-`));
+    stage(customDir, 'ContosoExt', [
+      ['AxTableExtension', 'SampleStandardTable.Contoso', extensionWithRelation],
+      ['AxTable', 'ContosoGroupTable', table('ContosoGroupTable', ['GroupId'])],
+    ]);
+    return openLocalIndex({ customDir, dbPath: path.join(root, `${name}.db`), ttlMs: 0, debounceMs: 0 });
+  }
+
+  it('adds relations from a custom table extension to a standard table', async () => {
+    const localIndex = await customIndex('rel');
+    const layered = openLayeredIndex(standardDb, localIndex.attachUri);
+    try {
+      const rows = layered.db.prepare(`SELECT owner, related FROM ax_relations WHERE kind = 'table'`).all();
+      expect(rows).toEqual([{ owner: 'SampleStandardTable', related: 'ContosoGroupTable' }]);
+    } finally {
+      layered.close();
+      localIndex.close();
+    }
+  });
+
+  it('opens a standard index built before ax_relations existed', async () => {
+    const older = path.join(root, 'older.db');
+    fs.copyFileSync(standardDb, older);
+    const db = openDb(older);
+    db.exec('DROP TABLE ax_relations');
+    db.close();
+    const localIndex = await customIndex('rel-old');
+    const layered = openLayeredIndex(older, localIndex.attachUri);
+    try {
+      expect(layered.db.prepare(`SELECT owner FROM ax_relations`).all()).toEqual([{ owner: 'SampleStandardTable' }]);
+    } finally {
+      layered.close();
+      localIndex.close();
+    }
+  });
+});
+
 describe('openLayeredIndex', () => {
   it('lays every table it names', () => {
     expect(LAYERED_TABLES).toEqual(
-      expect.arrayContaining(['ax_objects', 'ax_fields', 'ax_methods', 'ax_labels', 'ax_xref', 'ax_security_grants'])
+      expect.arrayContaining(['ax_objects', 'ax_fields', 'ax_methods', 'ax_labels', 'ax_xref', 'ax_security_grants', 'ax_relations'])
     );
   });
 

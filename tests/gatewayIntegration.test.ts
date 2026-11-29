@@ -21,6 +21,7 @@ import { registerGeneratorTools } from '../src/tools/generators.js';
 import { registerLabelsTools } from '../src/tools/labels.js';
 import { registerMetadataTools } from '../src/tools/metadata.js';
 import { registerSecurityTools } from '../src/tools/security.js';
+import { registerSemanticTools } from '../src/tools/semantic.js';
 import { VERSION } from '../src/version.js';
 import { seedDb, type SeedObject } from './helpers/toolHarness.js';
 import { descriptorXml } from './workspaceFixtures.js';
@@ -203,6 +204,7 @@ function createHostedServer(db: Database): McpServer {
   const server = new McpServer({ name: 'd365-fno-mcp', version: VERSION }, { instructions: HOSTED_INSTRUCTIONS });
   registerMetadataTools(server, db, { configuredApplicationVersion: '10.0.2428.63', artifact: HOSTED_ARTIFACT });
   registerLabelsTools(server, db);
+  registerSemanticTools(server, db);
   registerSecurityTools(server, db);
   registerEntityTools(server, db);
   registerCodeQualityTools(server, db);

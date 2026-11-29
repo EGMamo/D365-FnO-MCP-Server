@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Semantic layer, first increment.** The indexer extracts table relations (`AxTableRelation`, including
+  those added by table extensions), entity relations (`AxDataEntityViewRelation`) and the joins between an
+  entity's nested data sources into a new `ax_relations` table, and stores each entity's label, category
+  and read-only flag. Two read-only tools use it: `get_entity_relationships` (neighbours of an entity with
+  kind, cardinality and join fields mapped to entity fields) and `resolve_business_term` (a business term to
+  ranked entities, tables, fields and enums, matched on labels and names). The relation extraction has its
+  own version (`relations_version` in `ax_meta`), so the index schema version and the artifact contract are
+  unchanged; the next `index` run re-reads every table, entity and their extensions once to fill it.
 - `search_symbols` finds fields and methods: when no object name matches, it lists the objects whose field or method
   name contains the term (each row names the `member` and its `memberType`). A custom field such as a NoYes flag on
   a table extension used to give `[]`, which sent agents to grep the metadata folder instead.

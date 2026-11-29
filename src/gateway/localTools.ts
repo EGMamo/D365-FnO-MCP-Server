@@ -9,6 +9,7 @@ import { registerGeneratorTools } from '../tools/generators.js';
 import { registerLabelsTools } from '../tools/labels.js';
 import { registerMetadataTools } from '../tools/metadata.js';
 import { registerSecurityTools } from '../tools/security.js';
+import { registerSemanticTools } from '../tools/semantic.js';
 import { registerWorkspaceTools } from '../tools/workspace.js';
 import type { GatewayWorkspaceConfig, LocalIndex, LocalToolDefinition, LocalTools } from './types.js';
 
@@ -86,6 +87,7 @@ export function captureLocalTools(db: Database, localIndex: LocalIndex, workspac
   const { server, tools } = createToolCollector();
   registerMetadataTools(server, db, { sourceFilesAvailable: true });
   registerLabelsTools(server, db);
+  registerSemanticTools(server, db);
   registerSecurityTools(server, db);
   registerEntityTools(server, db);
   registerCodeQualityTools(server, db);

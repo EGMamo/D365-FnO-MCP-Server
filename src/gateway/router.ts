@@ -76,6 +76,7 @@ const OWNER_LOOKUPS: ReadonlyMap<string, OwnerLookup> = new Map<string, OwnerLoo
   ['get_form_datasources', byName('formName', ['Form'])],
   ['get_query_datasources', byName('queryName', ['Query'])],
   ['get_data_entity_details', byName('entityName', ['DataEntity'])],
+  ['get_entity_relationships', byName('entity', ['DataEntity'])],
   ['get_method_signature', byName('className', ['Class'])],
   ['get_method_source', byNameAndType('objectName', 'objectType', CODE_TYPES)],
   ['get_element_xml', byNameAndType('name', 'type', [])],

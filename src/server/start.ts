@@ -15,6 +15,7 @@ import { printServeClientEntry } from '../utils/clientEntry.js';
 import { logger } from '../utils/logger.js';
 import { registerMetadataTools } from '../tools/metadata.js';
 import { registerLabelsTools } from '../tools/labels.js';
+import { registerSemanticTools } from '../tools/semantic.js';
 import { registerSecurityTools } from '../tools/security.js';
 import { registerEntityTools } from '../tools/entities.js';
 import { registerTraceTools } from '../tools/traces.js';
@@ -146,6 +147,7 @@ export async function startServer(): Promise<void> {
         artifact: servedArtifact,
       });
       registerLabelsTools(server, db);
+      registerSemanticTools(server, db);
       registerTraceTools(server, db);
       registerTelemetryTools(server, db);
       registerCodeQualityTools(server, db);

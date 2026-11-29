@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import fs from 'fs';
-import type { AxParam } from './parser.js';
+import type { AxParam, AxRelationConstraint } from './parser.js';
 import { createUsageSchema } from './xrefUsage.js';
 import { createTraceSchema } from './traces.js';
 import { createReleasePlanSchema } from './releasePlans.js';
@@ -188,6 +188,25 @@ export function openDb(dbPath: string): Database {
       grants TEXT NOT NULL DEFAULT ''
     );
 
+    -- Declared table and entity relations, and the joins between an entity's data sources.
+    -- kind: 'table' (AxTableRelation), 'entity' (AxDataEntityViewRelation) or 'datasource'.
+    -- owner is the table or entity the row belongs to; an extension's rows name its base object.
+    CREATE TABLE IF NOT EXISTS ax_relations (
+      id INTEGER PRIMARY KEY,
+      object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      owner TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      related TEXT NOT NULL,
+      cardinality TEXT NOT NULL DEFAULT '',
+      related_cardinality TEXT NOT NULL DEFAULT '',
+      relationship_type TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT '',
+      related_role TEXT NOT NULL DEFAULT '',
+      constraints TEXT NOT NULL DEFAULT '[]',
+      extra TEXT NOT NULL DEFAULT '{}'
+    );
+
     CREATE VIRTUAL TABLE IF NOT EXISTS ax_fts
       USING fts5(name, type, package, content=ax_objects, content_rowid=id);
 
@@ -234,6 +253,12 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_labels_source_file ON ax_labels(source_file);
     CREATE INDEX IF NOT EXISTS idx_ax_security_grants_object_id ON ax_security_grants(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_security_grants_target ON ax_security_grants(target_type, target_name);
+    -- Label lookups by reference for resolve_business_term; partial, so they skip unlabelled rows.
+    CREATE INDEX IF NOT EXISTS idx_ax_fields_label_id ON ax_fields(label_id) WHERE label_id <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_properties_label ON ax_properties(value) WHERE key = 'label';
+    CREATE INDEX IF NOT EXISTS idx_ax_relations_object_id ON ax_relations(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_relations_owner ON ax_relations(kind, owner COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS idx_ax_relations_related ON ax_relations(kind, related COLLATE NOCASE);
 
     CREATE TABLE IF NOT EXISTS ax_meta (
       key TEXT PRIMARY KEY,
@@ -269,6 +294,14 @@ export const INDEX_SCHEMA_VERSION = 3;
 /** Indexes built before this version store labels under different ids and are re-read in full. */
 export const LABEL_IDS_SCHEMA_VERSION = 3;
 
+/**
+ * Version of the relation extraction (`ax_relations`), recorded as `relations_version` in `ax_meta`.
+ * Kept apart from INDEX_SCHEMA_VERSION so hosted artifact bundles of schema 3 stay accepted. An index
+ * run re-reads every table, entity and their extensions while the recorded value is lower.
+ *   1  table relations, entity relations and entity data source joins.
+ */
+export const RELATIONS_VERSION = 1;
+
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
   builtAt: 'built_at',
@@ -288,6 +321,8 @@ export const META_KEYS = {
   schemaVersion: 'schema_version',
   /** Set while a run may have changed objects or labels without rebuilding the FTS tables yet. */
   ftsPending: 'fts_pending',
+  /** RELATIONS_VERSION of the run that last filled `ax_relations`; absent on older indexes. */
+  relationsVersion: 'relations_version',
 } as const;
 
 export function setMeta(db: Database, key: string, value: string): void {
@@ -403,6 +438,23 @@ export function upsertFields(db: Database, objectId: number | bigint, fields: Fi
   });
 
   insertMany(fields);
+}
+
+export type RelationKind = 'table' | 'entity' | 'datasource';
+
+export interface RelationInput {
+  kind: RelationKind;
+  owner: string;
+  name?: string;
+  related: string;
+  cardinality?: string;
+  relatedCardinality?: string;
+  relationshipType?: string;
+  role?: string;
+  relatedRole?: string;
+  constraints?: AxRelationConstraint[];
+  /** Data source joins: parentDataSource, parentTable, dataSource, joinMode, relationName. */
+  extra?: Record<string, string>;
 }
 
 export interface EnumValueInput {
@@ -691,6 +743,32 @@ export function createIndexWriter(db: Database) {
     }
   };
 
+  const deleteRelations = db.prepare(`DELETE FROM ax_relations WHERE object_id = ?`);
+  const insertRelation = db.prepare(`
+    INSERT INTO ax_relations (object_id, kind, owner, name, related, cardinality, related_cardinality,
+      relationship_type, role, related_role, constraints, extra)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertRelations = (objectId: number | bigint, relations: RelationInput[]) => {
+    deleteRelations.run(objectId);
+    for (const r of relations) {
+      insertRelation.run(
+        objectId,
+        r.kind,
+        r.owner,
+        r.name || '',
+        r.related,
+        r.cardinality || '',
+        r.relatedCardinality || '',
+        r.relationshipType || '',
+        r.role || '',
+        r.relatedRole || '',
+        JSON.stringify(r.constraints ?? []),
+        JSON.stringify(r.extra ?? {})
+      );
+    }
+  };
+
   const deleteMethods = db.prepare(`DELETE FROM ax_methods WHERE object_id = ?`);
   const insertMethod = db.prepare(`
     INSERT INTO ax_methods (object_id, name, access_modifier, return_type, params, is_static, is_abstract)
@@ -795,6 +873,9 @@ export function createIndexWriter(db: Database) {
     },
     upsertSecurityGrants(objectId: number | bigint, grants: SecurityGrantInput[]): void {
       insertSecurityGrants(objectId, grants || []);
+    },
+    upsertRelations(objectId: number | bigint, relations: RelationInput[]): void {
+      insertRelations(objectId, relations || []);
     },
     upsertLabels(labels: LabelInput[], sourceFile: string): void {
       if (!labels || labels.length === 0) {

@@ -31,6 +31,8 @@ interface LayerSpec {
   ids: readonly string[];
   /** Condition on the standard row `s` that the custom index replaces; null keeps every standard row. */
   hidden: string | null;
+  /** Added after standard indexes were already deployed: a standard index without it contributes no rows. */
+  optional?: boolean;
 }
 
 /** Child tables of ax_objects: their own id and the object id are both offset. */
@@ -52,6 +54,7 @@ const LAYERS: Readonly<Record<string, LayerSpec>> = {
   ax_form_controls: CHILD,
   ax_properties: CHILD,
   ax_security_grants: CHILD,
+  ax_relations: { ...CHILD, optional: true },
   ax_labels: {
     ids: ['id'],
     hidden: `EXISTS (SELECT 1 FROM ${CUSTOM}.ax_labels c WHERE c.label_id = s.label_id COLLATE NOCASE AND c.language = s.language COLLATE NOCASE)`,
@@ -87,9 +90,17 @@ function columnsOf(db: Database, schema: string, table: string): string[] {
 /** The view of one table: standard rows the custom index does not replace, then the custom rows with offset ids. */
 function layeredView(db: Database, table: string, spec: LayerSpec): string {
   const columns = columnsOf(db, STANDARD, table);
-  if (columns.length === 0) throw new Error(`The standard index has no ${table} table; build it with this version's index command`);
-  // An index built by an older version can lack a column the other one has; the missing side reads NULL.
   const custom = new Set(columnsOf(db, CUSTOM, table));
+  if (columns.length === 0) {
+    if (!spec.optional || custom.size === 0) {
+      throw new Error(`The standard index has no ${table} table; build it with this version's index command`);
+    }
+    const customOnly = [...custom].map((column) =>
+      spec.ids.includes(column) ? `c.${quote(column)} + ${CUSTOM_ID_OFFSET} AS ${quote(column)}` : `c.${quote(column)}`
+    );
+    return `CREATE TEMP VIEW ${quote(table)} AS SELECT ${customOnly.join(', ')} FROM ${CUSTOM}.${quote(table)} c`;
+  }
+  // An index built by an older version can lack a column the other one has; the missing side reads NULL.
   const customColumns = columns.map((column) => {
     if (!custom.has(column)) return `NULL AS ${quote(column)}`;
     return spec.ids.includes(column) ? `c.${quote(column)} + ${CUSTOM_ID_OFFSET} AS ${quote(column)}` : `c.${quote(column)}`;

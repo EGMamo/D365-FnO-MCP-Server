@@ -9,6 +9,7 @@ import type { GatewayWorkspaceConfig, LocalIndex, LocalIndexStatus } from '../sr
 import { registerMetadataTools } from '../src/tools/metadata.js';
 import { registerLabelsTools } from '../src/tools/labels.js';
 import { registerSecurityTools } from '../src/tools/security.js';
+import { registerSemanticTools } from '../src/tools/semantic.js';
 import { registerEntityTools } from '../src/tools/entities.js';
 import { registerCodeQualityTools } from '../src/tools/codeQuality.js';
 import { registerGeneratorTools } from '../src/tools/generators.js';
@@ -228,6 +229,7 @@ describe('definitions and shapeKeys', () => {
     const server = new McpServer({ name: 'parity', version: '0.0.0' });
     registerMetadataTools(server, db, { sourceFilesAvailable: true });
     registerLabelsTools(server, db);
+    registerSemanticTools(server, db);
     registerSecurityTools(server, db);
     registerEntityTools(server, db);
     registerCodeQualityTools(server, db);
