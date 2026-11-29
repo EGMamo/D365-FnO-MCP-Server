@@ -12,6 +12,9 @@ import {
   type EntityRelationshipsResult,
 } from '../src/indexer/semantic.js';
 import { registerSemanticTools } from '../src/tools/semantic.js';
+import { searchSymbols } from '../src/indexer/db.js';
+import { curatedGlossary, glossaryHealth, matchGlossary, searchGlossary, type GlossaryEntry } from '../src/indexer/glossary.js';
+import { explainSearchHits } from '../src/tools/impact.js';
 import { fakeToolServer, type ToolResult } from './helpers/toolHarness.js';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -98,6 +101,7 @@ beforeAll(async () => {
       'CustGroups=Customer groups',
       'CustomerType=Customer',
       'Organization=Organization',
+      'OpenOrder=Open order',
     ].join('\n') + '\n'
   );
 
@@ -119,7 +123,7 @@ beforeAll(async () => {
   stage(
     'AxTable',
     'SalesTable',
-    table('SalesTable', '@Sem:SalesOrders', [field('SalesId'), field('CustAccount', '@Sem:CustAccount')], [
+    table('SalesTable', '@Sem:SalesOrders', [field('SalesId'), field('CustAccount', '@Sem:CustAccount'), field('SalesStatus')], [
       tableRelation('CustTable', 'CustTable', 'Association', 'ZeroMore', 'ExactlyOne', [['CustAccount', 'AccountNum']]),
     ])
   );
@@ -130,6 +134,7 @@ beforeAll(async () => {
       tableRelation('SalesTable', 'SalesTable', 'Composition', 'ZeroMore', 'ExactlyOne', [['SalesId', 'SalesId']]),
     ])
   );
+  stage('AxEnum', 'SalesStatus', `<AxEnum ${NS}><Name>SalesStatus</Name><EnumValues><AxEnumValue><Name>Backorder</Name><Label>@Sem:OpenOrder</Label><Value>1</Value></AxEnumValue><AxEnumValue><Name>Delivered</Name><Value>2</Value></AxEnumValue></EnumValues></AxEnum>`);
   stage('AxEnum', 'CustVendorType', `<AxEnum ${NS}><Name>CustVendorType</Name><EnumValues><AxEnumValue><Name>Customer</Name><Label>@Sem:CustomerType</Label><Value>0</Value></AxEnumValue><AxEnumValue><Name>Vendor</Name><Value>1</Value></AxEnumValue></EnumValues></AxEnum>`);
 
   stage(
@@ -408,6 +413,89 @@ describe('resolve_business_term', () => {
     const result = resolveBusinessTerm(db, 'spaceship');
     expect(result.entities).toEqual([]);
     expect(result.notes.join(' ')).toMatch(/Nothing in the index matches/);
+  });
+});
+
+describe('curated glossary', () => {
+  it('is valid, and no term or synonym belongs to two entries', () => {
+    const glossary = curatedGlossary();
+    expect(glossary.length).toBeGreaterThan(30);
+    const owners = new Map<string, string>();
+    for (const entry of glossary) {
+      for (const name of [entry.term, ...(entry.synonyms ?? [])]) {
+        const key = name.toLowerCase();
+        expect(owners.get(key), `'${name}' is in '${owners.get(key)}' and '${entry.term}'`).toBeUndefined();
+        owners.set(key, entry.term);
+      }
+    }
+  });
+
+  it('matches terms and synonyms in either number, and short synonyms only exactly', () => {
+    expect(matchGlossary('suppliers')[0]).toMatchObject({ score: 1, matched: 'supplier', entry: { term: 'vendor' } });
+    expect(matchGlossary('open PO')[0]).toMatchObject({ score: 1, entry: { term: 'open purchase order' } });
+    expect(matchGlossary('customer').map((m) => m.entry.term)).not.toContain('transfer order');
+    const partial = matchGlossary('customer group report').find((m) => m.entry.term === 'customer group');
+    expect(partial?.score).toBeLessThanOrEqual(0.5);
+  });
+});
+
+describe('resolve_business_term with the glossary', () => {
+  it("resolves 'open sales order', which no label covers, through the glossary", () => {
+    const result = resolveBusinessTerm(db, 'open sales order');
+    expect(result.glossary[0]).toMatchObject({ term: 'open sales order', score: 1 });
+    expect(result.glossary[0].note).toMatch(/Backorder/);
+    expect(result.tables[0]).toMatchObject({ name: 'SalesTable', confidence: 'high' });
+    expect(result.tables[0].matchedBy.map((m) => m.source)).toContain('glossary');
+    expect(result.entities[0].name).toBe('SalesOrderHeaderV2Entity');
+    expect(result.enums[0]).toMatchObject({ enum: 'SalesStatus', value: 'Backorder', label: 'Open order' });
+    expect(result.fields).toEqual(expect.arrayContaining([expect.objectContaining({ object: 'SalesTable', field: 'SalesStatus' })]));
+  });
+
+  it("resolves a synonym ('debtor') to the customer objects", () => {
+    const result = resolveBusinessTerm(db, 'debtor');
+    expect(result.entities[0]).toMatchObject({ name: 'CustCustomerV3Entity', confidence: 'high' });
+    expect(result.tables[0].name).toBe('CustTable');
+    expect(result.notes.join(' ')).toMatch(/glossary/);
+  });
+
+  it('drops names the index does not hold, and entries with none left', () => {
+    const glossary: GlossaryEntry[] = [
+      { term: 'patron', description: 'test', tables: ['NoSuchTable', 'CustTable'] },
+      { term: 'patron group', description: 'test', tables: ['NoSuchGroupTable'] },
+    ];
+    const result = resolveBusinessTerm(db, 'patron', { glossary });
+    expect(result.glossary.map((g) => g.term)).toEqual(['patron']);
+    expect(result.tables.map((t) => t.name)).toEqual(['CustTable']);
+    expect(JSON.stringify(result)).not.toMatch(/NoSuch/);
+    expect(glossaryHealth(db, glossary)).toEqual({
+      entries: 2,
+      grounded: 1,
+      missing: ['patron: Table NoSuchTable', 'patron group: Table NoSuchGroupTable'],
+    });
+  });
+
+  it('lists the curated references this index lacks', () => {
+    const health = glossaryHealth(db);
+    expect(health.missing).toContain('vendor: Table VendTable');
+    expect(health.missing.some((m) => m.startsWith('customer:'))).toBe(false);
+  });
+});
+
+describe('search_symbols glossary fallback', () => {
+  it('returns the glossary objects when no name or member matches, and honours the type filter', () => {
+    const rows = searchSymbols(db, 'debtor') as { name: string; type: string; glossaryTerm?: string }[];
+    expect(rows.map((r) => `${r.type} ${r.name}`)).toEqual(['Table CustTable', 'DataEntity CustCustomerV3Entity']);
+    expect(rows.every((r) => r.glossaryTerm === 'customer')).toBe(true);
+    expect((searchSymbols(db, 'debtor', 'DataEntity') as { name: string }[]).map((r) => r.name)).toEqual(['CustCustomerV3Entity']);
+    const [explained] = explainSearchHits('debtor', rows as { name: string; type: string; package: string }[]);
+    expect(explained.match).toBe('glossary');
+  });
+
+  it('only falls back on an exact term, and never when a name matches', () => {
+    expect(searchGlossary(db, 'debt')).toEqual([]);
+    const rows = searchSymbols(db, 'CustTable') as { glossaryTerm?: string }[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.some((r) => r.glossaryTerm)).toBe(false);
   });
 });
 
