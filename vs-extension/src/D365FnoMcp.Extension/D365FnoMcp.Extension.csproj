@@ -11,7 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.VisualStudio.Extensibility.Sdk" Version="17.14.40608" />
-    <PackageReference Include="Microsoft.VisualStudio.Extensibility.Build" Version="17.14.40608" />
+    <PackageReference Include="Microsoft.VisualStudio.Extensibility.Build" Version="18.12.1606" />
   </ItemGroup>
   <!-- Node.js and the Node gateway for custom models (scripts/bundle-vs-node-gateway.mjs), so a developer installs
        nothing. Packed only when the bundle has been built; without it the extension runs d365-fno-mcp-server from the PATH. -->
