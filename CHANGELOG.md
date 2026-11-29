@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Semantic layer: entity sections.** `get_data_entity_details` and `check_entity_odata_readiness` take
+  `includeRelationships` and `includeBusinessTerms` (both off by default, so existing output is unchanged).
+  `relationships` lists the entity's direct neighbours with kind and join fields (from `ax_relations`, as
+  `get_entity_relationships` at depth 1); `businessTerms` lists the entity and root table labels and the curated
+  glossary terms that name the entity or its root table. No index schema change.
 - **Semantic layer: curated business glossary.** A reviewed glossary (`src/indexer/glossaryTerms.ts`, about 50
   terms such as "open PO", "on-hand", "supplier", "return order") maps plain terms and their synonyms to standard
   tables, entities, fields and enum values. `resolve_business_term` merges glossary matches with label and name
