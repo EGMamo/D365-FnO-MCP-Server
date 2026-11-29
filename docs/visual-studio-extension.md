@@ -20,13 +20,10 @@ The extension needs Visual Studio 2022 17.14 or later, or Visual Studio 2026.
 To enter or replace only the key later, use **Extensions > D365 F&O MCP > Set API Key...**. It
 tests the key, stores it in Windows Credential Manager and restarts the local gateway with it.
 
-Once the connection test passes, Configure Connection shows the server's tools with a checkbox
-each, plus the local `workspace_get_context`, `workspace_add_to_project` and `workspace_build_project`. Only checked tools are offered to Copilot; the
-gateway also refuses calls to unchecked ones. To change the choice later, use **Extensions > D365
-F&O MCP > Select Tools...**, which re-validates the connection, shows the same list and applies the
-change to the running gateway without a restart. Copilot may keep its earlier tool list until you
-refresh the tools in Copilot Chat. With every tool checked, tools the server adds later are offered
-too; with a partial selection, new tools stay off until you check them.
+The gateway offers every tool: the server's, plus the local `workspace_get_context`,
+`workspace_add_to_project` and `workspace_build_project`. To turn tools off, use Visual Studio's own
+list: the **Tools** tab of the `d365-fno` entry under **MCP Servers** (or the Tools menu in Copilot
+Chat). The extension has no tool picker of its own.
 
 To update, install a newer release the same way. Builds of unreleased commits are available as the
 `vs-extension-vsix` artifact of each CI run. They keep the version in
@@ -72,8 +69,9 @@ Visual Studio extension gateway
 - Other MCP server entries and inputs in the file are preserved.
 - **Test Connection** checks `/health`, performs MCP `initialize`, and lists hosted tools.
 - The gateway forwards hosted tools, resources and prompts and adds
-  `workspace_get_context`, `workspace_add_to_project` and `workspace_build_project`, limited to the tools selected in **Select Tools...** (stored as
-  `AllowedTools` in `%LOCALAPPDATA%\D365FnoMcp\settings.json`; absent means all tools).
+  `workspace_get_context`, `workspace_add_to_project` and `workspace_build_project`. It lists every
+  tool; choose which ones Copilot uses in Visual Studio's MCP Servers > Tools list. An `AllowedTools`
+  entry left in `%LOCALAPPDATA%\D365FnoMcp\settings.json` by an older version is ignored.
 - The three local tools carry MCP annotations. `workspace_get_context` is read-only;
   `workspace_add_to_project` and `workspace_build_project` are not read-only, and a build follows the
   project's own build settings. The annotations only describe the tools; the client decides whether
@@ -149,7 +147,7 @@ Azure MCP API
   answer alone (security paths, SoD checks, `diff_roles`, entity readiness, BP findings and the
   generators) run in the Node gateway over the standard and custom models together, and are not
   sent to Azure. The file is only read. See [Standard index](hybrid-gateway.md#standard-index).
-- **Select Tools...** also lists `local_index_status`, the Node gateway's report on the custom index.
+- The tool list then also has `local_index_status`, the Node gateway's report on the custom index.
 - If the Node gateway does not start (command not found, an invalid folder), the
   extension forwards to Azure as before and writes the reason to the **D365 F&O MCP** Output pane.
   If the Node gateway stops later, the next connection starts both gateways again.
@@ -219,8 +217,8 @@ with **Add > Existing Item...** in Solution Explorer. Whether the Finance and Op
 type records the item exactly as `AxClass\Name` through this path has not been confirmed in a real
 UDE installation yet; the read-back makes the result honest either way.
 
-The tool changes only the project's item list, never metadata files. Turn it off in **Select
-Tools...** like any other tool; Copilot also asks before it runs a tool unless you allowed it.
+The tool changes only the project's item list, never metadata files. Turn it off in Visual Studio's
+MCP Servers > Tools list like any other tool; Copilot also asks before it runs a tool unless you allowed it.
 
 ## Building from the agent
 

@@ -69,14 +69,6 @@ internal sealed class ConfigureConnectionCommand : Command
             return;
         }
 
-        // Once the connection is validated, the tool list is known: let the user choose which
-        // tools Copilot may use. Cancelling keeps the previous choice.
-        List<string>? allowedTools = settings.AllowedTools;
-        if (report.Succeeded)
-        {
-            (_, allowedTools) = await ToolPicker.ChooseAsync(shell, serverUrl, report.Tools, allowedTools, settings.CustomMetadataDirectory.Length > 0, cancellationToken);
-        }
-
         string? solutionDirectory = await this.GetSolutionDirectoryAsync(cancellationToken);
 
         // Ask for the target before anything changes: dismissing it keeps the previous settings,
@@ -113,7 +105,6 @@ internal sealed class ConfigureConnectionCommand : Command
         try
         {
             gateway = await this.services.RestartGatewayAsync(serverUrl, apiKey, cancellationToken);
-            gateway.AllowedTools = ToolSelection.ToSet(allowedTools);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException)
         {
@@ -134,7 +125,6 @@ internal sealed class ConfigureConnectionCommand : Command
         this.services.Secrets.Write(SecretNames.ApiKey(serverUrl), apiKey);
         settings.ServerUrl = serverUrl;
         settings.McpConfigurationPath = path;
-        settings.AllowedTools = allowedTools;
         this.services.Settings.Save(settings);
 
         await this.services.WriteOutputAsync(

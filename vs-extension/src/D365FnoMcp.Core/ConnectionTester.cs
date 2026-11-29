@@ -15,6 +15,9 @@ public enum CheckStatus
 
 public sealed record ConnectionCheck(string Name, CheckStatus Status, string Detail);
 
+/// <summary>A hosted tool from tools/list.</summary>
+public sealed record ToolInfo(string Name, string Description);
+
 public sealed class ConnectionReport
 {
     public List<ConnectionCheck> Checks { get; } = new();
@@ -24,7 +27,7 @@ public sealed class ConnectionReport
 
     public int? ToolCount { get; set; }
 
-    /// <summary>Hosted tools from tools/list, for the tool picker.</summary>
+    /// <summary>Hosted tools from tools/list.</summary>
     public List<ToolInfo> Tools { get; } = new();
 
     public string Summary()
@@ -167,7 +170,7 @@ public sealed class ConnectionTester
             {
                 if ((string?)tool?["name"] is { Length: > 0 } name)
                 {
-                    report.Tools.Add(new(name, ToolSelection.ShortDescription((string?)tool?["description"])));
+                    report.Tools.Add(new(name, ShortDescription((string?)tool?["description"])));
                 }
             }
 
@@ -269,4 +272,11 @@ public sealed class ConnectionTester
         JsonValue error when error.TryGetValue(out string? message) => message,
         _ => body?.ToJsonString() ?? "no response body",
     };
+
+    /// <summary>One line per tool: the first line of the description, shortened.</summary>
+    public static string ShortDescription(string? description)
+    {
+        string line = (description ?? string.Empty).Trim().Split('\n')[0].Trim();
+        return line.Length <= 160 ? line : line[..157] + "...";
+    }
 }

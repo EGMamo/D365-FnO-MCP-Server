@@ -145,52 +145,22 @@ public class ApiKeyEntryTests
         Assert.Equal(expected, ApiKeyEntry.Resolve(entered, saved));
 }
 
-public class ToolSelectionTests
+public class ToolDescriptionTests
 {
-    private static readonly ToolInfo[] Hosted = [new("b_tool", "B"), new("a_tool", "A")];
-
-    [Fact]
-    public void AvailableAddsTheLocalToolsAndSorts() =>
-        Assert.Equal(
-            new[] { "a_tool", "b_tool", McpGateway.AddToProjectToolName, McpGateway.BuildProjectToolName, McpGateway.ContextToolName },
-            ToolSelection.Available(Hosted).Select(tool => tool.Name));
-
-    [Fact]
-    public void AvailableAddsTheLocalIndexStatusWhenCustomModelsAreIndexed() =>
-        Assert.Equal(
-            new[] { "a_tool", "b_tool", "local_index_status", McpGateway.AddToProjectToolName, McpGateway.BuildProjectToolName, McpGateway.ContextToolName },
-            ToolSelection.Available(Hosted, customModelsIndexed: true).Select(tool => tool.Name));
-
-    [Fact]
-    public void SelectingEverythingSavesNullSoNewToolsStayOn()
-    {
-        IReadOnlyList<ToolInfo> available = ToolSelection.Available(Hosted);
-        Assert.Null(ToolSelection.ToSetting(available, available.Select(tool => tool.Name)));
-        Assert.Equal(new[] { "a_tool" }, ToolSelection.ToSetting(available, ["a_tool"]));
-        Assert.Empty(ToolSelection.ToSetting(available, [])!);
-    }
-
-    [Fact]
-    public void NullAllowsEveryTool()
-    {
-        Assert.True(ToolSelection.IsAllowed(null, "anything"));
-        Assert.False(ToolSelection.IsAllowed(ToolSelection.ToSet(["a_tool"]), "b_tool"));
-    }
-
     [Fact]
     public void ShortDescriptionKeepsTheFirstLine() =>
-        Assert.Equal("Searches metadata.", ToolSelection.ShortDescription("  Searches metadata.\nDetails here."));
+        Assert.Equal("Searches metadata.", ConnectionTester.ShortDescription("  Searches metadata.\nDetails here."));
 
     [Fact]
-    public void SettingsRoundTripTheAllowList()
+    public void SettingsWithTheOldAllowListStillLoad()
     {
         string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         try
         {
-            var store = new SettingsStore(Path.Combine(dir, "settings.json"));
-            Assert.Null(store.Load().AllowedTools);
-            store.Save(new ExtensionSettings { AllowedTools = ["a_tool"] });
-            Assert.Equal(new[] { "a_tool" }, store.Load().AllowedTools);
+            string path = Path.Combine(dir, "settings.json");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(path, """{"ServerUrl":"https://app.example.net","AllowedTools":["a_tool"]}""");
+            Assert.Equal("https://app.example.net", new SettingsStore(path).Load().ServerUrl);
         }
         finally
         {
