@@ -8,10 +8,13 @@ import { parseAxDataEntityJoins, parseAxDataEntityRelations, parseAxTableRelatio
 import {
   getEntityRelationships,
   relationsStatus,
+  entitySemanticSections,
   resolveBusinessTerm,
   type EntityRelationshipsResult,
 } from '../src/indexer/semantic.js';
 import { registerSemanticTools } from '../src/tools/semantic.js';
+import { registerMetadataTools } from '../src/tools/metadata.js';
+import { registerEntityTools } from '../src/tools/entities.js';
 import { searchSymbols } from '../src/indexer/db.js';
 import { curatedGlossary, glossaryHealth, matchGlossary, searchGlossary, type GlossaryEntry } from '../src/indexer/glossary.js';
 import { explainSearchHits } from '../src/tools/impact.js';
@@ -496,6 +499,51 @@ describe('search_symbols glossary fallback', () => {
     const rows = searchSymbols(db, 'CustTable') as { glossaryTerm?: string }[];
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.some((r) => r.glossaryTerm)).toBe(false);
+  });
+});
+
+describe('entity tools: relationships and businessTerms sections', () => {
+  const handlers = new Map<string, (args: Record<string, unknown>) => Promise<ToolResult>>();
+  beforeAll(() => {
+    const server = fakeToolServer(handlers);
+    registerMetadataTools(server, db);
+    registerEntityTools(server, db);
+  });
+
+  it('builds both sections from relations, labels and the glossary', () => {
+    const sections = entitySemanticSections(db, 'SalesOrderHeaderV2', { relationships: true, businessTerms: true })!;
+    expect(sections.relationships!.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'header-lines', toEntity: 'SalesOrderLineV2Entity' }),
+        expect.objectContaining({ kind: 'lookup', toEntity: 'CustCustomerV3Entity' }),
+      ])
+    );
+    expect(sections.relationships!.items[0]).not.toHaveProperty('depth');
+    const terms = sections.businessTerms!;
+    expect(terms[0]).toEqual({ term: 'Sales orders', source: 'entity-label' });
+    expect(terms.filter((t) => t.source === 'glossary').map((t) => t.term)).toEqual(['sales order', 'open sales order', 'return order']);
+    expect(entitySemanticSections(db, 'Nope', { relationships: true })).toBeNull();
+  });
+
+  it('leaves both sections out by default and adds them on request', async () => {
+    const plain = JSON.parse((await handlers.get('get_data_entity_details')!({ entityName: 'CustCustomerV3Entity', maxItems: 1000 })).content[0].text);
+    expect(plain).not.toHaveProperty('relationships');
+    expect(plain).not.toHaveProperty('businessTerms');
+    const rich = JSON.parse(
+      (await handlers.get('get_data_entity_details')!({ entityName: 'CustCustomerV3Entity', maxItems: 1000, includeRelationships: true, includeBusinessTerms: true })).content[0].text
+    );
+    expect(rich.relationships.items.length).toBeGreaterThan(0);
+    expect(rich.businessTerms.map((t: { term: string }) => t.term)).toContain('customer');
+
+    const readiness = JSON.parse(
+      (await handlers.get('check_entity_odata_readiness')!({ entityName: 'SalesOrderLineV2Entity', includeRelationships: true, includeBusinessTerms: false })).content[0].text
+    );
+    expect(readiness.relationships.items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'lines-header', source: 'entity-relation', toEntity: 'SalesOrderHeaderV2Entity' })])
+    );
+    expect(readiness).not.toHaveProperty('businessTerms');
+    const bare = JSON.parse((await handlers.get('check_entity_odata_readiness')!({ entityName: 'SalesOrderLineV2Entity' })).content[0].text);
+    expect(bare).not.toHaveProperty('relationships');
   });
 });
 

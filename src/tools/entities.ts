@@ -6,6 +6,7 @@ import * as dbUtils from '../indexer/db.js';
 import { parseAxDataEntityDetails, parseAxTableKeys, type AxTableIndexDetail, type AxTableKeys } from '../indexer/parser.js';
 import { findSecurityPaths } from '../security/model.js';
 import { resolveLabel, validateNaming } from '../validation/grounding.js';
+import { entitySemanticSections } from '../indexer/semantic.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { fail, ok, okClass, xmlCommentSafe, xmlEscape, type ToolResult } from './generators.js';
 import { withGeneratedFiles, type GeneratedFile } from './generatedFiles.js';
@@ -114,7 +115,11 @@ function withFileBlocks(result: ToolResult): ToolResult {
 // check_entity_odata_readiness
 // ---------------------------------------------------------------------------
 
-async function checkEntityODataReadiness(db: Database, entityName: string): Promise<ToolResult> {
+async function checkEntityODataReadiness(
+  db: Database,
+  entityName: string,
+  sections: { relationships?: boolean; businessTerms?: boolean } = {}
+): Promise<ToolResult> {
   const entity = getObject(db, entityName, 'DataEntity');
   if (!entity) return fail(`DataEntity '${entityName}' was not found in the index.`);
 
@@ -219,6 +224,8 @@ async function checkEntityODataReadiness(db: Database, entityName: string): Prom
     warnings.push('Privileges grant this entity, but no indexed role reaches them.');
   }
 
+  const semantic = sections.relationships || sections.businessTerms ? entitySemanticSections(db, entity.name, sections) : null;
+
   return json({
     entity: entity.name,
     package: entity.package,
@@ -234,6 +241,7 @@ async function checkEntityODataReadiness(db: Database, entityName: string): Prom
       privileges: [...privileges].map(([privilege, grants]) => ({ privilege, grants })).sort((a, b) => a.privilege.localeCompare(b.privilege)),
       roles,
     },
+    ...(semantic ?? {}),
   });
 }
 
@@ -707,10 +715,18 @@ function generateODataActionXpp(db: Database, spec: ODataActionSpec): ToolResult
 export function registerEntityTools(server: McpServer, db: Database) {
   server.tool(
     'check_entity_odata_readiness',
-    'Check whether a data entity can be called through OData (/data) by integrations, Power Platform or AI agents: public names, keys, read-only flag, unsupported field types, backing tables and which privileges/roles grant it',
-    { entityName: z.string() },
+    'Check whether a data entity can be called through OData (/data) by integrations, Power Platform or AI agents: public names, keys, read-only flag, unsupported field types, backing tables and which privileges/roles grant it. Optional sections: includeRelationships adds the direct neighbours (declared entity relations are the OData navigation properties), includeBusinessTerms the business terms it answers to',
+    {
+      entityName: z.string(),
+      includeRelationships: z
+        .boolean()
+        .default(false)
+        .describe('Add a relationships section: direct neighbours with kind and join fields; entity-relation edges are navigation properties.'),
+      includeBusinessTerms: z.boolean().default(false).describe('Add a businessTerms section: labels and curated glossary terms that name the entity.'),
+    },
     READ_ONLY_TOOL,
-    async ({ entityName }) => checkEntityODataReadiness(db, entityName)
+    async ({ entityName, includeRelationships = false, includeBusinessTerms = false }) =>
+      checkEntityODataReadiness(db, entityName, { relationships: includeRelationships, businessTerms: includeBusinessTerms })
   );
 
   server.tool(
