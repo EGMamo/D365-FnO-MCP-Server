@@ -53,7 +53,7 @@ var indexDbPath = '/data/d365_index.db'
 var appSettings = [
   { name: 'WEBSITES_PORT', value: '8080' }
   { name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', value: 'false' }
-  // Bundle download, hashing and SQLite validation run before the server listens.
+  // Bundle download, hashing and SQLite validation run before the server is ready (it listens at once).
   { name: 'WEBSITES_CONTAINER_START_TIME_LIMIT', value: '1800' }
   { name: 'WEBSITE_SWAP_WARMUP_PING_PATH', value: '/health' }
   // 503 is /health while the bundle loads. A swap restarts the source slot, so its warm-up must

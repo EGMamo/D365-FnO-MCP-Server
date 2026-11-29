@@ -16,12 +16,13 @@ import {
   parseArtifactPointers,
   RollbackHoldError,
   sha256File,
+  sha256FileAsync,
 } from './artifactContract.js';
 import {
   artifactBundleDirectory,
   publishStagedArtifactDirectory,
   type ValidatedArtifactBundle,
-  validateArtifactBundle,
+  validateArtifactBundleAsync,
 } from './artifactBundle.js';
 
 const ACQUISITION_LOCK_BLOB = 'locks/acquisition';
@@ -242,7 +243,7 @@ export class AzureBlobArtifactStore {
 
       const finalDirectory = artifactBundleDirectory(root, bundleId);
       publishStagedArtifactDirectory(staging, finalDirectory);
-      return validateArtifactBundle(finalDirectory, options.policy);
+      return await validateArtifactBundleAsync(finalDirectory, options.policy, signal);
     } catch (error) {
       fs.rmSync(staging, { recursive: true, force: true });
       throw error;
@@ -335,7 +336,7 @@ export class AzureBlobArtifactStore {
     }
     await blob.downloadToFile(target, { ifMatch: etag }, signal);
     const actualBytes = fs.statSync(target).size;
-    const actualSha256 = sha256File(target);
+    const actualSha256 = await sha256FileAsync(target, signal);
     if (actualBytes !== expectedBytes || actualSha256 !== expectedSha256) {
       throw new Error(`Artifact blob ${blobName} failed size or SHA-256 verification.`);
     }
@@ -356,7 +357,7 @@ export class AzureBlobArtifactWriter {
     signal?: AbortSignal
   ): Promise<ValidatedArtifactBundle> {
     await this.ensureLeaseHealthy();
-    const validated = validateArtifactBundle(directory, policy);
+    const validated = await validateArtifactBundleAsync(directory, policy, signal);
     const prefix = bundlePrefix(validated.manifest.bundleId);
     const files = [
       {
@@ -609,7 +610,7 @@ export class AzureBlobArtifactWriter {
         throw new Error(`Uploaded artifact blob ${blobName} has an unexpected size.`);
       }
       await blob.downloadToFile(temporary, { ifMatch: etag }, signal);
-      if (fs.statSync(temporary).size !== expectedBytes || sha256File(temporary) !== expectedSha256) {
+      if (fs.statSync(temporary).size !== expectedBytes || (await sha256FileAsync(temporary, signal)) !== expectedSha256) {
         throw new Error(`Uploaded artifact blob ${blobName} failed verification.`);
       }
     } finally {
