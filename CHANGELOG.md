@@ -71,6 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **API alerts no longer fire on every restart or deployment.** `/health` answers 503 `starting` for about
+  12 minutes while an instance loads the bundle, which tripped three alerts each time. `alert-api-5xx` is now a
+  log alert on `AppServiceHTTPLogs` that leaves out `/health` and `/live` (the `Http5xx` metric has no path
+  dimension); the old metric rule is kept disabled so a redeploy turns it off. `alert-api-health` fires only
+  when health checks have not passed once in 30 minutes. The availability test probes `/live` instead of
+  `/health`, so it still catches a server that is down or unreachable within minutes. Adds about $1.50 a month
+  for the log alert.
 - **Sessions bind to the API key's SHA-256 digest, not its name.** Key names are unique within the fixed
   `MCP_API_KEYS` list and within the key registry, but not across the two; a colliding name could adopt
   another key's session or fill its `MAX_SESSIONS_PER_API_KEY` quota. Ownership checks and per-key caps

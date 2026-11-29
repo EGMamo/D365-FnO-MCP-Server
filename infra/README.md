@@ -60,7 +60,7 @@ otherwise; `main.dev.bicepparam` uses `cheapest`.
 | App Service plan (`apiPlanSku` overrides) | P1v3, 8 GB | P0v3, 4 GB |
 | Worker OS and data disks (`workerDiskType` overrides) | Premium SSD | Standard SSD |
 | Container registry | Premium with a private endpoint | Basic, no private endpoint; the API pulls with its identity over the public endpoint |
-| `/health` availability test | 3 locations every 5 minutes | 2 locations every 15 minutes |
+| `/live` availability test | 3 locations every 5 minutes | 2 locations every 15 minutes |
 
 The rough monthly difference in West Europe is about $470 for `standard` and $290 for `cheapest`,
 with the worker VM running about 3 hours a night. P0v3 is the smallest plan with slots; the
