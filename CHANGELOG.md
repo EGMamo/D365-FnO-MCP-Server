@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Visual Studio extension (0.2.4): the **Select Tools...** command, the tool picker in Configure Connection and
+  the gateway's allow list. The gateway now offers every tool, and you turn tools off in Visual Studio's own
+  MCP Servers > Tools list. A saved `AllowedTools` setting is ignored, so tools you had unchecked come back
+  until you turn them off there.
+
 ### Added
 
 - **Semantic layer, first increment.** The indexer extracts table relations (`AxTableRelation`, including

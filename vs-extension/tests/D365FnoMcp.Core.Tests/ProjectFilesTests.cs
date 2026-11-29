@@ -111,7 +111,7 @@ public sealed class ProjectFilesTests : IDisposable
     }
 
     [Fact]
-    public async Task GatewayListsTheToolOnlyWithAProjectSystemAndWhenAllowed()
+    public async Task GatewayListsTheToolOnlyWithAProjectSystem()
     {
         static async Task<string?[]> NamesAsync(McpGateway gateway)
         {
@@ -133,12 +133,6 @@ public sealed class ProjectFilesTests : IDisposable
         {
             Assert.Contains(McpGateway.AddToProjectToolName, await NamesAsync(with));
         }
-
-        await using var off = new McpGateway(new HttpClient(new Upstream()), new Context(), new Adder(this.ProjectPath, true))
-        {
-            AllowedTools = new HashSet<string> { "metadata_search" },
-        };
-        Assert.DoesNotContain(McpGateway.AddToProjectToolName, await NamesAsync(off));
     }
 
     private static string ProjectXml(string items) => $"""
