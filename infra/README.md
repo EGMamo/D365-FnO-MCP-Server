@@ -253,8 +253,10 @@ it, runs this through managed Run Command with run ID `scheduled-<yyyyMMddTHHmmZ
 node <workerRoot>\app\dist\src\index.js acquire --config <workerRoot>\acquisition.json --run-id <run id>
 ```
 
-then deallocates the VM whatever the outcome, and fails its own run (raising the worker-run alert)
-if acquisition or the deallocation failed. The worker's Blob acquisition lease remains the guard
+It starts the run command asynchronously and polls it every five minutes until the script ends
+(the Http action alone returns as soon as the run command is created, not when the script finishes).
+It then deallocates the VM whatever the outcome, and fails its own run (raising the worker-run
+alert) unless the script finished as `Succeeded` with exit code 0 and the deallocation succeeded. The worker's Blob acquisition lease remains the guard
 against overlapping runs.
 
 A new environment is created with the schedule off (`workerSchedulerEnabled = false`), so nothing

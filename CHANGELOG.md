@@ -187,6 +187,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Scheduled acquisitions never ran.** The worker scheduler's `Run_acquisition` step returned as soon as Azure
+  created the run command (201 with an `Azure-AsyncOperation` header, which the Logic App Http action does not
+  follow), so the VM was deallocated about a second later, before the script started, and the run was still
+  reported as succeeded. The scheduler now starts the run command asynchronously, polls it every five minutes
+  until it ends, and reports success only when the script finished as `Succeeded` with exit code 0. Redeploy
+  the infrastructure (`infra/main.bicep`) to apply it.
+
 - The HTTP transport answers a request body it cannot decode (unsupported charset or
   `Content-Encoding`, aborted upload) with the parser's own 4xx status and a JSON-RPC error, instead
   of a 500 "Internal error" logged at error level.
