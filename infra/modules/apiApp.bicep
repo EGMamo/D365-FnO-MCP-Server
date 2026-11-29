@@ -84,7 +84,7 @@ var clientRestrictions = [for (cidr, i) in allowedIngressCidrs: {
   priority: 100 + i
 }]
 
-// The /health availability test must still reach a restricted site.
+// The /live availability test must still reach a restricted site.
 var ipRestrictions = empty(allowedIngressCidrs) ? [] : concat(clientRestrictions, [
   {
     name: 'allow-availability-tests'

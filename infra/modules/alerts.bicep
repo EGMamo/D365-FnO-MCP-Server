@@ -20,23 +20,31 @@ param freshnessWindow string
 @description('401 responses per 15 minutes that count as repeated authentication failures.')
 param authFailureThreshold int
 
-@description('Run the /health availability test from 2 locations every 15 minutes instead of 3 every 5 minutes. Standard tests bill per run.')
+@description('Run the /live availability test from 2 locations every 15 minutes instead of 3 every 5 minutes. Standard tests bill per run.')
 param availabilityTestCheap bool
 
 var actions = [{ actionGroupId: actionGroupId }]
 
 // ── API ────────────────────────────────────────────────────────────────────
+// /health is readiness, and answers 503 `starting` for the 8 to 15 minutes each instance needs to
+// load the bundle after a restart, a scale-out or a slot swap. Neither alert below may fire on that
+// alone; a server that is down, or stops answering, is caught by the /live availability test.
+
+// Fires only when the site was never fully healthy for a whole window: the bundle failed to load, or
+// readiness stayed down after it had loaded. Must stay well above the slowest expected bundle load.
+var readinessWindow = 'PT30M'
+
 resource healthCheck 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   name: 'alert-api-health-${namePrefix}'
   location: 'global'
   tags: tags
   properties: {
-    description: 'App Service health checks on /health are failing: the active bundle did not materialize or the server is down.'
+    description: 'App Service health checks on /health have not passed once in 30 minutes: the active bundle did not materialize, or the server stayed unready after loading it. A restart or deployment alone does not fire this; loading takes about 12 minutes.'
     severity: 1
     enabled: true
     scopes: [siteId]
-    evaluationFrequency: 'PT1M'
-    windowSize: 'PT5M'
+    evaluationFrequency: 'PT5M'
+    windowSize: readinessWindow
     criteria: {
       'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
       allOf: [
@@ -47,7 +55,8 @@ resource healthCheck 'Microsoft.Insights/metricAlerts@2018-03-01' = {
           metricNamespace: 'Microsoft.Web/sites'
           operator: 'LessThan'
           threshold: 100
-          timeAggregation: 'Average'
+          // Maximum: one fully healthy minute in the window means the site was ready.
+          timeAggregation: 'Maximum'
         }
       ]
     }
@@ -55,14 +64,46 @@ resource healthCheck 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   }
 }
 
-resource serverErrors 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+// A log alert rather than the Http5xx metric: the metric has no path dimension, so it counted the
+// health and availability probes answered 503 `starting` while the bundle loads. Always On pings
+// to / are platform traffic too. Client requests that fail during startup still count.
+resource serverErrors 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
+  name: 'alert-api-5xx-${namePrefix}'
+  location: location
+  tags: tags
+  properties: {
+    description: 'The API is returning server errors to clients (more than 10 in 15 minutes). Probes on /health and /live and Always On pings are not counted.'
+    severity: 2
+    enabled: true
+    scopes: [workspaceId]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    criteria: {
+      allOf: [
+        {
+          query: 'AppServiceHTTPLogs | where _ResourceId =~ "${toLower(siteId)}" and ScStatus >= 500 and CsUriStem !in~ ("/health", "/live") and UserAgent != "AlwaysOn"'
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 10
+          failingPeriods: { numberOfEvaluationPeriods: 1, minFailingPeriodsToAlert: 1 }
+        }
+      ]
+    }
+    actions: { actionGroups: [actionGroupId] }
+  }
+}
+
+// The metric rule that alert-api-5xx replaced, kept only so an incremental deployment turns it off
+// (a removed resource would stay in Azure, still firing). Remove this block once every environment
+// has been redeployed, then delete the rule from Azure.
+resource legacyServerErrors 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   name: 'alert-api-5xx-${namePrefix}'
   location: 'global'
   tags: tags
   properties: {
-    description: 'The API is returning server errors.'
+    description: 'Replaced by the alert-api-5xx log alert, which leaves out /health and /live probes. Disabled.'
     severity: 2
-    enabled: true
+    enabled: false
     scopes: [siteId]
     evaluationFrequency: 'PT5M'
     windowSize: 'PT15M'
@@ -89,6 +130,7 @@ var testLocations = [
   { Id: 'us-va-ash-azr' }
   { Id: 'apac-sg-sin-azr' }
 ]
+// The test name stays as first deployed so the change updates it in place.
 var webTestName = 'webtest-api-health-${namePrefix}'
 
 resource availabilityTest 'Microsoft.Insights/webtests@2022-06-15' = {
@@ -98,7 +140,9 @@ resource availabilityTest 'Microsoft.Insights/webtests@2022-06-15' = {
   kind: 'standard'
   properties: {
     SyntheticMonitorId: webTestName
-    Name: 'API /health'
+    // Liveness, not readiness: /health answers 503 for minutes after every restart, which says
+    // nothing about an outage. Never becoming ready is the job of alert-api-health.
+    Name: 'API /live'
     Enabled: true
     Frequency: availabilityTestCheap ? 900 : 300
     Timeout: 30
@@ -106,7 +150,7 @@ resource availabilityTest 'Microsoft.Insights/webtests@2022-06-15' = {
     RetryEnabled: true
     Locations: take(testLocations, availabilityTestCheap ? 2 : 3)
     Request: {
-      RequestUrl: 'https://${siteHostName}/health'
+      RequestUrl: 'https://${siteHostName}/live'
       HttpVerb: 'GET'
       ParseDependentRequests: false
     }
@@ -123,7 +167,7 @@ resource availability 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   location: 'global'
   tags: tags
   properties: {
-    description: 'The public /health endpoint is unavailable from at least two test locations.'
+    description: 'The public /live endpoint is unreachable from at least two test locations: the server is down, crashing or blocked.'
     severity: 1
     enabled: true
     scopes: [availabilityTest.id, appInsightsId]
