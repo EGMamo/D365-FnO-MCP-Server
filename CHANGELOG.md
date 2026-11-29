@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Semantic layer: curated business glossary.** A reviewed glossary (`src/indexer/glossaryTerms.ts`, about 50
+  terms such as "open PO", "on-hand", "supplier", "return order") maps plain terms and their synonyms to standard
+  tables, entities, fields and enum values. `resolve_business_term` merges glossary matches with label and name
+  matches (source `glossary`, plus a new `glossary` section with the entry's description and pitfall note), and
+  `search_symbols` falls back to it when no object or member name matches (rows carry `glossaryTerm`). Every name
+  is resolved against the index first: one the index does not hold is dropped, never returned, and `doctor` lists
+  them. No index schema change.
 - **Semantic layer, first increment.** The indexer extracts table relations (`AxTableRelation`, including
   those added by table extensions), entity relations (`AxDataEntityViewRelation`) and the joins between an
   entity's nested data sources into a new `ax_relations` table, and stores each entity's label, category

@@ -65,11 +65,13 @@ function checkDb(dbPath: string): CheckResult[] {
 
 async function checkDbOpen(dbPath: string): Promise<CheckResult[]> {
   let objects = 0;
+  let glossary: CheckResult | null = null;
   try {
     const { openDb } = await import('../indexer/db.js');
     const db = openDb(dbPath);
     try {
       objects = Number((db.prepare('SELECT COUNT(*) AS n FROM ax_objects').get() as { n: number | bigint }).n);
+      if (objects > 0) glossary = await checkGlossary(db);
     } finally {
       db.close();
     }
@@ -85,7 +87,37 @@ async function checkDbOpen(dbPath: string): Promise<CheckResult[]> {
           status: 'warn',
           message: 'No objects indexed yet. serve needs an index built by the hosted worker; full local indexes are no longer supported.',
         },
+    ...(glossary ? [glossary] : []),
   ];
+}
+
+/** Whether every object the curated business glossary names is in the index; missing ones are dropped at run time. */
+async function checkGlossary(db: import('../indexer/db.js').Database): Promise<CheckResult> {
+  try {
+    const { glossaryHealth } = await import('../indexer/glossary.js');
+    const health = glossaryHealth(db);
+    if (health.missing.length === 0) {
+      return { name: 'glossary', status: 'pass', message: `${health.entries} glossary terms; every object they name is indexed` };
+    }
+    // An index of a few models (custom code, a test package) holds few of the standard objects the glossary
+    // names; that is expected, not a glossary fault. Warn only for an index that holds most of them.
+    if (health.grounded * 2 < health.entries) {
+      return {
+        name: 'glossary',
+        status: 'pass',
+        message: `${health.grounded}/${health.entries} glossary terms resolve in this index; the rest name standard objects it does not hold and are left out of results`,
+      };
+    }
+    const shown = health.missing.slice(0, 10).join('; ');
+    const more = health.missing.length > 10 ? ` (and ${health.missing.length - 10} more)` : '';
+    return {
+      name: 'glossary',
+      status: 'warn',
+      message: `${health.missing.length} glossary references are not in the index and are left out of results: ${shown}${more}. ${health.grounded}/${health.entries} terms still resolve.`,
+    };
+  } catch (err) {
+    return { name: 'glossary', status: 'warn', message: `Glossary not checked: ${String(err)}` };
+  }
 }
 
 export function checkVisualStudioIntegration(env: NodeJS.ProcessEnv): CheckResult[] {
