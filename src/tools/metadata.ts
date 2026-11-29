@@ -6,6 +6,7 @@ import { getIndexStats } from '../indexer/buildIndex.js';
 import { loadObjectXml, sourceFileReadsAllowed } from '../indexer/sourceFiles.js';
 import { findUsageRefs, getUsageSnapshotStatus } from '../indexer/xrefUsage.js';
 import { capLists, capRecord, DEFAULT_MAX_ITEMS } from './bounds.js';
+import { entitySemanticSections } from '../indexer/semantic.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import type { ArtifactDescription } from '../server/serverStatus.js';
 import { analyzeImpact, explainSearchHits } from './impact.js';
@@ -288,10 +289,15 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_data_entity_details',
-    'Data entity fields and datasources. Each list is capped at maxItems (default 1000); clipped lists are reported under "truncated".',
-    { entityName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') },
+    'Data entity fields and datasources. Each list is capped at maxItems (default 1000); clipped lists are reported under "truncated". Optional sections: includeRelationships adds the direct neighbours (kind and join fields, as get_entity_relationships), includeBusinessTerms the business terms it answers to (labels and curated glossary).',
+    {
+      entityName: z.string(),
+      maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".'),
+      includeRelationships: z.boolean().default(false).describe('Add a relationships section: direct neighbour entities with kind and join fields.'),
+      includeBusinessTerms: z.boolean().default(false).describe('Add a businessTerms section: entity and root table labels and the curated glossary terms that name it.'),
+    },
     READ_ONLY_TOOL,
-    async ({ entityName, maxItems = DEFAULT_MAX_ITEMS }) => {
+    async ({ entityName, maxItems = DEFAULT_MAX_ITEMS, includeRelationships = false, includeBusinessTerms = false }) => {
       const obj = dbUtils.getObjectByName(db, entityName, 'DataEntity');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'DataEntity', entityName, 'DataEntity') }] };
       const result = {
@@ -304,6 +310,9 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
         isPublic: obj.properties.isPublic === 'true',
         fields: obj.fields,
         dataSources: obj.dataSources,
+        ...(includeRelationships || includeBusinessTerms
+          ? entitySemanticSections(db, obj.name, { relationships: includeRelationships, businessTerms: includeBusinessTerms })
+          : {}),
       };
       return { content: [{ type: 'text', text: JSON.stringify(capLists(result, ['fields', 'dataSources'], maxItems)) }] };
     }
