@@ -1,6 +1,8 @@
 import type { Database } from './db.js';
 import { getMeta, getObjectHeader, META_KEYS, RELATIONS_VERSION, suggestObjectNames } from './db.js';
 import type { AxRelationConstraint } from './parser.js';
+import { curatedGlossary, matchGlossary, resolveGlossaryEntry, type GlossaryEntry } from './glossary.js';
+import { matchScore, normalize, termForms } from './termMatch.js';
 
 /**
  * The first slice of the semantic layer: entity relationships derived from `ax_relations`, and business
@@ -672,7 +674,7 @@ export function getEntityRelationships(
 export type Confidence = 'high' | 'medium' | 'low';
 
 export interface TermMatch {
-  /** entity-label, table-label (an entity over a labelled table), entity-name, public-name, table-name. */
+  /** entity-label, table-label, view-label, entity-name, public-name, table-name, backing-table or glossary. */
   source: string;
   text: string;
   labelId?: string;
@@ -711,9 +713,20 @@ export interface TermEnum {
   score: number;
 }
 
+/** A curated glossary entry the term matched; its objects are merged into the sections above. */
+export interface TermGlossaryHit {
+  term: string;
+  /** The term or synonym that matched. */
+  matched: string;
+  description: string;
+  note?: string;
+  score: number;
+}
+
 export interface BusinessTermResult {
   term: string;
   language: string;
+  glossary: TermGlossaryHit[];
   entities: TermEntity[];
   tables: TermTable[];
   fields: TermField[];
@@ -724,40 +737,8 @@ export interface BusinessTermResult {
 export interface BusinessTermOptions {
   language?: string;
   limit?: number;
-}
-
-const normalize = (value: string) =>
-  value
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-
-/** The term, singular and plural, as lower-case words. */
-function termForms(term: string): string[] {
-  const base = normalize(term);
-  const forms = new Set([base]);
-  if (base.endsWith('ies')) forms.add(`${base.slice(0, -3)}y`);
-  else if (base.endsWith('es') && /(s|x|ch|sh)es$/.test(base)) forms.add(base.slice(0, -2));
-  else if (base.endsWith('s') && !base.endsWith('ss')) forms.add(base.slice(0, -1));
-  else if (base.endsWith('y') && !/[aeiou]y$/.test(base)) forms.add(`${base.slice(0, -1)}ies`);
-  else forms.add(`${base}s`);
-  return [...forms].filter(Boolean);
-}
-
-/** How well a label or name matches the term: 1 exact, lower for prefixes and partial matches, 0 for none. */
-function matchScore(candidate: string, forms: string[]): number {
-  const value = normalize(candidate);
-  if (!value) return 0;
-  if (forms.includes(value)) return 1;
-  const words = value.split(' ');
-  const termWords = forms[0].split(' ');
-  const formFirst = forms.some((f) => value.startsWith(`${f} `));
-  if (formFirst) return words.length <= 3 ? 0.8 : 0.6;
-  const allWords = termWords.every((w) => words.some((word) => word === w || termForms(w).includes(word)));
-  if (allWords) return words.length <= 3 ? 0.7 : words.length <= 6 ? 0.5 : 0.3;
-  if (forms.some((f) => value.includes(f))) return 0.3;
-  return 0;
+  /** The glossary to consult; the curated one by default. */
+  glossary?: GlossaryEntry[];
 }
 
 function confidenceOf(score: number): Confidence {
@@ -856,13 +837,27 @@ function nameScore(name: string, term: string): number {
   return 0.4;
 }
 
-/** Ranked entities, tables, fields and enums for a plain business term. */
+/** One row per object field, keeping the best score (a glossary field can also match by label). */
+function dedupedFields(fields: TermField[]): TermField[] {
+  const best = new Map<string, TermField>();
+  for (const f of fields) {
+    const key = `${f.object}|${f.field}`.toLowerCase();
+    const seen = best.get(key);
+    if (!seen || seen.score < f.score) best.set(key, { ...f, score: Math.round(f.score * 100) / 100, label: f.label || seen?.label || '' });
+  }
+  return [...best.values()];
+}
+
+/** Ranked entities, tables, fields and enums for a plain business term, labels, names and the curated glossary. */
 export function resolveBusinessTerm(db: Database, term: string, options: BusinessTermOptions = {}): BusinessTermResult {
   const language = options.language ?? 'en-US';
   const limit = Math.min(Math.max(options.limit ?? 10, 1), 100);
   const notes: string[] = [];
   const labels = matchingLabels(db, term, language);
-  if (labels.length === 0) notes.push(`No ${language} label matches '${term}'; results come from object names only.`);
+  const glossaryMatches = matchGlossary(term, options.glossary ?? curatedGlossary()).slice(0, 5);
+  if (labels.length === 0) {
+    notes.push(`No ${language} label matches '${term}'; results come from ${glossaryMatches.length > 0 ? 'the glossary and ' : ''}object names only.`);
+  }
 
   const entityHits = new Map<string, { record: EntityRecord; score: number; matchedBy: TermMatch[] }>();
   const addEntity = (id: number | bigint, name: string, score: number, match: TermMatch) => {
@@ -919,6 +914,27 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
     for (const row of publicNames) addEntity(row.id, row.name, nameScore(row.value, term), { source: 'public-name', text: row.value });
   }
 
+  // Curated glossary entries: only the objects this index holds are used; the rest are dropped.
+  const glossary: TermGlossaryHit[] = [];
+  const glossaryFields: TermField[] = [];
+  for (const { entry, score, matched } of glossaryMatches) {
+    const resolved = resolveGlossaryEntry(db, entry);
+    const found = resolved.tables.length + resolved.entities.length + resolved.fields.length + resolved.enums.length;
+    if (found === 0) continue;
+    glossary.push({ term: entry.term, matched, description: entry.description, ...(entry.note ? { note: entry.note } : {}), score });
+    const match: TermMatch = { source: 'glossary', text: entry.term };
+    // The entry lists objects in order of preference (header before lines), so later ones score a little lower.
+    const ranked = (index: number) => score * Math.max(0.7, 1 - 0.1 * index);
+    resolved.tables.forEach((t, i) => addTable(t.name, labelText(db, propertiesOf(db, t.id).label ?? '', language), ranked(i), match));
+    resolved.entities.forEach((e, i) => addEntity(e.id, e.name, ranked(i), match));
+    for (const f of resolved.fields) {
+      glossaryFields.push({ objectType: f.object.type, object: f.object.name, field: f.field, label: labelText(db, f.label_id, language), edt: f.edt, score: score * 0.9 });
+    }
+    for (const e of resolved.enums) {
+      enums.push({ enum: e.object.name, ...(e.value ? { value: e.value } : {}), label: labelText(db, e.label_id, language), score: score * 0.9 });
+    }
+  }
+
   // Entities over the matched tables inherit the table's score, a little lower than a direct match.
   for (const table of tableHits.values()) {
     const over = entitiesOverTable(db, table.name);
@@ -946,7 +962,7 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
   }
 
   // Fields of tables and entities with a matching label.
-  const fields: TermField[] = [];
+  const fields: TermField[] = [...glossaryFields];
   if (labels.length > 0) {
     const byRef = new Map<string, LabelMatch>();
     for (const l of labels.slice(0, 60)) for (const ref of labelReferences(l.labelId)) if (!byRef.has(ref)) byRef.set(ref, l);
@@ -995,9 +1011,10 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
   return {
     term,
     language,
+    glossary,
     entities,
     tables,
-    fields: rank(fields, (a, b) => a.object.localeCompare(b.object) || a.field.localeCompare(b.field)),
+    fields: rank(dedupedFields(fields), (a, b) => a.object.localeCompare(b.object) || a.field.localeCompare(b.field)),
     enums: rank([...dedupedEnums.values()], (a, b) => a.enum.localeCompare(b.enum)),
     notes,
   };
