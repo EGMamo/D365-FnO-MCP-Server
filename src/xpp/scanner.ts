@@ -197,6 +197,88 @@ export function extractMethodSources(xml: string): XppMethodSource[] {
   return out;
 }
 
+export type XppMethodOwnerKind = 'form' | 'dataSource' | 'dataSourceField' | 'control';
+
+export interface XppMethodOwner {
+  kind: XppMethodOwnerKind;
+  /** Data source, "DataSource.Field" or control name; absent for form-level methods. */
+  name?: string;
+  /** Control type (Button, Grid…), when the XML records one. */
+  controlType?: string;
+}
+
+export interface XppOwnedMethodSource extends XppMethodSource {
+  owner: XppMethodOwner;
+  /** "init" for form-level methods, otherwise "<owner>.<method>", e.g. "CustTable.init" or "Grid.selectionChanged". */
+  qualifiedName: string;
+}
+
+const OWNER_TAGS = new Set(['DataSource', 'DataField', 'Control']);
+const XML_TOKEN_RE = /<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<(\/?)([A-Za-z_][\w.:-]*)[^>]*?(\/?)>/g;
+const XML_LEAF_RE = /(?:[^<]*|\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*)<\/([A-Za-z_][\w.:-]*)>/y;
+
+interface OpenElement {
+  tag: string;
+  name?: string;
+  type?: string;
+  source?: string;
+}
+
+/**
+ * Method sources of a form, each tagged with the object that owns it: the form itself, a data
+ * source, a data source field, or a control. Form XML keeps these under SourceCode/Methods,
+ * SourceCode/DataSources/DataSource(/Fields/DataField)/Methods and SourceCode/DataControls/Control/Methods,
+ * so the same method name (init, active, selectionChanged…) can appear several times.
+ */
+export function extractFormMethodSources(xml: string): XppOwnedMethodSource[] {
+  const out: XppOwnedMethodSource[] = [];
+  const stack: OpenElement[] = [];
+  XML_TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = XML_TOKEN_RE.exec(xml)) !== null) {
+    const tag = m[2];
+    if (!tag) continue; // CDATA, comment or processing instruction outside a leaf
+    if (m[1]) {
+      const closed = stack.pop();
+      if (closed?.tag === 'Method' && closed.name && closed.source !== undefined) {
+        const owner = ownerOf(stack);
+        const qualifiedName = owner.kind === 'form' ? closed.name : `${owner.name}.${closed.name}`;
+        out.push({ name: closed.name, source: closed.source, owner, qualifiedName });
+      }
+      continue;
+    }
+    if (m[3]) continue; // self-closing
+    XML_LEAF_RE.lastIndex = XML_TOKEN_RE.lastIndex;
+    const leaf = XML_LEAF_RE.exec(xml);
+    if (leaf && leaf[2] === tag) {
+      const text = leaf[1] ?? leaf[0].slice(0, leaf[0].lastIndexOf('</')).trim();
+      const top = stack[stack.length - 1];
+      if (top) {
+        if (tag === 'Name' && top.name === undefined) top.name = text.trim();
+        else if (tag === 'DataField' && top.tag === 'DataField' && top.name === undefined) top.name = text.trim();
+        else if (tag === 'Type' && top.tag === 'Control') top.type = text.trim();
+        else if (tag === 'Source' && top.tag === 'Method') top.source = leaf[1] ?? '';
+      }
+      XML_TOKEN_RE.lastIndex += leaf[0].length;
+      continue;
+    }
+    stack.push({ tag });
+  }
+  return out;
+}
+
+function ownerOf(stack: OpenElement[]): XppMethodOwner {
+  const owners = stack.filter((e) => OWNER_TAGS.has(e.tag) && e.name);
+  const inner = owners[owners.length - 1];
+  if (!inner) return { kind: 'form' };
+  if (inner.tag === 'Control') return { kind: 'control', name: inner.name, ...(inner.type ? { controlType: inner.type } : {}) };
+  if (inner.tag === 'DataField') {
+    const ds = owners.filter((e) => e.tag === 'DataSource').pop();
+    return { kind: 'dataSourceField', name: ds ? `${ds.name}.${inner.name}` : inner.name };
+  }
+  return { kind: 'dataSource', name: inner.name };
+}
+
 /** Select qualifiers that are not buffer names. */
 const SELECT_KEYWORDS = new Set([
   'select', 'while', 'firstonly', 'firstonly10', 'firstonly100', 'firstonly1000', 'firstfast', 'forupdate',
