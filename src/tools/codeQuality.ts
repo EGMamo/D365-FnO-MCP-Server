@@ -8,7 +8,9 @@ import {
   BP_ATTRIBUTION, BP_RULES, checkXppMethods, extensionTarget, severityAtLeast, type BpFinding, type BpSeverity,
 } from '../xpp/bestPractices.js';
 import { FIELD_ACCESS_ATTRIBUTION, findFieldAccess, type FieldAccess } from '../xpp/fieldAccess.js';
-import { extractMethodSources, maskXpp, type XppMethodSource } from '../xpp/scanner.js';
+import {
+  extractFormMethodSources, extractMethodSources, maskXpp, type XppMethodOwner, type XppMethodSource, type XppOwnedMethodSource,
+} from '../xpp/scanner.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { fail, ok, type ToolResult } from './generators.js';
 
@@ -210,14 +212,44 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
 export interface MethodSourceArgs {
   objectName: string;
   objectType?: string;
-  methodName: string;
+  /** Omit to list the element's methods. On forms, "Owner.method" (e.g. "CustTable.init") picks one owner. */
+  methodName?: string;
+  /** Forms only: "form", or the data source, "DataSource.Field" or control that owns the method. */
+  owner?: string;
   maxChars?: number;
+}
+
+const MAX_LISTED_METHODS = 300;
+
+function ownerLabel(owner: XppMethodOwner): string {
+  if (owner.kind === 'form') return 'form';
+  const kind = owner.kind === 'dataSourceField' ? 'dataSource field' : owner.kind;
+  return `${kind} ${owner.name}${owner.controlType ? ` (${owner.controlType})` : ''}`;
+}
+
+/** Method names grouped by owner: "form" first, then data sources, fields and controls in file order. */
+function groupByOwner(methods: XppOwnedMethodSource[]): Record<string, string[]> {
+  const groups: Record<string, string[]> = {};
+  let listed = 0;
+  for (const m of [...methods.filter((x) => x.owner.kind === 'form'), ...methods.filter((x) => x.owner.kind !== 'form')]) {
+    if (listed++ >= MAX_LISTED_METHODS) break;
+    (groups[ownerLabel(m.owner)] ??= []).push(m.name);
+  }
+  return groups;
+}
+
+function ownerMatches(owner: XppMethodOwner, wanted: string): boolean {
+  const w = wanted.toLowerCase();
+  if (owner.kind === 'form') return w === 'form' || w === 'element' || w === 'formrun';
+  return owner.name?.toLowerCase() === w;
 }
 
 /**
  * Returns the X++ source of one method (or "classDeclaration") of an indexed class, table, form or
- * data entity, read from the stored element XML. Name matching ignores case; when the method is not
- * found the result lists the methods the element does have.
+ * data entity, read from the stored element XML. Name matching ignores case. Without methodName,
+ * or when the method is not found, the result lists the methods the element has; form methods are
+ * grouped by owner (form, data source, data source field, control) because names such as init,
+ * active or selectionChanged repeat across owners.
  */
 export async function getMethodSource(db: Database, args: MethodSourceArgs): Promise<ToolResult> {
   const obj = findCodeObject(db, args.objectName, args.objectType);
@@ -228,14 +260,50 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
   const xml = await loadObjectXml(obj);
   if (!xml) return fail(`Source of ${obj.type} ${obj.name} is unavailable: raw XML was not stored and ${obj.file_path} is not readable.`);
 
-  const all = extractMethodSources(xml);
-  const wanted = args.methodName.toLowerCase();
-  const matches = all.filter((m) => m.name.toLowerCase() === wanted);
+  const isForm = obj.type === 'Form';
+  const all: XppOwnedMethodSource[] = isForm
+    ? extractFormMethodSources(xml)
+    : extractMethodSources(xml).map((m) => ({ ...m, owner: { kind: 'form' as const }, qualifiedName: m.name }));
+  const object = { type: obj.type, name: obj.name };
+
+  if (!args.methodName) {
+    if (isForm) {
+      return ok(JSON.stringify({
+        object,
+        methodCount: all.length,
+        methodsByOwner: groupByOwner(all),
+        truncated: all.length > MAX_LISTED_METHODS,
+        hint: 'Fetch one with methodName "<method>" for a form-level method or "<owner>.<method>" (e.g. a data source or control name), or pass owner.',
+      }));
+    }
+    const names = all.map((m) => m.name);
+    return ok(JSON.stringify({ object, methodCount: names.length, methods: names.slice(0, MAX_LISTED_METHODS), truncated: names.length > MAX_LISTED_METHODS }));
+  }
+
+  let methodName = args.methodName;
+  let owner = args.owner;
+  if (isForm && !owner && methodName.includes('.')) {
+    const dot = methodName.lastIndexOf('.');
+    owner = methodName.slice(0, dot);
+    methodName = methodName.slice(dot + 1);
+  }
+  const wanted = methodName.toLowerCase();
+  const matches = all.filter((m) => m.name.toLowerCase() === wanted && (!isForm || !owner || ownerMatches(m.owner, owner)));
   if (matches.length === 0) {
+    const where = owner && isForm ? ` on ${owner}` : '';
+    if (isForm) {
+      const groups = Object.entries(groupByOwner(all)).map(([label, names]) => `${label}: ${names.join(', ')}`);
+      return fail([
+        `Method ${methodName}${where} was not found in ${obj.type} ${obj.name}.`,
+        groups.length ? `Methods by owner — ${groups.join('; ')}${all.length > MAX_LISTED_METHODS ? '; ...' : ''}.` : 'No method source is present in this element.',
+        'Call get_method_source without methodName to list methods; use "<owner>.<method>" to pick a data source or control method.',
+      ]);
+    }
     const names = all.map((m) => m.name);
     return fail([
-      `Method ${args.methodName} was not found in ${obj.type} ${obj.name}.`,
+      `Method ${methodName} was not found in ${obj.type} ${obj.name}.`,
       names.length ? `Methods with source: ${names.slice(0, 50).join(', ')}${names.length > 50 ? ', ...' : ''}.` : 'No method source is present in this element.',
+      'Call get_method_source without methodName to list all methods.',
     ]);
   }
   const maxChars = args.maxChars ?? 60_000;
@@ -246,9 +314,16 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
     const cut = m.source.length > room;
     if (cut) truncated = true;
     used += Math.min(m.source.length, room);
-    return { method: m.name, source: cut ? m.source.slice(0, room) : m.source, totalChars: m.source.length, truncated: cut };
+    const body = cut ? m.source.slice(0, room) : m.source;
+    return isForm
+      ? { method: m.name, owner: ownerLabel(m.owner), qualifiedName: m.qualifiedName, source: body, totalChars: m.source.length, truncated: cut }
+      : { method: m.name, source: body, totalChars: m.source.length, truncated: cut };
   });
-  return ok(JSON.stringify({ object: { type: obj.type, name: obj.name }, sources, truncated }));
+  const result: Record<string, unknown> = { object, sources, truncated };
+  if (isForm && matches.length > 1) {
+    result.note = `${matches.length} owners define ${methodName}: ${matches.map((m) => m.qualifiedName).join(', ')}. Use "<owner>.<method>" to fetch only one.`;
+  }
+  return ok(JSON.stringify(result));
 }
 
 export function registerCodeQualityTools(server: McpServer, db: Database): void {
@@ -271,11 +346,15 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
 
   server.tool(
     'get_method_source',
-    'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form or data entity, read from the stored element XML. Names match case-insensitively; an unknown method lists the methods the element has. Output is capped by maxChars (default 60000) and reports truncation.',
+    'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form or data entity, read from the stored element XML. ' +
+      'Omit methodName to list the element\'s methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); ' +
+      'name one with "<owner>.<method>", e.g. "CustTable.init" or "Grid.selectionChanged", or pass owner. Names match case-insensitively. ' +
+      'Output is capped by maxChars (default 60000) and reports truncation.',
     {
       objectName: z.string().min(1),
-      methodName: z.string().min(1),
+      methodName: z.string().min(1).optional().describe('Method name; on forms "<owner>.<method>" also works. Omit to list the methods.'),
       objectType: z.enum(CODE_TYPES).optional().describe('Narrow to one element type when names collide.'),
+      owner: z.string().min(1).optional().describe('Forms only: "form", or the data source, "DataSource.Field" or control that owns the method.'),
       maxChars: z.number().int().min(500).max(500_000).optional().describe('Maximum source characters to return.'),
     },
     READ_ONLY_TOOL,
