@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`find_extensions`: Chain of Command and event-handler discovery.** The indexer reads every class's source for
+  `[ExtensionOf(...)]` (with wrapper methods: same-named methods that call `next`), `[PreHandlerFor]`,
+  `[PostHandlerFor]`, `[SubscribesTo]`, `[DataEventHandler]` and the form, form data source, form data field and form
+  control event-handler attributes, into a new table `ax_extension_points`. `find_extensions(name, type?, member?,
+  element?)` lists them per target, local custom rows first in the gateway. No compiler XRef is needed, so it works
+  for the hosted standard index and for unbuilt custom code. Extension classes also get `extension_of` /
+  `event_handler` rows in `ax_xref`, so `find_references` and `analyze_impact` list them. **Additive schema change**
+  guarded by its own `extensions_version` meta key (like `relations_version`): an older index re-reads every class
+  once on its next `index` run, and a hosted bundle without the table answers with a note to re-index.
+  The Visual Studio extension (0.2.5) bundles the gateway with the new merge route.
 - **Golden-master test for every read-only tool.** `tests/goldenMaster.test.ts` indexes a fixture model
   (`tests/fixtures/golden`: tables, classes, a form, an entity, security, labels in two languages, and a custom
   package with Chain of Command classes, event handlers and a table extension) and compares each tool's output

@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import fs from 'fs';
 import type { AxParam, AxRelationConstraint } from './parser.js';
+import type { ExtensionPoint } from '../xpp/extensionPoints.js';
 import { createUsageSchema } from './xrefUsage.js';
 import { createTraceSchema } from './traces.js';
 import { createReleasePlanSchema } from './releasePlans.js';
@@ -208,6 +209,23 @@ export function openDb(dbPath: string): Database {
       extra TEXT NOT NULL DEFAULT '{}'
     );
 
+    -- Extension points declared in class source: Chain of Command classes and wrappers, pre/post handlers,
+    -- delegate subscribers and data/form event handlers (src/xpp/extensionPoints.ts). object_id is the
+    -- extension class; target_* name the extended object. Filled while EXTENSIONS_VERSION is recorded.
+    CREATE TABLE IF NOT EXISTS ax_extension_points (
+      id INTEGER PRIMARY KEY,
+      object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      class_name TEXT NOT NULL,
+      method TEXT NOT NULL DEFAULT '',
+      target_type TEXT NOT NULL,
+      target_name TEXT NOT NULL,
+      target_element TEXT NOT NULL DEFAULT '',
+      target_member TEXT NOT NULL DEFAULT '',
+      event TEXT NOT NULL DEFAULT '',
+      line INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE VIRTUAL TABLE IF NOT EXISTS ax_fts
       USING fts5(name, type, package, content=ax_objects, content_rowid=id);
 
@@ -260,6 +278,8 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_relations_object_id ON ax_relations(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_owner ON ax_relations(kind, owner COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_related ON ax_relations(kind, related COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS idx_ax_extension_points_object_id ON ax_extension_points(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_extension_points_target ON ax_extension_points(target_name COLLATE NOCASE, target_type);
 
     CREATE TABLE IF NOT EXISTS ax_meta (
       key TEXT PRIMARY KEY,
@@ -303,6 +323,15 @@ export const LABEL_IDS_SCHEMA_VERSION = 3;
  */
 export const RELATIONS_VERSION = 1;
 
+/**
+ * Version of the extension-point extraction (`ax_extension_points` and the `extension_of` / `event_handler`
+ * rows of `ax_xref`), recorded as `extensions_version` in `ax_meta`. Kept apart from INDEX_SCHEMA_VERSION like
+ * RELATIONS_VERSION. An index run re-reads every class while the recorded value is lower.
+ *   1  [ExtensionOf] classes and their `next` wrappers, pre/post handlers, delegate subscribers, data and
+ *      form event handlers.
+ */
+export const EXTENSIONS_VERSION = 1;
+
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
   builtAt: 'built_at',
@@ -324,6 +353,8 @@ export const META_KEYS = {
   ftsPending: 'fts_pending',
   /** RELATIONS_VERSION of the run that last filled `ax_relations`; absent on older indexes. */
   relationsVersion: 'relations_version',
+  /** EXTENSIONS_VERSION of the run that last filled `ax_extension_points`; absent on older indexes. */
+  extensionsVersion: 'extensions_version',
 } as const;
 
 export function setMeta(db: Database, key: string, value: string): void {
@@ -440,6 +471,9 @@ export function upsertFields(db: Database, objectId: number | bigint, fields: Fi
 
   insertMany(fields);
 }
+
+/** One extension point of a class, as src/xpp/extensionPoints.ts extracts it. */
+export type ExtensionPointInput = ExtensionPoint;
 
 export type RelationKind = 'table' | 'entity' | 'datasource';
 
@@ -770,6 +804,30 @@ export function createIndexWriter(db: Database) {
     }
   };
 
+  const deleteExtensionPoints = db.prepare(`DELETE FROM ax_extension_points WHERE object_id = ?`);
+  const insertExtensionPoint = db.prepare(`
+    INSERT INTO ax_extension_points (object_id, kind, class_name, method, target_type, target_name,
+      target_element, target_member, event, line)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertExtensionPoints = (objectId: number | bigint, className: string, points: ExtensionPointInput[]) => {
+    deleteExtensionPoints.run(objectId);
+    for (const p of points) {
+      insertExtensionPoint.run(
+        objectId,
+        p.kind,
+        className,
+        p.method,
+        p.targetType,
+        p.targetName,
+        p.targetElement,
+        p.targetMember,
+        p.event,
+        p.line
+      );
+    }
+  };
+
   const deleteMethods = db.prepare(`DELETE FROM ax_methods WHERE object_id = ?`);
   const insertMethod = db.prepare(`
     INSERT INTO ax_methods (object_id, name, access_modifier, return_type, params, is_static, is_abstract)
@@ -877,6 +935,9 @@ export function createIndexWriter(db: Database) {
     },
     upsertRelations(objectId: number | bigint, relations: RelationInput[]): void {
       insertRelations(objectId, relations || []);
+    },
+    upsertExtensionPoints(objectId: number | bigint, className: string, points: ExtensionPointInput[]): void {
+      insertExtensionPoints(objectId, className, points || []);
     },
     upsertLabels(labels: LabelInput[], sourceFile: string): void {
       if (!labels || labels.length === 0) {

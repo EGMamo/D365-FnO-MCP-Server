@@ -71,8 +71,21 @@ function addUsages(db: Database, usages: UsageSeed[]) {
   }
 }
 
+/** kind, class_name, method, target_type, target_name, target_element, target_member, event */
+type PointSeed = [string, string, string, string, string, string, string, string];
+
+/** Extension points as the index would leave them; the extension class must be one of the seeded objects. */
+function addPoints(db: Database, points: PointSeed[]) {
+  const insert = db.prepare(`INSERT INTO ax_extension_points
+    (object_id, kind, class_name, method, target_type, target_name, target_element, target_member, event, line)
+    VALUES ((SELECT id FROM ax_objects WHERE type = 'Class' AND name = ?), ?, ?, ?, ?, ?, ?, ?, ?, 1)`);
+  for (const [kind, cls, ...rest] of points) insert.run(cls, kind, cls, ...rest);
+  db.prepare(`INSERT OR REPLACE INTO ax_meta (key, value, updated_at) VALUES ('extensions_version', '1', '')`).run();
+}
+
 interface Scenario {
   objects?: SeedObject[];
+  points?: PointSeed[];
   xrefs?: XrefSeed[];
   usages?: UsageSeed[];
   /** What the hosted server answers to every call. */
@@ -80,8 +93,9 @@ interface Scenario {
 }
 
 /** A strategy run against a seeded local database and a hosted server that always gives the same answer. */
-function setup({ objects = [], xrefs = [], usages = [], hosted = json([]) }: Scenario = {}) {
+function setup({ objects = [], points = [], xrefs = [], usages = [], hosted = json([]) }: Scenario = {}) {
   const db = seedDb(objects);
+  addPoints(db, points);
   addXrefs(db, xrefs);
   addUsages(db, usages);
   const localIndex: LocalIndex = {
@@ -138,7 +152,7 @@ const namesOf = (rows: Row[]): unknown[] => rows.map((row) => row.name);
 
 describe('xrefStrategies', () => {
   it('covers exactly the reference, impact and usage tools', () => {
-    expect(Object.keys(xrefStrategies).sort()).toEqual(['analyze_impact', 'find_references', 'find_usages']);
+    expect(Object.keys(xrefStrategies).sort()).toEqual(['analyze_impact', 'find_extensions', 'find_references', 'find_usages']);
   });
 });
 
@@ -713,5 +727,72 @@ describe('analyze_impact', () => {
       expect(impactOf(result).totals.objects).toBe(2);
       expect(warningsOf(result)).toEqual(['hosted unavailable: the hosted answer is not an impact result']);
     });
+  });
+});
+
+describe('find_extensions', () => {
+  const objects: SeedObject[] = [
+    { type: 'Class', name: 'CustTable_Contoso_Extension', package: 'Contoso', model: 'Contoso' },
+    { type: 'Class', name: 'ContosoCustHandlers', package: 'Contoso', model: 'Contoso' },
+  ];
+  const points: PointSeed[] = [
+    ['coc', 'CustTable_Contoso_Extension', '', 'Table', 'CustTable', '', '', ''],
+    ['coc', 'CustTable_Contoso_Extension', 'insert', 'Table', 'CustTable', '', 'insert', ''],
+    ['post', 'ContosoCustHandlers', 'CustTable_Post_insert', 'Table', 'CustTable', '', 'insert', ''],
+  ];
+  const hostedPoint = {
+    kind: 'coc', extensionClass: 'CustTable_ISV_Extension', method: 'insert', targetType: 'Table', targetName: 'CustTable',
+    targetElement: '', targetMember: 'insert', event: '', line: 7, package: 'ISV', model: 'ISV',
+  };
+  const hostedAnswer = (extensions: Row[], extra: Row = {}) => ({
+    target: { name: 'CustTable', type: null, member: null, element: null },
+    targetIndexed: true,
+    summary: {},
+    extensions,
+    truncated: false,
+    notes: ['Read from class source at index time.'],
+    ...extra,
+  });
+
+  it('lists the custom extension points first, then the hosted ones, and counts them per kind', async () => {
+    const { run, upstream } = setup({ objects, points, hosted: json(hostedAnswer([hostedPoint])) });
+    const result = payloadOf(await run('find_extensions', { name: 'CustTable' })) as Row & { extensions: Row[] };
+    expect(result.extensions.map((row) => [row.extensionClass, row.source])).toEqual([
+      ['CustTable_Contoso_Extension', 'local'],
+      ['CustTable_Contoso_Extension', 'local'],
+      ['ContosoCustHandlers', 'local'],
+      ['CustTable_ISV_Extension', 'hosted'],
+    ]);
+    expect(result.summary).toEqual({ coc: 3, post: 1 });
+    // The custom CustTable is not in the local index, but the hosted side holds it: no "not in this index" note.
+    expect(result.targetIndexed).toBe(true);
+    expect((result.notes as string[]).some((note) => note.includes('is not in this index'))).toBe(false);
+    expect(upstream.callTool).toHaveBeenCalledWith('find_extensions', { name: 'CustTable' });
+  });
+
+  it('lists a point both sides report once, as the local row', async () => {
+    const twin = { ...hostedPoint, kind: 'post', extensionClass: 'ContosoCustHandlers', method: 'CustTable_Post_insert' };
+    const { run } = setup({ objects, points, hosted: json(hostedAnswer([twin])) });
+    const result = payloadOf(await run('find_extensions', { name: 'CustTable', member: 'insert' })) as { extensions: Row[] };
+    const handlers = result.extensions.filter((row) => row.kind === 'post');
+    expect(handlers).toHaveLength(1);
+    expect(handlers[0]).toMatchObject({ source: 'local', shadowedHosted: true });
+  });
+
+  it('keeps the local answer with a warning when the hosted server has no find_extensions', async () => {
+    const { run } = setup({ objects, points, hosted: failed('MCP error -32602: Tool find_extensions not found') });
+    const result = await run('find_extensions', { name: 'CustTable' });
+    const payload = payloadOf(result) as { extensions: Row[]; targetIndexed: boolean; notes: string[] };
+    expect(payload.extensions).toHaveLength(3);
+    expect(payload.targetIndexed).toBe(false);
+    expect(payload.notes.some((note) => note.includes('CustTable is not in this index'))).toBe(true);
+    expect(warningsOf(result)).toEqual([expect.stringMatching(/^hosted unavailable: .*find_extensions not found/)]);
+  });
+
+  it('cuts the merged list to limit and says it was truncated', async () => {
+    const { run } = setup({ objects, points, hosted: json(hostedAnswer([hostedPoint])) });
+    const result = payloadOf(await run('find_extensions', { name: 'CustTable', limit: 2 })) as { extensions: Row[]; truncated: boolean };
+    expect(result.extensions).toHaveLength(2);
+    expect(result.truncated).toBe(true);
   });
 });

@@ -10,12 +10,30 @@ import { createHash } from 'crypto';
 import { logger } from '../utils/logger.js';
 import { detectAppVersionFromPackagesDir, parseAppVersion } from './appVersion.js';
 import { VERSION } from '../version.js';
+import { extractExtensionPoints, type ExtensionPoint } from '../xpp/extensionPoints.js';
 
 /** Above this share of failed parses the scan is treated as untrustworthy and pruning is skipped. */
 const MAX_PRUNE_ERROR_RATIO = 0.5;
 
 /** Minimum share of the already-indexed objects a scan must overlap before pruning is allowed. */
 const MIN_SCANNED_OBJECT_RATIO = 0.5;
+
+/**
+ * One `ax_xref` row per extended object: `extension_of` from a Chain of Command class, `event_handler` from a
+ * class with handlers for it. find_references and analyze_impact then list the extension classes.
+ */
+function extensionXrefs(className: string, points: ExtensionPoint[]): dbUtils.XrefInput[] {
+  const seen = new Set<string>();
+  const out: dbUtils.XrefInput[] = [];
+  for (const p of points) {
+    const xrefKind = p.kind === 'coc' ? 'extension_of' : 'event_handler';
+    const key = `${xrefKind}|${p.targetType}|${p.targetName.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ fromType: 'Class', fromName: className, toType: p.targetType, toName: p.targetName, xrefKind });
+  }
+  return out;
+}
 
 /** Object types whose files declare relations; re-read once by an index that predates `ax_relations`. */
 const RELATION_SOURCE_TYPES = new Set(['Table', 'TableExtension', 'DataEntity', 'DataEntityExtension']);
@@ -208,6 +226,9 @@ export async function buildIndex(
   // An index filled before relations were extracted re-reads the files that declare them, once.
   const builtRelations = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.relationsVersion) ?? 0);
   const rereadRelations = builtRelations < dbUtils.RELATIONS_VERSION;
+  // Likewise, an index filled before extension points were extracted re-reads every class, once.
+  const builtExtensions = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.extensionsVersion) ?? 0);
+  const rereadExtensions = builtExtensions < dbUtils.EXTENSIONS_VERSION;
   const relabel = builtSchema < dbUtils.LABEL_IDS_SCHEMA_VERSION;
   const ftsPending = dbUtils.getMeta(db, dbUtils.META_KEYS.ftsPending) === '1';
   const hasLabels = db.prepare(`SELECT 1 FROM ax_labels LIMIT 1`).get() !== undefined;
@@ -367,6 +388,9 @@ export async function buildIndex(
           for (const iface of parsed.implements) {
             xrefs.push({ fromType: 'Class', fromName: file.name, toType: 'Class', toName: iface, xrefKind: 'implements' });
           }
+          const points = extractExtensionPoints(parsed.declaration, parsed.methodSources);
+          writer.upsertExtensionPoints(objectId, file.name, points);
+          xrefs.push(...extensionXrefs(file.name, points));
           break;
         }
         case 'Enum': {
@@ -615,7 +639,8 @@ export async function buildIndex(
           // mtime suggests the content is unchanged. Any mtime change counts, not
           // only a newer one: restoring an older copy keeps that copy's time.
           const samePath = existing?.file_path === file.filePath;
-          const reread = rereadRelations && RELATION_SOURCE_TYPES.has(file.type);
+          const reread =
+            (rereadRelations && RELATION_SOURCE_TYPES.has(file.type)) || (rereadExtensions && file.type === 'Class');
           if (!force && !reread && existing && samePath && existing.file_mtime === file.mtime) {
             stats.skipped++;
             continue;
@@ -740,6 +765,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     dbUtils.setMeta(db, dbUtils.META_KEYS.indexDurationMs, String(durationMs));
     dbUtils.setMeta(db, dbUtils.META_KEYS.schemaVersion, String(dbUtils.INDEX_SCHEMA_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.relationsVersion, String(dbUtils.RELATIONS_VERSION));
+    dbUtils.setMeta(db, dbUtils.META_KEYS.extensionsVersion, String(dbUtils.EXTENSIONS_VERSION));
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
