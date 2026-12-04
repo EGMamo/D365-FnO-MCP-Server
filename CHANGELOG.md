@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Four more performance rules in `check_xpp_best_practices`.** `QueryInLoop` (a select inside any while, for, do
+  or while select loop; a braced nested while select stays `NestedSearch`), `UpdateInLoop` (record-by-record
+  `update()` in a loop; suggests `update_recordset`), `ForUpdateOutsideTts` (a record selected `forupdate` is
+  updated or deleted with no `ttsbegin` before it in the method) and `WhereNotIndexed` (Info, opt-in: runs only when
+  named in `rules`; a select whose where clause uses no leading field of any enabled index of the buffer's table,
+  read from the indexed table XML; temporary and parameter tables are skipped).
 - **`search_symbols` takes `Object.member`.** `CustTable.insert` or `SalesTable.SalesId` lists that object's fields
   and methods, exact member first, then members the name prefixes; fields added by its table extensions and Chain
   of Command wrappers of the method are listed too. `*` makes either part a prefix (`Cust*.ins*`, `CustTable.*`).

@@ -33,7 +33,7 @@ function axTable(name: string, fields: string[], methods: Record<string, string>
   const f = fields.map((x) => `<AxTableField i:type="AxTableFieldString"><Name>${x}</Name></AxTableField>`).join('');
   return `<?xml version="1.0" encoding="utf-8"?><AxTable xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>${name}</Name>
 <SourceCode><Declaration><![CDATA[\npublic class ${name} extends common\n{\n}\n]]></Declaration><Methods>${m}</Methods></SourceCode>
-<Fields>${f}</Fields></AxTable>`;
+<Fields>${f}</Fields><Indexes><AxTableIndex><Name>IdIdx</Name><Fields><AxTableIndexField><DataField>${fields[0]}</DataField></AxTableIndexField></Fields></AxTableIndex></Indexes></AxTable>`;
 }
 
 describe('X++ scanner', () => {
@@ -108,6 +108,33 @@ describe('X++ best-practice rules', () => {
       'SelectForUpdateAbsent', 'SelectUsingFirstOnly', 'BooleanExpressionWithLiteral', 'CatchAllWithEmptyHandlers', 'TODOComments',
     ]));
     expect(rulesOf('void m()\n{\n    MyTable t;\n    select firstonly t where t.A == 1;\n}')).toEqual([]);
+  });
+
+  it('flags a select in any loop once, leaving a braced nested while select to NestedSearch', () => {
+    const forLoop = 'void m()\n{\n    MyTable t;\n    for (i = 1; i <= 10; i++)\n    {\n        select firstonly t where t.Id == i;\n    }\n}';
+    expect(rulesOf(forLoop)).toEqual(['QueryInLoop']);
+    const whileLoop = 'void m()\n{\n    MyTable t; Other o;\n    while select t\n    {\n        select firstonly o where o.Id == t.Id;\n        while select o where o.Id == t.Id\n        {\n        }\n    }\n}';
+    const findings = checkXppMethods([{ name: 'm', source: whileLoop }]);
+    expect(findings.filter((f) => f.rule === 'QueryInLoop').map((f) => f.line)).toEqual([6]);
+    expect(findings.map((f) => f.rule)).toContain('NestedSearch');
+    // The loop's own select is not "in" the loop.
+    expect(rulesOf('void m()\n{\n    MyTable t;\n    while select t\n    {\n        info(t.Id);\n    }\n}')).toEqual([]);
+  });
+
+  it('flags record-by-record update in a loop', () => {
+    const src = 'void m()\n{\n    MyTable t;\n    ttsbegin;\n    while select forupdate t\n    {\n        t.Qty = 0;\n        t.update();\n    }\n    ttscommit;\n}';
+    expect(rulesOf(src)).toEqual(['UpdateInLoop']);
+  });
+
+  it('flags a forupdate record written with no ttsbegin before it, and not one written inside a transaction', () => {
+    const outside = 'void m()\n{\n    MyTable t;\n    select firstonly forupdate t where t.Id == 1;\n    t.Qty = 2;\n    t.update();\n}';
+    expect(rulesOf(outside)).toEqual(['ForUpdateOutsideTts']);
+    const inside = 'void m()\n{\n    MyTable t;\n    ttsbegin;\n    select firstonly forupdate t where t.Id == 1;\n    t.Qty = 2;\n    t.update();\n    ttscommit;\n}';
+    expect(rulesOf(inside)).toEqual([]);
+    const committedFirst = 'void m()\n{\n    MyTable t;\n    ttsbegin;\n    ttscommit;\n    select firstonly forupdate t where t.Id == 1;\n    t.delete();\n}';
+    expect(rulesOf(committedFirst)).toEqual(['ForUpdateOutsideTts']);
+    // Selected forupdate but never written: SelectForUpdateAbsent's finding, not this one.
+    expect(rulesOf('void m()\n{\n    MyTable t;\n    select firstonly forupdate t where t.Id == 1;\n}')).toEqual(['SelectForUpdateAbsent']);
   });
 
   it('flags public methods without documentation', () => {
@@ -231,6 +258,16 @@ describe('code quality tools', () => {
     expect(json.findings.map((f: { rule: string }) => f.rule)).toContain('BalancedTtsStatement');
     expect(json.summary.Error).toBeGreaterThan(0);
     expect(json.attribution).toContain('AppChecker');
+  });
+
+  it('check_xpp_best_practices runs WhereNotIndexed only when it is named', async () => {
+    const source = 'void m()\n{\n    MyTable t;\n    select firstonly t where t.Qty == 1;\n    select firstonly t where t.Id == 1;\n    select firstonly t where t.RecId == 5;\n    Unknown u;\n    select firstonly u where u.X == 1;\n}';
+    const plain = await call('check_xpp_best_practices', { source });
+    expect(plain.json.byRule.WhereNotIndexed).toBeUndefined();
+    const { json } = await call('check_xpp_best_practices', { source, rules: ['WhereNotIndexed'] });
+    expect(json.findings.map((f: { rule: string; line: number }) => [f.rule, f.line])).toEqual([['WhereNotIndexed', 4]]);
+    expect(json.findings[0].message).toContain('indexes start with Id');
+    expect(json.notes.some((note: string) => note.includes('skipped selects on Unknown'))).toBe(true);
   });
 
   it('check_xpp_best_practices checks CoC next against the indexed target', async () => {
