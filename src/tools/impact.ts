@@ -94,6 +94,18 @@ export function explainSearchHits<T extends { name: string; type: string; packag
         explanation: `No object or member name matched; the curated glossary maps "${query}" (term '${glossaryTerm}') to ${hit.type} ${hit.name}.`,
       };
     }
+    const { memberMatch } = hit as { memberMatch?: unknown };
+    if (typeof member === 'string' && (memberMatch === 'exact' || memberMatch === 'prefix')) {
+      const kind = typeof memberType === 'string' ? memberType.toLowerCase() : 'member';
+      return {
+        hit,
+        match: memberMatch,
+        explanation:
+          memberMatch === 'exact'
+            ? `Dotted query "${query}": ${hit.type} ${hit.name} has the ${kind} ${member}.`
+            : `Dotted query "${query}": ${hit.type} ${hit.name} has the ${kind} ${member}, whose name starts with the member part.`,
+      };
+    }
     if (typeof member === 'string') {
       const kind = typeof memberType === 'string' ? memberType.toLowerCase() : 'member';
       return {
