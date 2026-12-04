@@ -31,11 +31,35 @@
         },
         {
           "id": "<volatile>",
+          "from_type": "Class",
+          "from_name": "GoldCustEventHandlers",
+          "to_type": "Table",
+          "to_name": "GoldCustTable",
+          "xref_kind": "event_handler"
+        },
+        {
+          "id": "<volatile>",
           "from_type": "TableExtension",
           "from_name": "GoldCustTable.GoldenExt",
           "to_type": "Table",
           "to_name": "GoldCustTable",
           "xref_kind": "extends"
+        },
+        {
+          "id": "<volatile>",
+          "from_type": "Class",
+          "from_name": "GoldCustTable_GoldenExt_Extension",
+          "to_type": "Table",
+          "to_name": "GoldCustTable",
+          "xref_kind": "extension_of"
+        },
+        {
+          "id": "<volatile>",
+          "from_type": "Class",
+          "from_name": "GoldCustEventHandlers",
+          "to_type": "Form",
+          "to_name": "GoldCustTable",
+          "xref_kind": "event_handler"
         },
         {
           "id": "<volatile>",
@@ -54,7 +78,24 @@
       "type": "Class"
     },
     "content": [
-      []
+      [
+        {
+          "id": "<volatile>",
+          "from_type": "Class",
+          "from_name": "GoldCustEventHandlers",
+          "to_type": "Class",
+          "to_name": "GoldCustPosting",
+          "xref_kind": "event_handler"
+        },
+        {
+          "id": "<volatile>",
+          "from_type": "Class",
+          "from_name": "GoldCustPosting_GoldenExt_Extension",
+          "to_type": "Class",
+          "to_name": "GoldCustPosting",
+          "xref_kind": "extension_of"
+        }
+      ]
     ]
   }
 ]

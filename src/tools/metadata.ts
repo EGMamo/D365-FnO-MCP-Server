@@ -10,6 +10,7 @@ import { entitySemanticSections } from '../indexer/semantic.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import type { ArtifactDescription } from '../server/serverStatus.js';
 import { analyzeImpact, explainSearchHits } from './impact.js';
+import { findExtensions } from '../indexer/extensionPoints.js';
 
 /** Every object type the indexer stores, for tools that accept any indexed type. */
 const INDEXED_OBJECT_TYPES = [
@@ -149,6 +150,25 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
       if (!method) return { content: [{ type: 'text', text: `Method ${methodName} not found in ${className}.` }] };
       return { content: [{ type: 'text', text: JSON.stringify(method) }] };
     }
+  );
+
+  server.tool(
+    'find_extensions',
+    'Chain of Command classes, wrapper methods and event handlers for a class, table, form or entity, read from class source at index time ' +
+      '(no compiler XRef needed). kind is coc (an [ExtensionOf] class; a row with targetMember is a method that calls next), pre, post, ' +
+      'delegate ([SubscribesTo]), data (DataEventHandler) or form, formDataSource, formDataField, formControl. Use member for one method ' +
+      'or delegate, element for a form data source or control.',
+    {
+      name: z.string().min(1).max(200).describe('The extended object: class, table, form, data entity, view or map.'),
+      type: z.enum(['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map']).optional(),
+      member: z.string().min(1).max(200).optional().describe('Method or delegate that is wrapped or handled, e.g. insert or validateWrite.'),
+      element: z.string().min(1).max(200).optional().describe('Form data source, DataSource.Field, or control name.'),
+      limit: z.number().int().min(1).max(500).default(100),
+    },
+    READ_ONLY_TOOL,
+    async ({ name, type, member, element, limit }) => ({
+      content: [{ type: 'text', text: JSON.stringify(findExtensions(db, { name, type, member, element, limit })) }],
+    })
   );
 
   server.tool(

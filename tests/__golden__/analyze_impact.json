@@ -34,9 +34,21 @@
                 "dependsOn": "Table:GoldCustTable"
               },
               {
+                "type": "Class",
+                "name": "GoldCustEventHandlers",
+                "via": "event_handler",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
                 "type": "TableExtension",
                 "name": "GoldCustTable.GoldenExt",
                 "via": "extends",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
+                "type": "Class",
+                "name": "GoldCustTable_GoldenExt_Extension",
+                "via": "extension_of",
                 "dependsOn": "Table:GoldCustTable"
               }
             ]
@@ -60,11 +72,12 @@
           }
         ],
         "totals": {
-          "objects": 6,
+          "objects": 8,
           "byType": {
             "DataEntity": 1,
             "Form": 1,
             "Query": 1,
+            "Class": 2,
             "TableExtension": 1,
             "SecurityPrivilege": 1,
             "MenuItemDisplay": 1
@@ -127,21 +140,34 @@
                 "dependsOn": "Table:GoldCustTable"
               },
               {
+                "type": "Class",
+                "name": "GoldCustEventHandlers",
+                "via": "event_handler",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
                 "type": "TableExtension",
                 "name": "GoldCustTable.GoldenExt",
                 "via": "extends",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
+                "type": "Class",
+                "name": "GoldCustTable_GoldenExt_Extension",
+                "via": "extension_of",
                 "dependsOn": "Table:GoldCustTable"
               }
             ]
           }
         ],
         "totals": {
-          "objects": 6,
+          "objects": 8,
           "byType": {
             "Table": 2,
             "DataEntity": 1,
             "Form": 1,
             "Query": 1,
+            "Class": 2,
             "TableExtension": 1
           }
         },
