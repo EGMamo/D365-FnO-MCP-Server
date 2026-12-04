@@ -107,6 +107,13 @@ const CASES: Record<string, Args[]> = {
   search_labels: [{ query: 'blocked' }, { query: 'Debitor', language: 'de' }],
   resolve_label_by_language: [{ labelId: '@GoldLabels:CustTable', language: 'de' }],
   search_labels_fts: [{ query: 'customer blocked' }, { query: 'posting failed' }],
+  find_message_source: [
+    { text: 'Customer US-1001 is blocked and cannot be updated.' },
+    { text: 'Error: Posting failed for the customer. Contact your administrator.' },
+    { text: 'Debitor 4711 ist gesperrt und kann nicht aktualisiert werden.', language: 'de' },
+    { text: 'customer blocked' },
+    { text: 'Something entirely unrelated happened' },
+  ],
   // semantic
   get_entity_relationships: [{ entity: 'GoldCustomerEntity' }, { entity: 'GoldCustomers', includeIncoming: true }],
   resolve_business_term: [{ term: 'customer' }, { term: 'credit limit' }],

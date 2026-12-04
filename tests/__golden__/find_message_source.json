@@ -1,0 +1,301 @@
+[
+  {
+    "args": {
+      "text": "Customer US-1001 is blocked and cannot be updated."
+    },
+    "content": [
+      {
+        "text": "Customer US-1001 is blocked and cannot be updated.",
+        "language": null,
+        "matches": [
+          {
+            "labelId": "GoldLabels:CustBlocked",
+            "reference": "@GoldLabels:CustBlocked",
+            "language": "en-US",
+            "value": "Customer %1 is blocked and cannot be updated.",
+            "match": "exact",
+            "score": 1,
+            "placeholders": {
+              "%1": "US-1001"
+            },
+            "usages": [
+              {
+                "via": "code",
+                "objectType": "Class",
+                "objectName": "GoldCustPosting_GoldenExt_Extension",
+                "member": "post",
+                "line": 4,
+                "package": "GoldenExt",
+                "model": "GoldenExt"
+              },
+              {
+                "via": "code",
+                "objectType": "Table",
+                "objectName": "GoldCustTable",
+                "member": "validateWrite",
+                "line": 8,
+                "package": "GoldenApp",
+                "model": "GoldenApp"
+              }
+            ],
+            "usageCount": 2
+          }
+        ],
+        "notes": [
+          "Code usages are label references (@File:Id, @SYS123) in method source. A label passed through a variable, a macro or built at run time is not found; find_usages adds compiler call sites when an XRef snapshot is imported."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "text": "Error: Posting failed for the customer. Contact your administrator."
+    },
+    "content": [
+      {
+        "text": "Error: Posting failed for the customer. Contact your administrator.",
+        "language": null,
+        "matches": [
+          {
+            "labelId": "GoldLabels:PostFailed",
+            "reference": "@GoldLabels:PostFailed",
+            "language": "en-US",
+            "value": "Posting failed for the customer.",
+            "match": "contained",
+            "score": 0.685,
+            "placeholders": {},
+            "usages": [
+              {
+                "via": "code",
+                "objectType": "Class",
+                "objectName": "GoldCustPosting",
+                "member": "post",
+                "line": 9,
+                "package": "GoldenApp",
+                "model": "GoldenApp"
+              },
+              {
+                "via": "code",
+                "objectType": "Class",
+                "objectName": "GoldCustTable_GoldenExt_Extension",
+                "member": "validateWrite",
+                "line": 7,
+                "package": "GoldenExt",
+                "model": "GoldenExt"
+              }
+            ],
+            "usageCount": 2
+          }
+        ],
+        "notes": [
+          "Code usages are label references (@File:Id, @SYS123) in method source. A label passed through a variable, a macro or built at run time is not found; find_usages adds compiler call sites when an XRef snapshot is imported."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "text": "Debitor 4711 ist gesperrt und kann nicht aktualisiert werden.",
+      "language": "de"
+    },
+    "content": [
+      {
+        "text": "Debitor 4711 ist gesperrt und kann nicht aktualisiert werden.",
+        "language": "de",
+        "matches": [
+          {
+            "labelId": "GoldLabels:CustBlocked",
+            "reference": "@GoldLabels:CustBlocked",
+            "language": "de",
+            "value": "Debitor %1 ist gesperrt und kann nicht aktualisiert werden.",
+            "match": "exact",
+            "score": 1,
+            "placeholders": {
+              "%1": "4711"
+            },
+            "usages": [
+              {
+                "via": "code",
+                "objectType": "Class",
+                "objectName": "GoldCustPosting_GoldenExt_Extension",
+                "member": "post",
+                "line": 4,
+                "package": "GoldenExt",
+                "model": "GoldenExt"
+              },
+              {
+                "via": "code",
+                "objectType": "Table",
+                "objectName": "GoldCustTable",
+                "member": "validateWrite",
+                "line": 8,
+                "package": "GoldenApp",
+                "model": "GoldenApp"
+              }
+            ],
+            "usageCount": 2
+          }
+        ],
+        "notes": [
+          "Code usages are label references (@File:Id, @SYS123) in method source. A label passed through a variable, a macro or built at run time is not found; find_usages adds compiler call sites when an XRef snapshot is imported."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "text": "customer blocked"
+    },
+    "content": [
+      {
+        "text": "customer blocked",
+        "language": null,
+        "matches": [
+          {
+            "labelId": "GoldLabels:Blocked",
+            "reference": "@GoldLabels:Blocked",
+            "language": "en-US",
+            "value": "Blocked",
+            "match": "partial",
+            "score": 0.333,
+            "placeholders": {},
+            "usages": [
+              {
+                "via": "element",
+                "objectType": "Enum",
+                "objectName": "GoldCustStatus",
+                "member": "Blocked",
+                "line": 0,
+                "package": "GoldenApp",
+                "model": "GoldenApp"
+              }
+            ],
+            "usageCount": 1
+          },
+          {
+            "labelId": "GoldLabels:CustName",
+            "reference": "@GoldLabels:CustName",
+            "language": "en-US",
+            "value": "Customer name",
+            "match": "partial",
+            "score": 0.25,
+            "placeholders": {},
+            "usages": [
+              {
+                "via": "element",
+                "objectType": "Table",
+                "objectName": "GoldCustTable",
+                "member": "Name",
+                "line": 0,
+                "package": "GoldenApp",
+                "model": "GoldenApp"
+              },
+              {
+                "via": "element",
+                "objectType": "TableExtension",
+                "objectName": "GoldCustTable.GoldenExt",
+                "member": "ExtLoyaltyTier",
+                "line": 0,
+                "package": "GoldenExt",
+                "model": "GoldenExt"
+              }
+            ],
+            "usageCount": 2
+          },
+          {
+            "labelId": "GoldLabels:CustStatus",
+            "reference": "@GoldLabels:CustStatus",
+            "language": "en-US",
+            "value": "Customer status",
+            "match": "partial",
+            "score": 0.25,
+            "placeholders": {},
+            "usages": [
+              {
+                "via": "element",
+                "objectType": "Enum",
+                "objectName": "GoldCustStatus",
+                "member": "label",
+                "line": 0,
+                "package": "GoldenApp",
+                "model": "GoldenApp"
+              }
+            ],
+            "usageCount": 1
+          },
+          {
+            "labelId": "GoldLabels:CustAccount",
+            "reference": "@GoldLabels:CustAccount",
+            "language": "en-US",
+            "value": "Customer account",
+            "match": "partial",
+            "score": 0.25,
+            "placeholders": {},
+            "usages": [
+              {
+                "via": "element",
+                "objectType": "Edt",
+                "objectName": "GoldCustAccount",
+                "member": "label",
+                "line": 0,
+                "package": "GoldenApp",
+                "model": "GoldenApp"
+              }
+            ],
+            "usageCount": 1
+          },
+          {
+            "labelId": "GoldLabels:CustBlocked",
+            "reference": "@GoldLabels:CustBlocked",
+            "language": "en-US",
+            "value": "Customer %1 is blocked and cannot be updated.",
+            "match": "partial",
+            "score": 0.222,
+            "placeholders": {},
+            "usages": [
+              {
+                "via": "code",
+                "objectType": "Class",
+                "objectName": "GoldCustPosting_GoldenExt_Extension",
+                "member": "post",
+                "line": 4,
+                "package": "GoldenExt",
+                "model": "GoldenExt"
+              },
+              {
+                "via": "code",
+                "objectType": "Table",
+                "objectName": "GoldCustTable",
+                "member": "validateWrite",
+                "line": 8,
+                "package": "GoldenApp",
+                "model": "GoldenApp"
+              }
+            ],
+            "usageCount": 2
+          }
+        ],
+        "notes": [
+          "Only partial matches (shared words): check the label text against the message before relying on it.",
+          "Code usages are label references (@File:Id, @SYS123) in method source. A label passed through a variable, a macro or built at run time is not found; find_usages adds compiler call sites when an XRef snapshot is imported."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "text": "Something entirely unrelated happened"
+    },
+    "content": [
+      {
+        "text": "Something entirely unrelated happened",
+        "language": null,
+        "matches": [],
+        "notes": [
+          "No label text matches. The message may be a literal string in code, come from the kernel or a .NET assembly, or be built from several labels; try a distinctive part of it, or pass language when the message is not in en-US.",
+          "Code usages are label references (@File:Id, @SYS123) in method source. A label passed through a variable, a macro or built at run time is not found; find_usages adds compiler call sites when an XRef snapshot is imported."
+        ]
+      }
+    ]
+  }
+]
