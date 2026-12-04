@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`search_symbols` takes `Object.member`.** `CustTable.insert` or `SalesTable.SalesId` lists that object's fields
+  and methods, exact member first, then members the name prefixes; fields added by its table extensions and Chain
+  of Command wrappers of the method are listed too. `*` makes either part a prefix (`Cust*.ins*`, `CustTable.*`).
+  An object named like the query (a table extension such as `CustTable.Contoso`) still comes first, and a dotted
+  query that matches no member falls back to the usual search. Rows say how the member matched (`memberMatch`), and
+  the gateway ranks an exact member from either side ahead of a prefix one. Visual Studio extension 0.2.7.
 - **`find_message_source`: trace an error or infolog message to its label and code.** Paste the message as shown:
   the tool searches label text in full-text (any language, or one), reads `%1`..`%9` as wildcards and ranks labels
   as exact, contained in a longer message, or partial word overlap, with the value each placeholder stood for. Each

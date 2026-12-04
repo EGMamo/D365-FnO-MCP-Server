@@ -199,5 +199,187 @@
     "content": [
       []
     ]
+  },
+  {
+    "args": {
+      "query": "GoldCustTable.validateWrite"
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustTable",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "validateWrite",
+          "memberType": "Method",
+          "memberMatch": "exact"
+        },
+        {
+          "name": "GoldCustTable_GoldenExt_Extension",
+          "type": "Class",
+          "package": "GoldenExt",
+          "id": "<volatile>",
+          "member": "validateWrite",
+          "memberType": "Method",
+          "memberMatch": "exact"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "GoldCustTable.Ext"
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustTable.GoldenExt",
+          "type": "TableExtension",
+          "package": "GoldenExt",
+          "id": "<volatile>",
+          "member": "ExtLoyaltyTier",
+          "memberType": "Field",
+          "memberMatch": "prefix"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "GoldCust*.p*",
+      "explain": true
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustPosting",
+          "type": "Class",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "post",
+          "memberType": "Method",
+          "memberMatch": "prefix",
+          "match": "prefix",
+          "explanation": "Dotted query \"GoldCust*.p*\": Class GoldCustPosting has the method post, whose name starts with the member part."
+        },
+        {
+          "name": "GoldCustPostingBase",
+          "type": "Class",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "post",
+          "memberType": "Method",
+          "memberMatch": "prefix",
+          "match": "prefix",
+          "explanation": "Dotted query \"GoldCust*.p*\": Class GoldCustPostingBase has the method post, whose name starts with the member part."
+        },
+        {
+          "name": "GoldCustTrans",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "Posted",
+          "memberType": "Field",
+          "memberMatch": "prefix",
+          "match": "prefix",
+          "explanation": "Dotted query \"GoldCust*.p*\": Table GoldCustTrans has the field Posted, whose name starts with the member part."
+        },
+        {
+          "name": "GoldCustPostingBase",
+          "type": "Class",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "parmAccountNum",
+          "memberType": "Method",
+          "memberMatch": "prefix",
+          "match": "prefix",
+          "explanation": "Dotted query \"GoldCust*.p*\": Class GoldCustPostingBase has the method parmAccountNum, whose name starts with the member part."
+        },
+        {
+          "name": "GoldCustEventHandlers",
+          "type": "Class",
+          "package": "GoldenExt",
+          "id": "<volatile>",
+          "member": "PostButton_OnClicked",
+          "memberType": "Method",
+          "memberMatch": "prefix",
+          "match": "prefix",
+          "explanation": "Dotted query \"GoldCust*.p*\": Class GoldCustEventHandlers has the method PostButton_OnClicked, whose name starts with the member part."
+        },
+        {
+          "name": "GoldCustPosting_GoldenExt_Extension",
+          "type": "Class",
+          "package": "GoldenExt",
+          "id": "<volatile>",
+          "member": "post",
+          "memberType": "Method",
+          "memberMatch": "prefix",
+          "match": "prefix",
+          "explanation": "Dotted query \"GoldCust*.p*\": Class GoldCustPosting_GoldenExt_Extension has the method post, whose name starts with the member part."
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "GoldCustTable.GoldenExt"
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustTable.GoldenExt",
+          "type": "TableExtension",
+          "package": "GoldenExt",
+          "id": "<volatile>"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "GoldCustTrans.*",
+      "type": "Table"
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustTrans",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "Posted",
+          "memberType": "Field",
+          "memberMatch": "prefix"
+        },
+        {
+          "name": "GoldCustTrans",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "AmountCur",
+          "memberType": "Field",
+          "memberMatch": "prefix"
+        },
+        {
+          "name": "GoldCustTrans",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "TransDate",
+          "memberType": "Field",
+          "memberMatch": "prefix"
+        },
+        {
+          "name": "GoldCustTrans",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "AccountNum",
+          "memberType": "Field",
+          "memberMatch": "prefix"
+        }
+      ]
+    ]
   }
 ]

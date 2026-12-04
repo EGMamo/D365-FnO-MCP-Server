@@ -126,6 +126,19 @@ describe('search_symbols', () => {
     ]);
   });
 
+  it('ranks dotted hits by how the member matched, an exact hosted member ahead of a local prefix one', async () => {
+    const custom: SeedObject[] = [
+      { type: 'TableExtension', name: 'CustTable.Contoso', package: 'ContosoPkg', fields: [{ name: 'insertedBy' }] },
+    ];
+    const hostedMember = { name: 'CustTable', type: 'Table', package: 'ApplicationSuite', id: 5, member: 'insert', memberType: 'Method', memberMatch: 'exact' };
+    const { run } = setup(custom, json([hostedMember]));
+    const rows = rowsOf(await run('search_symbols', { query: 'CustTable.insert', explain: true }));
+    expect(rows.map((row) => [row.name, row.member, row.source, row.match])).toEqual([
+      ['CustTable', 'insert', 'hosted', 'exact'],
+      ['CustTable.Contoso', 'insertedBy', 'local', 'prefix'],
+    ]);
+  });
+
   it('sends the caller\'s raw arguments upstream, without the defaults the local parse added', async () => {
     const { run, upstream } = setup(localObjects, json(hostedHits));
     await run('search_symbols', { query: 'CustTable', type: 'Table' });
