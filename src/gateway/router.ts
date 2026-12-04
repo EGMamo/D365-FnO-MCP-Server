@@ -31,6 +31,7 @@ export const MERGE_TOOL_NAMES: readonly string[] = [
   'find_field_access',
   'find_references',
   'find_extensions',
+  'find_message_source',
   'analyze_impact',
   'find_usages',
 ];

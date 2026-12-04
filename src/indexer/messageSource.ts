@@ -1,0 +1,261 @@
+/**
+ * find_message_source: from the text of a runtime message (an infolog line, an error dialog) to the labels
+ * that produce it and the code that uses those labels. `%1`..`%9` in a label match any text, so a message
+ * with filled-in values still finds its label.
+ */
+import type { SQLInputValue } from 'node:sqlite';
+import type { Database } from './db.js';
+import { getMeta, LABEL_REFS_VERSION, META_KEYS } from './db.js';
+
+export type MessageMatchKind = 'exact' | 'contained' | 'partial';
+
+export interface LabelUsage {
+  /** Where the label is used: `code` (method source) or `element` (a field, object or enum value label). */
+  via: 'code' | 'element';
+  objectType: string;
+  objectName: string;
+  /** Method (code), or field / enum value / property (element). */
+  member: string;
+  /** 1-based line in the method source; 0 for element labels. */
+  line: number;
+  package: string;
+  model: string;
+}
+
+export interface MessageMatch {
+  labelId: string;
+  /** How code references it: `@File:Id` or `@SYS123`. */
+  reference: string;
+  language: string;
+  value: string;
+  match: MessageMatchKind;
+  /** 0..1: 1 for an exact match, lower for a label found inside the text or sharing words with it. */
+  score: number;
+  /** Text each placeholder stood for in the message, for exact and contained matches. */
+  placeholders: Record<string, string>;
+  usages: LabelUsage[];
+  /** Usages in the index, before `usageLimit`. */
+  usageCount: number;
+}
+
+export interface MessageSourceResult {
+  text: string;
+  language: string | null;
+  matches: MessageMatch[];
+  notes: string[];
+}
+
+export interface MessageSourceQuery {
+  text: string;
+  language?: string;
+  limit: number;
+  usageLimit: number;
+}
+
+/** Candidates read from full-text search before scoring. */
+const CANDIDATES = 200;
+/** Words sent to full-text search; the longest ones carry the most signal. */
+const MAX_WORDS = 12;
+/** Partial matches below this score are noise. */
+const MIN_PARTIAL_SCORE = 0.15;
+
+const collapse = (value: string) => value.replace(/\s+/g, ' ').trim();
+
+/** Words of a message without digits (those are usually filled-in values). */
+function wordsOf(text: string): string[] {
+  const words = (text.toLowerCase().match(/[\p{L}][\p{L}\p{N}_'-]*/gu) ?? []).filter(
+    (word) => word.length >= 2 && !/\p{N}/u.test(word)
+  );
+  return [...new Set(words)];
+}
+
+const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The label as a pattern: literal text (any run of whitespace matches any other) with `%1`..`%9` as groups. */
+function labelPattern(value: string): { source: string; placeholders: string[]; literalLength: number } {
+  const parts = collapse(value).split(/(%[1-9])/);
+  const placeholders: string[] = [];
+  let source = '';
+  let literalLength = 0;
+  for (const part of parts) {
+    if (/^%[1-9]$/.test(part)) {
+      placeholders.push(part);
+      source += '([\\s\\S]*?)';
+    } else {
+      literalLength += part.length;
+      source += part
+        .split(' ')
+        .map(escapeRe)
+        .join('\\s+');
+    }
+  }
+  return { source, placeholders, literalLength };
+}
+
+interface Scored {
+  match: MessageMatchKind;
+  score: number;
+  placeholders: Record<string, string>;
+}
+
+function captured(groups: string[], names: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  names.forEach((name, i) => {
+    if (out[name] === undefined) out[name] = (groups[i] ?? '').trim();
+  });
+  return out;
+}
+
+/** How well a label value explains the message text. */
+function scoreLabel(value: string, text: string, messageWords: string[]): Scored | null {
+  // A closing period or exclamation mark on either side does not decide a match.
+  const pattern = labelPattern(value.replace(/[\s.!]+$/, ''));
+  if (pattern.literalLength === 0) return null; // "%1" alone matches anything
+  const exact = new RegExp(`^${pattern.source}$`, 'iu').exec(text.replace(/[\s.!]+$/, ''));
+  if (exact) return { match: 'exact', score: 1, placeholders: captured(exact.slice(1), pattern.placeholders) };
+  const inside = new RegExp(pattern.source, 'iu').exec(text);
+  // One word ("Customer") inside a message proves nothing; a phrase does.
+  if (inside && wordsOf(value.replace(/%[1-9]/g, ' ')).length >= 2) {
+    // The label is part of a longer message (a prefix, a concatenation): the larger its share, the better.
+    const share = Math.min(1, pattern.literalLength / text.length);
+    return { match: 'contained', score: 0.5 + 0.4 * share, placeholders: captured(inside.slice(1), pattern.placeholders) };
+  }
+  const labelWords = wordsOf(value.replace(/%[1-9]/g, ' '));
+  if (labelWords.length === 0 || messageWords.length === 0) return null;
+  const message = new Set(messageWords);
+  const shared = labelWords.filter((word) => message.has(word)).length;
+  if (shared === 0) return null;
+  const precision = shared / labelWords.length;
+  const recall = shared / messageWords.length;
+  const score = (0.5 * (2 * precision * recall)) / (precision + recall);
+  return score >= MIN_PARTIAL_SCORE ? { match: 'partial', score, placeholders: {} } : null;
+}
+
+interface LabelRow {
+  label_id: string;
+  language: string;
+  value: string;
+}
+
+function candidates(db: Database, words: string[], language: string | undefined): LabelRow[] {
+  if (words.length === 0) return [];
+  const terms = [...words].sort((a, b) => b.length - a.length).slice(0, MAX_WORDS);
+  const ftsQuery = terms.map((word) => `"${word.replace(/"/g, '""')}"`).join(' OR ');
+  let sql = `SELECT l.label_id, l.language, l.value FROM ax_labels_fts f JOIN ax_labels l ON l.id = f.rowid
+             WHERE f.ax_labels_fts MATCH ?`;
+  const params: SQLInputValue[] = [ftsQuery];
+  if (language) {
+    sql += ` AND l.language = ? COLLATE NOCASE`;
+    params.push(language);
+  }
+  sql += ` ORDER BY rank LIMIT ?`;
+  params.push(CANDIDATES);
+  try {
+    return db.prepare(sql).all(...params) as unknown as LabelRow[];
+  } catch {
+    return [];
+  }
+}
+
+const hasTable = (db: Database, table: string) =>
+  db.prepare(`SELECT 1 FROM sqlite_master WHERE name = ?`).get(table) !== undefined;
+
+/** Code and element usages of one label id (as ax_labels stores it), code first. */
+export function findLabelUsages(db: Database, labelId: string, limit: number): { usages: LabelUsage[]; count: number } {
+  const reference = `@${labelId}`;
+  const parts: string[] = [];
+  const params: SQLInputValue[] = [];
+  if (hasTable(db, 'ax_label_refs')) {
+    parts.push(`SELECT 'code' AS via, o.type AS objectType, o.name AS objectName, r.method AS member, r.line AS line,
+                       o.package AS package, o.model AS model, 0 AS ord
+                  FROM ax_label_refs r JOIN ax_objects o ON o.id = r.object_id
+                 WHERE r.label_id = ? COLLATE NOCASE`);
+    params.push(labelId);
+  }
+  parts.push(`SELECT 'element', o.type, o.name, f.name, 0, o.package, o.model, 1
+                FROM ax_fields f JOIN ax_objects o ON o.id = f.object_id
+               WHERE f.label_id = ? COLLATE NOCASE`);
+  params.push(reference);
+  parts.push(`SELECT 'element', o.type, o.name, v.name, 0, o.package, o.model, 2
+                FROM ax_enum_values v JOIN ax_objects o ON o.id = v.object_id
+               WHERE v.label_id = ? COLLATE NOCASE`);
+  params.push(reference);
+  parts.push(`SELECT 'element', o.type, o.name, p.key, 0, o.package, o.model, 3
+                FROM ax_properties p JOIN ax_objects o ON o.id = p.object_id
+               WHERE p.key IN ('label', 'caption', 'title') AND p.value = ? COLLATE NOCASE`);
+  params.push(reference);
+  const union = parts.join(' UNION ALL ');
+  const count = (db.prepare(`SELECT COUNT(*) AS n FROM (${union})`).get(...params) as { n: number }).n;
+  const usages = db
+    .prepare(
+      `SELECT via, objectType, objectName, member, line, package, model FROM (${union})
+        ORDER BY ord, objectType, objectName COLLATE NOCASE, member COLLATE NOCASE LIMIT ?`
+    )
+    .all(...params, limit) as unknown as LabelUsage[];
+  return { usages, count };
+}
+
+/** Whether label references were extracted by this index, and a note when they can be missing. */
+export function labelRefsNote(db: Database): string | null {
+  if (!hasTable(db, 'ax_label_refs')) {
+    return 'This index was built by a version without label-reference extraction (no ax_label_refs table), so code usages are missing. Run the index command again with this version.';
+  }
+  let recorded = 0;
+  try {
+    recorded = Number(getMeta(db, META_KEYS.labelRefsVersion) ?? 0);
+  } catch {
+    return null;
+  }
+  return recorded < LABEL_REFS_VERSION
+    ? 'The index was last built before label references were extracted, so code usages can be missing. Run the index command again; it re-reads objects with methods once.'
+    : null;
+}
+
+/** Labels whose text produces `text`, best first, each with where it is used. */
+export function findMessageSource(db: Database, query: MessageSourceQuery): MessageSourceResult {
+  const text = collapse(query.text);
+  const messageWords = wordsOf(text);
+  const scored: (LabelRow & Scored)[] = [];
+  for (const row of candidates(db, messageWords, query.language)) {
+    const score = scoreLabel(row.value, text, messageWords);
+    if (score) scored.push({ ...row, ...score });
+  }
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      a.value.length - b.value.length ||
+      a.label_id.localeCompare(b.label_id) ||
+      a.language.localeCompare(b.language)
+  );
+  const matches: MessageMatch[] = scored.slice(0, query.limit).map((row) => {
+    const { usages, count } = findLabelUsages(db, row.label_id, query.usageLimit);
+    return {
+      labelId: row.label_id,
+      reference: `@${row.label_id}`,
+      language: row.language,
+      value: row.value,
+      match: row.match,
+      score: Math.round(row.score * 1000) / 1000,
+      placeholders: row.placeholders,
+      usages,
+      usageCount: count,
+    };
+  });
+
+  const notes: string[] = [];
+  const refsNote = labelRefsNote(db);
+  if (refsNote) notes.push(refsNote);
+  if (matches.length === 0) {
+    notes.push(
+      'No label text matches. The message may be a literal string in code, come from the kernel or a .NET assembly, ' +
+        'or be built from several labels; try a distinctive part of it, or pass language when the message is not in en-US.'
+    );
+  } else if (!matches.some((m) => m.match !== 'partial')) {
+    notes.push('Only partial matches (shared words): check the label text against the message before relying on it.');
+  }
+  notes.push(
+    'Code usages are label references (@File:Id, @SYS123) in method source. A label passed through a variable, a macro or ' +
+      'built at run time is not found; find_usages adds compiler call sites when an XRef snapshot is imported.'
+  );
+  return { text, language: query.language ?? null, matches, notes };
+}

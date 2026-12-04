@@ -56,6 +56,7 @@ const LAYERS: Readonly<Record<string, LayerSpec>> = {
   ax_security_grants: CHILD,
   ax_relations: { ...CHILD, optional: true },
   ax_extension_points: { ...CHILD, optional: true },
+  ax_label_refs: { ...CHILD, optional: true },
   ax_labels: {
     ids: ['id'],
     hidden: `EXISTS (SELECT 1 FROM ${CUSTOM}.ax_labels c WHERE c.label_id = s.label_id COLLATE NOCASE AND c.language = s.language COLLATE NOCASE)`,

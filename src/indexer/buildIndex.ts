@@ -11,6 +11,8 @@ import { logger } from '../utils/logger.js';
 import { detectAppVersionFromPackagesDir, parseAppVersion } from './appVersion.js';
 import { VERSION } from '../version.js';
 import { extractExtensionPoints, type ExtensionPoint } from '../xpp/extensionPoints.js';
+import { extractLabelRefs } from '../xpp/labelRefs.js';
+import { extractFormMethodSources, extractMethodSources } from '../xpp/scanner.js';
 
 /** Above this share of failed parses the scan is treated as untrustworthy and pruning is skipped. */
 const MAX_PRUNE_ERROR_RATIO = 0.5;
@@ -33,6 +35,19 @@ function extensionXrefs(className: string, points: ExtensionPoint[]): dbUtils.Xr
     out.push({ fromType: 'Class', fromName: className, toType: p.targetType, toName: p.targetName, xrefKind });
   }
   return out;
+}
+
+/** Object types whose method source is scanned for label references; re-read once by an index that predates `ax_label_refs`. */
+const LABEL_REF_TYPES = new Set(['Class', 'Table', 'TableExtension', 'Form', 'DataEntity', 'View', 'Map', 'Query']);
+
+/** Label references in an object's method source; form methods are named by owner (`DataSource.method`). */
+function labelRefsOf(type: string, content: string): dbUtils.LabelRefInput[] {
+  if (!content.includes('@')) return [];
+  const methods =
+    type === 'Form'
+      ? extractFormMethodSources(content).map((m) => ({ name: m.qualifiedName, source: m.source }))
+      : extractMethodSources(content);
+  return extractLabelRefs(methods);
 }
 
 /** Object types whose files declare relations; re-read once by an index that predates `ax_relations`. */
@@ -229,6 +244,9 @@ export async function buildIndex(
   // Likewise, an index filled before extension points were extracted re-reads every class, once.
   const builtExtensions = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.extensionsVersion) ?? 0);
   const rereadExtensions = builtExtensions < dbUtils.EXTENSIONS_VERSION;
+  // And one that predates label references re-reads every object with methods, once.
+  const builtLabelRefs = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.labelRefsVersion) ?? 0);
+  const rereadLabelRefs = builtLabelRefs < dbUtils.LABEL_REFS_VERSION;
   const relabel = builtSchema < dbUtils.LABEL_IDS_SCHEMA_VERSION;
   const ftsPending = dbUtils.getMeta(db, dbUtils.META_KEYS.ftsPending) === '1';
   const hasLabels = db.prepare(`SELECT 1 FROM ax_labels LIMIT 1`).get() !== undefined;
@@ -529,6 +547,8 @@ export async function buildIndex(
         }
       }
 
+      if (LABEL_REF_TYPES.has(file.type)) writer.upsertLabelRefs(objectId, labelRefsOf(file.type, content));
+
       writer.deleteXrefsFrom(file.type, file.name);
       writer.upsertXrefs(xrefs);
 
@@ -640,7 +660,9 @@ export async function buildIndex(
           // only a newer one: restoring an older copy keeps that copy's time.
           const samePath = existing?.file_path === file.filePath;
           const reread =
-            (rereadRelations && RELATION_SOURCE_TYPES.has(file.type)) || (rereadExtensions && file.type === 'Class');
+            (rereadRelations && RELATION_SOURCE_TYPES.has(file.type)) ||
+            (rereadExtensions && file.type === 'Class') ||
+            (rereadLabelRefs && LABEL_REF_TYPES.has(file.type));
           if (!force && !reread && existing && samePath && existing.file_mtime === file.mtime) {
             stats.skipped++;
             continue;
@@ -766,6 +788,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     dbUtils.setMeta(db, dbUtils.META_KEYS.schemaVersion, String(dbUtils.INDEX_SCHEMA_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.relationsVersion, String(dbUtils.RELATIONS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.extensionsVersion, String(dbUtils.EXTENSIONS_VERSION));
+    dbUtils.setMeta(db, dbUtils.META_KEYS.labelRefsVersion, String(dbUtils.LABEL_REFS_VERSION));
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');

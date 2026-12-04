@@ -3,6 +3,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import fs from 'fs';
 import type { AxParam, AxRelationConstraint } from './parser.js';
 import type { ExtensionPoint } from '../xpp/extensionPoints.js';
+import type { LabelRef } from '../xpp/labelRefs.js';
 import { createUsageSchema } from './xrefUsage.js';
 import { createTraceSchema } from './traces.js';
 import { createReleasePlanSchema } from './releasePlans.js';
@@ -226,6 +227,17 @@ export function openDb(dbPath: string): Database {
       line INTEGER NOT NULL DEFAULT 0
     );
 
+    -- Label references in method source (src/xpp/labelRefs.ts): one row per object, method and label, at the
+    -- first line it appears on. label_id is stored as ax_labels stores it (File:Id or SYS123). Filled while
+    -- LABEL_REFS_VERSION is recorded.
+    CREATE TABLE IF NOT EXISTS ax_label_refs (
+      id INTEGER PRIMARY KEY,
+      object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
+      label_id TEXT NOT NULL,
+      method TEXT NOT NULL DEFAULT '',
+      line INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE VIRTUAL TABLE IF NOT EXISTS ax_fts
       USING fts5(name, type, package, content=ax_objects, content_rowid=id);
 
@@ -279,6 +291,8 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_relations_owner ON ax_relations(kind, owner COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_related ON ax_relations(kind, related COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_extension_points_object_id ON ax_extension_points(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_label_refs_object_id ON ax_label_refs(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_label_refs_label ON ax_label_refs(label_id COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_extension_points_target ON ax_extension_points(target_name COLLATE NOCASE, target_type);
 
     CREATE TABLE IF NOT EXISTS ax_meta (
@@ -332,6 +346,15 @@ export const RELATIONS_VERSION = 1;
  */
 export const EXTENSIONS_VERSION = 1;
 
+/**
+ * Version of the label-reference extraction (`ax_label_refs`), recorded as `label_refs_version` in `ax_meta`.
+ * Kept apart from INDEX_SCHEMA_VERSION like RELATIONS_VERSION. An index run re-reads every object with methods
+ * while the recorded value is lower.
+ *   1  `@File:Id` and legacy `@SYS123` references in method source of classes, tables, table extensions, forms,
+ *      data entities, views, maps and queries.
+ */
+export const LABEL_REFS_VERSION = 1;
+
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
   builtAt: 'built_at',
@@ -355,6 +378,8 @@ export const META_KEYS = {
   relationsVersion: 'relations_version',
   /** EXTENSIONS_VERSION of the run that last filled `ax_extension_points`; absent on older indexes. */
   extensionsVersion: 'extensions_version',
+  /** LABEL_REFS_VERSION of the run that last filled `ax_label_refs`; absent on older indexes. */
+  labelRefsVersion: 'label_refs_version',
 } as const;
 
 export function setMeta(db: Database, key: string, value: string): void {
@@ -474,6 +499,9 @@ export function upsertFields(db: Database, objectId: number | bigint, fields: Fi
 
 /** One extension point of a class, as src/xpp/extensionPoints.ts extracts it. */
 export type ExtensionPointInput = ExtensionPoint;
+
+/** One label reference in method source, as src/xpp/labelRefs.ts extracts it. */
+export type LabelRefInput = LabelRef;
 
 export type RelationKind = 'table' | 'entity' | 'datasource';
 
@@ -828,6 +856,13 @@ export function createIndexWriter(db: Database) {
     }
   };
 
+  const deleteLabelRefs = db.prepare(`DELETE FROM ax_label_refs WHERE object_id = ?`);
+  const insertLabelRef = db.prepare(`INSERT INTO ax_label_refs (object_id, label_id, method, line) VALUES (?, ?, ?, ?)`);
+  const insertLabelRefs = (objectId: number | bigint, refs: LabelRefInput[]) => {
+    deleteLabelRefs.run(objectId);
+    for (const r of refs) insertLabelRef.run(objectId, r.labelId, r.method, r.line);
+  };
+
   const deleteMethods = db.prepare(`DELETE FROM ax_methods WHERE object_id = ?`);
   const insertMethod = db.prepare(`
     INSERT INTO ax_methods (object_id, name, access_modifier, return_type, params, is_static, is_abstract)
@@ -938,6 +973,9 @@ export function createIndexWriter(db: Database) {
     },
     upsertExtensionPoints(objectId: number | bigint, className: string, points: ExtensionPointInput[]): void {
       insertExtensionPoints(objectId, className, points || []);
+    },
+    upsertLabelRefs(objectId: number | bigint, refs: LabelRefInput[]): void {
+      insertLabelRefs(objectId, refs || []);
     },
     upsertLabels(labels: LabelInput[], sourceFile: string): void {
       if (!labels || labels.length === 0) {

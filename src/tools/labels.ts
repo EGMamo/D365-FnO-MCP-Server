@@ -3,6 +3,7 @@ import type { Database } from '../indexer/db.js';
 import { z } from 'zod';
 import { likeContains, resolveLabel, resolveLabelByLanguage, searchLabelsFts } from '../indexer/db.js';
 import { READ_ONLY_TOOL } from './annotations.js';
+import { findMessageSource } from '../indexer/messageSource.js';
 
 export function registerLabelsTools(server: McpServer, db: Database) {
   server.tool(
@@ -63,5 +64,23 @@ export function registerLabelsTools(server: McpServer, db: Database) {
       const labels = searchLabelsFts(db, query, language, limit);
       return { content: [{ type: 'text', text: JSON.stringify(labels) }] };
     }
+  );
+
+  server.tool(
+    'find_message_source',
+    'Trace a runtime message (infolog line, error dialog text) to the labels that produce it and the code that uses them. ' +
+      'Paste the message as shown, with its filled-in values: %1..%9 in a label match any text. Each match says how well it fits ' +
+      '(exact, contained in a longer message, or partial word overlap), what each placeholder stood for, and where the label is ' +
+      'used: methods that reference it (@File:Id or @SYS123) and fields, enum values or objects labelled with it.',
+    {
+      text: z.string().min(3).max(2000).describe('The message text, as the user saw it.'),
+      language: z.string().max(20).optional().describe('Label language to search, e.g. en-US or de. Default: all languages.'),
+      limit: z.number().int().min(1).max(50).default(5).describe('Labels to return.'),
+      usageLimit: z.number().int().min(1).max(200).default(20).describe('Usages listed per label.'),
+    },
+    READ_ONLY_TOOL,
+    async ({ text, language, limit, usageLimit }) => ({
+      content: [{ type: 'text', text: JSON.stringify(findMessageSource(db, { text, language, limit, usageLimit })) }],
+    })
   );
 }

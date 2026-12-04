@@ -7,7 +7,7 @@
  * Re-implemented from Microsoft's documented attribute syntax. Heuristic like the rest of src/xpp: comments
  * are ignored, attribute arguments are read as `xxxStr(...)` intrinsics, string literals or `Type::Value`.
  */
-import { lineAt, matchBrace, maskXpp } from './scanner.js';
+import { lineAt, maskComments, matchBrace, maskXpp } from './scanner.js';
 
 export type ExtensionPointKind =
   /** `[ExtensionOf(...)]` on the class (member empty), or one of its methods that calls `next` (member set). */
@@ -151,7 +151,7 @@ function findAttributes(source: string, masked?: string): FoundAttribute[] {
   if (!source.includes('[')) return [];
   masked ??= maskXpp(source).code;
   // Comments are blanked, string literals kept, so offsets match `masked` and literal arguments stay readable.
-  const withStrings = blankComments(source, masked);
+  const withStrings = maskComments(source, masked);
   const found: FoundAttribute[] = [];
   ATTRIBUTE_RE.lastIndex = 0;
   for (let m = ATTRIBUTE_RE.exec(masked); m; m = ATTRIBUTE_RE.exec(masked)) {
@@ -169,27 +169,6 @@ function findAttributes(source: string, masked?: string): FoundAttribute[] {
     ATTRIBUTE_RE.lastIndex = close;
   }
   return found;
-}
-
-/** `source` with the characters `maskXpp` blanked as comments blanked too, and string literals left as written. */
-function blankComments(source: string, masked: string): string {
-  let out = '';
-  let inString = '';
-  for (let i = 0; i < source.length; i++) {
-    const c = source[i];
-    if (inString) {
-      out += c;
-      if (c === inString && masked[i] === inString) inString = '';
-      continue;
-    }
-    if ((c === '"' || c === "'") && masked[i] === c) {
-      inString = c;
-      out += c;
-      continue;
-    }
-    out += masked[i] === c ? c : masked[i];
-  }
-  return out;
 }
 
 const HANDLER_KINDS: Partial<Record<AttributeName, ExtensionPointKind>> = {
