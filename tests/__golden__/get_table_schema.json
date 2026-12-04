@@ -1,0 +1,218 @@
+[
+  {
+    "args": {
+      "tableName": "GoldCustTable"
+    },
+    "content": [
+      {
+        "type": "Table",
+        "name": "GoldCustTable",
+        "package": "GoldenApp",
+        "model": "GoldenApp",
+        "file_path": "<fixtures>/GoldenApp/GoldenApp/AxTable/GoldCustTable.xml",
+        "enumValues": [],
+        "dataSources": [],
+        "controls": [],
+        "fields": [
+          {
+            "name": "AccountNum",
+            "type": "String",
+            "edt": "GoldCustAccount",
+            "label_id": "",
+            "mandatory": 1,
+            "allow_edit": 1,
+            "data_source": "",
+            "data_field": ""
+          },
+          {
+            "name": "Name",
+            "type": "String",
+            "edt": "",
+            "label_id": "@GoldLabels:CustName",
+            "mandatory": 0,
+            "allow_edit": 1,
+            "data_source": "",
+            "data_field": ""
+          },
+          {
+            "name": "Status",
+            "type": "Enum",
+            "edt": "",
+            "label_id": "",
+            "mandatory": 0,
+            "allow_edit": 1,
+            "data_source": "",
+            "data_field": ""
+          },
+          {
+            "name": "CreditLimit",
+            "type": "Real",
+            "edt": "",
+            "label_id": "@GoldLabels:CreditLimit",
+            "mandatory": 0,
+            "allow_edit": 1,
+            "data_source": "",
+            "data_field": ""
+          }
+        ],
+        "methods": [
+          {
+            "name": "find",
+            "access_modifier": "public",
+            "return_type": "GoldCustTable",
+            "params": [
+              {
+                "name": "_accountNum",
+                "type": "GoldCustAccount"
+              },
+              {
+                "name": "_forUpdate",
+                "type": "boolean"
+              }
+            ],
+            "is_static": 1,
+            "is_abstract": 0
+          },
+          {
+            "name": "validateWrite",
+            "access_modifier": "public",
+            "return_type": "boolean",
+            "params": [],
+            "is_static": 0,
+            "is_abstract": 0
+          },
+          {
+            "name": "insert",
+            "access_modifier": "public",
+            "return_type": "void",
+            "params": [],
+            "is_static": 0,
+            "is_abstract": 0
+          }
+        ],
+        "xrefs": [
+          {
+            "id": "<volatile>",
+            "from_type": "DataEntity",
+            "from_name": "GoldCustomerEntity",
+            "to_type": "Table",
+            "to_name": "GoldCustTable",
+            "xref_kind": "datasource"
+          },
+          {
+            "id": "<volatile>",
+            "from_type": "Form",
+            "from_name": "GoldCustTable",
+            "to_type": "Table",
+            "to_name": "GoldCustTable",
+            "xref_kind": "datasource"
+          },
+          {
+            "id": "<volatile>",
+            "from_type": "Query",
+            "from_name": "GoldCustQuery",
+            "to_type": "Table",
+            "to_name": "GoldCustTable",
+            "xref_kind": "datasource"
+          },
+          {
+            "id": "<volatile>",
+            "from_type": "TableExtension",
+            "from_name": "GoldCustTable.GoldenExt",
+            "to_type": "Table",
+            "to_name": "GoldCustTable",
+            "xref_kind": "extends"
+          }
+        ],
+        "properties": {
+          "indexes": "AccountIdx",
+          "label": "@GoldLabels:CustTable",
+          "saveDataPerCompany": "true"
+        }
+      }
+    ]
+  },
+  {
+    "args": {
+      "tableName": "GoldCustTrans"
+    },
+    "content": [
+      {
+        "type": "Table",
+        "name": "GoldCustTrans",
+        "package": "GoldenApp",
+        "model": "GoldenApp",
+        "file_path": "<fixtures>/GoldenApp/GoldenApp/AxTable/GoldCustTrans.xml",
+        "enumValues": [],
+        "dataSources": [],
+        "controls": [],
+        "fields": [
+          {
+            "name": "AccountNum",
+            "type": "String",
+            "edt": "GoldCustAccount",
+            "label_id": "",
+            "mandatory": 0,
+            "allow_edit": 1,
+            "data_source": "",
+            "data_field": ""
+          },
+          {
+            "name": "AmountCur",
+            "type": "Real",
+            "edt": "",
+            "label_id": "",
+            "mandatory": 0,
+            "allow_edit": 1,
+            "data_source": "",
+            "data_field": ""
+          },
+          {
+            "name": "TransDate",
+            "type": "Date",
+            "edt": "",
+            "label_id": "",
+            "mandatory": 0,
+            "allow_edit": 1,
+            "data_source": "",
+            "data_field": ""
+          },
+          {
+            "name": "Posted",
+            "type": "Enum",
+            "edt": "",
+            "label_id": "",
+            "mandatory": 0,
+            "allow_edit": 1,
+            "data_source": "",
+            "data_field": ""
+          }
+        ],
+        "methods": [],
+        "xrefs": [
+          {
+            "id": "<volatile>",
+            "from_type": "Query",
+            "from_name": "GoldCustQuery",
+            "to_type": "Table",
+            "to_name": "GoldCustTrans",
+            "xref_kind": "datasource"
+          }
+        ],
+        "properties": {
+          "indexes": "AccountDateIdx",
+          "label": "@GoldLabels:CustTrans",
+          "saveDataPerCompany": "true"
+        }
+      }
+    ]
+  },
+  {
+    "args": {
+      "tableName": "GoldCustTabel"
+    },
+    "content": [
+      "Table GoldCustTabel not found. Did you mean: GoldCustTable, GoldCustTrans? (use search_symbols to browse)"
+    ]
+  }
+]

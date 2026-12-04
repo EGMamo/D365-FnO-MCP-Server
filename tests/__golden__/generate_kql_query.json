@@ -1,0 +1,20 @@
+[
+  {
+    "args": {
+      "scenario": "batch-failures",
+      "timespan": "1d"
+    },
+    "content": [
+      {
+        "scenario": "batch-failures",
+        "description": "BatchTaskFailure events with exception type, message and call stack (exceptions often missing from the infolog).",
+        "target": "ApplicationInsights",
+        "table": "customEvents",
+        "prerequisite": "Batch telemetry requires 10.0.44 (build 7.0.7606.126+) or 10.0.45 (build 7.0.7690.21+) or later, with batch telemetry enabled in Monitoring and telemetry parameters and an Application Insights connection configured for the environment.",
+        "query": "// BatchTaskFailure events with exception type, message and call stack (exceptions often missing from the infolog).\n// Adapted from Microsoft Dynamics-365-FastTrack-FSCM-Telemetry-Samples (MIT, Copyright (c) Microsoft Corporation).\nlet _startTime = ago(1d);\nlet _endTime = now();\nlet _environmentId = '';\nlet _batchJobId = dynamic([]);\nlet _className = '';\ncustomEvents\n| where     timestamp between (_startTime .. _endTime)\n| where     name == \"BatchTaskFailure\"\n| extend    cd = parse_json(customDimensions)\n| where     isempty(_environmentId) or tostring(cd.EnvironmentId) == _environmentId\n| where     array_length(_batchJobId) == 0 or tostring(cd.BatchJobId) in (_batchJobId)\n| extend    ClassName = iif(tostring(cd.ClassName) == \"<empty>\", \"\", tostring(cd.ClassName))\n| where     isempty(_className) or ClassName =~ _className\n| project   timestamp, RoleInstance = cloud_RoleInstance, ActivityId = tostring(cd.activityId),\n            BatchJobCaption = tostring(cd.BatchJobCaption), ClassName, BatchJobId = tostring(cd.BatchJobId),\n            BatchTaskId = tostring(cd.BatchTaskId), EventMessage = tostring(cd.EventMessage),\n            ExceptionType = tostring(cd.ExceptionType), ExceptionMessage = tostring(cd.ExceptionMessage),\n            CallStack = tostring(cd.CallStack)\n| order by  timestamp desc",
+        "notes": [],
+        "attribution": "Adapted from Microsoft Dynamics-365-FastTrack-FSCM-Telemetry-Samples (MIT, Copyright (c) Microsoft Corporation)."
+      }
+    ]
+  }
+]

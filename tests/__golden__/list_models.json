@@ -1,0 +1,17 @@
+[
+  {
+    "args": {},
+    "content": [
+      [
+        {
+          "model": "GoldenApp",
+          "objectCount": 14
+        },
+        {
+          "model": "GoldenExt",
+          "objectCount": 4
+        }
+      ]
+    ]
+  }
+]

@@ -1,0 +1,53 @@
+[
+  {
+    "args": {
+      "roleA": "GoldCustClerk",
+      "roleB": "GoldCustViewer"
+    },
+    "content": [
+      {
+        "roleA": "GoldCustClerk",
+        "roleB": "GoldCustViewer",
+        "duties": {
+          "onlyA": {
+            "total": 1,
+            "truncated": false,
+            "items": [
+              "GoldCustMaintainDuty"
+            ]
+          },
+          "onlyB": {
+            "total": 0,
+            "truncated": false,
+            "items": []
+          },
+          "shared": {
+            "total": 0,
+            "truncated": false,
+            "items": []
+          }
+        },
+        "privileges": {
+          "onlyA": {
+            "total": 0,
+            "truncated": false,
+            "items": []
+          },
+          "onlyB": {
+            "total": 0,
+            "truncated": false,
+            "items": []
+          },
+          "shared": {
+            "total": 1,
+            "truncated": false,
+            "items": [
+              "GoldCustTableMaintain"
+            ]
+          }
+        },
+        "missingFromIndex": []
+      }
+    ]
+  }
+]

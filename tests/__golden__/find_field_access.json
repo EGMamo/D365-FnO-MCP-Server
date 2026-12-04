@@ -1,0 +1,164 @@
+[
+  {
+    "args": {
+      "table": "GoldCustTrans",
+      "field": "Posted"
+    },
+    "content": [
+      {
+        "table": "GoldCustTrans",
+        "field": "Posted",
+        "fieldIndexed": true,
+        "scannedObjects": 3,
+        "narrowedByUsageSnapshot": false,
+        "summary": {
+          "writes": 1,
+          "reads": 1,
+          "methods": 1
+        },
+        "byMethod": [
+          {
+            "objectType": "Class",
+            "object": "GoldCustPosting",
+            "method": "post",
+            "reads": 1,
+            "writes": 1
+          }
+        ],
+        "accesses": [
+          {
+            "objectType": "Class",
+            "object": "GoldCustPosting",
+            "method": "post",
+            "line": 14,
+            "access": "Read",
+            "confidence": "declared",
+            "code": "&& custTrans.Posted == NoYes::No"
+          },
+          {
+            "objectType": "Class",
+            "object": "GoldCustPosting",
+            "method": "post",
+            "line": 20,
+            "access": "Write",
+            "confidence": "declared",
+            "code": "custTrans.Posted = NoYes::Yes;"
+          }
+        ],
+        "notes": [
+          "Static text heuristic: buffers are resolved from local/member declarations; aliasing, macros, Common/generic buffers and dynamic field access (fieldId2Name, DictField) are not followed."
+        ],
+        "attribution": "Read/write heuristic adapted from TRUDUtilsD365 (https://github.com/TrudAX/TRUDUtilsD365, MIT, Copyright (c) Denis Trunin)."
+      }
+    ]
+  },
+  {
+    "args": {
+      "table": "GoldCustTable",
+      "field": "AccountNum",
+      "access": "Read"
+    },
+    "content": [
+      {
+        "table": "GoldCustTable",
+        "field": "AccountNum",
+        "fieldIndexed": true,
+        "scannedObjects": 8,
+        "narrowedByUsageSnapshot": false,
+        "summary": {
+          "writes": 0,
+          "reads": 5,
+          "methods": 5
+        },
+        "byMethod": [
+          {
+            "objectType": "Class",
+            "object": "GoldCustEventHandlers",
+            "method": "GoldCustTable_Post_insert",
+            "reads": 1,
+            "writes": 0
+          },
+          {
+            "objectType": "Class",
+            "object": "GoldCustPosting",
+            "method": "post",
+            "reads": 1,
+            "writes": 0
+          },
+          {
+            "objectType": "Table",
+            "object": "GoldCustTable",
+            "method": "find",
+            "reads": 1,
+            "writes": 0
+          },
+          {
+            "objectType": "Table",
+            "object": "GoldCustTable",
+            "method": "validateWrite",
+            "reads": 1,
+            "writes": 0
+          },
+          {
+            "objectType": "Table",
+            "object": "GoldCustTable",
+            "method": "insert",
+            "reads": 1,
+            "writes": 0
+          }
+        ],
+        "accesses": [
+          {
+            "objectType": "Class",
+            "object": "GoldCustEventHandlers",
+            "method": "GoldCustTable_Post_insert",
+            "line": 6,
+            "access": "Read",
+            "confidence": "declared",
+            "code": "info(custTable.AccountNum);"
+          },
+          {
+            "objectType": "Class",
+            "object": "GoldCustPosting",
+            "method": "post",
+            "line": 18,
+            "access": "Read",
+            "confidence": "declared",
+            "code": "where checkTable.AccountNum == custTrans.AccountNum;"
+          },
+          {
+            "objectType": "Table",
+            "object": "GoldCustTable",
+            "method": "find",
+            "line": 10,
+            "access": "Read",
+            "confidence": "declared",
+            "code": "where custTable.AccountNum == _accountNum;"
+          },
+          {
+            "objectType": "Table",
+            "object": "GoldCustTable",
+            "method": "validateWrite",
+            "line": 8,
+            "access": "Read",
+            "confidence": "this",
+            "code": "ret = checkFailed(strFmt(\"@GoldLabels:CustBlocked\", this.AccountNum));"
+          },
+          {
+            "objectType": "Table",
+            "object": "GoldCustTable",
+            "method": "insert",
+            "line": 6,
+            "access": "Read",
+            "confidence": "this",
+            "code": "this.Name = this.AccountNum;"
+          }
+        ],
+        "notes": [
+          "Static text heuristic: buffers are resolved from local/member declarations; aliasing, macros, Common/generic buffers and dynamic field access (fieldId2Name, DictField) are not followed."
+        ],
+        "attribution": "Read/write heuristic adapted from TRUDUtilsD365 (https://github.com/TrudAX/TRUDUtilsD365, MIT, Copyright (c) Denis Trunin)."
+      }
+    ]
+  }
+]

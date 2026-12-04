@@ -1,0 +1,41 @@
+[
+  {
+    "args": {
+      "query": "blocked"
+    },
+    "content": [
+      [
+        {
+          "label_id": "GoldLabels:Blocked",
+          "language": "en-US",
+          "value": "Blocked"
+        },
+        {
+          "label_id": "GoldLabels:CustBlocked",
+          "language": "en-US",
+          "value": "Customer %1 is blocked and cannot be updated."
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "Debitor",
+      "language": "de"
+    },
+    "content": [
+      [
+        {
+          "label_id": "GoldLabels:CustTable",
+          "language": "de",
+          "value": "Gold-Debitoren"
+        },
+        {
+          "label_id": "GoldLabels:CustBlocked",
+          "language": "de",
+          "value": "Debitor %1 ist gesperrt und kann nicht aktualisiert werden."
+        }
+      ]
+    ]
+  }
+]

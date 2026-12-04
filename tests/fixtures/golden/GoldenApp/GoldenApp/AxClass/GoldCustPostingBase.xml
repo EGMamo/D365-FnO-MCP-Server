@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>GoldCustPostingBase</Name>
+  <SourceCode>
+    <Declaration><![CDATA[
+abstract class GoldCustPostingBase
+{
+    GoldCustAccount accountNum;
+}
+]]></Declaration>
+    <Methods>
+      <Method>
+        <Name>parmAccountNum</Name>
+        <Source><![CDATA[
+    public GoldCustAccount parmAccountNum(GoldCustAccount _accountNum = accountNum)
+    {
+        accountNum = _accountNum;
+        return accountNum;
+    }
+]]></Source>
+      </Method>
+      <Method>
+        <Name>post</Name>
+        <Source><![CDATA[
+    public abstract void post()
+    {
+    }
+]]></Source>
+      </Method>
+    </Methods>
+  </SourceCode>
+</AxClass>

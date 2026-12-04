@@ -99,6 +99,9 @@ npm run lint
 npm test
 ```
 
+A change to any read-only tool's output fails `tests/goldenMaster.test.ts`. If the change is intended, run
+`npm run test:golden:update` and commit the rewritten `tests/__golden__/*.json` with it.
+
 If you change agent definitions under `agents/source/`, regenerate them:
 
 ```bash

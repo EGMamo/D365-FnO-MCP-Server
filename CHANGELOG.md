@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Golden-master test for every read-only tool.** `tests/goldenMaster.test.ts` indexes a fixture model
+  (`tests/fixtures/golden`: tables, classes, a form, an entity, security, labels in two languages, and a custom
+  package with Chain of Command classes, event handlers and a table extension) and compares each tool's output
+  with `tests/__golden__/<tool>.json`. `npm run test:golden:update` rewrites the files after an intended change.
+  Test only; no runtime change.
 - **Semantic layer: optional OData `$metadata` import.** `index-odata-metadata --file <metadata.xml>` reads a
   saved `GET /data/$metadata` response (offline; the server never calls an environment) into three new tables,
   `ax_odata_entity_types`, `ax_odata_navigation` and `ax_odata_imports` (provenance: file, time, SHA-256), created

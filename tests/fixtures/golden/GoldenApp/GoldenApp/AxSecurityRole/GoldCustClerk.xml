@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxSecurityRole xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>GoldCustClerk</Name>
+	<Description>Maintains gold customers</Description>
+	<Label>Gold customer clerk</Label>
+	<Duties>
+		<AxSecurityDutyReference>
+			<Name>GoldCustMaintainDuty</Name>
+		</AxSecurityDutyReference>
+	</Duties>
+</AxSecurityRole>
