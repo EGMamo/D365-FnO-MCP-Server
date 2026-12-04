@@ -1,0 +1,19 @@
+[
+  {
+    "args": {
+      "objects": [
+        "GoldCustTable"
+      ]
+    },
+    "content": [
+      {
+        "patterns": [],
+        "seeAlso": [],
+        "notes": [
+          "No query patterns are installed with this server.",
+          "Pass entity, term or slug to get recipes; this is the list of all of them."
+        ]
+      }
+    ]
+  }
+]

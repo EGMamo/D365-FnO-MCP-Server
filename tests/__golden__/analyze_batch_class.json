@@ -1,0 +1,52 @@
+[
+  {
+    "args": {
+      "className": "GoldCustPosting"
+    },
+    "content": [
+      {
+        "className": "GoldCustPosting",
+        "package": "GoldenApp",
+        "framework": "Unknown",
+        "inheritanceChain": [
+          "GoldCustPosting",
+          "GoldCustPostingBase"
+        ],
+        "chainLeavesIndex": false,
+        "implements": [],
+        "batchCapable": "unknown",
+        "retryable": "unknown",
+        "overrides": {
+          "canGoBatch": false,
+          "canRunInNewSession": false,
+          "isRetryable": false,
+          "pack": false,
+          "unpack": false,
+          "dialog": false,
+          "getFromDialog": false,
+          "validate": false,
+          "run": false,
+          "description": false,
+          "caption": false,
+          "construct": true,
+          "main": false,
+          "new": false,
+          "process": false,
+          "initializeFromArgs": false
+        },
+        "sourceAvailable": true,
+        "findings": [
+          {
+            "severity": "info",
+            "message": "No batch framework base class (RunBaseBatch, SysOperationServiceController, SysOperationServiceBase) found in the indexed hierarchy."
+          }
+        ],
+        "telemetry": {
+          "failures": "// BatchTaskFailure events with exception type, message and call stack (exceptions often missing from the infolog).\n// Adapted from Microsoft Dynamics-365-FastTrack-FSCM-Telemetry-Samples (MIT, Copyright (c) Microsoft Corporation).\nlet _startTime = ago(7d);\nlet _endTime = now();\nlet _environmentId = '';\nlet _batchJobId = dynamic([]);\nlet _className = 'GoldCustPosting';\ncustomEvents\n| where     timestamp between (_startTime .. _endTime)\n| where     name == \"BatchTaskFailure\"\n| extend    cd = parse_json(customDimensions)\n| where     isempty(_environmentId) or tostring(cd.EnvironmentId) == _environmentId\n| where     array_length(_batchJobId) == 0 or tostring(cd.BatchJobId) in (_batchJobId)\n| extend    ClassName = iif(tostring(cd.ClassName) == \"<empty>\", \"\", tostring(cd.ClassName))\n| where     isempty(_className) or ClassName =~ _className\n| project   timestamp, RoleInstance = cloud_RoleInstance, ActivityId = tostring(cd.activityId),\n            BatchJobCaption = tostring(cd.BatchJobCaption), ClassName, BatchJobId = tostring(cd.BatchJobId),\n            BatchTaskId = tostring(cd.BatchTaskId), EventMessage = tostring(cd.EventMessage),\n            ExceptionType = tostring(cd.ExceptionType), ExceptionMessage = tostring(cd.ExceptionMessage),\n            CallStack = tostring(cd.CallStack)\n| order by  timestamp desc",
+          "longRunning": "// Batch task executions (start, finish, failure) correlated by activityId, longest elapsed first; unfinished tasks are measured to now().\n// Adapted from Microsoft Dynamics-365-FastTrack-FSCM-Telemetry-Samples (MIT, Copyright (c) Microsoft Corporation).\nlet _startTime = ago(7d);\nlet _endTime = now();\nlet _environmentId = '';\nlet _batchJobId = dynamic([]);\nlet _className = 'GoldCustPosting';\ncustomEvents\n| where     timestamp between (_startTime .. _endTime)\n| where     name in (\"BatchTaskStart\", \"BatchTaskFinished\", \"BatchTaskFailure\")\n| extend    cd = parse_json(customDimensions)\n| where     isempty(_environmentId) or tostring(cd.EnvironmentId) == _environmentId\n| where     array_length(_batchJobId) == 0 or tostring(cd.BatchJobId) in (_batchJobId)\n| extend    info = parse_json(tostring(cd.InfoMessage))\n| extend    ClassName = tostring(cd.ClassName)\n| where     isempty(_className) or ClassName =~ _className\n// Task id field names differ between events.\n| extend    BatchTaskId = iif(isnotempty(tostring(cd.BatchJobTaskId)), tostring(cd.BatchJobTaskId), tostring(cd.BatchTaskId))\n| extend    StartTime = iff(name == \"BatchTaskStart\", timestamp, datetime(null)),\n            EndTime   = iff(name == \"BatchTaskFinished\", timestamp, datetime(null)),\n            ErrorTime = iff(name == \"BatchTaskFailure\", timestamp, datetime(null)),\n            RetryCount = iff(name == \"BatchTaskStart\", tostring(info.RetryCount), \"\")\n| summarize StartTime = min(StartTime), CompletionTime = max(EndTime), ErrorTime = max(ErrorTime),\n            RetryCount = take_any(RetryCount), ClassName = take_any(ClassName), BatchJobId = take_any(tostring(cd.BatchJobId)),\n            BatchTaskId = take_any(BatchTaskId), RoleInstance = take_any(cloud_RoleInstance)\n            by ActivityId = tostring(cd.activityId)\n| where     isnotempty(StartTime)\n| extend    BatchAOS = tostring(split(RoleInstance, \"-\")[0])\n| extend    ElapsedTime = iif(isnotempty(CompletionTime), CompletionTime, now()) - StartTime\n| project   ActivityId, BatchAOS, BatchJobId, BatchTaskId, ClassName, StartTime, CompletionTime, ErrorTime, ElapsedTime, RetryCount\n| order by  ElapsedTime desc",
+          "attribution": "Adapted from Microsoft Dynamics-365-FastTrack-FSCM-Telemetry-Samples (MIT, Copyright (c) Microsoft Corporation)."
+        }
+      }
+    ]
+  }
+]

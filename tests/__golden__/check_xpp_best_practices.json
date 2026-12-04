@@ -1,0 +1,103 @@
+[
+  {
+    "args": {
+      "objectName": "GoldCustPosting",
+      "objectType": "Class"
+    },
+    "content": [
+      {
+        "target": {
+          "type": "Class",
+          "name": "GoldCustPosting"
+        },
+        "methodsChecked": 3,
+        "summary": {
+          "Error": 0,
+          "Warning": 1,
+          "Info": 2
+        },
+        "byRule": {
+          "InsertInLoop": 1,
+          "MissingMethodDocumentation": 2
+        },
+        "findings": [
+          {
+            "rule": "InsertInLoop",
+            "severity": "Warning",
+            "method": "copyTrans",
+            "line": 12,
+            "message": "insert() inside a while select loop; consider insert_recordset or RecordInsertList to reduce round trips."
+          },
+          {
+            "rule": "MissingMethodDocumentation",
+            "severity": "Info",
+            "method": "construct",
+            "line": 2,
+            "message": "Public method has no /// XML documentation comment."
+          },
+          {
+            "rule": "MissingMethodDocumentation",
+            "severity": "Info",
+            "method": "post",
+            "line": 2,
+            "message": "Public method has no /// XML documentation comment."
+          }
+        ],
+        "notes": [
+          "Heuristic checks over comment/string-masked X++ source; they approximate, not replace, the compiler best-practice checks (xppbp)."
+        ],
+        "attribution": "Rules adapted from Microsoft Dynamics365FO-AppChecker (https://github.com/microsoft/Dynamics365FO-AppChecker, MIT, Copyright (c) Microsoft Corporation)."
+      }
+    ]
+  },
+  {
+    "args": {
+      "objectName": "GoldCustTable",
+      "objectType": "Table"
+    },
+    "content": [
+      {
+        "target": {
+          "type": "Table",
+          "name": "GoldCustTable"
+        },
+        "methodsChecked": 3,
+        "summary": {
+          "Error": 0,
+          "Warning": 0,
+          "Info": 3
+        },
+        "byRule": {
+          "MissingMethodDocumentation": 3
+        },
+        "findings": [
+          {
+            "rule": "MissingMethodDocumentation",
+            "severity": "Info",
+            "method": "find",
+            "line": 2,
+            "message": "Public method has no /// XML documentation comment."
+          },
+          {
+            "rule": "MissingMethodDocumentation",
+            "severity": "Info",
+            "method": "insert",
+            "line": 2,
+            "message": "Public method has no /// XML documentation comment."
+          },
+          {
+            "rule": "MissingMethodDocumentation",
+            "severity": "Info",
+            "method": "validateWrite",
+            "line": 2,
+            "message": "Public method has no /// XML documentation comment."
+          }
+        ],
+        "notes": [
+          "Heuristic checks over comment/string-masked X++ source; they approximate, not replace, the compiler best-practice checks (xppbp)."
+        ],
+        "attribution": "Rules adapted from Microsoft Dynamics365FO-AppChecker (https://github.com/microsoft/Dynamics365FO-AppChecker, MIT, Copyright (c) Microsoft Corporation)."
+      }
+    ]
+  }
+]

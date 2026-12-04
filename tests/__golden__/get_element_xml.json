@@ -1,0 +1,11 @@
+[
+  {
+    "args": {
+      "name": "GoldCustStatus",
+      "type": "Enum"
+    },
+    "content": [
+      "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AxEnum>\n  <Name>GoldCustStatus</Name>\n  <Label>@GoldLabels:CustStatus</Label>\n  <IsExtensible>Yes</IsExtensible>\n  <EnumValues>\n    <AxEnumValue>\n      <Name>Active</Name>\n      <Value>0</Value>\n      <Label>@GoldLabels:Active</Label>\n    </AxEnumValue>\n    <AxEnumValue>\n      <Name>Blocked</Name>\n      <Value>1</Value>\n      <Label>@GoldLabels:Blocked</Label>\n    </AxEnumValue>\n  </EnumValues>\n</AxEnum>\n"
+    ]
+  }
+]

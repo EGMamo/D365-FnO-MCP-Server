@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>GoldCustPosting</Name>
+  <SourceCode>
+    <Declaration><![CDATA[
+class GoldCustPosting extends GoldCustPostingBase
+{
+    delegate void posted(GoldCustAccount _accountNum, EventHandlerResult _result)
+    {
+    }
+}
+]]></Declaration>
+    <Methods>
+      <Method>
+        <Name>construct</Name>
+        <Source><![CDATA[
+    public static GoldCustPosting construct()
+    {
+        return new GoldCustPosting();
+    }
+]]></Source>
+      </Method>
+      <Method>
+        <Name>post</Name>
+        <Source><![CDATA[
+    public void post()
+    {
+        GoldCustTrans custTrans;
+        GoldCustTable custTable = GoldCustTable::find(accountNum);
+
+        if (!custTable.validateWrite())
+        {
+            throw error("@GoldLabels:PostFailed");
+        }
+
+        while select custTrans
+            where custTrans.AccountNum == accountNum
+               && custTrans.Posted == NoYes::No
+        {
+            GoldCustTable checkTable;
+            select firstonly checkTable
+                where checkTable.AccountNum == custTrans.AccountNum;
+
+            custTrans.Posted = NoYes::Yes;
+            custTrans.update();
+        }
+
+        this.posted(accountNum, new EventHandlerResult());
+    }
+]]></Source>
+      </Method>
+      <Method>
+        <Name>copyTrans</Name>
+        <Source><![CDATA[
+    private void copyTrans(GoldCustAccount _from)
+    {
+        GoldCustTrans source, target;
+
+        ttsbegin;
+        while select source
+            where source.AccountNum == _from
+        {
+            target.data(source);
+            target.AccountNum = accountNum;
+            target.insert();
+        }
+        ttscommit;
+    }
+]]></Source>
+      </Method>
+    </Methods>
+  </SourceCode>
+</AxClass>

@@ -1,0 +1,33 @@
+[
+  {
+    "args": {
+      "rules": [
+        {
+          "name": "Clerk vs viewer",
+          "dutyA": "GoldCustMaintainDuty",
+          "dutyB": "GoldCustMaintainDuty"
+        }
+      ]
+    },
+    "content": [
+      {
+        "rolesChecked": 2,
+        "rulesChecked": 1,
+        "conflicts": {
+          "total": 1,
+          "truncated": false,
+          "items": [
+            {
+              "rule": "Clerk vs viewer",
+              "role": "GoldCustClerk",
+              "dutyA": "GoldCustMaintainDuty",
+              "dutyB": "GoldCustMaintainDuty"
+            }
+          ]
+        },
+        "unknownRoles": [],
+        "unknownDuties": []
+      }
+    ]
+  }
+]

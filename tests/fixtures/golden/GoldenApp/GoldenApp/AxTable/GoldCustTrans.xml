@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxTable xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>GoldCustTrans</Name>
+  <Label>@GoldLabels:CustTrans</Label>
+  <SaveDataPerCompany>Yes</SaveDataPerCompany>
+  <Fields>
+    <AxTableField i:type="AxTableFieldString">
+      <Name>AccountNum</Name>
+      <ExtendedDataType>GoldCustAccount</ExtendedDataType>
+    </AxTableField>
+    <AxTableField i:type="AxTableFieldReal">
+      <Name>AmountCur</Name>
+    </AxTableField>
+    <AxTableField i:type="AxTableFieldDate">
+      <Name>TransDate</Name>
+    </AxTableField>
+    <AxTableField i:type="AxTableFieldEnum">
+      <Name>Posted</Name>
+      <EnumType>NoYes</EnumType>
+    </AxTableField>
+  </Fields>
+  <Indexes>
+    <AxTableIndex>
+      <Name>AccountDateIdx</Name>
+      <Fields>
+        <AxTableIndexField>
+          <DataField>AccountNum</DataField>
+        </AxTableIndexField>
+        <AxTableIndexField>
+          <DataField>TransDate</DataField>
+        </AxTableIndexField>
+      </Fields>
+    </AxTableIndex>
+  </Indexes>
+  <Relations>
+    <AxTableRelation i:type="AxTableRelationForeignKey">
+      <Name>GoldCustTable</Name>
+      <Cardinality>ZeroMore</Cardinality>
+      <RelatedTable>GoldCustTable</RelatedTable>
+      <RelatedTableCardinality>ExactlyOne</RelatedTableCardinality>
+      <RelationshipType>Association</RelationshipType>
+      <Constraints>
+        <AxTableRelationConstraint i:type="AxTableRelationConstraintField">
+          <Name>AccountNum</Name>
+          <Field>AccountNum</Field>
+          <RelatedField>AccountNum</RelatedField>
+        </AxTableRelationConstraint>
+      </Constraints>
+    </AxTableRelation>
+  </Relations>
+</AxTable>

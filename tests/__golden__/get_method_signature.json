@@ -1,0 +1,38 @@
+[
+  {
+    "args": {
+      "className": "GoldCustPosting",
+      "methodName": "post"
+    },
+    "content": [
+      {
+        "id": "<volatile>",
+        "object_id": "<volatile>",
+        "name": "post",
+        "access_modifier": "public",
+        "return_type": "void",
+        "params": [],
+        "is_static": 0,
+        "is_abstract": 0
+      }
+    ]
+  },
+  {
+    "args": {
+      "className": "GoldCustPosting",
+      "methodName": "parmAccountNum"
+    },
+    "content": [
+      "Method parmAccountNum not found in GoldCustPosting."
+    ]
+  },
+  {
+    "args": {
+      "className": "GoldCustPosting",
+      "methodName": "missing"
+    },
+    "content": [
+      "Method missing not found in GoldCustPosting."
+    ]
+  }
+]

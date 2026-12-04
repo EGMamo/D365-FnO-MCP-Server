@@ -1,0 +1,43 @@
+[
+  {
+    "args": {
+      "baseName": "GoldCustRecalc",
+      "description": "Recalculate gold customers"
+    },
+    "content": [
+      {
+        "description": "Recalculate gold customers",
+        "menuItemName": null,
+        "contract": "[DataContractAttribute]\nclass GoldCustRecalcContract\n{\n}",
+        "service": "class GoldCustRecalcService\n{\n    public void process(GoldCustRecalcContract _contract)\n    {\n    }\n}",
+        "controller": "class GoldCustRecalcController extends SysOperationServiceController\n{\n    public static void main(Args _args)\n    {\n        GoldCustRecalcController controller = new GoldCustRecalcController();\n        controller.startOperation();\n    }\n}",
+        "uiBuilder": "class GoldCustRecalcUIBuilder extends SysOperationAutomaticUIBuilder\n{\n    public void build()\n    {\n        super();\n    }\n}"
+      },
+      {
+        "generatedFiles": [
+          {
+            "aotType": "AxClass",
+            "name": "GoldCustRecalcContract",
+            "content": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AxClass xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\">\n\t<Name>GoldCustRecalcContract</Name>\n\t<SourceCode>\n\t\t<Declaration><![CDATA[\n[DataContractAttribute]\nclass GoldCustRecalcContract\n{\n}\n]]></Declaration>\n\t\t<Methods />\n\t</SourceCode>\n</AxClass>\n"
+          },
+          {
+            "aotType": "AxClass",
+            "name": "GoldCustRecalcService",
+            "content": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AxClass xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\">\n\t<Name>GoldCustRecalcService</Name>\n\t<SourceCode>\n\t\t<Declaration><![CDATA[\nclass GoldCustRecalcService\n{\n}\n]]></Declaration>\n\t\t<Methods>\n\t\t\t<Method>\n\t\t\t\t<Name>process</Name>\n\t\t\t\t<Source><![CDATA[\n    public void process(GoldCustRecalcContract _contract)\n    {\n    }\n\n]]></Source>\n\t\t\t</Method>\n\t\t</Methods>\n\t</SourceCode>\n</AxClass>\n"
+          },
+          {
+            "aotType": "AxClass",
+            "name": "GoldCustRecalcController",
+            "content": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AxClass xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\">\n\t<Name>GoldCustRecalcController</Name>\n\t<SourceCode>\n\t\t<Declaration><![CDATA[\nclass GoldCustRecalcController extends SysOperationServiceController\n{\n}\n]]></Declaration>\n\t\t<Methods>\n\t\t\t<Method>\n\t\t\t\t<Name>main</Name>\n\t\t\t\t<Source><![CDATA[\n    public static void main(Args _args)\n    {\n        GoldCustRecalcController controller = new GoldCustRecalcController();\n        controller.startOperation();\n    }\n\n]]></Source>\n\t\t\t</Method>\n\t\t</Methods>\n\t</SourceCode>\n</AxClass>\n"
+          },
+          {
+            "aotType": "AxClass",
+            "name": "GoldCustRecalcUIBuilder",
+            "content": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AxClass xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\">\n\t<Name>GoldCustRecalcUIBuilder</Name>\n\t<SourceCode>\n\t\t<Declaration><![CDATA[\nclass GoldCustRecalcUIBuilder extends SysOperationAutomaticUIBuilder\n{\n}\n]]></Declaration>\n\t\t<Methods>\n\t\t\t<Method>\n\t\t\t\t<Name>build</Name>\n\t\t\t\t<Source><![CDATA[\n    public void build()\n    {\n        super();\n    }\n\n]]></Source>\n\t\t\t</Method>\n\t\t</Methods>\n\t</SourceCode>\n</AxClass>\n"
+          }
+        ],
+        "save": "Nothing has been written. Save each file as <custom metadata folder>\\<Package>\\<Model>\\<aotType>\\<name>.xml and add it to the Finance and Operations project. Where a target is given, use its path and projectItem. In Visual Studio, pass the saved paths to workspace_add_to_project to add them without a project reload, then call workspace_build_project to compile and read the errors."
+      }
+    ]
+  }
+]

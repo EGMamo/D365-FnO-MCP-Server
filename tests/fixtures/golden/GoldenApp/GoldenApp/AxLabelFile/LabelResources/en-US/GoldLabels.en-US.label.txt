@@ -1,0 +1,12 @@
+CustTable=Gold customers
+CustTrans=Gold customer transactions
+CustName=Customer name
+CustAccount=Customer account
+CreditLimit=Credit limit
+CustStatus=Customer status
+Active=Active
+Blocked=Blocked
+CustBlocked=Customer %1 is blocked and cannot be updated.
+PostFailed=Posting failed for the customer.
+FormOpened=Gold customers opened.
+Post=Post

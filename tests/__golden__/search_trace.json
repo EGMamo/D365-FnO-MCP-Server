@@ -1,0 +1,11 @@
+[
+  {
+    "args": {
+      "keyword": "GoldCustTable"
+    },
+    "isError": true,
+    "content": [
+      "No trace data imported. Run `d365-fno-mcp index-trace --connection-string \"<AxTrace database>\"` (or --from-json <file>) against a Trace Parser database first."
+    ]
+  }
+]

@@ -1,0 +1,2 @@
+CustTable=Gold-Debitoren
+CustBlocked=Debitor %1 ist gesperrt und kann nicht aktualisiert werden.

@@ -1,0 +1,33 @@
+[
+  {
+    "args": {
+      "className": "GoldCustPosting"
+    },
+    "content": [
+      {
+        "class": "GoldCustPosting",
+        "children": []
+      }
+    ]
+  },
+  {
+    "args": {
+      "className": "GoldCustPostingBase"
+    },
+    "content": [
+      {
+        "class": "GoldCustPostingBase",
+        "children": [
+          {
+            "id": "<volatile>",
+            "from_type": "Class",
+            "from_name": "GoldCustPosting",
+            "to_type": "Class",
+            "to_name": "GoldCustPostingBase",
+            "xref_kind": "extends"
+          }
+        ]
+      }
+    ]
+  }
+]
