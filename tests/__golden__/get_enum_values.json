@@ -1,0 +1,27 @@
+[
+  {
+    "args": {
+      "enumName": "GoldCustStatus"
+    },
+    "content": [
+      {
+        "name": "GoldCustStatus",
+        "package": "GoldenApp",
+        "label": "@GoldLabels:CustStatus",
+        "isExtensible": true,
+        "values": [
+          {
+            "name": "Active",
+            "value": "0",
+            "label_id": "@GoldLabels:Active"
+          },
+          {
+            "name": "Blocked",
+            "value": "1",
+            "label_id": "@GoldLabels:Blocked"
+          }
+        ]
+      }
+    ]
+  }
+]

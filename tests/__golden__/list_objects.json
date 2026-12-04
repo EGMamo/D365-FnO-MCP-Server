@@ -1,0 +1,270 @@
+[
+  {
+    "args": {},
+    "content": [
+      [
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustEventHandlers",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustEventHandlers.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustPosting",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxClass/GoldCustPosting.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustPostingBase",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxClass/GoldCustPostingBase.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustPosting_GoldenExt_Extension",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustPosting_GoldenExt_Extension.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustTable_GoldenExt_Extension",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustTable_GoldenExt_Extension.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "DataEntity",
+          "name": "GoldCustomerEntity",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxDataEntityView/GoldCustomerEntity.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Edt",
+          "name": "GoldCustAccount",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxEdt/GoldCustAccount.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Enum",
+          "name": "GoldCustStatus",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxEnum/GoldCustStatus.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Form",
+          "name": "GoldCustTable",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxForm/GoldCustTable.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "MenuItemDisplay",
+          "name": "GoldCustTable",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxMenuItemDisplay/GoldCustTable.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Query",
+          "name": "GoldCustQuery",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxQuery/GoldCustQuery.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "SecurityDuty",
+          "name": "GoldCustMaintainDuty",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxSecurityDuty/GoldCustMaintainDuty.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "SecurityPrivilege",
+          "name": "GoldCustTableMaintain",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxSecurityPrivilege/GoldCustTableMaintain.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "SecurityRole",
+          "name": "GoldCustClerk",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxSecurityRole/GoldCustClerk.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "SecurityRole",
+          "name": "GoldCustViewer",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxSecurityRole/GoldCustViewer.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Table",
+          "name": "GoldCustTable",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxTable/GoldCustTable.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Table",
+          "name": "GoldCustTrans",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxTable/GoldCustTrans.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "TableExtension",
+          "name": "GoldCustTable.GoldenExt",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxTableExtension/GoldCustTable.GoldenExt.xml",
+          "file_mtime": "<volatile>"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "type": "Class"
+    },
+    "content": [
+      [
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustEventHandlers",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustEventHandlers.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustPosting",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxClass/GoldCustPosting.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustPostingBase",
+          "package": "GoldenApp",
+          "model": "GoldenApp",
+          "file_path": "<fixtures>/GoldenApp/GoldenApp/AxClass/GoldCustPostingBase.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustPosting_GoldenExt_Extension",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustPosting_GoldenExt_Extension.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustTable_GoldenExt_Extension",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustTable_GoldenExt_Extension.xml",
+          "file_mtime": "<volatile>"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "package": "GoldenExt"
+    },
+    "content": [
+      [
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustEventHandlers",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustEventHandlers.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustPosting_GoldenExt_Extension",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustPosting_GoldenExt_Extension.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "Class",
+          "name": "GoldCustTable_GoldenExt_Extension",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxClass/GoldCustTable_GoldenExt_Extension.xml",
+          "file_mtime": "<volatile>"
+        },
+        {
+          "id": "<volatile>",
+          "type": "TableExtension",
+          "name": "GoldCustTable.GoldenExt",
+          "package": "GoldenExt",
+          "model": "GoldenExt",
+          "file_path": "<fixtures>/GoldenExt/GoldenExt/AxTableExtension/GoldCustTable.GoldenExt.xml",
+          "file_mtime": "<volatile>"
+        }
+      ]
+    ]
+  }
+]

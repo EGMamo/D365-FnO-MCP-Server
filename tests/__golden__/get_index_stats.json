@@ -1,0 +1,36 @@
+[
+  {
+    "args": {},
+    "content": [
+      {
+        "totalObjects": 18,
+        "byType": {
+          "Class": 5,
+          "DataEntity": 1,
+          "Edt": 1,
+          "Enum": 1,
+          "Form": 1,
+          "MenuItemDisplay": 1,
+          "Query": 1,
+          "SecurityDuty": 1,
+          "SecurityPrivilege": 1,
+          "SecurityRole": 2,
+          "Table": 2,
+          "TableExtension": 1
+        },
+        "totalLabels": 14,
+        "builtAt": "<timestamp>",
+        "lastIndexed": "<timestamp>",
+        "serverVersion": "0.1.0",
+        "storeRawXml": true,
+        "usageSnapshot": {
+          "status": "not-imported",
+          "importedAt": null,
+          "rowCount": null
+        },
+        "applicationVersion": null,
+        "applicationVersionSource": null
+      }
+    ]
+  }
+]

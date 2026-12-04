@@ -1,0 +1,60 @@
+[
+  {
+    "args": {
+      "name": "GoldCustTable"
+    },
+    "content": [
+      [
+        {
+          "id": "<volatile>",
+          "from_type": "DataEntity",
+          "from_name": "GoldCustomerEntity",
+          "to_type": "Table",
+          "to_name": "GoldCustTable",
+          "xref_kind": "datasource"
+        },
+        {
+          "id": "<volatile>",
+          "from_type": "Form",
+          "from_name": "GoldCustTable",
+          "to_type": "Table",
+          "to_name": "GoldCustTable",
+          "xref_kind": "datasource"
+        },
+        {
+          "id": "<volatile>",
+          "from_type": "Query",
+          "from_name": "GoldCustQuery",
+          "to_type": "Table",
+          "to_name": "GoldCustTable",
+          "xref_kind": "datasource"
+        },
+        {
+          "id": "<volatile>",
+          "from_type": "TableExtension",
+          "from_name": "GoldCustTable.GoldenExt",
+          "to_type": "Table",
+          "to_name": "GoldCustTable",
+          "xref_kind": "extends"
+        },
+        {
+          "id": "<volatile>",
+          "from_type": "MenuItemDisplay",
+          "from_name": "GoldCustTable",
+          "to_type": "Form",
+          "to_name": "GoldCustTable",
+          "xref_kind": "menuitem_target"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "name": "GoldCustPosting",
+      "type": "Class"
+    },
+    "content": [
+      []
+    ]
+  }
+]

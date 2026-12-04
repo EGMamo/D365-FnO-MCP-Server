@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxTable xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>GoldCustTable</Name>
+  <Label>@GoldLabels:CustTable</Label>
+  <SaveDataPerCompany>Yes</SaveDataPerCompany>
+  <PrimaryIndex>AccountIdx</PrimaryIndex>
+  <ClusteredIndex>AccountIdx</ClusteredIndex>
+  <Methods>
+    <Method>
+      <Name>find</Name>
+      <Source><![CDATA[
+    public static GoldCustTable find(GoldCustAccount _accountNum, boolean _forUpdate = false)
+    {
+        GoldCustTable custTable;
+
+        if (_accountNum)
+        {
+            custTable.selectForUpdate(_forUpdate);
+            select firstonly custTable
+                where custTable.AccountNum == _accountNum;
+        }
+        return custTable;
+    }
+]]></Source>
+    </Method>
+    <Method>
+      <Name>validateWrite</Name>
+      <Source><![CDATA[
+    public boolean validateWrite()
+    {
+        boolean ret = super();
+
+        if (ret && this.Status == GoldCustStatus::Blocked)
+        {
+            ret = checkFailed(strFmt("@GoldLabels:CustBlocked", this.AccountNum));
+        }
+        return ret;
+    }
+]]></Source>
+    </Method>
+    <Method>
+      <Name>insert</Name>
+      <Source><![CDATA[
+    public void insert()
+    {
+        if (!this.Name)
+        {
+            this.Name = this.AccountNum;
+        }
+        super();
+    }
+]]></Source>
+    </Method>
+  </Methods>
+  <Fields>
+    <AxTableField i:type="AxTableFieldString">
+      <Name>AccountNum</Name>
+      <ExtendedDataType>GoldCustAccount</ExtendedDataType>
+      <Mandatory>Yes</Mandatory>
+    </AxTableField>
+    <AxTableField i:type="AxTableFieldString">
+      <Name>Name</Name>
+      <Label>@GoldLabels:CustName</Label>
+    </AxTableField>
+    <AxTableField i:type="AxTableFieldEnum">
+      <Name>Status</Name>
+      <EnumType>GoldCustStatus</EnumType>
+    </AxTableField>
+    <AxTableField i:type="AxTableFieldReal">
+      <Name>CreditLimit</Name>
+      <Label>@GoldLabels:CreditLimit</Label>
+    </AxTableField>
+  </Fields>
+  <FieldGroups>
+    <AxTableFieldGroup>
+      <Name>Overview</Name>
+      <Fields>
+        <AxTableFieldGroupField>
+          <DataField>AccountNum</DataField>
+        </AxTableFieldGroupField>
+        <AxTableFieldGroupField>
+          <DataField>Name</DataField>
+        </AxTableFieldGroupField>
+      </Fields>
+    </AxTableFieldGroup>
+  </FieldGroups>
+  <Indexes>
+    <AxTableIndex>
+      <Name>AccountIdx</Name>
+      <AlternateKey>Yes</AlternateKey>
+      <Fields>
+        <AxTableIndexField>
+          <DataField>AccountNum</DataField>
+        </AxTableIndexField>
+      </Fields>
+    </AxTableIndex>
+  </Indexes>
+</AxTable>

@@ -1,0 +1,27 @@
+[
+  {
+    "args": {
+      "name": "GoldCustEntityView",
+      "targets": [
+        {
+          "type": "DataEntity",
+          "name": "GoldCustomerEntity",
+          "access": "view"
+        }
+      ]
+    },
+    "content": [
+      "=== AxSecurityPrivilege/GoldCustEntityView.xml ===\n<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Add this privilege to a duty, and the duty to a role, or BPErrorDutyNotCoveredByRole / unreachable access follows. -->\n<AxSecurityPrivilege xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\">\n  <Name>GoldCustEntityView</Name>\n  <DataEntityPermissions>\n    <AxSecurityDataEntityPermission>\n      <Grant>\n        <Read>Allow</Read>\n      </Grant>\n      <Name>GoldCustomerEntity</Name>\n    </AxSecurityDataEntityPermission>\n  </DataEntityPermissions>\n  <DirectAccessPermissions />\n  <EntryPoints />\n  <FormControlOverrides />\n</AxSecurityPrivilege>",
+      {
+        "generatedFiles": [
+          {
+            "aotType": "AxSecurityPrivilege",
+            "name": "GoldCustEntityView",
+            "content": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Add this privilege to a duty, and the duty to a role, or BPErrorDutyNotCoveredByRole / unreachable access follows. -->\n<AxSecurityPrivilege xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\">\n  <Name>GoldCustEntityView</Name>\n  <DataEntityPermissions>\n    <AxSecurityDataEntityPermission>\n      <Grant>\n        <Read>Allow</Read>\n      </Grant>\n      <Name>GoldCustomerEntity</Name>\n    </AxSecurityDataEntityPermission>\n  </DataEntityPermissions>\n  <DirectAccessPermissions />\n  <EntryPoints />\n  <FormControlOverrides />\n</AxSecurityPrivilege>\n"
+          }
+        ],
+        "save": "Nothing has been written. Save each file as <custom metadata folder>\\<Package>\\<Model>\\<aotType>\\<name>.xml and add it to the Finance and Operations project. Where a target is given, use its path and projectItem. In Visual Studio, pass the saved paths to workspace_add_to_project to add them without a project reload, then call workspace_build_project to compile and read the errors."
+      }
+    ]
+  }
+]

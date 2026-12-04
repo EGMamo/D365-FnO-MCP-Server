@@ -1,0 +1,70 @@
+[
+  {
+    "args": {
+      "objectName": "GoldCustPosting",
+      "methodName": "post"
+    },
+    "content": [
+      {
+        "object": {
+          "type": "Class",
+          "name": "GoldCustPosting"
+        },
+        "sources": [
+          {
+            "method": "post",
+            "source": "\n    public void post()\n    {\n        GoldCustTrans custTrans;\n        GoldCustTable custTable = GoldCustTable::find(accountNum);\n\n        if (!custTable.validateWrite())\n        {\n            throw error(\"@GoldLabels:PostFailed\");\n        }\n\n        while select custTrans\n            where custTrans.AccountNum == accountNum\n               && custTrans.Posted == NoYes::No\n        {\n            GoldCustTable checkTable;\n            select firstonly checkTable\n                where checkTable.AccountNum == custTrans.AccountNum;\n\n            custTrans.Posted = NoYes::Yes;\n            custTrans.update();\n        }\n\n        this.posted(accountNum, new EventHandlerResult());\n    }\n",
+            "totalChars": 684,
+            "truncated": false
+          }
+        ],
+        "truncated": false
+      }
+    ]
+  },
+  {
+    "args": {
+      "objectName": "GoldCustTable",
+      "objectType": "Form",
+      "methodName": "init"
+    },
+    "content": [
+      {
+        "object": {
+          "type": "Form",
+          "name": "GoldCustTable"
+        },
+        "sources": [
+          {
+            "method": "init",
+            "owner": "form",
+            "qualifiedName": "init",
+            "source": "\n    public void init()\n    {\n        super();\n        info(\"@GoldLabels:FormOpened\");\n    }\n",
+            "totalChars": 93,
+            "truncated": false
+          }
+        ],
+        "truncated": false
+      }
+    ]
+  },
+  {
+    "args": {
+      "objectName": "GoldCustTable_GoldenExt_Extension"
+    },
+    "content": [
+      {
+        "object": {
+          "type": "Class",
+          "name": "GoldCustTable_GoldenExt_Extension"
+        },
+        "methodCount": 2,
+        "methods": [
+          "classDeclaration",
+          "validateWrite"
+        ],
+        "truncated": false
+      }
+    ]
+  }
+]

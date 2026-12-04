@@ -1,0 +1,19 @@
+[
+  {
+    "args": {
+      "name": "GoldCustTable"
+    },
+    "content": [
+      []
+    ]
+  },
+  {
+    "args": {
+      "name": "GoldCustPosting",
+      "method": "post"
+    },
+    "content": [
+      []
+    ]
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "args": {
+      "edtName": "GoldCustAccount"
+    },
+    "content": [
+      {
+        "name": "GoldCustAccount",
+        "package": "GoldenApp",
+        "extends": "",
+        "label": "@GoldLabels:CustAccount",
+        "helpText": "",
+        "stringSize": 20,
+        "edtType": "String"
+      }
+    ]
+  }
+]

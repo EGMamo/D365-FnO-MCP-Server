@@ -1,0 +1,41 @@
+[
+  {
+    "args": {
+      "entityName": "GoldCustomerEntity"
+    },
+    "content": [
+      {
+        "entity": "GoldCustomerEntity",
+        "package": "GoldenApp",
+        "ready": true,
+        "odata": {
+          "entitySet": "GoldCustomers",
+          "url": "/data/GoldCustomers"
+        },
+        "publicEntityName": "GoldCustomer",
+        "primaryKey": {
+          "name": "EntityKey",
+          "fields": [
+            "AccountNum"
+          ]
+        },
+        "isReadOnly": false,
+        "blockers": [],
+        "warnings": [],
+        "info": [],
+        "security": {
+          "privileges": [
+            {
+              "privilege": "GoldCustTableMaintain",
+              "grants": "Read,Update"
+            }
+          ],
+          "roles": [
+            "GoldCustClerk",
+            "GoldCustViewer"
+          ]
+        }
+      }
+    ]
+  }
+]

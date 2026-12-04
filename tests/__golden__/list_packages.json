@@ -1,0 +1,17 @@
+[
+  {
+    "args": {},
+    "content": [
+      [
+        {
+          "package": "GoldenApp",
+          "objectCount": 14
+        },
+        {
+          "package": "GoldenExt",
+          "objectCount": 4
+        }
+      ]
+    ]
+  }
+]

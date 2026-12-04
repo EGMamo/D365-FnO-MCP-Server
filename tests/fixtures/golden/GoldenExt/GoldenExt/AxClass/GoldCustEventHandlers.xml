@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>GoldCustEventHandlers</Name>
+  <SourceCode>
+    <Declaration><![CDATA[
+class GoldCustEventHandlers
+{
+}
+]]></Declaration>
+    <Methods>
+      <Method>
+        <Name>GoldCustTable_Post_insert</Name>
+        <Source><![CDATA[
+    [PostHandlerFor(tableStr(GoldCustTable), tableMethodStr(GoldCustTable, insert))]
+    public static void GoldCustTable_Post_insert(XppPrePostArgs _args)
+    {
+        GoldCustTable custTable = _args.getThis();
+        info(custTable.AccountNum);
+    }
+]]></Source>
+      </Method>
+      <Method>
+        <Name>GoldCustPosting_posted</Name>
+        <Source><![CDATA[
+    [SubscribesTo(classStr(GoldCustPosting), delegateStr(GoldCustPosting, posted))]
+    public static void GoldCustPosting_posted(GoldCustAccount _accountNum, EventHandlerResult _result)
+    {
+    }
+]]></Source>
+      </Method>
+      <Method>
+        <Name>GoldCustTable_onInserted</Name>
+        <Source><![CDATA[
+    [DataEventHandler(tableStr(GoldCustTable), DataEventType::Inserted)]
+    public static void GoldCustTable_onInserted(Common _sender, DataEventArgs _e)
+    {
+    }
+]]></Source>
+      </Method>
+      <Method>
+        <Name>PostButton_OnClicked</Name>
+        <Source><![CDATA[
+    [FormControlEventHandler(formControlStr(GoldCustTable, PostButton), FormControlEventType::Clicked)]
+    public static void PostButton_OnClicked(FormControl _sender, FormControlEventArgs _e)
+    {
+        GoldCustPosting::construct().post();
+    }
+]]></Source>
+      </Method>
+    </Methods>
+  </SourceCode>
+</AxClass>
