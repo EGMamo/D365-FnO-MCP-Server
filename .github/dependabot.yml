@@ -18,6 +18,11 @@ updates:
     groups:
       nuget-minor-and-patch:
         update-types: [minor, patch]
+    # VisualStudio.Extensibility 18.x targets .NET 10 only, which drops Visual Studio 2022 17.14.
+    # The extension keeps VS 2022 support, so stay on 17.x until that changes.
+    ignore:
+      - dependency-name: 'Microsoft.VisualStudio.Extensibility*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
