@@ -5,13 +5,15 @@ import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
 import { bpSnapshotStatus, queryBpFindings } from '../indexer/bpFindings.js';
 import {
-  BP_ATTRIBUTION, BP_RULES, checkXppMethods, extensionTarget, severityAtLeast, type BpFinding, type BpSeverity,
+  BP_ATTRIBUTION, BP_RULES, checkXppMethods, extensionTarget, OPT_IN_RULES, severityAtLeast, type BpFinding, type BpSeverity,
 } from '../xpp/bestPractices.js';
 import { FIELD_ACCESS_ATTRIBUTION, findFieldAccess, type FieldAccess } from '../xpp/fieldAccess.js';
 import {
   extractFormMethodSources, extractMethodSources, maskXpp, type XppMethodOwner, type XppMethodSource, type XppOwnedMethodSource,
 } from '../xpp/scanner.js';
 import { READ_ONLY_TOOL } from './annotations.js';
+import { selectWheres, whereNotIndexedFindings, type TableIndexInfo } from '../xpp/whereNotIndexed.js';
+import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
 
 /** AOT element types that carry X++ method source. */
@@ -52,6 +54,39 @@ export interface BestPracticeArgs {
   methods?: string[];
 }
 
+/** Temporary tables hold few rows per session and parameter tables one per company: a scan costs nothing there. */
+const SKIPPED_TABLE_TYPES = new Set(['tempdb', 'inmemory']);
+
+/** The opt-in WhereNotIndexed rule: reads the index keys of every table the methods' selects filter. */
+async function whereNotIndexed(db: Database, methods: XppMethodSource[], notes: string[]): Promise<BpFinding[]> {
+  const wheres = selectWheres(methods);
+  const tables = new Map<string, TableIndexInfo>();
+  const missing = new Set<string>();
+  for (const name of new Set(wheres.map((w) => w.table))) {
+    const row = dbUtils.getObjectHeader(db, name, 'Table');
+    if (!row) {
+      missing.add(name);
+      continue;
+    }
+    const xml = await loadObjectXml(row);
+    if (!xml) {
+      missing.add(name);
+      continue;
+    }
+    const keys = parseAxTableKeys(xml);
+    const skipReason = SKIPPED_TABLE_TYPES.has(keys.tableType.toLowerCase())
+      ? `${keys.tableType} table`
+      : keys.tableGroup.toLowerCase() === 'parameter'
+        ? 'parameter table'
+        : undefined;
+    tables.set(name.toLowerCase(), { indexes: keys.indexes.filter((i) => i.enabled).map((i) => i.fields), skipReason });
+  }
+  if (missing.size > 0) {
+    notes.push(`WhereNotIndexed skipped selects on ${[...missing].sort().join(', ')}: not indexed as tables or their XML is unavailable.`);
+  }
+  return whereNotIndexedFindings(wheres, tables);
+}
+
 async function checkBestPractices(db: Database, args: BestPracticeArgs): Promise<ToolResult> {
   const notes: string[] = [
     'Heuristic checks over comment/string-masked X++ source; they approximate, not replace, the compiler best-practice checks (xppbp).',
@@ -89,7 +124,9 @@ async function checkBestPractices(db: Database, args: BestPracticeArgs): Promise
     methods = methods.filter((m) => wanted.has(m.name.toLowerCase()) || m.name === 'classDeclaration');
   }
 
-  const all = checkXppMethods(methods, { wrappedMethods, rules: args.rules })
+  const optIn = (args.rules ?? []).map((r) => r.toLowerCase()).filter((r) => OPT_IN_RULES.has(r));
+  const extra = optIn.includes('wherenotindexed') ? await whereNotIndexed(db, methods, notes) : [];
+  const all = [...checkXppMethods(methods, { wrappedMethods, rules: args.rules }), ...extra]
     .filter((f) => severityAtLeast(f.severity, args.minSeverity ?? 'Info'));
   const summary = { Error: 0, Warning: 0, Info: 0 } as Record<BpSeverity, number>;
   const byRule: Record<string, number> = {};
@@ -331,6 +368,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     'check_xpp_best_practices',
     'Static best-practice review of X++ code: an indexed class, table, form or data entity, or pasted X++/AOT XML. ' +
       `Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): ${BP_RULES.map((r) => r.moniker).join(', ')}. ` +
+      'WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). ' +
       'Reports rule, severity, method and line. Heuristic; complements compiler BP results (get_bp_findings).',
     {
       objectName: z.string().min(1).optional().describe('Indexed element name.'),

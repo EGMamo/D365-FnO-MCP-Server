@@ -13,11 +13,13 @@
         "methodsChecked": 3,
         "summary": {
           "Error": 0,
-          "Warning": 1,
+          "Warning": 3,
           "Info": 2
         },
         "byRule": {
           "InsertInLoop": 1,
+          "QueryInLoop": 1,
+          "UpdateInLoop": 1,
           "MissingMethodDocumentation": 2
         },
         "findings": [
@@ -27,6 +29,20 @@
             "method": "copyTrans",
             "line": 12,
             "message": "insert() inside a while select loop; consider insert_recordset or RecordInsertList to reduce round trips."
+          },
+          {
+            "rule": "QueryInLoop",
+            "severity": "Warning",
+            "method": "post",
+            "line": 17,
+            "message": "select on checkTable inside a while select loop runs once per iteration; join it into the outer query, read it once before the loop, or cache the result."
+          },
+          {
+            "rule": "UpdateInLoop",
+            "severity": "Warning",
+            "method": "post",
+            "line": 21,
+            "message": "update() inside a while select loop updates one record per round trip; use update_recordset when the new values do not depend on per-record X++ logic (and update() is not overridden)."
           },
           {
             "rule": "MissingMethodDocumentation",
@@ -91,6 +107,92 @@
             "method": "validateWrite",
             "line": 2,
             "message": "Public method has no /// XML documentation comment."
+          }
+        ],
+        "notes": [
+          "Heuristic checks over comment/string-masked X++ source; they approximate, not replace, the compiler best-practice checks (xppbp)."
+        ],
+        "attribution": "Rules adapted from Microsoft Dynamics365FO-AppChecker (https://github.com/microsoft/Dynamics365FO-AppChecker, MIT, Copyright (c) Microsoft Corporation)."
+      }
+    ]
+  },
+  {
+    "args": {
+      "objectName": "GoldCustPosting",
+      "objectType": "Class",
+      "rules": [
+        "WhereNotIndexed",
+        "QueryInLoop"
+      ]
+    },
+    "content": [
+      {
+        "target": {
+          "type": "Class",
+          "name": "GoldCustPosting"
+        },
+        "methodsChecked": 3,
+        "summary": {
+          "Error": 0,
+          "Warning": 1,
+          "Info": 0
+        },
+        "byRule": {
+          "QueryInLoop": 1
+        },
+        "findings": [
+          {
+            "rule": "QueryInLoop",
+            "severity": "Warning",
+            "method": "post",
+            "line": 17,
+            "message": "select on checkTable inside a while select loop runs once per iteration; join it into the outer query, read it once before the loop, or cache the result."
+          }
+        ],
+        "notes": [
+          "Heuristic checks over comment/string-masked X++ source; they approximate, not replace, the compiler best-practice checks (xppbp)."
+        ],
+        "attribution": "Rules adapted from Microsoft Dynamics365FO-AppChecker (https://github.com/microsoft/Dynamics365FO-AppChecker, MIT, Copyright (c) Microsoft Corporation)."
+      }
+    ]
+  },
+  {
+    "args": {
+      "source": "void markPosted(GoldCustAccount _account)\n{\n    GoldCustTrans trans;\n    select firstonly forupdate trans where trans.Posted == NoYes::No;\n    trans.Posted = NoYes::Yes;\n    trans.update();\n}",
+      "rules": [
+        "WhereNotIndexed",
+        "ForUpdateOutsideTts"
+      ]
+    },
+    "content": [
+      {
+        "target": {
+          "source": "inline X++"
+        },
+        "methodsChecked": 1,
+        "summary": {
+          "Error": 0,
+          "Warning": 1,
+          "Info": 1
+        },
+        "byRule": {
+          "ForUpdateOutsideTts": 1,
+          "WhereNotIndexed": 1
+        },
+        "findings": [
+          {
+            "rule": "ForUpdateOutsideTts",
+            "severity": "Warning",
+            "method": "(source)",
+            "line": 4,
+            "message": "trans is selected forupdate and update() is called on it with no ttsbegin before it in this method; that fails at run time unless every caller holds a transaction. Wrap the select and the update() in ttsbegin/ttscommit."
+          },
+          {
+            "rule": "WhereNotIndexed",
+            "severity": "Info",
+            "method": "(source)",
+            "line": 4,
+            "message": "The where clause on trans (GoldCustTrans) uses Posted, none of which leads an index of GoldCustTrans (indexes start with AccountNum); the query may scan the table. Filter on an index key, or add an index if this query is frequent and the table is large."
           }
         ],
         "notes": [

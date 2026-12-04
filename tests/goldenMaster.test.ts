@@ -154,6 +154,19 @@ const CASES: Record<string, Args[]> = {
   check_xpp_best_practices: [
     { objectName: 'GoldCustPosting', objectType: 'Class' },
     { objectName: 'GoldCustTable', objectType: 'Table' },
+    { objectName: 'GoldCustPosting', objectType: 'Class', rules: ['WhereNotIndexed', 'QueryInLoop'] },
+    {
+      source: [
+        'void markPosted(GoldCustAccount _account)',
+        '{',
+        '    GoldCustTrans trans;',
+        '    select firstonly forupdate trans where trans.Posted == NoYes::No;',
+        '    trans.Posted = NoYes::Yes;',
+        '    trans.update();',
+        '}',
+      ].join('\n'),
+      rules: ['WhereNotIndexed', 'ForUpdateOutsideTts'],
+    },
   ],
   get_method_source: [
     { objectName: 'GoldCustPosting', methodName: 'post' },

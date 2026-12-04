@@ -32,6 +32,9 @@ export const BP_RULES: BpRule[] = [
   { moniker: 'CallsNext', severity: 'Error', description: 'Chain of Command wrappers must call next.' },
   { moniker: 'DirectSQL', severity: 'Error', description: 'Direct SQL through Statement.executeQuery/executeUpdate bypasses security and caching.' },
   { moniker: 'InsertInLoop', severity: 'Warning', description: 'Record-by-record insert inside a loop; use insert_recordset or RecordInsertList.' },
+  { moniker: 'UpdateInLoop', severity: 'Warning', description: 'Record-by-record update inside a loop; use update_recordset.' },
+  { moniker: 'QueryInLoop', severity: 'Warning', description: 'A select inside a loop runs one query per iteration; join it or read it once before the loop.' },
+  { moniker: 'ForUpdateOutsideTts', severity: 'Warning', description: 'A record selected forupdate is updated or deleted with no ttsbegin before it in the method.' },
   { moniker: 'NestedSearch', severity: 'Warning', description: 'Nested while select; use a join instead.' },
   { moniker: 'DeleteFromNotUsed', severity: 'Warning', description: 'while select that only deletes each record; use delete_from.' },
   { moniker: 'SelectForUpdateAbsent', severity: 'Warning', description: 'select forupdate on a buffer that is never updated, deleted or written in the method.' },
@@ -40,7 +43,15 @@ export const BP_RULES: BpRule[] = [
   { moniker: 'BooleanExpressionWithLiteral', severity: 'Info', description: 'Comparison with a boolean literal (== true / != false).' },
   { moniker: 'TODOComments', severity: 'Info', description: 'TODO/FIXME/HACK comment left in code.' },
   { moniker: 'MissingMethodDocumentation', severity: 'Info', description: 'Public method without a /// XML documentation comment.' },
+  {
+    moniker: 'WhereNotIndexed',
+    severity: 'Info',
+    description: 'Opt-in (name it in rules): a select whose where clause uses no leading field of any index of the table.',
+  },
 ];
+
+/** Rules that run only when named in `rules`: they need the index and give more false positives. */
+export const OPT_IN_RULES: ReadonlySet<string> = new Set(['wherenotindexed']);
 
 const SEVERITY_RANK: Record<BpSeverity, number> = { Error: 3, Warning: 2, Info: 1 };
 export const severityAtLeast = (s: BpSeverity, min: BpSeverity) => SEVERITY_RANK[s] >= SEVERITY_RANK[min];
@@ -88,6 +99,12 @@ function check(method: XppMethodSource, opts: BpOptions): BpFinding[] {
       reported.add(at);
       add('InsertInLoop', at, `${m[1]}() inside a ${loop.kind === 'whileSelect' ? 'while select' : loop.kind} loop; consider insert_recordset or RecordInsertList to reduce round trips.`);
     }
+    for (const m of body.matchAll(/\.\s*(update|doUpdate)\s*\(/gi)) {
+      const at = loop.bodyStart + m.index!;
+      if (reported.has(at)) continue;
+      reported.add(at);
+      add('UpdateInLoop', at, `${m[1]}() inside a ${loop.kind === 'whileSelect' ? 'while select' : loop.kind} loop updates one record per round trip; use update_recordset when the new values do not depend on per-record X++ logic (and update() is not overridden).`);
+    }
   }
 
   const whileSelects = loops.filter((l) => l.kind === 'whileSelect');
@@ -97,6 +114,31 @@ function check(method: XppMethodSource, opts: BpOptions): BpFinding[] {
   }
 
   const selects = findSelects(code);
+  // A select in a loop body (not the loop's own while select). A while select nested in a braced while select is
+  // NestedSearch's finding; every other select in a loop is reported here once, under the innermost loop.
+  for (const sel of selects) {
+    const enclosing = loops.filter((l) => l.bodyStart <= sel.offset && sel.offset < l.bodyEnd && l.start !== sel.offset - selectLead(code, sel.offset));
+    if (enclosing.length === 0) continue;
+    const inner = enclosing.reduce((a, b) => (b.bodyStart > a.bodyStart ? b : a));
+    if (sel.isWhile && inner.kind === 'whileSelect' && code[inner.bodyStart] === '{') continue;
+    const kind = inner.kind === 'whileSelect' ? 'while select' : inner.kind;
+    add('QueryInLoop', sel.offset, `select on ${sel.buffer || 'a buffer'} inside a ${kind} loop runs once per iteration; join it into the outer query, read it once before the loop, or cache the result.`);
+  }
+
+  // A forupdate record written with no ttsbegin before it in the method; the caller may hold the transaction.
+  const ttsAt = (offset: number) =>
+    [...code.slice(0, offset).matchAll(/\btts(begin|commit|abort)\b/gi)].reduce((depth, t) => depth + (t[1].toLowerCase() === 'begin' ? 1 : -1), 0);
+  for (const sel of selects) {
+    if (!sel.buffer || !sel.keywords.has('forupdate') || ttsAt(sel.offset) > 0) continue;
+    const buf = sel.buffer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const write = new RegExp(`\\b${buf}\\s*\\.\\s*(update|doUpdate|delete|doDelete)\\s*\\(`, 'gi');
+    write.lastIndex = sel.offset;
+    const w = write.exec(code);
+    if (w && ttsAt(w.index) <= 0) {
+      add('ForUpdateOutsideTts', sel.offset, `${sel.buffer} is selected forupdate and ${w[1]}() is called on it with no ttsbegin before it in this method; that fails at run time unless every caller holds a transaction. Wrap the select and the ${w[1]}() in ttsbegin/ttscommit.`);
+    }
+  }
+
   for (const loop of whileSelects) {
     const sel = selects.find((s) => s.offset > loop.start && s.offset < loop.start + 12);
     const braced = code[loop.bodyStart] === '{';
@@ -151,6 +193,12 @@ function check(method: XppMethodSource, opts: BpOptions): BpFinding[] {
     }
   }
   return findings;
+}
+
+/** Length of `while ` before a `select` at `offset` (0 when the select is not a while select's). */
+function selectLead(code: string, offset: number): number {
+  const m = /\bwhile\s*$/i.exec(code.slice(Math.max(0, offset - 20), offset));
+  return m ? m[0].length : 0;
 }
 
 export function checkXppMethods(methods: XppMethodSource[], opts: BpOptions = {}): BpFinding[] {
