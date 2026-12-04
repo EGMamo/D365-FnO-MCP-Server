@@ -28,6 +28,7 @@ const strategies = vi.hoisted(() => ({
   find_field_access: vi.fn(),
   find_references: vi.fn(),
   find_extensions: vi.fn(),
+  find_message_source: vi.fn(),
   analyze_impact: vi.fn(),
   find_usages: vi.fn(),
 }));
@@ -55,6 +56,7 @@ vi.mock('../src/gateway/strategies/xrefs.js', () => ({
   xrefStrategies: {
     find_references: strategies.find_references,
     find_extensions: strategies.find_extensions,
+    find_message_source: strategies.find_message_source,
     analyze_impact: strategies.analyze_impact,
     find_usages: strategies.find_usages,
   },
@@ -176,6 +178,7 @@ describe('route table', () => {
         'analyze_impact',
         'find_extensions',
         'find_field_access',
+        'find_message_source',
         'find_references',
         'find_usages',
         'get_class_hierarchy',
@@ -457,6 +460,7 @@ describe('merge tools', () => {
     find_field_access: { table: 'CustTable', field: 'AccountNum' },
     find_references: { name: 'CustTable' },
     find_extensions: { name: 'CustTable' },
+    find_message_source: { text: 'Customer 1 is blocked' },
     analyze_impact: { name: 'CustTable', type: 'Table' },
     find_usages: { name: 'CustTable' },
   };

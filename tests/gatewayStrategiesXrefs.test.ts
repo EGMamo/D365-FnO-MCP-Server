@@ -86,6 +86,9 @@ function addPoints(db: Database, points: PointSeed[]) {
 interface Scenario {
   objects?: SeedObject[];
   points?: PointSeed[];
+  labels?: { labelId: string; value: string; language?: string }[];
+  /** [class name, label id, method, line] */
+  labelRefs?: [string, string, string, number][];
   xrefs?: XrefSeed[];
   usages?: UsageSeed[];
   /** What the hosted server answers to every call. */
@@ -93,9 +96,12 @@ interface Scenario {
 }
 
 /** A strategy run against a seeded local database and a hosted server that always gives the same answer. */
-function setup({ objects = [], points = [], xrefs = [], usages = [], hosted = json([]) }: Scenario = {}) {
-  const db = seedDb(objects);
+function setup({ objects = [], points = [], labels = [], labelRefs = [], xrefs = [], usages = [], hosted = json([]) }: Scenario = {}) {
+  const db = seedDb(objects, labels);
   addPoints(db, points);
+  const insertRef = db.prepare(`INSERT INTO ax_label_refs (object_id, label_id, method, line)
+    VALUES ((SELECT id FROM ax_objects WHERE type = 'Class' AND name = ?), ?, ?, ?)`);
+  for (const ref of labelRefs) insertRef.run(...ref);
   addXrefs(db, xrefs);
   addUsages(db, usages);
   const localIndex: LocalIndex = {
@@ -152,7 +158,7 @@ const namesOf = (rows: Row[]): unknown[] => rows.map((row) => row.name);
 
 describe('xrefStrategies', () => {
   it('covers exactly the reference, impact and usage tools', () => {
-    expect(Object.keys(xrefStrategies).sort()).toEqual(['analyze_impact', 'find_extensions', 'find_references', 'find_usages']);
+    expect(Object.keys(xrefStrategies).sort()).toEqual(['analyze_impact', 'find_extensions', 'find_message_source', 'find_references', 'find_usages']);
   });
 });
 
@@ -794,5 +800,61 @@ describe('find_extensions', () => {
     const result = payloadOf(await run('find_extensions', { name: 'CustTable', limit: 2 })) as { extensions: Row[]; truncated: boolean };
     expect(result.extensions).toHaveLength(2);
     expect(result.truncated).toBe(true);
+  });
+});
+
+describe('find_message_source', () => {
+  const objects: SeedObject[] = [{ type: 'Class', name: 'ContosoCustCheck', package: 'Contoso', model: 'Contoso' }];
+  const labels = [{ labelId: 'Contoso:CustOnHold', value: 'Customer %1 is on hold.' }];
+  const labelRefs: [string, string, string, number][] = [
+    ['ContosoCustCheck', 'Contoso:CustOnHold', 'validate', 4],
+    // Custom code raising a standard label.
+    ['ContosoCustCheck', 'SYS123', 'run', 9],
+  ];
+  const hostedMatch = (extra: Row = {}) => ({
+    labelId: 'SYS123',
+    reference: '@SYS123',
+    language: 'en-US',
+    value: 'Customer %1 is blocked.',
+    match: 'exact',
+    score: 1,
+    placeholders: { '%1': '1001' },
+    usages: [{ via: 'code', objectType: 'Class', objectName: 'CustTable', member: 'validateWrite', line: 12, package: 'ApplicationSuite', model: 'Foundation' }],
+    usageCount: 1,
+    ...extra,
+  });
+  const hostedAnswer = (matches: Row[], notes: string[] = ['Code usages are label references.']) =>
+    json({ text: 'x', language: null, matches, notes });
+
+  it('ranks labels from both sides by score and adds local usages to a hosted label', async () => {
+    const { run, upstream } = setup({ objects, labels, labelRefs, hosted: hostedAnswer([hostedMatch()]) });
+    const raw = { text: 'Customer 1001 is blocked.' };
+    const result = payloadOf(await run('find_message_source', raw)) as { matches: Row[] };
+    expect(upstream.callTool).toHaveBeenCalledWith('find_message_source', raw);
+    const [first] = result.matches;
+    expect(first).toMatchObject({ labelId: 'SYS123', source: 'hosted', usageCount: 2 });
+    expect((first.usages as Row[]).map((u) => [u.objectName, u.member, u.source])).toEqual([
+      ['ContosoCustCheck', 'run', 'local'],
+      ['CustTable', 'validateWrite', 'hosted'],
+    ]);
+  });
+
+  it('puts an exact custom label ahead of a partial hosted one', async () => {
+    const partial = hostedMatch({ labelId: 'SYS999', value: 'Customer', match: 'partial', score: 0.3 });
+    const { run } = setup({ objects, labels, labelRefs, hosted: hostedAnswer([partial]) });
+    const result = payloadOf(await run('find_message_source', { text: 'Customer 4711 is on hold.' })) as { matches: Row[]; notes: string[] };
+    expect(result.matches.map((m) => [m.labelId, m.source])).toEqual([
+      ['Contoso:CustOnHold', 'local'],
+      ['SYS999', 'hosted'],
+    ]);
+    expect(result.matches[0]).toMatchObject({ match: 'exact', placeholders: { '%1': '4711' } });
+    expect(result.notes.some((note) => note.startsWith('No label text matches'))).toBe(false);
+  });
+
+  it('answers from the local index with a warning when the hosted server has no find_message_source', async () => {
+    const { run } = setup({ objects, labels, labelRefs, hosted: failed('MCP error -32602: Tool find_message_source not found') });
+    const result = await run('find_message_source', { text: 'Customer 4711 is on hold.' });
+    expect((payloadOf(result) as { matches: Row[] }).matches.map((m) => m.labelId)).toEqual(['Contoso:CustOnHold']);
+    expect(warningsOf(result)).toEqual([expect.stringMatching(/^hosted unavailable: /)]);
   });
 });
