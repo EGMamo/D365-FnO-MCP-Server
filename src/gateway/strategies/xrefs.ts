@@ -3,6 +3,7 @@ import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
 import type { Database } from '../../indexer/db.js';
 import { findUsageRefs } from '../../indexer/xrefUsage.js';
+import { findExtensions } from '../../indexer/extensionPoints.js';
 import { analyzeImpact } from '../../tools/impact.js';
 import {
   dedupeAcrossSides,
@@ -306,7 +307,67 @@ const impact: MergeFn = async (args, ctx, raw) => {
   return jsonResult(result, hosted.extras, hosted.warnings);
 };
 
+const extensionsArgs = z.object({
+  name: z.string(),
+  type: z.enum(['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map']).optional(),
+  member: z.string().optional(),
+  element: z.string().optional(),
+  limit: z.number().int().min(1).max(500).default(100),
+});
+
+const EXTENSION_KEY = ['kind', 'extensionClass', 'method', 'targetType', 'targetName', 'targetElement', 'targetMember', 'event'];
+
+/** The parts of a hosted find_extensions answer the merge reads; unknown keys pass through. */
+const hostedExtensionsSchema = z.looseObject({
+  targetIndexed: z.boolean().catch(false),
+  extensions: z.array(z.looseObject({})).catch([]),
+  truncated: z.boolean().catch(false),
+  notes: z.array(z.string()).catch([]),
+});
+
+const NOT_INDEXED_NOTE = / is not in this index/;
+
+/**
+ * find_extensions: the custom extension classes of the local index first, then the hosted (standard and ISV)
+ * ones. A point both sides report is listed once, the local row. The target counts as indexed when either side
+ * holds it, and the "not in this index" note is dropped then; other notes from both sides are kept once each.
+ * A hosted server without the tool (an older version) leaves the local answer with a warning.
+ */
+const extensions: MergeFn = async (args, ctx, raw) => {
+  const query = extensionsArgs.parse(args);
+  const local = findExtensions(ctx.localIndex.db, query);
+  const hosted = await askHosted('find_extensions', raw, ctx);
+  const parsed = hosted.result === null ? null : parsePayload(hosted.result);
+  const answer = parsed ? hostedExtensionsSchema.safeParse(parsed.json) : null;
+  const hostedAnswer = answer?.success ? answer.data : null;
+
+  const rows = dedupeAcrossSides(
+    [...tag(local.extensions, 'local'), ...tag(hostedAnswer?.extensions ?? [], 'hosted')],
+    (row) => keyOf(row, EXTENSION_KEY)
+  );
+  const kept = rows.slice(0, query.limit);
+  const summary: Record<string, number> = {};
+  for (const row of kept) {
+    const kind = String(row.kind);
+    summary[kind] = (summary[kind] ?? 0) + 1;
+  }
+  const targetIndexed = local.targetIndexed || (hostedAnswer?.targetIndexed ?? false);
+  const notes = [...new Set([...local.notes, ...(hostedAnswer?.notes ?? [])])].filter(
+    (note) => !(targetIndexed && NOT_INDEXED_NOTE.test(note))
+  );
+  const result = {
+    target: local.target,
+    targetIndexed,
+    summary,
+    extensions: kept,
+    truncated: local.truncated || (hostedAnswer?.truncated ?? false) || rows.length > query.limit,
+    notes,
+  };
+  return jsonResult(result, parsed?.extras ?? [], hosted.warnings);
+};
+
 export const xrefStrategies: Record<string, MergeFn> = {
+  find_extensions: extensions,
   find_references: findReferences,
   analyze_impact: impact,
   find_usages: findUsages,

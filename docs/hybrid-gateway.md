@@ -260,6 +260,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Merged | `get_class_hierarchy` | A class in the custom index is answered locally. For a standard class: the hosted answer plus custom subclasses merged into `children`. |
 | Merged | `find_field_access` | The hosted scan of standard X++ plus a local scan of custom X++, which is where code that reads or writes a standard field lives. One report; counts are added and every access row is tagged. |
 | Merged | `find_references` | Union of the hosted list and the custom objects that reference the same object, deduplicated, local first, cut to `limit`. |
+| Merged | `find_extensions` | Custom extension classes and handlers from the local index first, then the hosted ones, deduplicated, cut to `limit`. The target counts as indexed when either side holds it. A hosted server without the tool leaves the local answer with a warning. |
 | Merged | `analyze_impact` | The hosted levels extended by the custom dependents; the local walk starts from the root and from every hosted node. Totals and `truncated` are recomputed, and an object is listed once, at the shallowest depth. |
 | Merged | `find_usages` | Hosted call sites plus local usage rows. The local side has rows only if a compiler cross-reference snapshot was imported into the custom index, so it usually adds nothing. |
 | Forwarded | everything else | See the list below. |
@@ -296,7 +297,7 @@ machines), replaced when you move to a new application version. `setup` does not
 
 The gateway opens the file read-only and lays the custom index over it through views on a second
 connection: each of `ax_objects`, `ax_fields`, `ax_methods`, `ax_enum_values`, `ax_datasources`,
-`ax_form_controls`, `ax_properties`, `ax_security_grants`, `ax_relations`, `ax_labels`, `ax_label_sources` and
+`ax_form_controls`, `ax_properties`, `ax_security_grants`, `ax_relations`, `ax_extension_points`, `ax_labels`, `ax_label_sources` and
 `ax_xref` reads the standard rows followed by the custom rows. Custom ids are offset by 2^40 so the
 two never collide, and a custom object with the same type and name as a standard one (an
 overlayered object) hides the standard row with its fields, methods and cross-references. A custom

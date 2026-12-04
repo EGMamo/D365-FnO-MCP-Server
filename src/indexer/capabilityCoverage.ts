@@ -90,9 +90,9 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
     ],
     note:
       'Security role, duty and table extensions (added fields and indexes) are indexed, as are form, EDT, enum ' +
-      '(with added values), data entity and query extensions (name and link to the extended object only: their ' +
-      'added controls, data sources and properties are not parsed), and [ExtensionOf] classes are indexed as ' +
-      'classes. Menu and menu item extensions are indexed by name and link only.',
+      '(with added values), data entity and query extensions (name and link only: added controls, data sources ' +
+      'and properties are not parsed). [ExtensionOf] classes, their next wrappers and event handlers are read ' +
+      'from class source for find_extensions. Menu and menu item extensions are indexed by name and link only.',
   },
   reports: {
     completeness: 'partial',

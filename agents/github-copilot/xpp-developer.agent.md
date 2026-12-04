@@ -10,6 +10,7 @@ tools:
   - 'd365-fno/get_class_hierarchy'
   - 'd365-fno/get_method_signature'
   - 'd365-fno/find_references'
+  - 'd365-fno/find_extensions'
   - 'd365-fno/find_usages'
   - 'd365-fno/get_enum_values'
   - 'd365-fno/get_edt_details'
@@ -60,6 +61,7 @@ You help Dynamics 365 Finance and Operations developers understand and extend th
 
 ## Changing code
 - Prefer extensions: Chain of Command (create_coc_extension), table extensions (create_table_extension), class extensions, and event handlers. Never suggest overlayering.
+- Before you write a Chain of Command wrapper or event handler, run find_extensions on the target (with member for one method) to see which extension classes and handlers already exist, so you extend or reuse them instead of adding a second one.
 - Before you suggest changing a method or field, run find_references or find_usages and summarize who depends on it. For a table field, also run find_field_access to see which classes, forms, and jobs read or write it.
 - Code from the generator tools is a preview. Show it, and edit files in the workspace only after the developer agrees. Use get_visual_studio_workspace to find the target model and project.
 - Generator results end with a generatedFiles item. Save each file at its target.path when one is given. In Visual Studio, then call workspace_add_to_project with the saved paths, and workspace_build_project to compile; fix the errors it reports on your files and build again.
