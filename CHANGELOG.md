@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`find_message_source`: trace an error or infolog message to its label and code.** Paste the message as shown:
+  the tool searches label text in full-text (any language, or one), reads `%1`..`%9` as wildcards and ranks labels
+  as exact, contained in a longer message, or partial word overlap, with the value each placeholder stood for. Each
+  label lists where it is used: methods that reference it (`@File:Id` or `@SYS123`, from a new table
+  `ax_label_refs` filled from method source of classes, tables, table extensions, forms (by owner, e.g.
+  `CustTable.validateWrite`), entities, views, maps and queries) and fields, enum values and objects labelled with
+  it. In the gateway, labels from both sides are ranked together and every label also lists custom code that uses
+  it. **Additive schema change** guarded by `label_refs_version` (an older index re-reads objects with methods once).
+  Messages that are literal strings in code are not searched yet. Visual Studio extension 0.2.6.
 - **`find_extensions`: Chain of Command and event-handler discovery.** The indexer reads every class's source for
   `[ExtensionOf(...)]` (with wrapper methods: same-named methods that call `next`), `[PreHandlerFor]`,
   `[PostHandlerFor]`, `[SubscribesTo]`, `[DataEventHandler]` and the form, form data source, form data field and form

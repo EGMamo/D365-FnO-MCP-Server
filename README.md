@@ -668,7 +668,7 @@ Metadata:
 `search_symbols`, `list_objects`, `list_packages`, `list_models`, `get_table_schema`, `get_class_hierarchy`, `get_method_signature`, `get_enum_values`, `get_edt_details`, `get_form_datasources`, `get_query_datasources`, `get_data_entity_details`, `get_element_xml`, `find_references`, `find_extensions`, `analyze_impact`, `find_usages`, `get_usage_snapshot_status`, `get_index_stats`, `get_index_staleness`, `get_visual_studio_workspace`
 
 Labels:
-`resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`
+`resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`, `find_message_source`
 
 Security (roles, duties, privileges and menu items are indexed, including role/duty extensions):
 `get_security_object` (role/duty/privilege, optionally flattened with sub-roles and extensions), `find_security_path` (which roles, duties and privileges reach a form, class, report, menu item or data entity), `analyze_sod_conflicts` (report roles holding both duties of a user-supplied segregation-of-duties rule), `diff_roles` (compare two roles' effective duties and privileges)

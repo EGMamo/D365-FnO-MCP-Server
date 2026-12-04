@@ -87,6 +87,31 @@ export function maskXpp(source: string): MaskedSource {
   return { code: out.slice(0, source.length), comments };
 }
 
+/**
+ * `source` with comments blanked (same length, same newlines) and string literals left as written, for
+ * readers that need literal contents (attribute arguments, label ids). `masked` is `maskXpp(source).code`.
+ */
+export function maskComments(source: string, masked: string = maskXpp(source).code): string {
+  let out = '';
+  let inString = '';
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (inString) {
+      out += c;
+      // maskXpp keeps the closing quote and blanks escaped ones, so the masked text says where the literal ends.
+      if (c === inString && masked[i] === inString) inString = '';
+      continue;
+    }
+    if ((c === '"' || c === "'") && masked[i] === c) {
+      inString = c;
+      out += c;
+      continue;
+    }
+    out += masked[i] === c ? c : masked[i];
+  }
+  return out;
+}
+
 /** Newline offsets of the last text `lineAt` saw; checks call it many times on one method. */
 let lineIndex: { code: string; newlines: number[] } | undefined;
 

@@ -4,6 +4,7 @@ import * as dbUtils from '../../indexer/db.js';
 import type { Database } from '../../indexer/db.js';
 import { findUsageRefs } from '../../indexer/xrefUsage.js';
 import { findExtensions } from '../../indexer/extensionPoints.js';
+import { findLabelUsages, findMessageSource } from '../../indexer/messageSource.js';
 import { analyzeImpact } from '../../tools/impact.js';
 import {
   dedupeAcrossSides,
@@ -366,7 +367,66 @@ const extensions: MergeFn = async (args, ctx, raw) => {
   return jsonResult(result, parsed?.extras ?? [], hosted.warnings);
 };
 
+const messageArgs = z.object({
+  text: z.string(),
+  language: z.string().optional(),
+  limit: z.number().int().min(1).max(50).default(5),
+  usageLimit: z.number().int().min(1).max(200).default(20),
+});
+
+const hostedMessageSchema = z.looseObject({
+  matches: z.array(z.looseObject({ labelId: z.string(), language: z.string(), score: z.number().catch(0) })).catch([]),
+  notes: z.array(z.string()).catch([]),
+});
+
+const USAGE_ROW_KEY = ['via', 'objectType', 'objectName', 'member'];
+
+/**
+ * find_message_source: labels from both sides ranked by score (a custom label first on a tie, and listed once when
+ * both sides have the same id and language), cut to `limit`. Every kept label also gets its usages in the local
+ * index, ahead of the hosted ones: custom code that raises a standard label is what a developer looks for. Only
+ * the caller's arguments go upstream.
+ */
+const messageSource: MergeFn = async (args, ctx, raw) => {
+  const query = messageArgs.parse(args);
+  const db = ctx.localIndex.db;
+  const local = findMessageSource(db, query);
+  const hosted = await askHosted('find_message_source', raw, ctx);
+  const parsed = hosted.result === null ? null : parsePayload(hosted.result);
+  const answer = parsed ? hostedMessageSchema.safeParse(parsed.json) : null;
+  const hostedAnswer = answer?.success ? answer.data : null;
+
+  const labelKey = (row: Record<string, unknown>) => `${keyPart(row.labelId)}|${keyPart(row.language)}`;
+  const ranked = dedupeAcrossSides(
+    [...tag(local.matches, 'local'), ...tag(hostedAnswer?.matches ?? [], 'hosted')],
+    labelKey
+  ).sort((a, b) => Number(b.score ?? 0) - Number(a.score ?? 0) || (a.source === 'local' ? -1 : 0) - (b.source === 'local' ? -1 : 0));
+
+  const matches = ranked.slice(0, query.limit).map((match) => {
+    if (match.source === 'local') {
+      return { ...match, usages: tag((match.usages as unknown[]) ?? [], 'local') };
+    }
+    const own = findLabelUsages(db, String(match.labelId), query.usageLimit);
+    const usages = dedupeBy(
+      [...tag(own.usages, 'local'), ...tag(Array.isArray(match.usages) ? match.usages : [], 'hosted')],
+      (row) => keyOf(row, USAGE_ROW_KEY)
+    );
+    const hostedCount = typeof match.usageCount === 'number' ? match.usageCount : 0;
+    return { ...match, usages: usages.slice(0, query.usageLimit), usageCount: hostedCount + own.count };
+  });
+
+  const notes = [...new Set([...(hostedAnswer?.notes ?? []), ...local.notes])].filter(
+    // A side without matches says so; drop that note when the other side found something.
+    (note) =>
+      (matches.length === 0 || !note.startsWith('No label text matches')) &&
+      (!note.startsWith('Only partial matches') || matches.every((match) => (match as Record<string, unknown>).match === 'partial'))
+  );
+  const result = { text: local.text, language: local.language, matches, notes };
+  return jsonResult(result, parsed?.extras ?? [], hosted.warnings);
+};
+
 export const xrefStrategies: Record<string, MergeFn> = {
+  find_message_source: messageSource,
   find_extensions: extensions,
   find_references: findReferences,
   analyze_impact: impact,
