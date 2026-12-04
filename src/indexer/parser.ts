@@ -464,8 +464,18 @@ export function parseAxClass(xml: string, _name?: string, _pkg?: string) {
       : ensureArray(implementsRaw).map((i) => text(i))
   ).filter((v) => v.length > 0);
 
+  // Per-method source keyed by the declared name, for the extension-point pass; a single-source (legacy)
+  // class has none and its whole source is checked as the declaration.
+  const methodSources = new Map<string, string>();
+  for (const m of methodNodes) {
+    const name = text(m['Name']);
+    if (name) methodSources.set(name, collectSource(m['Source']));
+  }
+
   return {
     methods,
+    declaration: declarationSource,
+    methodSources,
     source:
       classSource ||
       [declarationSource, ...methodNodes.map((m) => collectSource(m['Source']))].filter(Boolean).join('\n'),

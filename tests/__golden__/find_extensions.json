@@ -1,0 +1,198 @@
+[
+  {
+    "args": {
+      "name": "GoldCustTable"
+    },
+    "content": [
+      {
+        "target": {
+          "name": "GoldCustTable",
+          "type": null,
+          "member": null,
+          "element": null
+        },
+        "targetIndexed": true,
+        "summary": {
+          "coc": 2,
+          "post": 1,
+          "data": 1,
+          "formControl": 1
+        },
+        "extensions": [
+          {
+            "kind": "coc",
+            "extensionClass": "GoldCustTable_GoldenExt_Extension",
+            "method": "",
+            "targetType": "Table",
+            "targetName": "GoldCustTable",
+            "targetElement": "",
+            "targetMember": "",
+            "event": "",
+            "line": 2,
+            "package": "GoldenExt",
+            "model": "GoldenExt"
+          },
+          {
+            "kind": "coc",
+            "extensionClass": "GoldCustTable_GoldenExt_Extension",
+            "method": "validateWrite",
+            "targetType": "Table",
+            "targetName": "GoldCustTable",
+            "targetElement": "",
+            "targetMember": "validateWrite",
+            "event": "",
+            "line": 4,
+            "package": "GoldenExt",
+            "model": "GoldenExt"
+          },
+          {
+            "kind": "post",
+            "extensionClass": "GoldCustEventHandlers",
+            "method": "GoldCustTable_Post_insert",
+            "targetType": "Table",
+            "targetName": "GoldCustTable",
+            "targetElement": "",
+            "targetMember": "insert",
+            "event": "",
+            "line": 2,
+            "package": "GoldenExt",
+            "model": "GoldenExt"
+          },
+          {
+            "kind": "data",
+            "extensionClass": "GoldCustEventHandlers",
+            "method": "GoldCustTable_onInserted",
+            "targetType": "Table",
+            "targetName": "GoldCustTable",
+            "targetElement": "",
+            "targetMember": "",
+            "event": "Inserted",
+            "line": 2,
+            "package": "GoldenExt",
+            "model": "GoldenExt"
+          },
+          {
+            "kind": "formControl",
+            "extensionClass": "GoldCustEventHandlers",
+            "method": "PostButton_OnClicked",
+            "targetType": "Form",
+            "targetName": "GoldCustTable",
+            "targetElement": "PostButton",
+            "targetMember": "",
+            "event": "Clicked",
+            "line": 2,
+            "package": "GoldenExt",
+            "model": "GoldenExt"
+          }
+        ],
+        "truncated": false,
+        "notes": [
+          "Read from class source at index time: [ExtensionOf] classes (a method that calls next is a wrapper), pre/post handlers, [SubscribesTo] delegate subscribers, and data and form event handlers. Handlers registered at run time (eventHandler(), onInserted += ...) are not listed."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "name": "GoldCustPosting",
+      "type": "Class",
+      "member": "post"
+    },
+    "content": [
+      {
+        "target": {
+          "name": "GoldCustPosting",
+          "type": "Class",
+          "member": "post",
+          "element": null
+        },
+        "targetIndexed": true,
+        "summary": {
+          "coc": 1
+        },
+        "extensions": [
+          {
+            "kind": "coc",
+            "extensionClass": "GoldCustPosting_GoldenExt_Extension",
+            "method": "post",
+            "targetType": "Class",
+            "targetName": "GoldCustPosting",
+            "targetElement": "",
+            "targetMember": "post",
+            "event": "",
+            "line": 5,
+            "package": "GoldenExt",
+            "model": "GoldenExt"
+          }
+        ],
+        "truncated": false,
+        "notes": [
+          "Read from class source at index time: [ExtensionOf] classes (a method that calls next is a wrapper), pre/post handlers, [SubscribesTo] delegate subscribers, and data and form event handlers. Handlers registered at run time (eventHandler(), onInserted += ...) are not listed."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "name": "GoldCustTable",
+      "type": "Form",
+      "element": "PostButton"
+    },
+    "content": [
+      {
+        "target": {
+          "name": "GoldCustTable",
+          "type": "Form",
+          "member": null,
+          "element": "PostButton"
+        },
+        "targetIndexed": true,
+        "summary": {
+          "formControl": 1
+        },
+        "extensions": [
+          {
+            "kind": "formControl",
+            "extensionClass": "GoldCustEventHandlers",
+            "method": "PostButton_OnClicked",
+            "targetType": "Form",
+            "targetName": "GoldCustTable",
+            "targetElement": "PostButton",
+            "targetMember": "",
+            "event": "Clicked",
+            "line": 2,
+            "package": "GoldenExt",
+            "model": "GoldenExt"
+          }
+        ],
+        "truncated": false,
+        "notes": [
+          "Read from class source at index time: [ExtensionOf] classes (a method that calls next is a wrapper), pre/post handlers, [SubscribesTo] delegate subscribers, and data and form event handlers. Handlers registered at run time (eventHandler(), onInserted += ...) are not listed."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "name": "GoldCustTabel"
+    },
+    "content": [
+      {
+        "target": {
+          "name": "GoldCustTabel",
+          "type": null,
+          "member": null,
+          "element": null
+        },
+        "targetIndexed": false,
+        "summary": {},
+        "extensions": [],
+        "truncated": false,
+        "notes": [
+          "Object GoldCustTabel is not in this index; did you mean GoldCustTable, GoldCustTrans?",
+          "Read from class source at index time: [ExtensionOf] classes (a method that calls next is a wrapper), pre/post handlers, [SubscribesTo] delegate subscribers, and data and form event handlers. Handlers registered at run time (eventHandler(), onInserted += ...) are not listed."
+        ]
+      }
+    ]
+  }
+]

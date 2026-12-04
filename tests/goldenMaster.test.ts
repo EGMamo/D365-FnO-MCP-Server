@@ -79,6 +79,12 @@ const CASES: Record<string, Args[]> = {
     { className: 'GoldCustPosting', methodName: 'parmAccountNum' },
     { className: 'GoldCustPosting', methodName: 'missing' },
   ],
+  find_extensions: [
+    { name: 'GoldCustTable' },
+    { name: 'GoldCustPosting', type: 'Class', member: 'post' },
+    { name: 'GoldCustTable', type: 'Form', element: 'PostButton' },
+    { name: 'GoldCustTabel' },
+  ],
   find_references: [{ name: 'GoldCustTable' }, { name: 'GoldCustPosting', type: 'Class' }],
   analyze_impact: [
     { name: 'GoldCustTable', type: 'Table' },

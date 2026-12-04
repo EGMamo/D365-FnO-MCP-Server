@@ -27,6 +27,7 @@ const strategies = vi.hoisted(() => ({
   get_class_hierarchy: vi.fn(),
   find_field_access: vi.fn(),
   find_references: vi.fn(),
+  find_extensions: vi.fn(),
   analyze_impact: vi.fn(),
   find_usages: vi.fn(),
 }));
@@ -53,6 +54,7 @@ vi.mock('../src/gateway/strategies/objects.js', () => ({
 vi.mock('../src/gateway/strategies/xrefs.js', () => ({
   xrefStrategies: {
     find_references: strategies.find_references,
+    find_extensions: strategies.find_extensions,
     analyze_impact: strategies.analyze_impact,
     find_usages: strategies.find_usages,
   },
@@ -172,6 +174,7 @@ describe('route table', () => {
     expect([...MERGE_TOOL_NAMES].sort()).toEqual(
       [
         'analyze_impact',
+        'find_extensions',
         'find_field_access',
         'find_references',
         'find_usages',
@@ -453,6 +456,7 @@ describe('merge tools', () => {
     get_class_hierarchy: { className: 'RunBase' },
     find_field_access: { table: 'CustTable', field: 'AccountNum' },
     find_references: { name: 'CustTable' },
+    find_extensions: { name: 'CustTable' },
     analyze_impact: { name: 'CustTable', type: 'Table' },
     find_usages: { name: 'CustTable' },
   };
