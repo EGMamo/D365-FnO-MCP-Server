@@ -1,0 +1,18 @@
+[
+  {
+    "args": {
+      "labelId": "@GoldLabels:CustBlocked"
+    },
+    "content": [
+      "Customer %1 is blocked and cannot be updated."
+    ]
+  },
+  {
+    "args": {
+      "labelId": "@GoldLabels:Missing"
+    },
+    "content": [
+      "Label not found"
+    ]
+  }
+]

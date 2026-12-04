@@ -1,0 +1,153 @@
+[
+  {
+    "args": {
+      "name": "GoldCustTable",
+      "type": "Table"
+    },
+    "content": [
+      {
+        "root": {
+          "type": "Table",
+          "name": "GoldCustTable"
+        },
+        "maxDepth": 2,
+        "levels": [
+          {
+            "depth": 1,
+            "items": [
+              {
+                "type": "DataEntity",
+                "name": "GoldCustomerEntity",
+                "via": "datasource",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
+                "type": "Form",
+                "name": "GoldCustTable",
+                "via": "datasource",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
+                "type": "Query",
+                "name": "GoldCustQuery",
+                "via": "datasource",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
+                "type": "TableExtension",
+                "name": "GoldCustTable.GoldenExt",
+                "via": "extends",
+                "dependsOn": "Table:GoldCustTable"
+              }
+            ]
+          },
+          {
+            "depth": 2,
+            "items": [
+              {
+                "type": "SecurityPrivilege",
+                "name": "GoldCustTableMaintain",
+                "via": "entity_permission",
+                "dependsOn": "DataEntity:GoldCustomerEntity"
+              },
+              {
+                "type": "MenuItemDisplay",
+                "name": "GoldCustTable",
+                "via": "menuitem_target",
+                "dependsOn": "Form:GoldCustTable"
+              }
+            ]
+          }
+        ],
+        "totals": {
+          "objects": 6,
+          "byType": {
+            "DataEntity": 1,
+            "Form": 1,
+            "Query": 1,
+            "TableExtension": 1,
+            "SecurityPrivilege": 1,
+            "MenuItemDisplay": 1
+          }
+        },
+        "truncated": false,
+        "caveat": "Dependents come from declared structural references (extends, implements, data sources, EDT use, extensions, security grants), not compiler call sites. Use find_usages for imported call-site usage."
+      }
+    ]
+  },
+  {
+    "args": {
+      "name": "GoldCustAccount",
+      "type": "Edt"
+    },
+    "content": [
+      {
+        "root": {
+          "type": "Edt",
+          "name": "GoldCustAccount"
+        },
+        "maxDepth": 2,
+        "levels": [
+          {
+            "depth": 1,
+            "items": [
+              {
+                "type": "Table",
+                "name": "GoldCustTable",
+                "via": "uses",
+                "dependsOn": "Edt:GoldCustAccount"
+              },
+              {
+                "type": "Table",
+                "name": "GoldCustTrans",
+                "via": "uses",
+                "dependsOn": "Edt:GoldCustAccount"
+              }
+            ]
+          },
+          {
+            "depth": 2,
+            "items": [
+              {
+                "type": "DataEntity",
+                "name": "GoldCustomerEntity",
+                "via": "datasource",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
+                "type": "Form",
+                "name": "GoldCustTable",
+                "via": "datasource",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
+                "type": "Query",
+                "name": "GoldCustQuery",
+                "via": "datasource",
+                "dependsOn": "Table:GoldCustTable"
+              },
+              {
+                "type": "TableExtension",
+                "name": "GoldCustTable.GoldenExt",
+                "via": "extends",
+                "dependsOn": "Table:GoldCustTable"
+              }
+            ]
+          }
+        ],
+        "totals": {
+          "objects": 6,
+          "byType": {
+            "Table": 2,
+            "DataEntity": 1,
+            "Form": 1,
+            "Query": 1,
+            "TableExtension": 1
+          }
+        },
+        "truncated": false,
+        "caveat": "Dependents come from declared structural references (extends, implements, data sources, EDT use, extensions, security grants), not compiler call sites. Use find_usages for imported call-site usage."
+      }
+    ]
+  }
+]

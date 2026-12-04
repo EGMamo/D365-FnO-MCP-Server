@@ -1,0 +1,50 @@
+[
+  {
+    "args": {
+      "objectType": "MenuItemDisplay",
+      "objectName": "GoldCustTable"
+    },
+    "content": [
+      {
+        "objectType": "MenuItemDisplay",
+        "objectName": "GoldCustTable",
+        "entryPoints": [
+          {
+            "type": "MenuItemDisplay",
+            "name": "GoldCustTable"
+          }
+        ],
+        "roles": [
+          "GoldCustClerk",
+          "GoldCustViewer"
+        ],
+        "paths": {
+          "total": 2,
+          "truncated": false,
+          "items": [
+            {
+              "entryPoint": {
+                "type": "MenuItemDisplay",
+                "name": "GoldCustTable"
+              },
+              "privilege": "GoldCustTableMaintain",
+              "grants": "Read,Update,Create,Delete",
+              "duty": "GoldCustMaintainDuty",
+              "role": "GoldCustClerk"
+            },
+            {
+              "entryPoint": {
+                "type": "MenuItemDisplay",
+                "name": "GoldCustTable"
+              },
+              "privilege": "GoldCustTableMaintain",
+              "grants": "Read,Update,Create,Delete",
+              "duty": null,
+              "role": "GoldCustViewer"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

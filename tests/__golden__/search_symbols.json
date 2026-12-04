@@ -1,0 +1,203 @@
+[
+  {
+    "args": {
+      "query": "GoldCust"
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustPosting",
+          "type": "Class",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustPostingBase",
+          "type": "Class",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustomerEntity",
+          "type": "DataEntity",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustAccount",
+          "type": "Edt",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustStatus",
+          "type": "Enum",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustTable",
+          "type": "Form",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustTable",
+          "type": "MenuItemDisplay",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustQuery",
+          "type": "Query",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustMaintainDuty",
+          "type": "SecurityDuty",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustTableMaintain",
+          "type": "SecurityPrivilege",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustClerk",
+          "type": "SecurityRole",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustViewer",
+          "type": "SecurityRole",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustTable",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustTrans",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustEventHandlers",
+          "type": "Class",
+          "package": "GoldenExt",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustTable.GoldenExt",
+          "type": "TableExtension",
+          "package": "GoldenExt",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustPosting_GoldenExt_Extension",
+          "type": "Class",
+          "package": "GoldenExt",
+          "id": "<volatile>"
+        },
+        {
+          "name": "GoldCustTable_GoldenExt_Extension",
+          "type": "Class",
+          "package": "GoldenExt",
+          "id": "<volatile>"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "AccountNum",
+      "type": "Table"
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustTable",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "AccountNum",
+          "memberType": "Field"
+        },
+        {
+          "name": "GoldCustTrans",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "AccountNum",
+          "memberType": "Field"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "post",
+      "explain": true
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustPosting",
+          "type": "Class",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "match": "substring",
+          "explanation": "Name contains \"post\"; ranked by full-text relevance."
+        },
+        {
+          "name": "GoldCustPostingBase",
+          "type": "Class",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "match": "substring",
+          "explanation": "Name contains \"post\"; ranked by full-text relevance."
+        },
+        {
+          "name": "GoldCustPosting_GoldenExt_Extension",
+          "type": "Class",
+          "package": "GoldenExt",
+          "id": "<volatile>",
+          "match": "substring",
+          "explanation": "Name contains \"post\"; ranked by full-text relevance."
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "customer",
+      "limit": 5
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustomerEntity",
+          "type": "DataEntity",
+          "package": "GoldenApp",
+          "id": "<volatile>"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "NoSuchThing"
+    },
+    "content": [
+      []
+    ]
+  }
+]

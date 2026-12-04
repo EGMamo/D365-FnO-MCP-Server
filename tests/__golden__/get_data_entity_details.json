@@ -1,0 +1,58 @@
+[
+  {
+    "args": {
+      "entityName": "GoldCustomerEntity"
+    },
+    "content": [
+      {
+        "name": "GoldCustomerEntity",
+        "package": "GoldenApp",
+        "publicEntityName": "GoldCustomer",
+        "publicCollectionName": "GoldCustomers",
+        "stagingTable": "",
+        "primaryKey": "EntityKey",
+        "isPublic": true,
+        "fields": [
+          {
+            "id": "<volatile>",
+            "object_id": "<volatile>",
+            "name": "AccountNum",
+            "type": "",
+            "edt": "",
+            "label_id": "",
+            "mandatory": 1,
+            "allow_edit": 1,
+            "data_source": "GoldCustTable",
+            "data_field": "AccountNum"
+          },
+          {
+            "id": "<volatile>",
+            "object_id": "<volatile>",
+            "name": "Name",
+            "type": "",
+            "edt": "",
+            "label_id": "",
+            "mandatory": 0,
+            "allow_edit": 1,
+            "data_source": "GoldCustTable",
+            "data_field": "Name"
+          }
+        ],
+        "dataSources": [
+          {
+            "name": "GoldCustTable",
+            "table_name": "GoldCustTable"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "entityName": "GoldCustomer"
+    },
+    "content": [
+      "DataEntity GoldCustomer not found. Did you mean: GoldCustomerEntity? (use search_symbols to browse)"
+    ]
+  }
+]

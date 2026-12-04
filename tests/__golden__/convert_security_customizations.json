@@ -1,0 +1,58 @@
+[
+  {
+    "args": {
+      "xml": "<Export><AxSecurityRole><Name>GoldCustClerkCopy</Name><Duties><AxSecurityDutyReference><Name>GoldCustMaintainDuty</Name></AxSecurityDutyReference><AxSecurityDutyReference><Name>GoldUnknownDuty</Name></AxSecurityDutyReference></Duties></AxSecurityRole></Export>",
+      "prefix": "Contoso"
+    },
+    "content": [
+      {
+        "summary": {
+          "roles": 1,
+          "duties": 0,
+          "privileges": 0
+        },
+        "renamed": [
+          {
+            "kind": "Role",
+            "from": "GoldCustClerkCopy",
+            "to": "ContosoGoldCustClerkCopy"
+          }
+        ],
+        "unresolvedReferences": [
+          {
+            "from": "Role GoldCustClerkCopy",
+            "kind": "Duty",
+            "name": "GoldUnknownDuty"
+          }
+        ],
+        "nameClashesWithIndex": [],
+        "duplicatesInExport": [],
+        "skipped": [],
+        "files": {
+          "total": 1,
+          "truncated": false,
+          "items": [
+            {
+              "path": "AxSecurityRole/ContosoGoldCustClerkCopy.xml"
+            }
+          ]
+        },
+        "nextSteps": [
+          "Save the generated files into AxSecurityRole|AxSecurityDuty|AxSecurityPrivilege of your model and add them to the Visual Studio project, then build.",
+          "Unrenamed elements keep their names; clashes with existing AOT elements must be renamed before import."
+        ],
+        "attribution": "Approach adapted from D365FOSecurityConverter (https://github.com/ameyer505/D365FOSecurityConverter, MIT, Copyright (c) 2018 Alex Meyer)."
+      },
+      {
+        "generatedFiles": [
+          {
+            "aotType": "AxSecurityRole",
+            "name": "ContosoGoldCustClerkCopy",
+            "content": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AxSecurityRole><Name>ContosoGoldCustClerkCopy</Name><Duties><AxSecurityDutyReference><Name>GoldCustMaintainDuty</Name></AxSecurityDutyReference><AxSecurityDutyReference><Name>GoldUnknownDuty</Name></AxSecurityDutyReference></Duties></AxSecurityRole>\n"
+          }
+        ],
+        "save": "Nothing has been written. Save each file as <custom metadata folder>\\<Package>\\<Model>\\<aotType>\\<name>.xml and add it to the Finance and Operations project. Where a target is given, use its path and projectItem. In Visual Studio, pass the saved paths to workspace_add_to_project to add them without a project reload, then call workspace_build_project to compile and read the errors."
+      }
+    ]
+  }
+]

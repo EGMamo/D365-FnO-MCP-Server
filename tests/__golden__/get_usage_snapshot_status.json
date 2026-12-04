@@ -1,0 +1,11 @@
+[
+  {
+    "args": {},
+    "content": [
+      {
+        "status": "not-imported",
+        "message": "No compiler usage snapshot has been imported. Empty usage results do not prove that an object is unused."
+      }
+    ]
+  }
+]

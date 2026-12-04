@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxForm xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>GoldCustTable</Name>
+  <SourceCode>
+    <Methods>
+      <Method>
+        <Name>classDeclaration</Name>
+        <Source><![CDATA[
+[Form]
+public class GoldCustTable extends FormRun
+{
+}
+]]></Source>
+      </Method>
+      <Method>
+        <Name>init</Name>
+        <Source><![CDATA[
+    public void init()
+    {
+        super();
+        info("@GoldLabels:FormOpened");
+    }
+]]></Source>
+      </Method>
+    </Methods>
+  </SourceCode>
+  <DataSources>
+    <AxFormDataSource>
+      <Name>GoldCustTable</Name>
+      <Table>GoldCustTable</Table>
+    </AxFormDataSource>
+  </DataSources>
+  <Design>
+    <Caption>@GoldLabels:CustTable</Caption>
+    <Pattern>SimpleListDetails</Pattern>
+    <PatternVersion>1.1</PatternVersion>
+    <Controls>
+      <AxFormControl i:type="AxFormGroupControl">
+        <Name>Overview</Name>
+        <Controls>
+          <AxFormControl i:type="AxFormStringControl">
+            <Name>GoldCustTable_AccountNum</Name>
+            <DataField>AccountNum</DataField>
+            <DataSource>GoldCustTable</DataSource>
+          </AxFormControl>
+          <AxFormControl i:type="AxFormButtonControl">
+            <Name>PostButton</Name>
+            <Text>@GoldLabels:Post</Text>
+          </AxFormControl>
+        </Controls>
+      </AxFormControl>
+    </Controls>
+  </Design>
+</AxForm>

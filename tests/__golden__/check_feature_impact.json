@@ -1,0 +1,12 @@
+[
+  {
+    "args": {
+      "terms": [
+        "customer"
+      ]
+    },
+    "content": [
+      "# Impact check\nSearch terms: customer (keyword heuristic on object names; refine with the terms parameter).\nObjects per term: customer: 1.\n\n## Matching objects (1; most terms first, showing 1)\n- DataEntity **GoldCustomerEntity** (GoldenApp) — customer\n\nPackages: GoldenApp (1)\n\nPass packages (your custom or ISV packages) to list your objects that extend or reference these objects.\n\nThis is a name-based heuristic, not a Microsoft impact analysis. Review the feature details and test affected customizations in a sandbox with the feature enabled."
+    ]
+  }
+]

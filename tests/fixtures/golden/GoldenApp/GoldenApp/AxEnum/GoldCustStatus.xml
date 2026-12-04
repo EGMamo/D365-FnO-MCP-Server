@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxEnum>
+  <Name>GoldCustStatus</Name>
+  <Label>@GoldLabels:CustStatus</Label>
+  <IsExtensible>Yes</IsExtensible>
+  <EnumValues>
+    <AxEnumValue>
+      <Name>Active</Name>
+      <Value>0</Value>
+      <Label>@GoldLabels:Active</Label>
+    </AxEnumValue>
+    <AxEnumValue>
+      <Name>Blocked</Name>
+      <Value>1</Value>
+      <Label>@GoldLabels:Blocked</Label>
+    </AxEnumValue>
+  </EnumValues>
+</AxEnum>

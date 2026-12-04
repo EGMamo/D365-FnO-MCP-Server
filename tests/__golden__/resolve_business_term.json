@@ -1,0 +1,131 @@
+[
+  {
+    "args": {
+      "term": "customer"
+    },
+    "content": [
+      {
+        "term": "customer",
+        "language": "en-US",
+        "glossary": [],
+        "entities": [
+          {
+            "name": "GoldCustomerEntity",
+            "publicEntityName": "GoldCustomer",
+            "publicCollectionName": "GoldCustomers",
+            "isPublic": true,
+            "isReadOnly": false,
+            "category": "",
+            "label": "Gold customers",
+            "rootTable": "GoldCustTable",
+            "rootDataSource": "GoldCustTable",
+            "score": 0.75,
+            "confidence": "medium",
+            "matchedBy": [
+              {
+                "source": "entity-label",
+                "text": "Gold customers",
+                "labelId": "GoldLabels:CustTable"
+              },
+              {
+                "source": "entity-name",
+                "text": "GoldCustomerEntity"
+              },
+              {
+                "source": "public-name",
+                "text": "GoldCustomer"
+              },
+              {
+                "source": "public-name",
+                "text": "GoldCustomers"
+              },
+              {
+                "source": "backing-table",
+                "text": "Gold customers",
+                "table": "GoldCustTable"
+              }
+            ]
+          }
+        ],
+        "tables": [
+          {
+            "name": "GoldCustTable",
+            "label": "Gold customers",
+            "score": 0.7,
+            "confidence": "medium",
+            "entities": [
+              "GoldCustomerEntity"
+            ],
+            "matchedBy": [
+              {
+                "source": "table-label",
+                "text": "Gold customers",
+                "labelId": "GoldLabels:CustTable"
+              }
+            ]
+          },
+          {
+            "name": "GoldCustTrans",
+            "label": "Gold customer transactions",
+            "score": 0.7,
+            "confidence": "medium",
+            "entities": [],
+            "matchedBy": [
+              {
+                "source": "table-label",
+                "text": "Gold customer transactions",
+                "labelId": "GoldLabels:CustTrans"
+              }
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "objectType": "Table",
+            "object": "GoldCustTable",
+            "field": "Name",
+            "label": "Customer name",
+            "edt": "",
+            "score": 0.64
+          }
+        ],
+        "enums": [
+          {
+            "enum": "GoldCustStatus",
+            "label": "Customer status",
+            "score": 0.8
+          }
+        ],
+        "notes": []
+      }
+    ]
+  },
+  {
+    "args": {
+      "term": "credit limit"
+    },
+    "content": [
+      {
+        "term": "credit limit",
+        "language": "en-US",
+        "glossary": [],
+        "entities": [],
+        "tables": [],
+        "fields": [
+          {
+            "objectType": "Table",
+            "object": "GoldCustTable",
+            "field": "CreditLimit",
+            "label": "Credit limit",
+            "edt": "",
+            "score": 0.8
+          }
+        ],
+        "enums": [],
+        "notes": [
+          "Nothing in the index matches 'credit limit'. Try a shorter term, a synonym, or search_labels_fts."
+        ]
+      }
+    ]
+  }
+]

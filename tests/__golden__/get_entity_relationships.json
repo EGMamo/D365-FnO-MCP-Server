@@ -1,0 +1,76 @@
+[
+  {
+    "args": {
+      "entity": "GoldCustomerEntity"
+    },
+    "content": [
+      {
+        "entity": {
+          "name": "GoldCustomerEntity",
+          "publicEntityName": "GoldCustomer",
+          "publicCollectionName": "GoldCustomers",
+          "isPublic": true,
+          "isReadOnly": false,
+          "category": "",
+          "label": "Gold customers",
+          "rootTable": "GoldCustTable",
+          "rootDataSource": "GoldCustTable"
+        },
+        "relationships": [],
+        "dataSources": [],
+        "truncated": false,
+        "notes": [
+          "Incoming lookups (other tables that reference this one) are left out; pass includeIncoming=true to list them."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "entity": "GoldCustomers",
+      "includeIncoming": true
+    },
+    "content": [
+      {
+        "entity": {
+          "name": "GoldCustomerEntity",
+          "publicEntityName": "GoldCustomer",
+          "publicCollectionName": "GoldCustomers",
+          "isPublic": true,
+          "isReadOnly": false,
+          "category": "",
+          "label": "Gold customers",
+          "rootTable": "GoldCustTable",
+          "rootDataSource": "GoldCustTable"
+        },
+        "relationships": [
+          {
+            "from": "GoldCustomerEntity",
+            "kind": "referenced-by",
+            "source": "table-relation",
+            "direction": "incoming",
+            "relation": "GoldCustTrans.GoldCustTable",
+            "toEntity": null,
+            "toPublicEntityName": null,
+            "toTable": "GoldCustTrans",
+            "cardinality": "ExactlyOne",
+            "relatedCardinality": "ZeroMore",
+            "relationshipType": "Association",
+            "joinFields": [
+              {
+                "field": "AccountNum",
+                "relatedField": "AccountNum",
+                "tableField": "AccountNum",
+                "relatedTableField": "AccountNum"
+              }
+            ],
+            "depth": 1
+          }
+        ],
+        "dataSources": [],
+        "truncated": false,
+        "notes": []
+      }
+    ]
+  }
+]

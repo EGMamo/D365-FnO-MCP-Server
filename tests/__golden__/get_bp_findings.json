@@ -1,0 +1,13 @@
+[
+  {
+    "args": {},
+    "content": [
+      {
+        "status": {
+          "status": "not-imported",
+          "message": "No compiler best-practice log has been imported. Run `d365-fno-mcp-server index-bp <Dynamics.AX.<Model>.xppbp.xml>` after a build with best-practice checks."
+        }
+      }
+    ]
+  }
+]

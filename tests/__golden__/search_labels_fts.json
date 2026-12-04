@@ -1,0 +1,24 @@
+[
+  {
+    "args": {
+      "query": "customer blocked"
+    },
+    "content": [
+      []
+    ]
+  },
+  {
+    "args": {
+      "query": "posting failed"
+    },
+    "content": [
+      [
+        {
+          "label_id": "GoldLabels:PostFailed",
+          "language": "en-US",
+          "value": "Posting failed for the customer."
+        }
+      ]
+    ]
+  }
+]

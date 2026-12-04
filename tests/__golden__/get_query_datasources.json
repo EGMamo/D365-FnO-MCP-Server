@@ -1,0 +1,24 @@
+[
+  {
+    "args": {
+      "queryName": "GoldCustQuery"
+    },
+    "content": [
+      {
+        "name": "GoldCustQuery",
+        "package": "GoldenApp",
+        "title": "@GoldLabels:CustTable",
+        "dataSources": [
+          {
+            "name": "GoldCustTable",
+            "table_name": "GoldCustTable"
+          },
+          {
+            "name": "GoldCustTrans",
+            "table_name": "GoldCustTrans"
+          }
+        ]
+      }
+    ]
+  }
+]

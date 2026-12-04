@@ -1,0 +1,11 @@
+[
+  {
+    "args": {
+      "query": "chain of command"
+    },
+    "isError": true,
+    "content": [
+      "No documentation imported. Run `d365-fno-mcp-server index-docs --url <site>` (crawls the site) or `index-docs --from-dir <folder>` first."
+    ]
+  }
+]

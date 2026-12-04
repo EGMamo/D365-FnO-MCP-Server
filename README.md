@@ -956,6 +956,7 @@ What the server reads, stores, sends and logs, and the limits of its results:
 npm install
 npm run check       # typecheck, lint, build, knowledge headers, full test suite
 npm run test:e2e    # rebuild and run the compiled HTTP/MCP suite only
+npm run test:golden:update  # rewrite the golden-master tool snapshots after an intended output change
 npm run typecheck   # tsc --noEmit
 npm run lint        # eslint src/ tests/
 npm run build       # emits to dist/
@@ -972,6 +973,13 @@ under named API keys, SDK version warnings, and nonzero startup failures when th
 `.worktrees` are excluded from discovery. CI runs `npm run check` on Node 24 on Linux and Windows
 and builds and smoke-tests the container image; these checks do not substitute for a live Finance
 Operations compiler test.
+
+The golden-master test (`tests/goldenMaster.test.ts`) indexes the small fixture model in
+`tests/fixtures/golden` (a standard-like package and a custom extension package) and calls every
+read-only index-backed tool on it. Each tool's output is kept in `tests/__golden__/<tool>.json`; any
+change to a tool's answer fails the test with a field-level diff. When the change is intended, run
+`npm run test:golden:update` and commit the rewritten files with the change, so the review shows the
+exact output difference. A new read-only tool needs a case in the test's `CASES` table.
 
 The current readiness evidence and remaining work are tracked in
 [docs/production-readiness.md](docs/production-readiness.md).

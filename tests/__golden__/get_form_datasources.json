@@ -1,0 +1,38 @@
+[
+  {
+    "args": {
+      "formName": "GoldCustTable"
+    },
+    "content": [
+      {
+        "name": "GoldCustTable",
+        "package": "GoldenApp",
+        "pattern": "SimpleListDetails",
+        "caption": "@GoldLabels:CustTable",
+        "dataSources": [
+          {
+            "name": "GoldCustTable",
+            "table_name": "GoldCustTable"
+          }
+        ],
+        "controls": [
+          {
+            "name": "Overview",
+            "type": "AxFormGroupControl",
+            "parent_name": ""
+          },
+          {
+            "name": "GoldCustTable_AccountNum",
+            "type": "AxFormStringControl",
+            "parent_name": "Overview"
+          },
+          {
+            "name": "PostButton",
+            "type": "AxFormButtonControl",
+            "parent_name": "Overview"
+          }
+        ]
+      }
+    ]
+  }
+]

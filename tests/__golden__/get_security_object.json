@@ -1,0 +1,119 @@
+[
+  {
+    "args": {
+      "type": "Role",
+      "name": "GoldCustClerk",
+      "flatten": true
+    },
+    "content": [
+      {
+        "name": "GoldCustClerk",
+        "type": "SecurityRole",
+        "label": "Gold customer clerk",
+        "description": "Maintains gold customers",
+        "package": "GoldenApp",
+        "model": "GoldenApp",
+        "extensions": [],
+        "duties": {
+          "total": 1,
+          "truncated": false,
+          "items": [
+            "GoldCustMaintainDuty"
+          ]
+        },
+        "privileges": {
+          "total": 0,
+          "truncated": false,
+          "items": []
+        },
+        "subRoles": [],
+        "includedInRoles": [],
+        "effective": {
+          "subRoles": [],
+          "duties": {
+            "total": 1,
+            "truncated": false,
+            "items": [
+              "GoldCustMaintainDuty"
+            ]
+          },
+          "privileges": {
+            "total": 1,
+            "truncated": false,
+            "items": [
+              {
+                "privilege": "GoldCustTableMaintain",
+                "via": [
+                  "duty:GoldCustMaintainDuty"
+                ]
+              }
+            ]
+          },
+          "missingFromIndex": []
+        }
+      }
+    ]
+  },
+  {
+    "args": {
+      "type": "Privilege",
+      "name": "GoldCustTableMaintain"
+    },
+    "content": [
+      {
+        "name": "GoldCustTableMaintain",
+        "type": "SecurityPrivilege",
+        "label": "Maintain gold customers",
+        "description": "",
+        "package": "GoldenApp",
+        "model": "GoldenApp",
+        "entryPoints": {
+          "total": 1,
+          "truncated": false,
+          "items": [
+            {
+              "kind": "entrypoint",
+              "objectType": "MenuItemDisplay",
+              "objectName": "GoldCustTable",
+              "grants": [
+                "Read",
+                "Update",
+                "Create",
+                "Delete"
+              ]
+            }
+          ]
+        },
+        "dataEntityPermissions": {
+          "total": 1,
+          "truncated": false,
+          "items": [
+            {
+              "kind": "dataentity",
+              "objectType": "DataEntity",
+              "objectName": "GoldCustomerEntity",
+              "grants": [
+                "Read",
+                "Update"
+              ]
+            }
+          ]
+        },
+        "usedByDuties": {
+          "total": 1,
+          "truncated": false,
+          "items": [
+            "GoldCustMaintainDuty"
+          ]
+        },
+        "grantedDirectlyByRoles": {
+          "total": 1,
+          "truncated": false,
+          "items": [
+            "GoldCustViewer"
+          ]
+        }
+      }
+    ]
+  }
+]

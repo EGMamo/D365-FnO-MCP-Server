@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>GoldCustTable_GoldenExt_Extension</Name>
+  <SourceCode>
+    <Declaration><![CDATA[
+[ExtensionOf(tableStr(GoldCustTable))]
+final class GoldCustTable_GoldenExt_Extension
+{
+}
+]]></Declaration>
+    <Methods>
+      <Method>
+        <Name>validateWrite</Name>
+        <Source><![CDATA[
+    public boolean validateWrite()
+    {
+        boolean ret = next validateWrite();
+        if (ret && !this.ExtLoyaltyTier)
+        {
+            ret = checkFailed("@GoldLabels:PostFailed");
+        }
+        return ret;
+    }
+]]></Source>
+      </Method>
+    </Methods>
+  </SourceCode>
+</AxClass>

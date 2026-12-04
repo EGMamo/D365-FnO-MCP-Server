@@ -1,0 +1,21 @@
+[
+  {
+    "args": {
+      "className": "GoldCustCleanupBatch",
+      "description": "Clean up gold customers"
+    },
+    "content": [
+      "/// <summary>\n/// Clean up gold customers\n/// </summary>\nclass GoldCustCleanupBatch extends RunBaseBatch\n{\n    #define.CurrentVersion(1)\n\n    public container pack()\n    {\n        return [#CurrentVersion];\n    }\n\n    public boolean unpack(container _packedClass)\n    {\n        int version = conPeek(_packedClass, 1);\n        return version == #CurrentVersion;\n    }\n\n    public void run()\n    {\n    }\n\n    public static void main(Args _args)\n    {\n        GoldCustCleanupBatch batch = new GoldCustCleanupBatch();\n\n        if (batch.prompt())\n        {\n            batch.runOperation();\n        }\n    }\n}",
+      {
+        "generatedFiles": [
+          {
+            "aotType": "AxClass",
+            "name": "GoldCustCleanupBatch",
+            "content": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AxClass xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\">\n\t<Name>GoldCustCleanupBatch</Name>\n\t<SourceCode>\n\t\t<Declaration><![CDATA[\n/// <summary>\n/// Clean up gold customers\n/// </summary>\nclass GoldCustCleanupBatch extends RunBaseBatch\n{\n    #define.CurrentVersion(1)\n}\n]]></Declaration>\n\t\t<Methods>\n\t\t\t<Method>\n\t\t\t\t<Name>pack</Name>\n\t\t\t\t<Source><![CDATA[\n    public container pack()\n    {\n        return [#CurrentVersion];\n    }\n\n]]></Source>\n\t\t\t</Method>\n\t\t\t<Method>\n\t\t\t\t<Name>unpack</Name>\n\t\t\t\t<Source><![CDATA[\n    public boolean unpack(container _packedClass)\n    {\n        int version = conPeek(_packedClass, 1);\n        return version == #CurrentVersion;\n    }\n\n]]></Source>\n\t\t\t</Method>\n\t\t\t<Method>\n\t\t\t\t<Name>run</Name>\n\t\t\t\t<Source><![CDATA[\n    public void run()\n    {\n    }\n\n]]></Source>\n\t\t\t</Method>\n\t\t\t<Method>\n\t\t\t\t<Name>main</Name>\n\t\t\t\t<Source><![CDATA[\n    public static void main(Args _args)\n    {\n        GoldCustCleanupBatch batch = new GoldCustCleanupBatch();\n\n        if (batch.prompt())\n        {\n            batch.runOperation();\n        }\n    }\n\n]]></Source>\n\t\t\t</Method>\n\t\t</Methods>\n\t</SourceCode>\n</AxClass>\n"
+          }
+        ],
+        "save": "Nothing has been written. Save each file as <custom metadata folder>\\<Package>\\<Model>\\<aotType>\\<name>.xml and add it to the Finance and Operations project. Where a target is given, use its path and projectItem. In Visual Studio, pass the saved paths to workspace_add_to_project to add them without a project reload, then call workspace_build_project to compile and read the errors."
+      }
+    ]
+  }
+]
