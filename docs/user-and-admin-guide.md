@@ -56,7 +56,10 @@ project writes are supported; check the
 | Read development guidance | `d365kb://{slug}` resources, or the `d365_pattern_assistant` prompt |
 
 `search_symbols` accepts a non-empty name or term, an optional AOT type filter,
-and a result limit (default 20, maximum 100). Prefix full-text matching searches
+and a result limit (default 20, maximum 100). A dotted query such as
+`CustTable.insert` or `SalesTable.SalesId` lists that object's fields and
+methods (and those of its extensions and Chain of Command wrappers), the exact
+member first; `Cust*.ins*` or `CustTable.*` take a prefix on either part. Prefix full-text matching searches
 names, object types, and packages, prioritizes exact name matches, and falls
 back to substring name matches when full-text search finds nothing. Use
 `find_references` for structural relationships and

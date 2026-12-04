@@ -1251,6 +1251,13 @@ export function likeContains(value: string): string {
  * back to a substring match on the name (`Table` finds `CustTable`).
  */
 export function searchSymbols(db: Database, query: string, type?: string, limit: number = 20) {
+  const dotted = parseDottedQuery(query);
+  if (dotted) {
+    // An object named like the query (a table extension such as CustTable.Contoso) still comes first.
+    const named = searchObjectsNamed(db, query, type, limit);
+    const members = searchDotted(db, dotted, type, limit - named.length);
+    if (named.length + members.length > 0) return [...named, ...members];
+  }
   // Sanitize query for FTS5: a quoted phrase with internal quotes doubled, as a prefix.
   const ftsQuery = `"${query.replace(/"/g, '""')}"*`;
 
@@ -1296,6 +1303,72 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
   if (members.length > 0) return members;
   // A business term no name contains ('open PO', 'supplier'): the curated glossary's objects, each row naming the term.
   return searchGlossary(db, query, type, limit);
+}
+
+/** `Object.member` with an optional trailing `*` on either part (`Cust*.ins*`, `CustTable.*`). */
+export interface DottedQuery {
+  object: string;
+  objectPrefix: boolean;
+  member: string;
+  memberPrefix: boolean;
+}
+
+/** A query of the form `Object.member`, or null for any other query (one dot, X++ identifiers, optional `*`). */
+export function parseDottedQuery(query: string): DottedQuery | null {
+  const m = /^\s*([A-Za-z_]\w*)(\*?)\.(\w*)(\*?)\s*$/.exec(query);
+  if (!m || (m[3] === '' && m[4] === '')) return null;
+  return { object: m[1], objectPrefix: m[2] === '*', member: m[3], memberPrefix: m[4] === '*' || m[3] === '' };
+}
+
+function hasExtensionPoints(db: Database): boolean {
+  return db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'ax_extension_points'`).get() !== undefined;
+}
+
+function searchObjectsNamed(db: Database, name: string, type: string | undefined, limit: number) {
+  if (limit <= 0) return [];
+  const sql = `SELECT name, type, package, id FROM ax_objects WHERE name = ? COLLATE NOCASE${type ? ' AND type = ?' : ''} ORDER BY name LIMIT ?`;
+  return db.prepare(sql).all(...(type ? [name.trim(), type, limit] : [name.trim(), limit]));
+}
+
+/**
+ * Members of the objects a dotted query names: fields and methods of `Object` (and of its extensions,
+ * `Object.Suffix`, so a field a table extension adds is found under the table's name). Without `*` the object
+ * name must match exactly and the member name is matched exactly or as a prefix; with `*` either part is a
+ * prefix. Chain of Command wrappers of a matching method are listed under their extension class. Exact member
+ * names rank first, then base objects before extensions, then shorter names. Each row says how its member
+ * matched (`memberMatch`).
+ */
+export function searchDotted(db: Database, query: DottedQuery, type?: string, limit: number = 20) {
+  if (limit <= 0) return [];
+  const esc = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const objectWhere = query.objectPrefix
+    ? `(o.name LIKE ? ESCAPE '\\')`
+    : `(o.name = ? COLLATE NOCASE OR (o.type LIKE '%Extension' AND o.name LIKE ? ESCAPE '\\'))`;
+  const objectParams: SQLInputValue[] = query.objectPrefix
+    ? [`${esc(query.object)}%`]
+    : [query.object, `${esc(query.object)}.%`];
+  const typeFilter = type ? ` AND o.type = ?` : '';
+  const typeParams: SQLInputValue[] = type ? [type] : [];
+  const memberPattern = `${esc(query.member)}%`;
+  const branch = (table: string, kind: string) => `
+    SELECT o.name, o.type, o.package, o.id, x.name AS member, '${kind}' AS memberType,
+           CASE WHEN x.name = ? COLLATE NOCASE THEN 'exact' ELSE 'prefix' END AS memberMatch
+    FROM ${table} x JOIN ax_objects o ON o.id = x.object_id
+    WHERE ${objectWhere}${typeFilter} AND x.name LIKE ? ESCAPE '\\'`;
+  // Chain of Command wrappers of the member, in classes that extend the object (ax_extension_points), after the object's own.
+  const cocTarget = query.objectPrefix ? `e.target_name LIKE ? ESCAPE '\\'` : `e.target_name = ? COLLATE NOCASE`;
+  const withCoc = (!type || type === 'Class') && hasExtensionPoints(db);
+  const coc = withCoc
+    ? ` UNION SELECT o.name, o.type, o.package, o.id, e.method AS member, 'Method' AS memberType,
+           CASE WHEN e.method = ? COLLATE NOCASE THEN 'exact' ELSE 'prefix' END AS memberMatch
+        FROM ax_extension_points e JOIN ax_objects o ON o.id = e.object_id
+        WHERE e.kind = 'coc' AND e.method <> '' AND ${cocTarget} AND e.method LIKE ? ESCAPE '\\'`
+    : '';
+  const sql = `SELECT * FROM (${branch('ax_fields', 'Field')} UNION ALL ${branch('ax_methods', 'Method')}${coc})
+    ORDER BY memberMatch = 'exact' DESC, type LIKE '%Extension' OR name LIKE '%\\_Extension' ESCAPE '\\', length(member), member, length(name), name LIMIT ?`;
+  const branchParams = [query.member, ...objectParams, ...typeParams, memberPattern];
+  const cocParams = withCoc ? [query.member, objectParams[0], memberPattern] : [];
+  return db.prepare(sql).all(...branchParams, ...branchParams, ...cocParams, limit);
 }
 
 /**

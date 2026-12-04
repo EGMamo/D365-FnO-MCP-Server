@@ -122,6 +122,7 @@ export function rankSearchHits<T extends object>(query: string, rows: readonly T
       package: textOf(fields.package),
       member: fields.member,
       memberType: fields.memberType,
+      memberMatch: fields.memberMatch,
       glossaryTerm: fields.glossaryTerm,
     };
   });
