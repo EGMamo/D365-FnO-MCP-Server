@@ -92,14 +92,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Visual Studio extension: ships Node.js and the Node gateway for custom models inside the VSIX, so custom
   objects reach Copilot without installing `d365-fno-mcp-server` (before, a missing command left Copilot with the
   hosted index only). `NodeGatewayCommand` still runs your own build.
-- Visual Studio extension: follows the XPP configuration ticked Current (Manage local XPP configurations, read
-  from the registry value `CurrentMetadataConfig`). It indexes
-  that configuration's custom metadata folder, whatever its name, and sends its version. It keeps one index
-  per configuration and restarts for a switch. **Select XPP Configuration...** pins one. **Set Custom Models
-  Folder...** now overrides it and is validated whenever it is set or changed.
+- Visual Studio extension: finds the XPP configuration automatically, the one ticked Current in Manage local XPP
+  configurations (read from the registry value `CurrentMetadataConfig`), else the only one, else the most recently
+  saved. It indexes that configuration's custom metadata folder, whatever its name, and sends its version. It keeps
+  one index per configuration and restarts for a switch. **Set Custom Models Folder...** overrides the folder by
+  hand and is validated whenever it is set or changed.
 - Hybrid gateway: `D365_GATEWAY_XREF_CONNECTION_STRING` imports the compiler references that touch the custom
   models into the custom index after indexing, so `find_usages` lists call sites in custom code. In Visual Studio
   this is **Import Cross-References...**, off by default, using the XPP configuration's cross-reference database.
+- Hybrid gateway: the cross-reference import is filtered in SQL Server: `dbo.Names` is read once and only the
+  `dbo.References` rows with a custom source or target are counted and streamed (`OPENJSON`, compatibility level 130
+  or later; older `SysXRef*` schemas fail instead of being read in full). Each SQL request times out after 2 minutes
+  and the import after 3; a timeout or shutdown cancels the read, rolls it back and keeps the previous import.
+- `index-xref --request-timeout-ms <ms>` (1000 to 3600000, default 900000) limits each SQL request; the command
+  still reads the whole source.
+- Deploy: `scripts/mcp-deploy-smoke.mjs` runs one MCP session against a slot (`get_index_stats` from the approved
+  Azure Blob bundle, `get_table_schema` for `CustTable`) and closes it. The deploy workflow runs it on staging
+  before and after the swap preview and on production after the swap, cancelling or reversing the swap on a failure.
 
 - `D365_ALLOWED_HOSTS` (comma-separated Host header values) for the main server: when set, requests with
   any other Host are refused with 403 before rate limiting and auth, closing the DNS-rebinding window
