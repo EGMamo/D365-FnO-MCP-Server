@@ -82,4 +82,34 @@ describe('developer package (d365-fno-mcp-client)', () => {
       expect(refused.stderr).toContain('the server commands are in the operator package');
     }
   }, 60_000);
+  // npm runs a bin through a link: node_modules/.bin/d365-fno-mcp -> ../d365-fno-mcp-client/src/clientIndex.js
+  // (a .cmd shim on Windows, which calls the real file). The program must still recognise itself as the entry point.
+  it.skipIf(process.platform === 'win32')('runs through the npm bin symlink', async () => {
+    const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'client-bin-'));
+    try {
+      const installed = path.join(prefix, 'node_modules', 'd365-fno-mcp-client');
+      fs.mkdirSync(path.dirname(installed), { recursive: true });
+      fs.symlinkSync(out, installed, 'dir');
+      const binDir = path.join(prefix, 'node_modules', '.bin');
+      fs.mkdirSync(binDir);
+      const bin = path.join(binDir, 'd365-fno-mcp');
+      fs.symlinkSync(path.join('..', 'd365-fno-mcp-client', 'src', 'clientIndex.js'), bin);
+      const env = { PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ''}`, DOTENV_CONFIG_PATH: path.join(out, '.env.absent') };
+
+      // Executed as npm does (the shebang), and through node with the link as the script path.
+      const direct = await run(bin, ['version'], { cwd: prefix, env });
+      expect(direct.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+      const viaNode = await run(process.execPath, [bin, 'help'], { cwd: prefix, env });
+      expect(viaNode.stdout).toContain('d365-fno-mcp <command>');
+      // A refused command still exits 1 with its message, so main() really ran.
+      const refused = await run(bin, ['serve'], { cwd: prefix, env }).then(
+        () => ({ code: 0, stderr: '' }),
+        (error: { code?: number; stderr?: string }) => ({ code: error.code ?? 1, stderr: error.stderr ?? '' })
+      );
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain('the server commands are in the operator package');
+    } finally {
+      fs.rmSync(prefix, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
