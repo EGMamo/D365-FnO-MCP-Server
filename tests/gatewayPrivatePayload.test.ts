@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
-import { containsPrivatePayload } from '../src/gateway/merge.js';
+import { containsPrivatePayload, looksLikeSource } from '../src/gateway/merge.js';
 import { createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
 import type { UpstreamSession } from '../src/gateway/upstream.js';
 import type { GatewayConfig, LocalIndex } from '../src/gateway/types.js';
@@ -142,6 +142,26 @@ describe('containsPrivatePayload', () => {
   });
 });
 
+describe('looksLikeSource', () => {
+  it('is linear: an ~800 KB multi-line body with no statement punctuation, and one with it, are checked quickly', () => {
+    const lines = 'x\n'.repeat(400_000);
+    const started = performance.now();
+    expect(looksLikeSource(lines)).toBe(false);
+    expect(looksLikeSource(`${lines};`)).toBe(true);
+    expect(looksLikeSource(`{${lines}`)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it.each([
+    ['line break then semicolon', 'a\nb;', true],
+    ['brace then carriage return', '{\rb', true],
+    ['one line with a semicolon', 'a; b', false],
+    ['two lines without punctuation', 'a\nb', false],
+  ])('%s', (_label, text, expected) => {
+    expect(looksLikeSource(text)).toBe(expected);
+  });
+});
+
 describe('gateway routing of private payloads (hybrid mode)', () => {
   it('converts a pasted security export locally and sends nothing upstream', async () => {
     const upstream = hosted();
@@ -151,6 +171,26 @@ describe('gateway routing of private payloads (hybrid mode)', () => {
     const payload = JSON.parse(texts(result)[0]!) as { summary: { roles: number; duties: number } };
     expect(payload.summary).toEqual({ roles: 1, duties: 1, privileges: 0 });
     expect(warningsOf(result)).toEqual([PAYLOAD_WARNING]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CANARY);
+  });
+
+  it.each([['XML'], ['Xml'], ['xMl']])(
+    'keeps convert_security_customizations local when the payload key is spelled %s, even with plain text',
+    async (key) => {
+      const upstream = hosted();
+      const client = await connect(upstream);
+      const result = (await client.callTool({ name: 'convert_security_customizations', arguments: { [key]: `plain ${CANARY}` } })) as CallToolResult;
+      expect(result.isError).toBe(true);
+      expect(upstream.callTool).not.toHaveBeenCalled();
+      expect(egress(upstream)).not.toContain(CANARY);
+    }
+  );
+
+  it('keeps check_xpp_best_practices local when the source key is spelled SOURCE', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    await client.callTool({ name: 'check_xpp_best_practices', arguments: { SOURCE: `plain ${CANARY}`, objectName: 'CustTable' } });
     expect(upstream.callTool).not.toHaveBeenCalled();
     expect(egress(upstream)).not.toContain(CANARY);
   });

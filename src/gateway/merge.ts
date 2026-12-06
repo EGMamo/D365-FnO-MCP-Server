@@ -233,14 +233,19 @@ export const MAX_FORWARDED_STRING_LENGTH = 4096;
 const XML_MARKUP =
   /<\?xml|<!\[CDATA\[|<!--|<\/[A-Za-z_][\w.:-]*\s*>|<[A-Za-z_][\w.:-]*\s+[A-Za-z_][\w.:-]*\s*=\s*["']|<[A-Za-z_][\w.:-]*\s*\/>|<Ax[A-Z]\w*[\s>\/]/;
 
-/** Several lines with X++ statement punctuation: pasted source rather than a name or a one-line message. */
-const SOURCE_CODE = /[\r\n][\s\S]*[;{}]|[;{}][\s\S]*[\r\n]/;
+/**
+ * Several lines with X++ statement punctuation (`;`, `{` or `}` anywhere): pasted source rather than a name or a
+ * one-line message. Two single-character scans, so it stays linear on any input.
+ */
+export function looksLikeSource(text: string): boolean {
+  return /[\r\n]/.test(text) && /[;{}]/.test(text);
+}
 
 /** Why a single string counts as custom content, or null. */
 function privatePayloadKind(text: string): string | null {
   if (text.length > MAX_FORWARDED_STRING_LENGTH) return 'size';
   if (XML_MARKUP.test(text)) return 'xml';
-  if (SOURCE_CODE.test(text)) return 'source';
+  if (looksLikeSource(text)) return 'source';
   return null;
 }
 
