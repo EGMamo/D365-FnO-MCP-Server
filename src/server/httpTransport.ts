@@ -56,6 +56,13 @@ export interface HttpTransportOptions {
   sessionIdleTimeoutMs?: number;
   sessionSweepIntervalMs?: number;
   /**
+   * Opt-in, for a single-user loopback listener (the gateway): when the session cap is reached, an `initialize` closes
+   * the least recently used session of the SAME API key that has no request or event stream open and has been idle at
+   * least this long, instead of being refused. For clients that never end their sessions (headless runs). Omitted or 0
+   * keeps the default: refuse with 503 until the idle sweep frees a slot. The cap itself still bounds memory.
+   */
+  evictIdleSessionsAtCapAfterMs?: number;
+  /**
    * Routes mounted at `/admin`, before API-key authentication and the JSON body parser: they authenticate the
    * caller themselves (the admin key) and parse their own bodies. Key administration uses it.
    */
@@ -109,6 +116,8 @@ interface SessionEntry {
   apiKeyDigest: string;
   /** Digest of the registry key that opened the session (memory only), or null for a fixed key. */
   registryDigest: string | null;
+  /** Requests of this session whose response is still open, event streams included; such a session is never evicted. */
+  openRequests: number;
 }
 
 const SESSION_SWEEP_INTERVAL_MS = 60_000;
@@ -173,6 +182,7 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   const maxSessionsPerApiKey = options.maxSessionsPerApiKey ?? 0;
   const sessionIdleTimeoutMs = options.sessionIdleTimeoutMs ?? 30 * 60 * 1000;
   const sessionSweepIntervalMs = options.sessionSweepIntervalMs ?? SESSION_SWEEP_INTERVAL_MS;
+  const evictIdleAfterMs = options.evictIdleSessionsAtCapAfterMs ?? 0;
   const idleMinutes = Math.max(1, Math.round(sessionIdleTimeoutMs / 60_000));
   const serverBusy = `Server busy: the maximum number of concurrent sessions is open. Retry shortly; idle sessions end after ${idleMinutes} minutes.`;
   const keyAtCap = `Too many sessions: this API key already holds its maximum number of sessions. Close one you no longer use, or wait: idle sessions end after ${idleMinutes} minutes.`;
@@ -377,6 +387,25 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
     });
   };
 
+  /**
+   * At the cap, with eviction on: closes the least recently used session of `apiKeyDigest` that is initialized, has
+   * nothing open and has been idle at least `evictIdleAfterMs`. Returns whether a slot was freed.
+   */
+  const evictIdleSession = (apiKeyDigest: string): boolean => {
+    if (evictIdleAfterMs <= 0) return false;
+    const now = Date.now();
+    let oldest: [string, SessionEntry] | null = null;
+    for (const candidate of sessions) {
+      const entry = candidate[1];
+      if (entry.apiKeyDigest !== apiKeyDigest || !entry.initialized || entry.openRequests > 0) continue;
+      if (now - entry.lastActivity < evictIdleAfterMs) continue;
+      if (!oldest || entry.lastActivity < oldest[1].lastActivity) oldest = candidate;
+    }
+    if (!oldest) return false;
+    closeSession(oldest[0], oldest[1], 'evicted: least recently used idle session at the cap');
+    return true;
+  };
+
   // ── Idle session sweep ────────────────────────────────────────────────────
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -440,6 +469,12 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
           return;
         }
         existing.lastActivity = Date.now();
+        // Counted until the response closes, so an open event stream keeps the session from being evicted.
+        existing.openRequests++;
+        res.once('close', () => {
+          existing.openRequests--;
+          existing.lastActivity = Date.now();
+        });
         await existing.transport.handleRequest(req, res, req.body);
         existing.lastActivity = Date.now();
         return;
@@ -455,16 +490,16 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
         return;
       }
 
+      const apiKeyName = res.locals.apiKeyName as string;
+      const apiKeyDigest = res.locals.apiKeyDigest as string;
       // Pre-check the cap before allocating any transport or McpServer. The
       // post-reservation check below still guards the tiny race window.
-      if (sessions.size >= maxConcurrentSessions) {
+      if (sessions.size >= maxConcurrentSessions && !evictIdleSession(apiKeyDigest)) {
         logger.warn('Session limit reached', { active: sessions.size, max: maxConcurrentSessions });
         res.status(503).set('Retry-After', String(SESSION_RETRY_AFTER_SECONDS)).json(jsonRpcError(-32000, serverBusy));
         return;
       }
 
-      const apiKeyName = res.locals.apiKeyName as string;
-      const apiKeyDigest = res.locals.apiKeyDigest as string;
       // Counts reserved slots too, and runs synchronously up to the reservation
       // below, so concurrent initializations cannot overshoot the per-key cap.
       if (maxSessionsPerApiKey > 0) {
@@ -496,12 +531,13 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
         apiKeyName,
         apiKeyDigest,
         registryDigest: (res.locals.registryDigest as string | null | undefined) ?? null,
+        openRequests: 0,
       };
 
       // Reserve the slot synchronously so concurrent initializations cannot all
       // observe a stale `sessions.size` and blow past the cap.
       sessions.set(newSessionId, entry);
-      if (sessions.size > maxConcurrentSessions) {
+      if (sessions.size > maxConcurrentSessions && !evictIdleSession(apiKeyDigest)) {
         sessions.delete(newSessionId);
         logger.warn('Session limit reached', { active: sessions.size, max: maxConcurrentSessions });
         res.status(503).set('Retry-After', String(SESSION_RETRY_AFTER_SECONDS)).json(jsonRpcError(-32000, serverBusy));

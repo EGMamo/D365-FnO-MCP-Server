@@ -61,9 +61,13 @@ const UPSTREAM_CLOSE_GRACE_MS = 2_000;
 const RATE_LIMIT_MAX_REQUESTS = 1_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
-/** Each downstream session holds one hosted session, so the cap also protects the hosted server's own. */
+/**
+ * Each downstream session holds one hosted session, so the cap also protects the hosted server's own. Headless
+ * clients never end their sessions, so at the cap an idle one gives its slot to a new client (sessionEvictAfterMs).
+ */
 const MAX_CONCURRENT_SESSIONS = 25;
 const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const SESSION_EVICT_AFTER_MS = 15_000;
 
 /** A merge call can make several hosted calls in a row; the response timer must outlast a few of their timeouts. */
 const MIN_REQUEST_TIMEOUT_MS = 60_000;
@@ -645,7 +649,9 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
       rateLimitWindowMs: RATE_LIMIT_WINDOW_MS,
       requestTimeoutMs: Math.max(MIN_REQUEST_TIMEOUT_MS, config.upstreamTimeoutMs * REQUEST_TIMEOUT_FACTOR),
       maxConcurrentSessions: MAX_CONCURRENT_SESSIONS,
-      sessionIdleTimeoutMs: SESSION_IDLE_TIMEOUT_MS,
+      sessionIdleTimeoutMs: config.sessionIdleTimeoutMs ?? SESSION_IDLE_TIMEOUT_MS,
+      // The only key is the gateway token, so a client only ever takes over an idle session of the same local user.
+      evictIdleSessionsAtCapAfterMs: config.sessionEvictAfterMs ?? SESSION_EVICT_AFTER_MS,
       readiness: { isReady: () => ready },
       // A page in the developer's browser can reach a loopback listener; only the gateway's own host names get through.
       allowedHosts: gatewayHostHeaders(config.port),
