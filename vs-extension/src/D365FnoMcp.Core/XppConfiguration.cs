@@ -147,20 +147,12 @@ public static class XppConfigurations
     }
 
     /// <summary>
-    /// Picks the configuration to follow: the one the developer pinned, else the one Visual Studio has as
-    /// Current (<paramref name="currentFile"/>, from <see cref="CurrentConfigurationFile"/>), else the only one,
-    /// else the most recently saved.
+    /// Picks the configuration to follow: the one Visual Studio has as Current (<paramref name="currentFile"/>,
+    /// from <see cref="CurrentConfigurationFile"/>, matched by file path), else the only one, else the most
+    /// recently saved.
     /// </summary>
-    public static XppConfigurationChoice Choose(IReadOnlyList<XppConfiguration> configurations, string? pinnedName, string? currentFile = null)
+    public static XppConfigurationChoice Choose(IReadOnlyList<XppConfiguration> configurations, string? currentFile)
     {
-        if (!string.IsNullOrWhiteSpace(pinnedName))
-        {
-            XppConfiguration? pinned = configurations.FirstOrDefault(c => c.Name.Equals(pinnedName.Trim(), StringComparison.OrdinalIgnoreCase));
-            return pinned is not null
-                ? new(pinned, $"XPP configuration '{pinned.Name}' (selected in Extensions > D365 F&O MCP > Select XPP Configuration...).")
-                : new(null, $"The selected XPP configuration '{pinnedName.Trim()}' no longer exists; select another one (Extensions > D365 F&O MCP > Select XPP Configuration...).");
-        }
-
         if (!string.IsNullOrWhiteSpace(currentFile))
         {
             XppConfiguration? current = configurations.FirstOrDefault(c => SameFile(c.FilePath, currentFile));
@@ -178,9 +170,9 @@ public static class XppConfigurations
         };
     }
 
-    /// <summary>Choose over the configurations in this user's folder.</summary>
-    public static XppConfigurationChoice ChooseDefault(string? pinnedName) =>
-        Choose(List(DefaultFolder()), pinnedName, CurrentConfigurationFile());
+    /// <summary>Choose over the configurations in this user's folder and Visual Studio's Current one from the registry.</summary>
+    public static XppConfigurationChoice ChooseDefault() =>
+        Choose(List(DefaultFolder()), CurrentConfigurationFile());
 
     /// <summary>
     /// A Windows-authentication connection string for the configuration's cross-reference database, or null when
@@ -215,7 +207,14 @@ public static class XppConfigurations
             string version = fileName[(separator + NameVersionSeparator.Length)..];
             if (Version.TryParse(version, out _))
             {
-                return (fileName[..separator], version);
+                // Visual Studio can write three underscores (nl-fo-uup___10.0.2790.105); the extra ones belong to the separator.
+                int nameEnd = separator;
+                while (nameEnd > 1 && fileName[nameEnd - 1] == '_')
+                {
+                    nameEnd--;
+                }
+
+                return (fileName[..nameEnd], version);
             }
         }
 
@@ -228,7 +227,7 @@ public static class XppConfigurations
         return new(
             newest,
             $"XPP configuration '{newest.Name}', the most recently saved of {configurations.Count} (Visual Studio names no Current one). If you use another one, " +
-            "select it in Extensions > D365 F&O MCP > Select XPP Configuration....");
+            "mark it Current in Dynamics 365 > Manage local XPP configurations.");
     }
 
     private static bool SameFile(string a, string b)

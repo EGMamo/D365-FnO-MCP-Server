@@ -128,6 +128,31 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void SettingsWithALegacyXppConfigurationNameStillLoadAndDropIt()
+    {
+        string dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var store = new SettingsStore(Path.Combine(dir, "settings.json"));
+            File.WriteAllText(
+                store.Path,
+                """{"ServerUrl":"https://app.example.net","XppConfigurationName":"nl-fo-uup","CustomMetadataDirectory":"C:\\custom"}""");
+
+            ExtensionSettings loaded = store.Load();
+            Assert.Equal("https://app.example.net", loaded.ServerUrl);
+            Assert.Equal(@"C:\custom", loaded.CustomMetadataDirectory);
+            Assert.Null(typeof(ExtensionSettings).GetProperty("XppConfigurationName"));
+
+            store.Save(loaded);
+            Assert.DoesNotContain("XppConfigurationName", File.ReadAllText(store.Path), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void SecretNamesIgnoreUrlSpelling() =>
         Assert.Equal(SecretNames.ApiKey("https://app.example.net/mcp/"), SecretNames.ApiKey("https://app.example.net"));
 }
