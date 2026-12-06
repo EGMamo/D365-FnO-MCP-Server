@@ -763,6 +763,134 @@ describe('session lifecycle', () => {
   });
 });
 
+describe('evicting idle sessions at the cap (opt-in)', () => {
+  const initBody = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'headless', version: '0.0.0' } },
+  };
+  const headersFor = (apiKey: string) => ({
+    'X-API-Key': apiKey,
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+  });
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** Opens a session the way a headless client does: initialize, never DELETE. */
+  async function open(url: string, apiKey = API_KEY): Promise<{ status: number; sid: string | null }> {
+    const res = await fetch(`${url}/mcp`, { method: 'POST', headers: headersFor(apiKey), body: JSON.stringify(initBody) });
+    await res.text();
+    return { status: res.status, sid: res.headers.get('mcp-session-id') };
+  }
+
+  async function touch(url: string, sid: string): Promise<number> {
+    const res = await fetch(`${url}/mcp`, {
+      method: 'POST',
+      headers: { ...headersFor(API_KEY), 'mcp-session-id': sid, 'mcp-protocol-version': '2024-11-05' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+    });
+    await res.text();
+    return res.status;
+  }
+
+  it('lets a new client in by closing the least recently used idle session', async () => {
+    const { app, sessions } = makeApp(undefined, { maxConcurrentSessions: 2, evictIdleSessionsAtCapAfterMs: 30 });
+    const url = await listen(app);
+    const first = await open(url);
+    const second = await open(url);
+    await sleep(60);
+    // The first session is used again, so the second is now the least recently used.
+    expect(await touch(url, first.sid!)).toBe(200);
+    await sleep(60);
+
+    const third = await open(url);
+    expect(third.status).toBe(200);
+    expect(sessions.size).toBe(2);
+    expect(sessions.has(second.sid!)).toBe(false);
+    expect(sessions.has(first.sid!)).toBe(true);
+    // The evicted client is told to reconnect, as for any expired session.
+    expect(await touch(url, second.sid!)).toBe(404);
+  });
+
+  it('still refuses with 503 when every session was used within the grace period', async () => {
+    const { app, sessions } = makeApp(undefined, { maxConcurrentSessions: 2, evictIdleSessionsAtCapAfterMs: 60_000 });
+    const url = await listen(app);
+    await open(url);
+    await open(url);
+    expect((await open(url)).status).toBe(503);
+    expect(sessions.size).toBe(2);
+  });
+
+  it('never closes a session that has a request or event stream open', async () => {
+    const { app, sessions } = makeApp(undefined, { maxConcurrentSessions: 2, evictIdleSessionsAtCapAfterMs: 30 });
+    const url = await listen(app);
+    const streaming = await open(url);
+    const idle = await open(url);
+    const stream = new AbortController();
+    const get = await fetch(`${url}/mcp`, {
+      method: 'GET',
+      headers: { 'X-API-Key': API_KEY, Accept: 'text/event-stream', 'mcp-session-id': streaming.sid!, 'mcp-protocol-version': '2024-11-05' },
+      signal: stream.signal,
+    });
+    expect(get.status).toBe(200);
+    try {
+      await sleep(80);
+      // The streaming session is older, but busy: the idle one goes.
+      expect((await open(url)).status).toBe(200);
+      expect(sessions.has(streaming.sid!)).toBe(true);
+      expect(sessions.has(idle.sid!)).toBe(false);
+    } finally {
+      stream.abort();
+    }
+  });
+
+  it('refuses with 503 when the only idle-looking sessions are busy', async () => {
+    const { app, sessions } = makeApp(undefined, { maxConcurrentSessions: 1, evictIdleSessionsAtCapAfterMs: 30 });
+    const url = await listen(app);
+    const streaming = await open(url);
+    const stream = new AbortController();
+    const get = await fetch(`${url}/mcp`, {
+      method: 'GET',
+      headers: { 'X-API-Key': API_KEY, Accept: 'text/event-stream', 'mcp-session-id': streaming.sid!, 'mcp-protocol-version': '2024-11-05' },
+      signal: stream.signal,
+    });
+    expect(get.status).toBe(200);
+    try {
+      await sleep(80);
+      expect((await open(url)).status).toBe(503);
+      expect(sessions.has(streaming.sid!)).toBe(true);
+    } finally {
+      stream.abort();
+    }
+    // Once the stream is gone the session is idle again, and evictable after the grace period.
+    await sleep(80);
+    expect((await open(url)).status).toBe(200);
+    expect(sessions.has(streaming.sid!)).toBe(false);
+  });
+
+  it('does not close the sessions of another API key', async () => {
+    const { app, sessions } = makeApp(undefined, { maxConcurrentSessions: 2, evictIdleSessionsAtCapAfterMs: 30 });
+    const url = await listen(app);
+    await open(url, SECOND_KEY);
+    await open(url, SECOND_KEY);
+    await sleep(60);
+    expect((await open(url, API_KEY)).status).toBe(503);
+    expect(sessions.size).toBe(2);
+    expect((await open(url, SECOND_KEY)).status).toBe(200);
+    expect(sessions.size).toBe(2);
+  });
+
+  it('is off unless configured: idle sessions keep their slots until the idle timeout', async () => {
+    const { app } = makeApp(undefined, { maxConcurrentSessions: 2 });
+    const url = await listen(app);
+    await open(url);
+    await open(url);
+    await sleep(60);
+    expect((await open(url)).status).toBe(503);
+  });
+});
+
 describe('host allowlist', () => {
   const GATEWAY_HOST = '127.0.0.1:3101';
 

@@ -27,6 +27,10 @@ const DEFAULT_LOCAL_INDEX_DB_PATH = './.d365/custom_index.db';
 const DEFAULT_MAIN_INDEX_DB_PATH = './d365_index.db';
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 15_000;
 const DEFAULT_REINDEX_TTL_MS = 30_000;
+/** An agent session nobody used for this long is closed. */
+const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+/** At the session cap, a session idle this long (with nothing open) gives its slot to a new client. */
+const DEFAULT_SESSION_EVICT_AFTER_MS = 15_000;
 const IN_MEMORY_DB = ':memory:';
 const TOKEN_FILE_NAME = 'gateway-token';
 /** URL.hostname keeps the brackets around an IPv6 literal. */
@@ -66,6 +70,8 @@ const gatewayEnvSchema = z.object({
   D365_GATEWAY_PRIVATE_PREFIXES: z.string().default(''),
   D365_GATEWAY_UPSTREAM_TIMEOUT_MS: z.string().trim().default(''),
   D365_GATEWAY_REINDEX_TTL_MS: z.string().trim().default(''),
+  D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS: z.string().trim().default(''),
+  D365_GATEWAY_SESSION_EVICT_AFTER_MS: z.string().trim().default(''),
   D365_VISUAL_STUDIO_WORKSPACE_DIR: z.string().trim().default(''),
   D365_TARGET_PROJECT: z.string().trim().default(''),
   D365_TARGET_PACKAGE: z.string().trim().default(''),
@@ -364,6 +370,18 @@ export const gatewayConfigSchema = gatewayEnvSchema.transform((env, ctx): Valida
       env,
       'D365_GATEWAY_REINDEX_TTL_MS',
       { min: 1_000, max: 3_600_000, fallback: DEFAULT_REINDEX_TTL_MS },
+      issue
+    ),
+    sessionIdleTimeoutMs: parseIntegerSetting(
+      env,
+      'D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS',
+      { min: 60_000, max: 86_400_000, fallback: DEFAULT_SESSION_IDLE_TIMEOUT_MS },
+      issue
+    ),
+    sessionEvictAfterMs: parseIntegerSetting(
+      env,
+      'D365_GATEWAY_SESSION_EVICT_AFTER_MS',
+      { min: 0, max: 3_600_000, fallback: DEFAULT_SESSION_EVICT_AFTER_MS },
       issue
     ),
     workspace: {
