@@ -222,6 +222,50 @@ export function containsPrivateName(value: unknown, prefixes: readonly string[])
   return scan(value, 0);
 }
 
+/** A single string longer than this is a pasted payload, never a name or a short query. */
+export const MAX_FORWARDED_STRING_LENGTH = 4096;
+
+/**
+ * XML markup, in the forms an exported or drafted AOT element has: a declaration, CDATA, a comment, a closing tag,
+ * a tag with an attribute, a self-closing tag, or the opening tag of an AOT element (`<AxClass`, `<AxTable`, ...).
+ * A bare `<Name>` is not enough on its own, so a .NET generic type name such as `List<String>` is not markup.
+ */
+const XML_MARKUP =
+  /<\?xml|<!\[CDATA\[|<!--|<\/[A-Za-z_][\w.:-]*\s*>|<[A-Za-z_][\w.:-]*\s+[A-Za-z_][\w.:-]*\s*=\s*["']|<[A-Za-z_][\w.:-]*\s*\/>|<Ax[A-Z]\w*[\s>\/]/;
+
+/**
+ * Several lines with X++ statement punctuation (`;`, `{` or `}` anywhere): pasted source rather than a name or a
+ * one-line message. Two single-character scans, so it stays linear on any input.
+ */
+export function looksLikeSource(text: string): boolean {
+  return /[\r\n]/.test(text) && /[;{}]/.test(text);
+}
+
+/** Why a single string counts as custom content, or null. */
+function privatePayloadKind(text: string): string | null {
+  if (text.length > MAX_FORWARDED_STRING_LENGTH) return 'size';
+  if (XML_MARKUP.test(text)) return 'xml';
+  if (looksLikeSource(text)) return 'source';
+  return null;
+}
+
+/**
+ * True when any string in `value`, at any depth and including object keys, is caller-supplied custom content:
+ * XML markup, multi-line X++ source, or a value over MAX_FORWARDED_STRING_LENGTH characters. Such content is
+ * handled locally or refused, never sent to the hosted server (F03). Like containsPrivateName, a structure
+ * nested deeper than MAX_SCAN_DEPTH counts as private.
+ */
+export function containsPrivatePayload(value: unknown): boolean {
+  const scan = (node: unknown, depth: number): boolean => {
+    if (typeof node === 'string') return privatePayloadKind(node) !== null;
+    if (typeof node !== 'object' || node === null) return false;
+    if (depth >= MAX_SCAN_DEPTH) return true;
+    if (Array.isArray(node)) return node.some((child) => scan(child, depth + 1));
+    return Object.entries(node).some(([key, child]) => privatePayloadKind(key) !== null || scan(child, depth + 1));
+  };
+  return scan(value, 0);
+}
+
 const MAX_REASON_LENGTH = 200;
 
 /**
