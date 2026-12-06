@@ -21,7 +21,7 @@ import { openLayeredIndex, type LayeredIndex } from './layeredIndex.js';
 import { openLocalIndex } from './localIndex.js';
 import { captureLocalTools } from './localTools.js';
 import { startCustomXrefImport } from './xrefImport.js';
-import { sanitizeReason } from './merge.js';
+import { containsPrivatePayload, sanitizeReason } from './merge.js';
 import {
   LOCAL_ONLY_TOOL_NAMES,
   MERGE_TOOL_NAMES,
@@ -422,6 +422,16 @@ async function relayList<T>(request: () => Promise<T>, empty: T): Promise<T> {
   }
 }
 
+/** F03: a resource URI or prompt arguments that carry custom content are refused, never relayed. */
+function refusePrivatePayload(value: unknown): void {
+  if (containsPrivatePayload(value)) {
+    throw new McpError(
+      ErrorCode.InvalidParams,
+      'Not sent to the hosted server: the request contains custom content (XML markup, multi-line X++ source or a value over 4096 characters), which never leaves this machine.'
+    );
+  }
+}
+
 /** A hosted read or get request, whose failure the agent should see as an error. */
 async function relay<T>(request: () => Promise<T>): Promise<T> {
   try {
@@ -477,17 +487,19 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
   });
   // The hosted knowledge-base template is also listed as concrete resources, so none is offered here.
   server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) =>
-    relay(() => upstream().readResource({ uri: request.params.uri }))
-  );
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    refusePrivatePayload(request.params.uri);
+    return relay(() => upstream().readResource({ uri: request.params.uri }));
+  });
 
   server.setRequestHandler(ListPromptsRequestSchema, async (request) => {
     const cursor = request.params?.cursor;
     return relayList(() => upstream().listPrompts(cursor ? { cursor } : undefined), { prompts: [] });
   });
-  server.setRequestHandler(GetPromptRequestSchema, async (request) =>
-    relay(() => upstream().getPrompt({ name: request.params.name, arguments: request.params.arguments }))
-  );
+  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    refusePrivatePayload([request.params.name, request.params.arguments ?? {}]);
+    return relay(() => upstream().getPrompt({ name: request.params.name, arguments: request.params.arguments }));
+  });
 
   return server;
 }
