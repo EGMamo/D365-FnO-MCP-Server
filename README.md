@@ -244,6 +244,7 @@ Commands:
       --allow-empty          Explicitly permit replacing the snapshot with no references
       --allow-source-locks   Allow serializable source reads if snapshot isolation is disabled
       --store-raw            Retain raw SQL rows (larger database; off by default)
+      --request-timeout-ms <ms> Timeout of each SQL request, 1000 to 3600000 (default 900000)
   index-trace                Import Trace Parser (AxTrace) aggregates for the trace tools
       --connection-string    Trace database connection string (prefer D365_TRACE_CONNECTION_STRING)
       --from-json <file>     Import aggregates from a JSON file instead of SQL Server
@@ -763,6 +764,11 @@ The importer probes `dbo` columns and uniqueness constraints before reading. Mod
 `References` heap does not need a synthetic unique paging key. `SysXRef*References` variants are
 accepted only when they expose verifiable `SourcePath`/`TargetPath` columns. Unrecognized schemas
 fail explicitly, rather than importing guessed or partially resolved rows.
+
+Every SQL request (schema probes, row counts and the stream) times out after 15 minutes by default;
+`--request-timeout-ms` sets another limit from 1000 to 3600000. The connection timeout is the one in the
+connection string. `index-xref` always reads the whole source; only the hybrid gateway filters it to the
+custom models.
 
 Snapshot isolation must be enabled by the database administrator. If unavailable, the explicit
 `--allow-source-locks` option permits a serializable read transaction; this can block compiler writes

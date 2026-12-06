@@ -128,6 +128,7 @@ async function run(argv: string[]): Promise<CliResult> {
           allowEmpty: flags['allow-empty'] === true || flags['allow-empty'] === 'true',
           allowSourceLocks: flags['allow-source-locks'] === true || flags['allow-source-locks'] === 'true',
           storeRaw: flags['store-raw'] === true || flags['store-raw'] === 'true',
+          requestTimeoutMs: flags['request-timeout-ms'] === true ? '' : flagString(flags, 'request-timeout-ms'),
         }),
       };
     }

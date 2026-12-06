@@ -1,4 +1,5 @@
 import type * as Sql from 'mssql';
+import { xrefPathObjectKey } from './xrefUsage.js';
 
 const XREF_TABLES = [
   'References', 'SysXRefTableReferences', 'SysXRefClassReferences',
@@ -14,7 +15,13 @@ export interface XrefTableSchema {
 export interface XrefSource {
   consistency: 'snapshot' | 'serializable';
   tables: XrefTableSchema[];
+  /** Physical source rows the stream will yield (after the custom-names filter, when one was applied). */
   expectedRows: number;
+  /**
+   * Present only when the read was limited, on the server, to references whose source or target is a custom object.
+   * `matchedNameIds: 0` with `expectedRows: 0` is a proven empty result, not a failed read.
+   */
+  filter?: { kind: 'custom-names'; customNames: number; matchedNameIds: number };
 }
 
 export interface XrefSqlClient {
@@ -22,6 +29,31 @@ export interface XrefSqlClient {
   batches(): AsyncIterable<{ table: string; rows: Record<string, unknown>[] }>;
   close(): Promise<void>;
 }
+
+export interface MssqlClientOptions {
+  /** Allows a serializable read (it can hold compiler writes) when the database has no snapshot isolation. */
+  allowSourceLocks?: boolean;
+  signal?: AbortSignal;
+  /**
+   * Timeout of each SQL request (schema probes, counts, the Names scan and the reference stream), in milliseconds.
+   * The connection timeout stays whatever the connection string sets.
+   */
+  requestTimeoutMs?: number;
+  /**
+   * Gateway only: lower-cased custom object names. Only `dbo.References` rows whose source or target `dbo.Names`
+   * path names one of them are counted and read. Legacy schemas, and databases without OPENJSON, fail instead of
+   * falling back to a full read.
+   */
+  filterCustomNames?: ReadonlySet<string>;
+}
+
+/** Below this compatibility level SQL Server has no OPENJSON. */
+const OPENJSON_COMPATIBILITY_LEVEL = 130;
+
+/** Integer key types the custom-ID relation can carry losslessly as JSON strings. */
+const INTEGER_ID_TYPES = new Set(['tinyint', 'smallint', 'int', 'bigint']);
+
+const BATCH_SIZE = 5000;
 
 function quote(identifier: string): string {
   return `[${identifier.replace(/]/g, ']]')}]`;
@@ -59,9 +91,29 @@ function xrefSelect(table: XrefTableSchema, names?: XrefTableSchema): { projecti
 }
 
 /** Builds a single-pass query; streaming does not require a unique paging key. */
-export function xrefStreamQuery(table: XrefTableSchema, names?: XrefTableSchema): string {
+export function xrefStreamQuery(table: XrefTableSchema, names?: XrefTableSchema, where?: string): string {
   const { projection, joins } = xrefSelect(table, names);
-  return `SELECT ${projection} FROM [dbo].${quote(table.name)} r${joins}`;
+  return `SELECT ${projection} FROM [dbo].${quote(table.name)} r${joins}${where ? ` WHERE ${where}` : ''}`;
+}
+
+/** Counts the physical rows the stream query with the same `where` yields. */
+export function xrefCountQuery(table: XrefTableSchema, where?: string): string {
+  return `SELECT COUNT_BIG(*) AS n FROM [dbo].${quote(table.name)} r${where ? ` WHERE ${where}` : ''}`;
+}
+
+/** The parameter holding the custom Names IDs as a JSON array of decimal strings. */
+export const CUSTOM_IDS_PARAMETER = 'customIds';
+
+/**
+ * Keeps a `dbo.References` row when its SourceId or its TargetId is one of the custom Names IDs. EXISTS makes a row
+ * count once even when both ends match, and keeps duplicate physical rows, so the count and the stream agree.
+ */
+export function xrefCustomIdPredicate(table: XrefTableSchema, idType: string): string {
+  if (!INTEGER_ID_TYPES.has(idType.toLowerCase())) {
+    throw new Error(`Unsupported xref schema for the custom filter: Names.Id has type ${idType}.`);
+  }
+  const ids = `SELECT 1 FROM OPENJSON(@${CUSTOM_IDS_PARAMETER}) WITH ([Id] ${idType.toLowerCase()} '$') AS ids WHERE ids.[Id] = `;
+  return `(EXISTS (${ids}r.${quote(column(table, 'SourceId'))}) OR EXISTS (${ids}r.${quote(column(table, 'TargetId'))}))`;
 }
 
 /** Only schemas we can map and page deterministically may use the legacy paging query. */
@@ -127,15 +179,18 @@ export async function loadMssql(windowsAuthentication: boolean) {
   }
 }
 
-export async function createMssqlClient(
-  connectionString: string,
-  options: { allowSourceLocks?: boolean; signal?: AbortSignal } = {}
-): Promise<XrefSqlClient> {
+/** mssql 12 takes per-request overrides as a second constructor argument; @types/mssql does not declare it. */
+type RequestParent = Sql.ConnectionPool | Sql.Transaction;
+type RequestWithOverrides = new (parent: RequestParent, overrides?: { requestTimeout?: number }) => Sql.Request;
+type Parameters = Record<string, string>;
+
+export async function createMssqlClient(connectionString: string, options: MssqlClientOptions = {}): Promise<XrefSqlClient> {
   const windowsAuthentication = usesWindowsAuthentication(connectionString);
   const { default: sql } = await loadMssql(windowsAuthentication);
   const pool = windowsAuthentication
     ? new sql.ConnectionPool({ connectionString: toOdbcConnectionString(connectionString) } as unknown as Sql.config)
     : new sql.ConnectionPool(connectionString);
+  const filterNames = options.filterCustomNames;
   let transaction: Sql.Transaction | undefined;
   let active = false;
 
@@ -150,24 +205,82 @@ export async function createMssqlClient(
     }
   }
 
-  async function query<T>(text: string): Promise<T[]> {
+  /** Every request goes through here, so each one carries the request timeout. */
+  function request(parameters: Parameters = {}): Sql.Request {
+    const Request = sql.Request as unknown as RequestWithOverrides;
+    const parent = transaction ?? pool;
+    const created = options.requestTimeoutMs === undefined
+      ? new Request(parent)
+      : new Request(parent, { requestTimeout: options.requestTimeoutMs });
+    for (const [name, text] of Object.entries(parameters)) created.input(name, sql.NVarChar(sql.MAX), text);
+    return created;
+  }
+
+  async function query<T>(text: string, parameters?: Parameters): Promise<T[]> {
     options.signal?.throwIfAborted();
-    const request = transaction ? new sql.Request(transaction) : new sql.Request(pool);
-    const cancel = () => request.cancel();
+    const req = request(parameters);
+    const cancel = () => req.cancel();
     options.signal?.addEventListener('abort', cancel, { once: true });
     try {
-      return (await request.query<T>(text)).recordset;
+      return (await req.query<T>(text)).recordset;
+    } catch (err) {
+      // A cancel on abort fails the request with the driver's generic error; report why it was aborted instead.
+      options.signal?.throwIfAborted();
+      throw err;
     } finally {
       options.signal?.removeEventListener('abort', cancel);
     }
   }
 
+  /** Streams a query in batches; an early exit, an abort or an error cancels the request and waits for it to settle. */
+  async function* stream(text: string, parameters?: Parameters): AsyncGenerator<Record<string, unknown>[]> {
+    options.signal?.throwIfAborted();
+    const req = request(parameters);
+    const rowStream = req.toReadableStream({ highWaterMark: BATCH_SIZE });
+    const cancel = () => req.cancel();
+    options.signal?.addEventListener('abort', cancel, { once: true });
+    const completion = req.query<Record<string, unknown>>(text);
+    void completion.catch(() => undefined);
+    let completed = false;
+    try {
+      let rows: Record<string, unknown>[] = [];
+      for await (const row of rowStream as AsyncIterable<Record<string, unknown>>) {
+        options.signal?.throwIfAborted();
+        rows.push(row);
+        if (rows.length === BATCH_SIZE) {
+          yield rows;
+          rows = [];
+        }
+      }
+      await completion;
+      completed = true;
+      options.signal?.throwIfAborted();
+      if (rows.length > 0) yield rows;
+    } catch (err) {
+      options.signal?.throwIfAborted();
+      throw err;
+    } finally {
+      options.signal?.removeEventListener('abort', cancel);
+      if (!completed) {
+        req.cancel();
+        await completion.catch(() => undefined);
+      }
+    }
+  }
+
   try {
     await pool.connect();
-    const isolation = await query<{ state: number }>(
-      'SELECT snapshot_isolation_state AS state FROM sys.databases WHERE database_id = DB_ID()'
+    const database = await query<{ state: number; level?: number | null }>(
+      'SELECT snapshot_isolation_state AS state, compatibility_level AS level FROM sys.databases WHERE database_id = DB_ID()'
     );
-    const canSnapshot = isolation[0]?.state === 1;
+    if (filterNames && !(Number(database[0]?.level) >= OPENJSON_COMPATIBILITY_LEVEL)) {
+      throw new Error(
+        `The cross-reference database has compatibility level ${String(database[0]?.level ?? 'unknown')}, below ` +
+          `${OPENJSON_COMPATIBILITY_LEVEL}, so it has no OPENJSON to filter on the custom models. ` +
+          'The import was not run, so the previous snapshot is kept.'
+      );
+    }
+    const canSnapshot = database[0]?.state === 1;
     if (!canSnapshot && !options.allowSourceLocks) {
       throw new Error('SQL snapshot isolation is not enabled. Ask the DBA to enable it, or explicitly use --allow-source-locks for a serializable read that can delay compiler writes.');
     }
@@ -176,10 +289,9 @@ export async function createMssqlClient(
     transaction.on('rollback', () => { active = false; });
     await transaction.begin(canSnapshot ? sql.ISOLATION_LEVEL.SNAPSHOT : sql.ISOLATION_LEVEL.SERIALIZABLE);
     active = true;
-    const sourceTransaction = transaction;
 
-    const columns = await query<{ table_name: string; column_name: string }>(`
-      SELECT t.name AS table_name, c.name AS column_name
+    const columns = await query<{ table_name: string; column_name: string; type_name?: string }>(`
+      SELECT t.name AS table_name, c.name AS column_name, TYPE_NAME(c.system_type_id) AS type_name
       FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
       JOIN sys.columns c ON c.object_id = t.object_id WHERE s.name = 'dbo'`);
     const keyRows = await query<{ table_name: string; index_id: number; column_name: string }>(`
@@ -210,10 +322,51 @@ export async function createMssqlClient(
       XREF_TABLES.filter((name) => available.has(name))).map(schema);
     if (tables.length === 0) throw new Error('No supported xref tables found in dbo. Existing SQLite snapshot was not changed.');
     const names = schema('Names');
+
+    if (filterNames) {
+      const references = tables[0]!;
+      if (references.name !== 'References' || !available.has('Names')) {
+        throw new Error(
+          `Unsupported xref schema for the custom filter: it needs dbo.References and dbo.Names, found ${tables.map((t) => `dbo.${t.name}`).join(', ')}. ` +
+            'The import was not run, so the previous snapshot is kept; index-xref can still read this schema in full.'
+        );
+      }
+      xrefSelect(references, names); // the same schema checks as the stream: Names.Id unique, the ID columns exist
+      const idColumn = column(names, 'Id');
+      const idType = columns.find((row) => row.table_name === 'Names' && row.column_name === idColumn)?.type_name ?? 'unknown';
+      const where = xrefCustomIdPredicate(references, idType);
+      const matched = new Set<string>();
+      for await (const rows of stream(`SELECT ${quote(idColumn)} AS id, ${quote(column(names, 'Path'))} AS path FROM [dbo].[Names]`)) {
+        for (const row of rows) {
+          if (typeof row.path !== 'string' || !filterNames.has(xrefPathObjectKey(row.path))) continue;
+          const id = typeof row.id === 'bigint' || typeof row.id === 'number' || typeof row.id === 'string' ? String(row.id) : '';
+          if (!/^-?\d+$/.test(id)) throw new Error('Unsupported xref schema for the custom filter: a Names.Id is not an integer.');
+          matched.add(id);
+        }
+      }
+      const filter = { kind: 'custom-names' as const, customNames: filterNames.size, matchedNameIds: matched.size };
+      if (matched.size === 0) {
+        // No Names row is a custom object, so no reference can touch one: a proven empty result.
+        return { source: { consistency, tables: [references], expectedRows: 0, filter }, async *batches() {}, close };
+      }
+      const parameters = { [CUSTOM_IDS_PARAMETER]: JSON.stringify([...matched]) };
+      const counted = await query<{ n: number | string }>(xrefCountQuery(references, where), parameters);
+      const expectedRows = Number(counted[0]?.n);
+      if (!Number.isSafeInteger(expectedRows) || expectedRows < 0) throw new Error('Invalid source row count for References.');
+      const text = xrefStreamQuery(references, names, where);
+      return {
+        source: { consistency, tables: [references], expectedRows, filter },
+        async *batches() {
+          for await (const rows of stream(text, parameters)) yield { table: references.name, rows };
+        },
+        close,
+      };
+    }
+
     const queries = tables.map((table) => ({ table, sql: xrefStreamQuery(table, names) }));
     let expectedRows = 0;
     for (const table of tables) {
-      const rows = await query<{ n: number | string }>(`SELECT COUNT_BIG(*) AS n FROM [dbo].${quote(table.name)}`);
+      const rows = await query<{ n: number | string }>(xrefCountQuery(table));
       const count = Number(rows[0]?.n);
       if (!Number.isSafeInteger(count) || count < 0) throw new Error(`Invalid source row count for ${table.name}.`);
       expectedRows += count;
@@ -223,34 +376,7 @@ export async function createMssqlClient(
       source: { consistency, tables, expectedRows },
       async *batches() {
         for (const { table, sql: text } of queries) {
-          options.signal?.throwIfAborted();
-          const request = new sql.Request(sourceTransaction);
-          const stream = request.toReadableStream({ highWaterMark: 5000 });
-          const cancel = () => request.cancel();
-          options.signal?.addEventListener('abort', cancel, { once: true });
-          const completion = request.query<Record<string, unknown>>(text);
-          void completion.catch(() => undefined);
-          let completed = false;
-          try {
-            let rows: Record<string, unknown>[] = [];
-            for await (const row of stream as AsyncIterable<Record<string, unknown>>) {
-              options.signal?.throwIfAborted();
-              rows.push(row);
-              if (rows.length === 5000) {
-                yield { table: table.name, rows };
-                rows = [];
-              }
-            }
-            await completion;
-            completed = true;
-            if (rows.length > 0) yield { table: table.name, rows };
-          } finally {
-            options.signal?.removeEventListener('abort', cancel);
-            if (!completed) {
-              request.cancel();
-              await completion.catch(() => undefined);
-            }
-          }
+          for await (const rows of stream(text)) yield { table: table.name, rows };
         }
       },
       close,

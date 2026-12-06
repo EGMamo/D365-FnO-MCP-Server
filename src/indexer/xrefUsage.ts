@@ -102,6 +102,14 @@ function parsePath(path: string): { type: string; name: string; method?: string 
   return { type, name, method: methodIndex >= 0 ? parts[methodIndex + 1] : undefined };
 }
 
+/**
+ * The lower-cased object name a compiler path names, by the same parse the import normalizes rows with, so a SQL-side
+ * filter on Names paths keeps exactly the rows whose normalized source or target is that object.
+ */
+export function xrefPathObjectKey(path: string): string {
+  return parsePath(path).name.toLowerCase();
+}
+
 function normalizeReferenceKind(value: string, sourceTable: string): string {
   const normalized = value.trim();
   if (!normalized) return sourceTable;
