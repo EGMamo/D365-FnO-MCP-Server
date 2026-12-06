@@ -235,16 +235,37 @@ const XML_MARKUP =
 
 /**
  * Several lines with X++ statement punctuation (`;`, `{` or `}` anywhere): pasted source rather than a name or a
- * one-line message. Two single-character scans, so it stays linear on any input.
+ * one-line message. Line breaks include U+2028, U+2029 and NEL. Two single-character scans, so it stays linear.
  */
 export function looksLikeSource(text: string): boolean {
-  return /[\r\n]/.test(text) && /[;{}]/.test(text);
+  return /[\r\n\u2028\u2029\u0085]/.test(text) && /[;{}]/.test(text);
+}
+
+/** Escaped spellings of the characters XML markup is made of: named, decimal and hex entities, and percent-encoding. */
+const ESCAPED_MARKUP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/&lt;|&#0*60;|&#x0*3c;|%3c/gi, '<'],
+  [/&gt;|&#0*62;|&#x0*3e;|%3e/gi, '>'],
+  [/&quot;|&#0*34;|&#x0*22;|%22/gi, '"'],
+  [/&apos;|&#0*39;|&#x0*27;|%27/gi, "'"],
+  [/%2f|&#0*47;|&#x0*2f;/gi, '/'],
+  [/%3f/gi, '?'],
+  [/%21/gi, '!'],
+  [/%20/gi, ' '],
+];
+
+/** XML markup, also when it was entity-escaped or percent-encoded (one level; each step is a linear replace). */
+function looksLikeXml(text: string): boolean {
+  if (XML_MARKUP.test(text)) return true;
+  if (!/[&%]/.test(text)) return false;
+  let unescaped = text;
+  for (const [pattern, character] of ESCAPED_MARKUP) unescaped = unescaped.replace(pattern, character);
+  return unescaped !== text && XML_MARKUP.test(unescaped);
 }
 
 /** Why a single string counts as custom content, or null. */
 function privatePayloadKind(text: string): string | null {
   if (text.length > MAX_FORWARDED_STRING_LENGTH) return 'size';
-  if (XML_MARKUP.test(text)) return 'xml';
+  if (looksLikeXml(text)) return 'xml';
   if (looksLikeSource(text)) return 'source';
   return null;
 }
