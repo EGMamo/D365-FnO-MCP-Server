@@ -454,18 +454,29 @@ the hosted server for most tools, and those arguments can contain custom object 
 
 **Custom content never leaves the machine**
 
-Pasted or drafted custom metadata is never sent to the hosted server, whatever the private prefixes
-are, in every routing path. A call counts as carrying custom content when:
+Custom content that the gateway detects in a call (pasted or drafted XML, X++ source, large payloads)
+is never sent to the hosted server, whatever the private prefixes are, in every routing path.
+Detection is a heuristic over the argument text, not a classifier; see the limits below. A call
+counts as carrying custom content when:
 
 - it is `convert_security_customizations` (its `xml` is a pasted export) or `check_xpp_best_practices`
   with `source`, whatever the case of the argument name (`XML` counts too); or
 - any string in its arguments, at any depth and including object keys, is
   - XML markup: `<?xml`, `<![CDATA[`, `<!--`, a closing tag (`</Name>`), a tag with an attribute
     (`<Field Name="x">`), a self-closing tag (`<Methods />`) or an AOT element (`<AxTable`, `<AxClass`, ...).
-    A lone `<Name>` is not markup, so a .NET type such as `List<String>` still goes through;
-  - multi-line X++ source: a line break together with `;`, `{` or `}`. A one-line message with a
-    semicolon still goes through;
+    A lone `<Name>` is not markup, so a .NET type such as `List<String>` still goes through. The same
+    markup counts when it is entity-escaped (`&lt;AxClass&gt;`, `&#60;`, `&#x3C;`) or percent-encoded
+    (`%3CAxClass%3E`);
+  - multi-line X++ source: a line break (including U+2028, U+2029 and NEL) together with `;`, `{` or
+    `}`. A one-line message with a semicolon still goes through;
   - longer than 4096 characters.
+
+Limits: a short value that matches none of these still goes upstream when the route forwards it. That
+covers one-line X++ (`select firstOnly custTable;`), XML encoded in other ways (base64, double
+escaping), and prose that describes custom code. Keep such content out of free-text arguments of
+hosted tools, or combine this check with `D365_GATEWAY_PRIVATE_PREFIXES`. In the other direction,
+multi-line prose with `;`, `{` or `}`, or HTML such as `<br/>`, counts as custom content too: a
+forwarded tool then answers locally or refuses, and a merge tool returns only local results.
 
 What happens then:
 

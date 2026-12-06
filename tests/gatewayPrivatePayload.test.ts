@@ -124,6 +124,14 @@ describe('containsPrivatePayload', () => {
     ['a value over 4096 characters', 'A'.repeat(4097)],
     ['a nested value', { fields: [{ name: 'x', label: SECURITY_EXPORT }] }],
     ['a record key', { renames: { [SECURITY_EXPORT]: 'x' } }],
+    ['entity-escaped AOT XML', '&lt;AxClass xmlns:i=&quot;x&quot;&gt;&lt;Name&gt;ContosoX&lt;/Name&gt;'],
+    ['an entity-escaped declaration', '&lt;?xml version=&quot;1.0&quot;?&gt;'],
+    ['a numeric-entity closing tag', 'ContosoX&#60;/Name&#62;'],
+    ['a hex-entity AOT element', '&#x3C;AxTable&#x3E;'],
+    ['percent-encoded AOT XML', '%3CAxTable%3E%3CName%3EContosoX%3C%2FName%3E'],
+    ['source split by a Unicode line separator', 'void run()\u2028{ x = 1; }'],
+    ['source split by a paragraph separator', 'x = 1;\u2029y = 2;'],
+    ['source split by NEL', 'x = 1;\u0085y = 2;'],
   ])('flags %s', (_label, value) => {
     expect(containsPrivatePayload(typeof value === 'string' ? { arg: value } : value)).toBe(true);
   });
@@ -137,6 +145,10 @@ describe('containsPrivatePayload', () => {
     ['a comparison', 'qty < 5 and price > 3'],
     ['a one-line message with a semicolon', 'Customer is blocked; posting stopped.'],
     ['a 4096-character value', 'A'.repeat(4096)],
+    ['an escaped comparison', 'qty &lt; 5 and price &gt; 3'],
+    ['an escaped .NET generic type name', 'List&lt;String&gt;'],
+    ['a percent-encoded query', 'Cust%20Table'],
+    ['one line with a Unicode separator and no punctuation', 'a\u2028b'],
   ])('lets %s through', (_label, value) => {
     expect(containsPrivatePayload({ arg: value, list: [value], nested: { value } })).toBe(false);
   });
@@ -223,6 +235,25 @@ describe('gateway routing of private payloads (hybrid mode)', () => {
     const client = await connect(upstream);
     const result = (await client.callTool({ name: 'find_message_source', arguments: { text: XPP_SOURCE } })) as CallToolResult;
     expect(result.isError).not.toBe(true);
+    expect(warningsOf(result)).toEqual([PAYLOAD_WARNING]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CANARY);
+  });
+
+  it('refuses a hosted-only tool given entity-escaped custom XML', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const escaped = SECURITY_EXPORT.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const result = (await client.callTool({ name: 'hosted_only_tool', arguments: { body: escaped } })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CANARY);
+  });
+
+  it('answers a merge tool locally when the query is percent-encoded AOT XML', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({ name: 'find_message_source', arguments: { text: `%3CAxClass%3E%3CName%3E${CANARY}%3C%2FName%3E` } })) as CallToolResult;
     expect(warningsOf(result)).toEqual([PAYLOAD_WARNING]);
     expect(upstream.callTool).not.toHaveBeenCalled();
     expect(egress(upstream)).not.toContain(CANARY);
