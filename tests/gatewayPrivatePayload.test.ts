@@ -1,0 +1,224 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
+import { captureLocalTools } from '../src/gateway/localTools.js';
+import { containsPrivatePayload } from '../src/gateway/merge.js';
+import { createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
+import type { UpstreamSession } from '../src/gateway/upstream.js';
+import type { GatewayConfig, LocalIndex } from '../src/gateway/types.js';
+import { seedDb } from './helpers/toolHarness.js';
+
+// F03: caller-supplied custom content (pasted XML, X++ source, large payloads) never goes to the hosted server.
+// Everything here is synthetic; CANARY marks the private payload, so any leak shows in the recorded hosted traffic.
+
+const CANARY = 'QaCanaryF03x7';
+
+const workspace = {
+  workspaceDir: '',
+  customMetadataDir: '/dev/null/CustomModels',
+  targetProject: '',
+  targetPackage: '',
+  targetModel: '',
+  targetSolution: '',
+  writableModels: [],
+};
+
+const config: GatewayConfig = {
+  hostedUrl: 'https://hosted.example/mcp',
+  hostedApiKey: 'hosted-secret-key-0123456789-abcdefghijklmnop',
+  customMetadataDir: workspace.customMetadataDir,
+  localIndexDbPath: ':memory:',
+  standardIndexDbPath: null,
+  port: 3101,
+  host: '127.0.0.1',
+  token: 'gateway-token-0123456789-abcdefghijklmnopqrstu',
+  tokenFile: null,
+  appVersion: '',
+  privatePrefixes: [],
+  upstreamTimeoutMs: 5_000,
+  reindexTtlMs: 60_000,
+  workspace,
+};
+
+const SECURITY_EXPORT = `<?xml version="1.0" encoding="utf-8"?>
+<SecurityConfiguration>
+  <AxSecurityRole><Name>${CANARY}Role</Name><Label>Synthetic role</Label><Duties><AxSecurityDutyReference><Name>${CANARY}Duty</Name></AxSecurityDutyReference></Duties></AxSecurityRole>
+  <AxSecurityDuty><Name>${CANARY}Duty</Name><Privileges><AxSecurityPrivilegeReference><Name>CustTableView</Name></AxSecurityPrivilegeReference></Privileges></AxSecurityDuty>
+</SecurityConfiguration>`;
+
+const XPP_SOURCE = `public void ${CANARY}Run()\n{\n    CustTable custTable;\n    select firstOnly custTable;\n}`;
+
+function hosted() {
+  return {
+    isAvailable: () => true,
+    serverVersion: '1.0.0',
+    lastError: null,
+    listTools: vi.fn(async (): Promise<Tool[]> => []),
+    callTool: vi.fn(async (): Promise<CallToolResult> => ({ content: [{ type: 'text', text: '[]' }] })),
+    listResources: vi.fn(async () => ({ resources: [] })),
+    readResource: vi.fn(async ({ uri }: { uri: string }) => ({ contents: [{ uri, text: 'hosted' }] })),
+    listPrompts: vi.fn(async () => ({ prompts: [] })),
+    getPrompt: vi.fn(async () => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text: 'hosted prompt' } }] })),
+    close: vi.fn(async () => undefined),
+  };
+}
+type Hosted = ReturnType<typeof hosted>;
+
+function runtimeFor(upstream: Hosted): GatewayRuntime {
+  const db = seedDb([{ type: 'Class', name: 'ContosoLocalHelper' }]);
+  const localIndex = { db, customDir: workspace.customMetadataDir, status: () => ({}), ensureFresh: async () => {} } as unknown as LocalIndex;
+  const local = captureLocalTools(db, localIndex, workspace);
+  return {
+    config,
+    localIndex,
+    local,
+    catalog: new HostedCatalog(local),
+    layered: null,
+    openUpstream: () => upstream as unknown as UpstreamSession,
+    releaseUpstream: () => undefined,
+    hosted: () => ({ reachable: true, lastError: null }),
+    closeUpstreams: async () => undefined,
+  };
+}
+
+const clients: Client[] = [];
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((client) => client.close()));
+});
+
+async function connect(upstream: Hosted): Promise<Client> {
+  const server = createGatewayServer(runtimeFor(upstream));
+  const client = new Client({ name: 'f03-test', version: '0.0.0' });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  await client.connect(clientSide);
+  clients.push(client);
+  return client;
+}
+
+const texts = (result: CallToolResult): string[] => result.content.map((item) => (item.type === 'text' ? item.text : `<${item.type}>`));
+function warningsOf(result: CallToolResult): string[] {
+  try {
+    return (JSON.parse(texts(result).at(-1) ?? '') as { gateway?: { warnings?: string[] } }).gateway?.warnings ?? [];
+  } catch {
+    return [];
+  }
+}
+/** Everything the hosted fake received, as one string, to look for the canary. */
+const egress = (upstream: Hosted): string =>
+  JSON.stringify([upstream.callTool.mock.calls, upstream.getPrompt.mock.calls, upstream.readResource.mock.calls]);
+
+const PAYLOAD_WARNING = expect.stringMatching(/^hosted lookup skipped: the arguments contain custom content/);
+
+describe('containsPrivatePayload', () => {
+  it.each([
+    ['an XML declaration', '<?xml version="1.0"?><a/>'],
+    ['an AOT element', '<AxClass xmlns:i="x">'],
+    ['a closing tag', 'value</Name>'],
+    ['CDATA', '<![CDATA[ x ]]>'],
+    ['an XML comment', '<!-- note -->'],
+    ['a tag with attributes', '<Field Name="x">'],
+    ['a self-closing tag', '<Methods />'],
+    ['multi-line X++ source', XPP_SOURCE],
+    ['a value over 4096 characters', 'A'.repeat(4097)],
+    ['a nested value', { fields: [{ name: 'x', label: SECURITY_EXPORT }] }],
+    ['a record key', { renames: { [SECURITY_EXPORT]: 'x' } }],
+  ])('flags %s', (_label, value) => {
+    expect(containsPrivatePayload(typeof value === 'string' ? { arg: value } : value)).toBe(true);
+  });
+
+  it.each([
+    ['a plain name', 'CustTable'],
+    ['a dotted extension name', 'CustTable.ContosoExt'],
+    ['a label id', '@SYS12345'],
+    ['a wildcard query', 'GoldCust*.p*'],
+    ['a .NET generic type name', 'System.Collections.Generic.List<String>'],
+    ['a comparison', 'qty < 5 and price > 3'],
+    ['a one-line message with a semicolon', 'Customer is blocked; posting stopped.'],
+    ['a 4096-character value', 'A'.repeat(4096)],
+  ])('lets %s through', (_label, value) => {
+    expect(containsPrivatePayload({ arg: value, list: [value], nested: { value } })).toBe(false);
+  });
+});
+
+describe('gateway routing of private payloads (hybrid mode)', () => {
+  it('converts a pasted security export locally and sends nothing upstream', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({ name: 'convert_security_customizations', arguments: { xml: SECURITY_EXPORT } })) as CallToolResult;
+    expect(result.isError).not.toBe(true);
+    const payload = JSON.parse(texts(result)[0]!) as { summary: { roles: number; duties: number } };
+    expect(payload.summary).toEqual({ roles: 1, duties: 1, privileges: 0 });
+    expect(warningsOf(result)).toEqual([PAYLOAD_WARNING]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CANARY);
+  });
+
+  it('refuses a hosted-only tool given custom content, with the documented error', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({ name: 'hosted_only_tool', arguments: { body: SECURITY_EXPORT } })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    expect(texts(result)).toEqual([
+      'Not sent to the hosted server: the arguments contain custom content (XML markup, multi-line X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only.',
+    ]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it('answers an owner-routed tool locally, with a warning, when its draft carries custom XML', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({
+      name: 'create_table_extension',
+      arguments: { targetTable: 'CustTable', extensionName: 'CustTable.ContosoExt', fields: [{ name: 'ContosoTier', edt: 'Name', label: `<Label>${CANARY}</Label>` }] },
+    })) as CallToolResult;
+    expect(warningsOf(result)).toEqual([PAYLOAD_WARNING]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CANARY);
+  });
+
+  it('answers a merge tool from the local index alone when the query is pasted source', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({ name: 'find_message_source', arguments: { text: XPP_SOURCE } })) as CallToolResult;
+    expect(result.isError).not.toBe(true);
+    expect(warningsOf(result)).toEqual([PAYLOAD_WARNING]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CANARY);
+  });
+
+  it('keeps pasted source of check_xpp_best_practices local, without a warning (unchanged)', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({ name: 'check_xpp_best_practices', arguments: { source: XPP_SOURCE } })) as CallToolResult;
+    expect(result.isError).not.toBe(true);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it('refuses a prompt whose arguments carry custom content, and relays ordinary ones', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    await expect(client.getPrompt({ name: 'review', arguments: { code: XPP_SOURCE } })).rejects.toThrow(/custom content/);
+    expect(upstream.getPrompt).not.toHaveBeenCalled();
+    await client.getPrompt({ name: 'review', arguments: { objectName: 'CustTable' } });
+    expect(upstream.getPrompt).toHaveBeenCalledWith({ name: 'review', arguments: { objectName: 'CustTable' } });
+    expect(egress(upstream)).not.toContain(CANARY);
+  });
+
+  it.each([
+    ['search_symbols', { query: 'CustTable' }],
+    ['search_symbols', { query: 'System.Collections.Generic.List<String>' }],
+    ['get_enum_values', { enumName: 'NoYes' }],
+    ['hosted_only_tool', { name: 'CustTable', note: 'Customer is blocked; posting stopped.' }],
+    ['find_message_source', { text: 'Customer is blocked; posting stopped.' }],
+  ])('still sends %s %j upstream with the same arguments', async (name, args) => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({ name, arguments: args })) as CallToolResult;
+    expect(warningsOf(result).filter((warning) => warning.includes('custom content'))).toEqual([]);
+    expect(upstream.callTool).toHaveBeenCalled();
+    const sent = upstream.callTool.mock.calls.map((call) => (call as unknown[])[1]);
+    expect(sent).toContainEqual(expect.objectContaining(args));
+  });
+});

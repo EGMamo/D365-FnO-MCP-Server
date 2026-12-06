@@ -274,8 +274,8 @@ At the time of writing the forwarded tools of the hosted server are:
   hosted index (`get_index_stats` also gives its application version and bundle);
   `local_index_status` is the custom index's counterpart, and its `standardIndex.appVersion` is the
   copy on your machine.
-- Security analysis: `find_security_path`, `analyze_sod_conflicts`, `diff_roles`,
-  `convert_security_customizations`.
+- Security analysis: `find_security_path`, `analyze_sod_conflicts`, `diff_roles`. (`convert_security_customizations`
+  takes a pasted export, so it always runs locally; see [Custom content](#custom-content-never-leaves-the-machine).)
 - Entities and generators: `check_entity_odata_readiness`, `create_data_entity`,
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
@@ -425,6 +425,8 @@ the hosted server for most tools, and those arguments can contain custom object 
   earlier local answers, is covered below.
 - Source passed in `check_xpp_best_practices` (`source`), and the answers of `local_index_status` and
   `get_visual_studio_workspace`.
+- Custom content in any argument: pasted XML, X++ source or any value over 4096 characters. See
+  [Custom content never leaves the machine](#custom-content-never-leaves-the-machine).
 - Calls the custom index answers by itself, as the table below shows.
 
 **What can leave the machine**
@@ -437,17 +439,46 @@ the hosted server for most tools, and those arguments can contain custom object 
 
 | Call | Sent to the hosted server |
 | --- | --- |
-| Forwarded tools | Always, with every argument (including pasted content such as the `xml` of `convert_security_customizations` and the field lists of generators). With a [standard index](#standard-index), never for the tools listed there. |
+| Forwarded tools | Always, with every argument (including the field lists of generators), unless an argument holds [custom content](#custom-content-never-leaves-the-machine). With a [standard index](#standard-index), never for the tools listed there. |
 | Owner-routed tools | Only when the named object is not in the custom index; then with every argument, including a generator's draft specification (extension, field and method names). |
 | `get_table_schema`, `get_class_hierarchy` | Only when the table or class is not in the custom index. |
 | `resolve_label`, `resolve_label_by_language` | Only when the label is not found locally. |
 | `list_objects` | Unless `package` names a package the custom index holds. |
 | `search_symbols`, `search_labels`, `search_labels_fts`, `find_references`, `find_usages`, `find_field_access`, `analyze_impact` | Always, even when the name is a custom object. |
 | `list_packages`, `list_models` | Always, with no arguments. |
-| `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source` | Never. |
+| `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source`, `convert_security_customizations`, any call with custom content | Never. |
 
 - Resource reads (the `d365kb://` knowledge base) and prompt requests are relayed to the hosted
-  server with their URI and arguments, without the prefix check below.
+  server with their URI and arguments, without the prefix check below. One that carries custom
+  content is refused instead.
+
+**Custom content never leaves the machine**
+
+Pasted or drafted custom metadata is never sent to the hosted server, whatever the private prefixes
+are, in every routing path. A call counts as carrying custom content when:
+
+- it is `convert_security_customizations` (its `xml` is a pasted export) or `check_xpp_best_practices`
+  with `source`; or
+- any string in its arguments, at any depth and including object keys, is
+  - XML markup: `<?xml`, `<![CDATA[`, `<!--`, a closing tag (`</Name>`), a tag with an attribute
+    (`<Field Name="x">`), a self-closing tag (`<Methods />`) or an AOT element (`<AxTable`, `<AxClass`, ...).
+    A lone `<Name>` is not markup, so a .NET type such as `List<String>` still goes through;
+  - multi-line X++ source: a line break together with `;`, `{` or `}`. A one-line message with a
+    semicolon still goes through;
+  - longer than 4096 characters.
+
+What happens then:
+
+| Route | Result |
+| --- | --- |
+| Forwarded tool the gateway can run itself (it has a local handler) | Answered locally, from the custom index (and the standard index, if any), with a `hosted lookup skipped: the arguments contain custom content ...` warning. References to standard objects cannot be resolved without a standard index. |
+| Forwarded tool with no local handler | Error result (`isError: true`, one text item): "Not sent to the hosted server: the arguments contain custom content (XML markup, multi-line X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only." |
+| Owner-routed and merged tools | The local answer with the same warning; hosted calls a merge builds itself are checked too. |
+| Prompt request or resource read | MCP error `InvalidParams`: "Not sent to the hosted server: the request contains custom content ...". |
+
+Local mode sends nothing anywhere, so it is unaffected. The result contracts are unchanged: the first
+item is the tool's usual compact JSON or text, and the warning is the usual trailing
+`{"gateway":{"warnings":[...]}}` item.
 
 The hosted server and its operator can see these arguments. Treat a custom name as information you
 share with them, and ask the operator what the hosted server logs.
