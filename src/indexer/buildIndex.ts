@@ -1,5 +1,5 @@
 import type { Database } from './db.js';
-import { parseLabelFileName, scanPackagesDir, type ScanOptions, type ScannedFile } from './scanner.js';
+import { compareCollisionCandidates, parseLabelFileName, scanPackagesDir, type ScanOptions, type ScannedFile } from './scanner.js';
 import * as dbUtils from './db.js';
 import * as parser from './parser.js';
 import { getUsageSnapshotStatus } from './xrefUsage.js';
@@ -223,8 +223,9 @@ export async function buildIndex(
   const writer = dbUtils.createIndexWriter(db);
   const seenObjectFiles = new Set<string>();
   const seenLabelFiles = new Set<string>();
-  // (type|name) -> file path of the object that won the key during this run.
-  const seenKeys = new Map<string, string>();
+  // (type|name) -> the file holding the key so far in this run (compareCollisionCandidates decides), and whether it
+  // was queued for writing, in which case a file that beats it later must be written over it.
+  const seenKeys = new Map<string, { file: ScannedFile; queued: boolean }>();
   const storeRawXml = shouldStoreRawXml();
   let labelsChanged = false;
 
@@ -616,6 +617,9 @@ export async function buildIndex(
   try {
     for await (const file of scanPackagesDir(packagesDir, options)) {
       stats.total++;
+      // Set for an object file that holds its type+name: whether it must overwrite a queued collision loser.
+      let overwrites = false;
+      let claim: { file: ScannedFile; queued: boolean } | null = null;
       notify(false);
 
       if (!onProgress && stats.total % 500 === 0) {
@@ -627,19 +631,27 @@ export async function buildIndex(
       } else {
         seenObjectFiles.add(file.filePath);
 
+        // The kept file does not depend on the scan order: the lowest package, then model, then path wins. A file
+        // that beats the one seen first replaces it (and is written over it when that one was already queued).
         const key = `${file.type}|${file.name}`;
-        const winner = seenKeys.get(key);
-        if (winner !== undefined) {
+        const held = seenKeys.get(key);
+        if (held !== undefined) {
           stats.collisions++;
-          logger.warn(`Collision: ${file.type} ${file.name} defined in both ${winner} and ${file.filePath}`, {
+          const wins = compareCollisionCandidates(file, held.file) < 0;
+          const kept = wins ? file : held.file;
+          const ignored = wins ? held.file : file;
+          logger.warn(`Collision: ${file.type} ${file.name} defined in both ${kept.filePath} and ${ignored.filePath}`, {
             type: file.type,
             name: file.name,
-            keptPath: winner,
-            ignoredPath: file.filePath,
+            keptPath: kept.filePath,
+            ignoredPath: ignored.filePath,
+            rule: 'lowest package, then model, then path',
           });
-          continue;
+          if (!wins) continue;
         }
-        seenKeys.set(key, file.filePath);
+        overwrites = held?.queued ?? false;
+        claim = { file, queued: false };
+        seenKeys.set(key, claim);
       }
 
       try {
@@ -663,11 +675,12 @@ export async function buildIndex(
             (rereadRelations && RELATION_SOURCE_TYPES.has(file.type)) ||
             (rereadExtensions && file.type === 'Class') ||
             (rereadLabelRefs && LABEL_REF_TYPES.has(file.type));
-          if (!force && !reread && existing && samePath && existing.file_mtime === file.mtime) {
+          if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime) {
             stats.skipped++;
             continue;
           }
         }
+        if (claim) claim.queued = true;
         queue.push({ file, existing, read: readContent(file.filePath) });
       } catch (err) {
         recordFailure(file, err);
