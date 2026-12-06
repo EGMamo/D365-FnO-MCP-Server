@@ -17,16 +17,11 @@ public sealed class ExtensionSettings
 
     /// <summary>
     /// Folder of the custom models to index on this machine, overriding the XPP configuration's. Empty follows
-    /// the custom metadata folder of the XPP configuration the extension follows (see <see cref="XppConfigurationName"/>);
-    /// with neither, the gateway forwards to the hosted server only.
+    /// the custom metadata folder of the XPP configuration found automatically (the one Visual Studio has as
+    /// Current, see <see cref="XppConfigurations.ChooseDefault"/>); with neither, the gateway forwards to the
+    /// hosted server only. A configuration name pinned by older versions is ignored when the file is read.
     /// </summary>
     public string CustomMetadataDirectory { get; set; } = string.Empty;
-
-    /// <summary>
-    /// The XPP configuration (Manage local XPP configurations) to follow, by name. Empty picks it automatically:
-    /// the one ticked Current in Visual Studio, else the only one, else the most recently saved.
-    /// </summary>
-    public string XppConfigurationName { get; set; } = string.Empty;
 
     /// <summary>
     /// Developer option, off by default: import the compiler's cross-references for the custom models from the XPP

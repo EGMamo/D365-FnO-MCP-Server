@@ -12,6 +12,11 @@ name: Deploy
 #   secrets.AZURE_TENANT_ID, secrets.AZURE_SUBSCRIPTION_ID
 #   vars.RESOURCE_GROUP, vars.WEBAPP_NAME, vars.ACR_NAME
 #   secrets.MCP_SMOKE_API_KEY  one entry of the API's MCP_API_KEYS secret
+#
+# Smoke gate (scripts/mcp-deploy-smoke.mjs): before the swap preview, after it and after the swap, one MCP
+# session checks that the slot answers get_index_stats from the approved Azure Blob bundle and get_table_schema
+# for CustTable. The approved bundle is the one production serves when the run starts (GET /status; the deploy
+# identity cannot read the artifact container), unless the expected_* inputs name another one.
 
 on:
   push:
@@ -21,6 +26,19 @@ on:
       image_tag:
         description: Image tag to build and deploy (defaults to the commit SHA)
         required: false
+      expected_bundle_id:
+        description: Approved bundle id (sha256:...); with the next two, replaces the baseline read from production's /status
+        required: false
+      expected_pointer_revision:
+        description: Approved active pointer revision
+        required: false
+      expected_app_version:
+        description: Approved four-part application version
+        required: false
+      expected_usage_status:
+        description: get_index_stats usageSnapshot.status the bundle must report (empty skips the check)
+        required: false
+        default: not-imported
 
 permissions:
   id-token: write
@@ -56,6 +74,50 @@ jobs:
         run: |
           echo "production=$(az webapp show -g "${{ vars.RESOURCE_GROUP }}" -n "${{ vars.WEBAPP_NAME }}" --query defaultHostName -o tsv)" >> "$GITHUB_OUTPUT"
           echo "staging=$(az webapp show -g "${{ vars.RESOURCE_GROUP }}" -n "${{ vars.WEBAPP_NAME }}" --slot "$SLOT" --query defaultHostName -o tsv)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The bundle every gate below must find: the one production serves now, or the one the inputs name.
+      # The script validates each value (sha256 id, positive revision, four-part version) before it is written.
+      - name: Capture the approved bundle baseline
+        id: baseline
+        env:
+          MCP_SMOKE_API_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
+          PRODUCTION: ${{ steps.hosts.outputs.production }}
+          INPUT_BUNDLE_ID: ${{ inputs.expected_bundle_id }}
+          INPUT_POINTER_REVISION: ${{ inputs.expected_pointer_revision }}
+          INPUT_APP_VERSION: ${{ inputs.expected_app_version }}
+          INPUT_USAGE_STATUS: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_usage_status || 'not-imported' }}
+        run: |
+          if [ -n "$INPUT_BUNDLE_ID$INPUT_POINTER_REVISION$INPUT_APP_VERSION" ]; then
+            if [ -z "$INPUT_BUNDLE_ID" ] || [ -z "$INPUT_POINTER_REVISION" ] || [ -z "$INPUT_APP_VERSION" ]; then
+              echo "::error::Give expected_bundle_id, expected_pointer_revision and expected_app_version together, or none of them."
+              exit 1
+            fi
+            # Validated by the same rules the smoke gates apply, without contacting any server.
+            node -e '
+              const [bundle, revision, version, usage] = process.argv.slice(1);
+              const ok = /^sha256:[a-f0-9]{64}$/.test(bundle) && /^[1-9][0-9]{0,14}$/.test(revision) &&
+                /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(version) && /^([a-z][a-z-]{0,39})?$/.test(usage);
+              if (!ok) { console.error("The expected_* inputs are not a valid bundle id, revision, version and usage status."); process.exit(1); }
+            ' "$INPUT_BUNDLE_ID" "$INPUT_POINTER_REVISION" "$INPUT_APP_VERSION" "$INPUT_USAGE_STATUS"
+            BASELINE="$(jq -cn --arg b "$INPUT_BUNDLE_ID" --argjson r "$INPUT_POINTER_REVISION" --arg v "$INPUT_APP_VERSION" \
+              '{bundleId: $b, pointerRevision: $r, applicationVersion: $v}')"
+          else
+            if ! BASELINE="$(node scripts/mcp-deploy-smoke.mjs --status-baseline --url "https://$PRODUCTION" --timeout-ms 30000)"; then
+              echo "::error::Could not read the approved bundle from production's /status. Run the workflow with the expected_* inputs."
+              exit 1
+            fi
+          fi
+          {
+            echo "bundle_id=$(jq -r .bundleId <<<"$BASELINE")"
+            echo "pointer_revision=$(jq -r .pointerRevision <<<"$BASELINE")"
+            echo "app_version=$(jq -r .applicationVersion <<<"$BASELINE")"
+            echo "usage_status=$INPUT_USAGE_STATUS"
+          } >> "$GITHUB_OUTPUT"
+          echo "Approved bundle: $BASELINE (usage status: ${INPUT_USAGE_STATUS:-not checked})"
 
       - name: Verify artifact-backed slot configuration
         run: |
@@ -157,16 +219,21 @@ jobs:
           echo "The staging slot did not become healthy within 30 minutes." >&2
           exit 1
 
+      # Gate 1: the new image in staging serves the approved bundle, before production's settings are applied.
       - name: Smoke test the staging slot
         env:
-          SMOKE_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
+          MCP_SMOKE_API_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
+          EXPECTED_BUNDLE_ID: ${{ steps.baseline.outputs.bundle_id }}
+          EXPECTED_POINTER_REVISION: ${{ steps.baseline.outputs.pointer_revision }}
+          EXPECTED_APP_VERSION: ${{ steps.baseline.outputs.app_version }}
+          EXPECTED_USAGE_STATUS: ${{ steps.baseline.outputs.usage_status }}
         run: |
-          curl -fsS -X POST "https://${{ steps.hosts.outputs.staging }}/mcp" \
-            -H "X-API-Key: $SMOKE_KEY" \
-            -H 'Content-Type: application/json' \
-            -H 'Accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0"}}}' \
-            | grep -q '"serverInfo"'
+          smoke() {
+            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 \
+              --expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
+              --expect-app-version="$EXPECTED_APP_VERSION" --expect-usage-status="$EXPECTED_USAGE_STATUS"
+          }
+          smoke "https://${{ steps.hosts.outputs.staging }}"
 
       # A swap restarts the staging container with production's settings, and the restarted
       # container downloads and validates the bundle again, which takes minutes. Azure's swap
@@ -174,9 +241,21 @@ jobs:
       # settings to staging (its warm-up accepts the 503 that /health answers while the bundle
       # loads, see WEBSITE_SWAP_WARMUP_PING_STATUSES), this step waits for staging's /health,
       # and only then completes the swap. If staging never gets ready, the swap is cancelled
-      # and production is untouched.
+      # and production is untouched. Gate 2: with production's settings, staging must pass the
+      # smoke test too, or the swap is cancelled.
       - name: Swap staging into production
+        env:
+          MCP_SMOKE_API_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
+          EXPECTED_BUNDLE_ID: ${{ steps.baseline.outputs.bundle_id }}
+          EXPECTED_POINTER_REVISION: ${{ steps.baseline.outputs.pointer_revision }}
+          EXPECTED_APP_VERSION: ${{ steps.baseline.outputs.app_version }}
+          EXPECTED_USAGE_STATUS: ${{ steps.baseline.outputs.usage_status }}
         run: |
+          smoke() {
+            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 \
+              --expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
+              --expect-app-version="$EXPECTED_APP_VERSION" --expect-usage-status="$EXPECTED_USAGE_STATUS"
+          }
           swap() {
             az webapp deployment slot swap \
               --resource-group "${{ vars.RESOURCE_GROUP }}" --name "${{ vars.WEBAPP_NAME }}" \
@@ -186,6 +265,11 @@ jobs:
           URL="https://${{ steps.hosts.outputs.staging }}"
           for _ in $(seq 1 180); do
             if curl -fsS "$URL/health" >/dev/null 2>&1; then
+              if ! smoke "$URL"; then
+                echo "The staging slot failed the smoke test with production's settings; cancelling the swap." >&2
+                swap reset
+                exit 1
+              fi
               swap swap
               exit 0
             fi
@@ -199,16 +283,32 @@ jobs:
       # the bundle again (about 8 minutes). Meanwhile /live answers 200 and /health 503
       # "starting", so wait as long as the staging wait does. Swapping back means running the
       # previous release's startup, which is no faster, so do it only if the new release stops
-      # answering /live (it hangs or crashes) or never gets ready.
+      # answering /live (it hangs or crashes) or never gets ready. Gate 3: once ready, production
+      # must pass the smoke test, or it is swapped back.
       - name: Verify production, or swap back
+        env:
+          MCP_SMOKE_API_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
+          EXPECTED_BUNDLE_ID: ${{ steps.baseline.outputs.bundle_id }}
+          EXPECTED_POINTER_REVISION: ${{ steps.baseline.outputs.pointer_revision }}
+          EXPECTED_APP_VERSION: ${{ steps.baseline.outputs.app_version }}
+          EXPECTED_USAGE_STATUS: ${{ steps.baseline.outputs.usage_status }}
         run: |
+          smoke() {
+            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 \
+              --expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
+              --expect-app-version="$EXPECTED_APP_VERSION" --expect-usage-status="$EXPECTED_USAGE_STATUS"
+          }
           URL="https://${{ steps.hosts.outputs.production }}"
           LIVE_FAILURES=0
           REASON="Production did not report healthy within 30 minutes of the swap; swapping back."
           for _ in $(seq 1 180); do
             if curl -fsS --max-time 15 "$URL/health" >/dev/null 2>&1; then
               curl -fsS --max-time 15 "$URL/health"; echo
-              exit 0
+              if smoke "$URL"; then
+                exit 0
+              fi
+              REASON="Production failed the smoke test after the swap; swapping back."
+              break
             fi
             if curl -fsS --max-time 15 "$URL/live" >/dev/null 2>&1; then
               LIVE_FAILURES=0

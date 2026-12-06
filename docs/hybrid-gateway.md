@@ -77,9 +77,11 @@ Set these in the environment or in a `.env` file in the folder you start the gat
 | `D365_APP_VERSION` | _(empty)_ | Four-part application version of your own `PackagesLocalDirectory`, e.g. `10.0.2645.136`. The gateway declares it to the hosted server in `X-D365-Client-Sdk-Version`, which tells the agent when its index describes a different application version (see [SDK version warnings](../README.md#sdk-version-warnings)). A version your agent's client declares itself takes precedence. A value that is not printable ASCII of 64 characters or fewer is not sent, with a warning. |
 | `D365_GATEWAY_PRIVATE_PREFIXES` | _(empty)_ | Comma-separated name prefixes (for example your customer prefix) that must never be sent to the hosted server. See [Privacy](#privacy). |
 | `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application, built with `index` (the file `serve` uses). The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
-| `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. A failure is logged and keeps the previous import. The string is never logged. |
+| `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. SQL Server selects the rows: the gateway reads `dbo.Names` once, sends the IDs of the custom objects back as one JSON parameter and counts and streams only the `dbo.References` rows whose source or target is one of them (`OPENJSON`, so compatibility level 130 or later). When no `Names` row is a custom object, the import is a proven empty one. Older `SysXRef*` schemas, or a database without `OPENJSON`, fail instead of being read in full. Each SQL request times out after 2 minutes and the whole import after 3. A failure or timeout is logged, rolls the read back and keeps the previous import. The string is never logged. |
 | `D365_GATEWAY_UPSTREAM_TIMEOUT_MS` | `15000` | How long to wait for the hosted server before falling back to local results with a warning. 1000 to 120000. |
 | `D365_GATEWAY_REINDEX_TTL_MS` | `30000` | Longest the custom index is served without a re-check, in case the file watcher misses a change. 1000 to 3600000. |
+| `D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS` | `1800000` | The gateway holds at most 25 agent sessions; one nobody used for this long is closed. 60000 to 86400000. |
+| `D365_GATEWAY_SESSION_EVICT_AFTER_MS` | `15000` | When all 25 sessions are taken, a new agent gets the slot of the least recently used session that has been idle this long and has no request or event stream open; that agent is answered `404 Session not found` and reconnects on its next call. For headless runs (for example `claude -p`) that never end their sessions. 0 to 3600000; `0` refuses new agents with 503 until a session times out. |
 | `D365_VISUAL_STUDIO_WORKSPACE_DIR`, `D365_TARGET_SOLUTION`, `D365_TARGET_PROJECT`, `D365_TARGET_PACKAGE`, `D365_TARGET_MODEL` | _(empty)_ | Optional. Read by the local `get_visual_studio_workspace` tool exactly as `serve` reads them. |
 
 An invalid value stops the gateway at startup with every problem listed. The messages never contain
@@ -272,8 +274,8 @@ At the time of writing the forwarded tools of the hosted server are:
   hosted index (`get_index_stats` also gives its application version and bundle);
   `local_index_status` is the custom index's counterpart, and its `standardIndex.appVersion` is the
   copy on your machine.
-- Security analysis: `find_security_path`, `analyze_sod_conflicts`, `diff_roles`,
-  `convert_security_customizations`.
+- Security analysis: `find_security_path`, `analyze_sod_conflicts`, `diff_roles`. (`convert_security_customizations`
+  takes a pasted export, so it always runs locally; see [Custom content](#custom-content-never-leaves-the-machine).)
 - Entities and generators: `check_entity_odata_readiness`, `create_data_entity`,
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
@@ -423,6 +425,8 @@ the hosted server for most tools, and those arguments can contain custom object 
   earlier local answers, is covered below.
 - Source passed in `check_xpp_best_practices` (`source`), and the answers of `local_index_status` and
   `get_visual_studio_workspace`.
+- Custom content in any argument: pasted XML, X++ source or any value over 4096 characters. See
+  [Custom content never leaves the machine](#custom-content-never-leaves-the-machine).
 - Calls the custom index answers by itself, as the table below shows.
 
 **What can leave the machine**
@@ -435,17 +439,57 @@ the hosted server for most tools, and those arguments can contain custom object 
 
 | Call | Sent to the hosted server |
 | --- | --- |
-| Forwarded tools | Always, with every argument (including pasted content such as the `xml` of `convert_security_customizations` and the field lists of generators). With a [standard index](#standard-index), never for the tools listed there. |
+| Forwarded tools | Always, with every argument (including the field lists of generators), unless an argument holds [custom content](#custom-content-never-leaves-the-machine). With a [standard index](#standard-index), never for the tools listed there. |
 | Owner-routed tools | Only when the named object is not in the custom index; then with every argument, including a generator's draft specification (extension, field and method names). |
 | `get_table_schema`, `get_class_hierarchy` | Only when the table or class is not in the custom index. |
 | `resolve_label`, `resolve_label_by_language` | Only when the label is not found locally. |
 | `list_objects` | Unless `package` names a package the custom index holds. |
 | `search_symbols`, `search_labels`, `search_labels_fts`, `find_references`, `find_usages`, `find_field_access`, `analyze_impact` | Always, even when the name is a custom object. |
 | `list_packages`, `list_models` | Always, with no arguments. |
-| `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source` | Never. |
+| `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source`, `convert_security_customizations`, any call with custom content | Never. |
 
 - Resource reads (the `d365kb://` knowledge base) and prompt requests are relayed to the hosted
-  server with their URI and arguments, without the prefix check below.
+  server with their URI and arguments, without the prefix check below. One that carries custom
+  content is refused instead.
+
+**Custom content never leaves the machine**
+
+Custom content that the gateway detects in a call (pasted or drafted XML, X++ source, large payloads)
+is never sent to the hosted server, whatever the private prefixes are, in every routing path.
+Detection is a heuristic over the argument text, not a classifier; see the limits below. A call
+counts as carrying custom content when:
+
+- it is `convert_security_customizations` (its `xml` is a pasted export) or `check_xpp_best_practices`
+  with `source`, whatever the case of the argument name (`XML` counts too); or
+- any string in its arguments, at any depth and including object keys, is
+  - XML markup: `<?xml`, `<![CDATA[`, `<!--`, a closing tag (`</Name>`), a tag with an attribute
+    (`<Field Name="x">`), a self-closing tag (`<Methods />`) or an AOT element (`<AxTable`, `<AxClass`, ...).
+    A lone `<Name>` is not markup, so a .NET type such as `List<String>` still goes through. The same
+    markup counts when it is entity-escaped (`&lt;AxClass&gt;`, `&#60;`, `&#x3C;`) or percent-encoded
+    (`%3CAxClass%3E`);
+  - multi-line X++ source: a line break (including U+2028, U+2029 and NEL) together with `;`, `{` or
+    `}`. A one-line message with a semicolon still goes through;
+  - longer than 4096 characters.
+
+Limits: a short value that matches none of these still goes upstream when the route forwards it. That
+covers one-line X++ (`select firstOnly custTable;`), XML encoded in other ways (base64, double
+escaping), and prose that describes custom code. Keep such content out of free-text arguments of
+hosted tools, or combine this check with `D365_GATEWAY_PRIVATE_PREFIXES`. In the other direction,
+multi-line prose with `;`, `{` or `}`, or HTML such as `<br/>`, counts as custom content too: a
+forwarded tool then answers locally or refuses, and a merge tool returns only local results.
+
+What happens then:
+
+| Route | Result |
+| --- | --- |
+| Forwarded tool the gateway can run itself (it has a local handler) | Answered locally, from the custom index (and the standard index, if any), with a `hosted lookup skipped: the arguments contain custom content ...` warning. References to standard objects cannot be resolved without a standard index. |
+| Forwarded tool with no local handler | Error result (`isError: true`, one text item): "Not sent to the hosted server: the arguments contain custom content (XML markup, multi-line X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only." |
+| Owner-routed and merged tools | The local answer with the same warning; hosted calls a merge builds itself are checked too. |
+| Prompt request or resource read | MCP error `InvalidParams`: "Not sent to the hosted server: the request contains custom content ...". |
+
+Local mode sends nothing anywhere, so it is unaffected. The result contracts are unchanged: the first
+item is the tool's usual compact JSON or text, and the warning is the usual trailing
+`{"gateway":{"warnings":[...]}}` item.
 
 The hosted server and its operator can see these arguments. Treat a custom name as information you
 share with them, and ask the operator what the hosted server logs.
@@ -545,6 +589,7 @@ and `workspace_build_project` builds the project and returns the compiler's erro
 | `Port <n> on 127.0.0.1 is already in use` | Another process (often a second gateway) holds the port. Stop it, or set `D365_GATEWAY_PORT` and update the client's URL. |
 | Connection refused right after start | The first start is still indexing the custom folder; the gateway listens only after that. |
 | HTTP `503 Server is starting` | The gateway is making its first contact with the hosted server. Retry shortly. |
+| HTTP `503 Server busy` | All 25 agent sessions are in use and none has been idle for `D365_GATEWAY_SESSION_EVICT_AFTER_MS` with nothing open. Retry shortly, close agents you no longer use, or lower the setting. |
 | HTTP `401 Unauthorized` | The token is missing or wrong. Compare the client's token with `gateway-token` (or `D365_GATEWAY_TOKEN`). If you deleted the file, the next start generated a new token. |
 | HTTP `403 Forbidden: Host header not allowed` | The client used another host name or port than `127.0.0.1:<port>` or `localhost:<port>`, or a proxy rewrote `Host`. Use `http://127.0.0.1:<port>/mcp`. |
 | Warning `hosted unavailable: ... rejected the API key (HTTP 401)` | The hosted key is wrong or revoked. Check `D365_HOSTED_API_KEY` or the key file. |

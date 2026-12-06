@@ -4,7 +4,7 @@ import { getObjectHeader } from '../indexer/db.js';
 import { CODE_TYPES } from '../tools/codeQuality.js';
 import { SECURITY_TYPE_TO_AOT } from '../tools/security.js';
 import { logger } from '../utils/logger.js';
-import { containsPrivateName, errorResult, sanitizeReason, warningsOf, withWarnings } from './merge.js';
+import { containsPrivateName, containsPrivatePayload, errorResult, sanitizeReason, warningsOf, withWarnings } from './merge.js';
 import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
@@ -164,6 +164,30 @@ const PRIVATE_NAME_WARNING = `${HOSTED_SKIPPED}: the arguments contain a name wi
 const PRIVATE_NAME_ERROR =
   'Not sent to the hosted server: the arguments contain a name with a private prefix (D365_GATEWAY_PRIVATE_PREFIXES), and this tool is answered by the hosted server only.';
 
+/**
+ * F03: caller-supplied custom content (pasted XML, X++ source, any value over 4096 characters) never leaves the
+ * machine. A call carrying it is answered locally when the gateway can, with this warning; otherwise refused.
+ */
+const PAYLOAD_DESCRIPTION = 'custom content (XML markup, multi-line X++ source or a value over 4096 characters)';
+const PRIVATE_PAYLOAD_WARNING = `${HOSTED_SKIPPED}: the arguments contain ${PAYLOAD_DESCRIPTION}, so nothing was sent to the hosted server; these are local results only`;
+const PRIVATE_PAYLOAD_ERROR = `Not sent to the hosted server: the arguments contain ${PAYLOAD_DESCRIPTION}, which never leaves this machine, and this tool is answered by the hosted server only.`;
+
+/**
+ * Arguments that hold pasted custom content by definition, whatever their text looks like, in lower case. Keys are
+ * compared case-insensitively: the hosted server may accept `XML` where this gateway's schema says `xml`.
+ */
+const PAYLOAD_ARGUMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['convert_security_customizations', new Set(['xml'])],
+  ['check_xpp_best_practices', new Set(['source'])],
+]);
+
+/** Whether a call's arguments carry custom content that must not be sent to the hosted server. */
+export function carriesPrivatePayload(name: string, args: Record<string, unknown>): boolean {
+  const payloadKeys = PAYLOAD_ARGUMENTS.get(name);
+  if (payloadKeys && Object.entries(args).some(([key, value]) => value !== undefined && payloadKeys.has(key.toLowerCase()))) return true;
+  return containsPrivatePayload(args);
+}
+
 const unavailableWarning = (reason: string) => `${HOSTED_UNAVAILABLE}: ${reason}`;
 const NOT_CONNECTED = 'the hosted server is not connected';
 
@@ -193,6 +217,7 @@ const isLocalMode = (ctx: RouteContext): boolean => ctx.upstream.configured === 
 /** Sends a call to the hosted server alone. Privacy and availability are checked before anything is sent. */
 async function forwardOnly(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
   if (isLocalMode(ctx)) return errorResult(localModeToolError(name));
+  if (carriesPrivatePayload(name, args)) return runPayloadLocally(name, args, ctx);
   if (containsPrivateName(args, ctx.privatePrefixes)) return errorResult(PRIVATE_NAME_ERROR);
   if (!ctx.upstream.isAvailable()) return errorResult(`hosted server unavailable: ${NOT_CONNECTED}.`);
   try {
@@ -204,6 +229,18 @@ async function forwardOnly(name: string, args: Record<string, unknown>, ctx: Rou
         : `hosted server unavailable: ${failureReason(error)}`
     );
   }
+}
+
+/**
+ * A call that carries custom content and would otherwise go to the hosted server: run by the local handler (over
+ * the custom index only) with a warning saying so, or refused when the gateway has no handler for the tool.
+ */
+async function runPayloadLocally(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
+  if (!ctx.local.has(name) || HOSTED_INDEX_TOOLS.has(name)) return errorResult(PRIVATE_PAYLOAD_ERROR);
+  const checked = parseLocally(name, args, ctx);
+  if ('rejected' in checked) return checked.rejected;
+  await ctx.localIndex.ensureFresh();
+  return withWarnings(await ctx.local.call(name, checked.parsed), [PRIVATE_PAYLOAD_WARNING]);
 }
 
 /** The tools/call arguments of a request, which may arrive without any. */
@@ -262,6 +299,7 @@ async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteC
   // The hosted server owns it, unless the call cannot or must not go there: then the local answer
   // (usually "not found", with local suggestions) is all there is, and the warning says why.
   const withheld = async (warning: string) => withWarnings(await ctx.local.call(name, checked.parsed), [warning]);
+  if (carriesPrivatePayload(name, args)) return withheld(PRIVATE_PAYLOAD_WARNING);
   if (containsPrivateName(args, ctx.privatePrefixes)) return withheld(PRIVATE_NAME_WARNING);
   if (!ctx.upstream.isAvailable()) return withheld(unavailableWarning(NOT_CONNECTED));
   try {
@@ -278,12 +316,19 @@ async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteC
  * hosted calls does not wait for a timeout on each. `warnings` says what, if anything, was lost.
  */
 function guardUpstream(
+  name: string,
   args: Record<string, unknown>,
   ctx: RouteContext
 ): { port: UpstreamPort; warnings: () => string[] } {
-  const everythingPrivate = containsPrivateName(args, ctx.privatePrefixes);
+  // Custom content first: its warning is the one shown when a call has both.
+  const withheldAll = carriesPrivatePayload(name, args)
+    ? PRIVATE_PAYLOAD_WARNING
+    : containsPrivateName(args, ctx.privatePrefixes)
+      ? PRIVATE_NAME_WARNING
+      : null;
+  const everythingPrivate = withheldAll !== null;
   let failure = !everythingPrivate && !ctx.upstream.isAvailable() ? unavailableWarning(NOT_CONNECTED) : null;
-  let withheldSome = everythingPrivate;
+  let withheld: string | null = withheldAll;
 
   const port: UpstreamPort = {
     isAvailable: () => !everythingPrivate && failure === null && ctx.upstream.isAvailable(),
@@ -292,10 +337,14 @@ function guardUpstream(
       return ctx.upstream.serverVersion;
     },
     async callTool(name, callArgs) {
-      if (everythingPrivate) throw new HostedLegError(PRIVATE_NAME_WARNING);
+      if (withheldAll !== null) throw new HostedLegError(withheldAll);
       if (failure !== null) throw new HostedLegError(failure);
+      if (containsPrivatePayload(callArgs)) {
+        withheld ??= PRIVATE_PAYLOAD_WARNING;
+        throw new HostedLegError(PRIVATE_PAYLOAD_WARNING);
+      }
       if (containsPrivateName(callArgs, ctx.privatePrefixes)) {
-        withheldSome = true;
+        withheld ??= PRIVATE_NAME_WARNING;
         throw new HostedLegError(PRIVATE_NAME_WARNING);
       }
       try {
@@ -308,7 +357,7 @@ function guardUpstream(
   };
   return {
     port,
-    warnings: () => [...(failure === null ? [] : [failure]), ...(withheldSome ? [PRIVATE_NAME_WARNING] : [])],
+    warnings: () => [...(failure === null ? [] : [failure]), ...(withheld === null ? [] : [withheld])],
   };
 }
 
@@ -339,7 +388,7 @@ async function runMerge(name: string, args: Record<string, unknown>, ctx: RouteC
   // Local mode: the custom index is the whole answer, so there is nothing to merge and nothing to warn about.
   if (isLocalMode(ctx)) return ctx.local.call(name, checked.parsed);
 
-  const hosted = guardUpstream(args, ctx);
+  const hosted = guardUpstream(name, args, ctx);
   try {
     const result = await strategy(checked.parsed, { ...ctx, upstream: hosted.port }, args);
     return addMissingWarnings(result, hosted.warnings());
@@ -394,7 +443,8 @@ export async function executeToolCall(
       case 'owner':
         return await runOwner(name, args, ctx);
       case 'merge':
-        return ctx.skewedTools.has(name) ? await runSkewed(name, args, ctx) : await runMerge(name, args, ctx);
+        // Custom content is never forwarded, so a skewed tool given some is answered by the local merge path instead.
+        return ctx.skewedTools.has(name) && !carriesPrivatePayload(name, args) ? await runSkewed(name, args, ctx) : await runMerge(name, args, ctx);
       case 'forward':
         if (ctx.layered?.has(name) && !HOSTED_INDEX_TOOLS.has(name) && !ctx.skewedTools.has(name)) {
           return await runLayered(name, args, ctx.layered, ctx);
