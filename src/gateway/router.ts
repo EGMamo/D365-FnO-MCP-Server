@@ -172,15 +172,19 @@ const PAYLOAD_DESCRIPTION = 'custom content (XML markup, multi-line X++ source o
 const PRIVATE_PAYLOAD_WARNING = `${HOSTED_SKIPPED}: the arguments contain ${PAYLOAD_DESCRIPTION}, so nothing was sent to the hosted server; these are local results only`;
 const PRIVATE_PAYLOAD_ERROR = `Not sent to the hosted server: the arguments contain ${PAYLOAD_DESCRIPTION}, which never leaves this machine, and this tool is answered by the hosted server only.`;
 
-/** Arguments that hold pasted custom content by definition, whatever their text looks like. */
-const PAYLOAD_ARGUMENTS: ReadonlyMap<string, readonly string[]> = new Map([
-  ['convert_security_customizations', ['xml']],
-  ['check_xpp_best_practices', ['source']],
+/**
+ * Arguments that hold pasted custom content by definition, whatever their text looks like, in lower case. Keys are
+ * compared case-insensitively: the hosted server may accept `XML` where this gateway's schema says `xml`.
+ */
+const PAYLOAD_ARGUMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['convert_security_customizations', new Set(['xml'])],
+  ['check_xpp_best_practices', new Set(['source'])],
 ]);
 
 /** Whether a call's arguments carry custom content that must not be sent to the hosted server. */
 export function carriesPrivatePayload(name: string, args: Record<string, unknown>): boolean {
-  if ((PAYLOAD_ARGUMENTS.get(name) ?? []).some((key) => Object.hasOwn(args, key) && args[key] !== undefined)) return true;
+  const payloadKeys = PAYLOAD_ARGUMENTS.get(name);
+  if (payloadKeys && Object.entries(args).some(([key, value]) => value !== undefined && payloadKeys.has(key.toLowerCase()))) return true;
   return containsPrivatePayload(args);
 }
 

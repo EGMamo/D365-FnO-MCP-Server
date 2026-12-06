@@ -458,7 +458,7 @@ Pasted or drafted custom metadata is never sent to the hosted server, whatever t
 are, in every routing path. A call counts as carrying custom content when:
 
 - it is `convert_security_customizations` (its `xml` is a pasted export) or `check_xpp_best_practices`
-  with `source`; or
+  with `source`, whatever the case of the argument name (`XML` counts too); or
 - any string in its arguments, at any depth and including object keys, is
   - XML markup: `<?xml`, `<![CDATA[`, `<!--`, a closing tag (`</Name>`), a tag with an attribute
     (`<Field Name="x">`), a self-closing tag (`<Methods />`) or an AOT element (`<AxTable`, `<AxClass`, ...).
