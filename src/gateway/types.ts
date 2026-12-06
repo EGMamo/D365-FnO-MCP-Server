@@ -47,6 +47,14 @@ export interface GatewayConfig {
   privatePrefixes: string[];
   upstreamTimeoutMs: number;
   reindexTtlMs: number;
+  /** D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS: an agent session unused this long is closed. Absent means 30 minutes. */
+  sessionIdleTimeoutMs?: number;
+  /**
+   * D365_GATEWAY_SESSION_EVICT_AFTER_MS: when all agent sessions are taken, a new client gets the slot of the least
+   * recently used session that has been idle this long and has no request or event stream open; 0 turns that off.
+   * Absent means 15 seconds. Clients that never end their sessions (headless runs) would otherwise fill the cap.
+   */
+  sessionEvictAfterMs?: number;
   workspace: GatewayWorkspaceConfig;
 }
 

@@ -80,6 +80,8 @@ Set these in the environment or in a `.env` file in the folder you start the gat
 | `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. A failure is logged and keeps the previous import. The string is never logged. |
 | `D365_GATEWAY_UPSTREAM_TIMEOUT_MS` | `15000` | How long to wait for the hosted server before falling back to local results with a warning. 1000 to 120000. |
 | `D365_GATEWAY_REINDEX_TTL_MS` | `30000` | Longest the custom index is served without a re-check, in case the file watcher misses a change. 1000 to 3600000. |
+| `D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS` | `1800000` | The gateway holds at most 25 agent sessions; one nobody used for this long is closed. 60000 to 86400000. |
+| `D365_GATEWAY_SESSION_EVICT_AFTER_MS` | `15000` | When all 25 sessions are taken, a new agent gets the slot of the least recently used session that has been idle this long and has no request or event stream open; that agent is answered `404 Session not found` and reconnects on its next call. For headless runs (for example `claude -p`) that never end their sessions. 0 to 3600000; `0` refuses new agents with 503 until a session times out. |
 | `D365_VISUAL_STUDIO_WORKSPACE_DIR`, `D365_TARGET_SOLUTION`, `D365_TARGET_PROJECT`, `D365_TARGET_PACKAGE`, `D365_TARGET_MODEL` | _(empty)_ | Optional. Read by the local `get_visual_studio_workspace` tool exactly as `serve` reads them. |
 
 An invalid value stops the gateway at startup with every problem listed. The messages never contain
@@ -545,6 +547,7 @@ and `workspace_build_project` builds the project and returns the compiler's erro
 | `Port <n> on 127.0.0.1 is already in use` | Another process (often a second gateway) holds the port. Stop it, or set `D365_GATEWAY_PORT` and update the client's URL. |
 | Connection refused right after start | The first start is still indexing the custom folder; the gateway listens only after that. |
 | HTTP `503 Server is starting` | The gateway is making its first contact with the hosted server. Retry shortly. |
+| HTTP `503 Server busy` | All 25 agent sessions are in use and none has been idle for `D365_GATEWAY_SESSION_EVICT_AFTER_MS` with nothing open. Retry shortly, close agents you no longer use, or lower the setting. |
 | HTTP `401 Unauthorized` | The token is missing or wrong. Compare the client's token with `gateway-token` (or `D365_GATEWAY_TOKEN`). If you deleted the file, the next start generated a new token. |
 | HTTP `403 Forbidden: Host header not allowed` | The client used another host name or port than `127.0.0.1:<port>` or `localhost:<port>`, or a proxy rewrote `Host`. Use `http://127.0.0.1:<port>/mcp`. |
 | Warning `hosted unavailable: ... rejected the API key (HTTP 401)` | The hosted key is wrong or revoked. Check `D365_HOSTED_API_KEY` or the key file. |
