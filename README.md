@@ -227,6 +227,8 @@ Commands:
       D365_GATEWAY_STANDARD_INDEX_DB_PATH  Optional standard index, read-only; forwarded tools then run locally over both
       D365_GATEWAY_UPSTREAM_TIMEOUT_MS  Wait for the hosted server before using local results (default 15000)
       D365_GATEWAY_REINDEX_TTL_MS       Longest the custom index is served without a re-check (default 30000)
+      D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS  An agent session unused this long is closed (default 1800000)
+      D365_GATEWAY_SESSION_EVICT_AFTER_MS   With all 25 sessions taken, a new agent gets the slot of one idle this long (default 15000; 0 = off)
   acquire                   Run one private acquisition/build/validation/publication cycle
       --config <file>       Worker JSON config (default D365_ACQUISITION_CONFIG)
       --run-id <id>         Stable run identifier for restart idempotency (default UTC timestamp)
@@ -242,6 +244,7 @@ Commands:
       --allow-empty          Explicitly permit replacing the snapshot with no references
       --allow-source-locks   Allow serializable source reads if snapshot isolation is disabled
       --store-raw            Retain raw SQL rows (larger database; off by default)
+      --request-timeout-ms <ms> Timeout of each SQL request, 1000 to 3600000 (default 900000)
   index-trace                Import Trace Parser (AxTrace) aggregates for the trace tools
       --connection-string    Trace database connection string (prefer D365_TRACE_CONNECTION_STRING)
       --from-json <file>     Import aggregates from a JSON file instead of SQL Server
@@ -621,7 +624,7 @@ gateway indexes your custom models itself; `d365-fno-mcp-server index` no longer
 - **`--force`** — ignores mtimes and re-parses every file without deleting the database or its independently imported compiler usage snapshot. It is *not* required after upgrading the server. For a corrupt SQLite file, first back it up/move it explicitly; `--force` will not destroy it.
 - **Upgrading an existing index** — schema changes are additive, so an existing `d365_index.db` keeps working; the next pass without `--force` upgrades it. Unchanged AOT objects stay skipped, and any `raw_xml` already stored is preserved even if you set `D365_INDEX_STORE_RAW_XML=0` (the flag only stops writing new raw XML). The first upgraded run re-reads every label file once (indexes older than schema 3 stored labels under different ids), after which labels are skipped like every other file. `index-status` reports an index built by an older schema as out of date.
 - **Pruning** — entries whose source files no longer exist (deleted or renamed objects) are removed at the end of a full pass, along with their cross-references and labels.
-- **Collisions** — when two files declare the same object name, the collision is counted and reported so duplicate/overlayed metadata is visible rather than silently overwritten.
+- **Collisions** — when two files declare the same object type and name, the collision is counted and reported so duplicate/overlayed metadata is visible rather than silently overwritten. The index keeps one of them by a fixed rule, whatever order the files are found in: the lowest package name, then the lowest model name, then the lowest file path (case-insensitive, ordinal comparison). `index-status` applies the same rule.
 
 Index statistics are also available at runtime through the `get_index_stats` tool, which also reports the application version the index describes and, on a hosted server, the bundle it activated.
 
@@ -761,6 +764,11 @@ The importer probes `dbo` columns and uniqueness constraints before reading. Mod
 `References` heap does not need a synthetic unique paging key. `SysXRef*References` variants are
 accepted only when they expose verifiable `SourcePath`/`TargetPath` columns. Unrecognized schemas
 fail explicitly, rather than importing guessed or partially resolved rows.
+
+Every SQL request (schema probes, row counts and the stream) times out after 15 minutes by default;
+`--request-timeout-ms` sets another limit from 1000 to 3600000. The connection timeout is the one in the
+connection string. `index-xref` always reads the whole source; only the hybrid gateway filters it to the
+custom models.
 
 Snapshot isolation must be enabled by the database administrator. If unavailable, the explicit
 `--allow-source-locks` option permits a serializable read transaction; this can block compiler writes

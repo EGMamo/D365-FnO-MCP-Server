@@ -222,6 +222,71 @@ export function containsPrivateName(value: unknown, prefixes: readonly string[])
   return scan(value, 0);
 }
 
+/** A single string longer than this is a pasted payload, never a name or a short query. */
+export const MAX_FORWARDED_STRING_LENGTH = 4096;
+
+/**
+ * XML markup, in the forms an exported or drafted AOT element has: a declaration, CDATA, a comment, a closing tag,
+ * a tag with an attribute, a self-closing tag, or the opening tag of an AOT element (`<AxClass`, `<AxTable`, ...).
+ * A bare `<Name>` is not enough on its own, so a .NET generic type name such as `List<String>` is not markup.
+ */
+const XML_MARKUP =
+  /<\?xml|<!\[CDATA\[|<!--|<\/[A-Za-z_][\w.:-]*\s*>|<[A-Za-z_][\w.:-]*\s+[A-Za-z_][\w.:-]*\s*=\s*["']|<[A-Za-z_][\w.:-]*\s*\/>|<Ax[A-Z]\w*[\s>\/]/;
+
+/**
+ * Several lines with X++ statement punctuation (`;`, `{` or `}` anywhere): pasted source rather than a name or a
+ * one-line message. Line breaks include U+2028, U+2029 and NEL. Two single-character scans, so it stays linear.
+ */
+export function looksLikeSource(text: string): boolean {
+  return /[\r\n\u2028\u2029\u0085]/.test(text) && /[;{}]/.test(text);
+}
+
+/** Escaped spellings of the characters XML markup is made of: named, decimal and hex entities, and percent-encoding. */
+const ESCAPED_MARKUP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/&lt;|&#0*60;|&#x0*3c;|%3c/gi, '<'],
+  [/&gt;|&#0*62;|&#x0*3e;|%3e/gi, '>'],
+  [/&quot;|&#0*34;|&#x0*22;|%22/gi, '"'],
+  [/&apos;|&#0*39;|&#x0*27;|%27/gi, "'"],
+  [/%2f|&#0*47;|&#x0*2f;/gi, '/'],
+  [/%3f/gi, '?'],
+  [/%21/gi, '!'],
+  [/%20/gi, ' '],
+];
+
+/** XML markup, also when it was entity-escaped or percent-encoded (one level; each step is a linear replace). */
+function looksLikeXml(text: string): boolean {
+  if (XML_MARKUP.test(text)) return true;
+  if (!/[&%]/.test(text)) return false;
+  let unescaped = text;
+  for (const [pattern, character] of ESCAPED_MARKUP) unescaped = unescaped.replace(pattern, character);
+  return unescaped !== text && XML_MARKUP.test(unescaped);
+}
+
+/** Why a single string counts as custom content, or null. */
+function privatePayloadKind(text: string): string | null {
+  if (text.length > MAX_FORWARDED_STRING_LENGTH) return 'size';
+  if (looksLikeXml(text)) return 'xml';
+  if (looksLikeSource(text)) return 'source';
+  return null;
+}
+
+/**
+ * True when any string in `value`, at any depth and including object keys, is caller-supplied custom content:
+ * XML markup, multi-line X++ source, or a value over MAX_FORWARDED_STRING_LENGTH characters. Such content is
+ * handled locally or refused, never sent to the hosted server (F03). Like containsPrivateName, a structure
+ * nested deeper than MAX_SCAN_DEPTH counts as private.
+ */
+export function containsPrivatePayload(value: unknown): boolean {
+  const scan = (node: unknown, depth: number): boolean => {
+    if (typeof node === 'string') return privatePayloadKind(node) !== null;
+    if (typeof node !== 'object' || node === null) return false;
+    if (depth >= MAX_SCAN_DEPTH) return true;
+    if (Array.isArray(node)) return node.some((child) => scan(child, depth + 1));
+    return Object.entries(node).some(([key, child]) => privatePayloadKind(key) !== null || scan(child, depth + 1));
+  };
+  return scan(value, 0);
+}
+
 const MAX_REASON_LENGTH = 200;
 
 /**
