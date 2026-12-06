@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { importCustomXrefs } from '../src/gateway/xrefImport.js';
 import { findUsageRefs, getUsageSnapshotStatus } from '../src/indexer/xrefUsage.js';
-import type { XrefSqlClient, XrefTableSchema } from '../src/indexer/xrefSql.js';
+import type { MssqlClientOptions, XrefSqlClient, XrefTableSchema } from '../src/indexer/xrefSql.js';
+import { xrefPathObjectKey } from '../src/indexer/xrefUsage.js';
 import { seedDb } from './helpers/toolHarness.js';
 
 const references: XrefTableSchema = {
@@ -14,9 +15,16 @@ const ref = (source: string, target: string, line: number) => ({
   Kind: 'Call', Line: line,
 });
 
-function fakeSource(rows: Record<string, unknown>[], seen: { closed: boolean; locks?: boolean }) {
-  return async (_connectionString: string, options: { allowSourceLocks?: boolean }): Promise<XrefSqlClient> => {
+type Seen = { closed: boolean; locks?: boolean; options?: MssqlClientOptions };
+
+/** A source that filters like SQL Server does when the gateway asks for custom names only. */
+function fakeSource(all: Record<string, unknown>[], seen: Seen, { ignoreFilter = false } = {}) {
+  return async (_connectionString: string, options: MssqlClientOptions): Promise<XrefSqlClient> => {
     seen.locks = options.allowSourceLocks;
+    seen.options = options;
+    const custom = options.filterCustomNames;
+    const rows = !custom || ignoreFilter ? all : all.filter((row) =>
+      custom.has(xrefPathObjectKey(String(row.__source_path))) || custom.has(xrefPathObjectKey(String(row.__target_path))));
     return {
       source: { consistency: 'serializable', tables: [references], expectedRows: rows.length },
       async *batches() { yield { table: 'References', rows }; },
@@ -28,7 +36,7 @@ function fakeSource(rows: Record<string, unknown>[], seen: { closed: boolean; lo
 describe('importing compiler cross-references into the custom index', () => {
   it('keeps only references that start or end in a custom object', async () => {
     const db = seedDb([{ type: 'Class', name: 'ZelPriceJob' }, { type: 'Table', name: 'ZelDailyPrice' }]);
-    const seen = { closed: false } as { closed: boolean; locks?: boolean };
+    const seen: Seen = { closed: false };
     try {
       const count = await importCustomXrefs(db, 'Server=(LocalDB)\\MSSQLLocalDB;Database=XRef_dev;Trusted_Connection=yes', {
         connect: fakeSource([
@@ -44,6 +52,9 @@ describe('importing compiler cross-references into the custom index', () => {
       expect(getUsageSnapshotStatus(db)).toMatchObject({ status: 'imported', rowCount: 2 });
       expect(seen.closed).toBe(true);
       expect(seen.locks).toBe(true);
+      expect(seen.options?.filterCustomNames).toEqual(new Set(['zelpricejob', 'zeldailyprice']));
+      expect(seen.options?.requestTimeoutMs).toBe(120_000);
+      expect(seen.options?.signal).toBeInstanceOf(AbortSignal);
     } finally {
       db.close();
     }
@@ -84,6 +95,21 @@ describe('importing compiler cross-references into the custom index', () => {
       });
       await expect(importCustomXrefs(db, 'x', { connect: short })).rejects.toThrow(/row count mismatch/);
       expect(findUsageRefs(db, 'A')).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('refuses a source that returns a reference touching no custom object, keeping the previous snapshot', async () => {
+    const db = seedDb([{ type: 'Class', name: 'ZelPriceJob' }]);
+    try {
+      await importCustomXrefs(db, 'x', { connect: fakeSource([ref('ZelPriceJob', 'A', 1)], { closed: false }) });
+      const seen: Seen = { closed: false };
+      const unfiltered = fakeSource([ref('ZelPriceJob', 'B', 1), ref('SalesLine', 'CustTable', 2)], seen, { ignoreFilter: true });
+      await expect(importCustomXrefs(db, 'x', { connect: unfiltered })).rejects.toThrow(/touches no custom object/);
+      expect(findUsageRefs(db, 'A')).toHaveLength(1);
+      expect(findUsageRefs(db, 'B')).toHaveLength(0);
+      expect(seen.closed).toBe(true);
     } finally {
       db.close();
     }

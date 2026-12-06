@@ -110,7 +110,8 @@ models from the XPP configuration's cross-reference database (for example `XRef_
 `(LocalDB)\MSSQLLocalDB`). `find_usages` then lists call sites in custom code ahead of the hosted ones.
 It needs an ODBC driver for SQL Server (the `msnodesqlv8` driver ships with the extension). A
 database without snapshot isolation is read with locks, which can hold a compile's writes until the
-read ends. Progress and errors go to the Output pane.
+read ends. SQL Server returns only the references to or from custom objects, and the import gives up
+after 3 minutes (2 per SQL request), keeping the previous import. Progress and errors go to the Output pane.
 
 With a folder set, the extension starts the Node hybrid gateway described in
 [Hybrid gateway](hybrid-gateway.md) as a child process and forwards to it instead of to Azure:
