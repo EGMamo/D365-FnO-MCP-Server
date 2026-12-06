@@ -14,7 +14,7 @@ public sealed class XppConfigurationTests : IDisposable
     public void Dispose() => Directory.Delete(this.root, recursive: true);
 
     /// <summary>The shape Visual Studio writes, with the custom folder deliberately not named Metadata.</summary>
-    private string WriteConfig(string name, string version, string modelStore, DateTime? savedUtc = null)
+    private string WriteConfig(string name, string version, string modelStore, DateTime? savedUtc = null, string separator = "__")
     {
         string json = $$"""
             {
@@ -32,7 +32,7 @@ public sealed class XppConfigurationTests : IDisposable
               "RuntimeHostType": 4
             }
             """;
-        string file = Path.Combine(this.root, $"{name}__{version}.json");
+        string file = Path.Combine(this.root, $"{name}{separator}{version}.json");
         File.WriteAllText(file, json);
         if (savedUtc is DateTime saved)
         {
@@ -73,7 +73,7 @@ public sealed class XppConfigurationTests : IDisposable
     public void AMissingFolderHasNoConfigurations()
     {
         Assert.Empty(XppConfigurations.List(Path.Combine(this.root, "missing")));
-        Assert.Null(XppConfigurations.Choose([], null).Configuration);
+        Assert.Null(XppConfigurations.Choose([], currentFile: null).Configuration);
     }
 
     [Fact]
@@ -81,22 +81,24 @@ public sealed class XppConfigurationTests : IDisposable
     {
         WriteConfig("only", "10.0.1", @"C:\custom");
 
-        XppConfigurationChoice choice = XppConfigurations.Choose(XppConfigurations.List(this.root), null);
+        XppConfigurationChoice choice = XppConfigurations.Choose(XppConfigurations.List(this.root), currentFile: null);
 
         Assert.Equal("only", choice.Configuration?.Name);
         Assert.Contains("only one", choice.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void WithSeveralFollowsTheNewestAndSaysItGuessed()
+    public void WithSeveralAndNoCurrentFollowsTheNewestAndSaysHowToChoose()
     {
         WriteConfig("older", "10.0.1", @"C:\a", new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         WriteConfig("newer", "10.0.2", @"C:\b", new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
 
-        XppConfigurationChoice choice = XppConfigurations.Choose(XppConfigurations.List(this.root), null);
+        XppConfigurationChoice choice = XppConfigurations.Choose(XppConfigurations.List(this.root), currentFile: null);
 
         Assert.Equal("newer", choice.Configuration?.Name);
-        Assert.Contains("Select XPP Configuration", choice.Reason, StringComparison.Ordinal);
+        Assert.Contains("most recently saved", choice.Reason, StringComparison.Ordinal);
+        Assert.Contains("Current in Dynamics 365 > Manage local XPP configurations", choice.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("Select", choice.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -107,25 +109,36 @@ public sealed class XppConfigurationTests : IDisposable
         IReadOnlyList<XppConfiguration> all = XppConfigurations.List(this.root);
         string olderFile = all.Single(c => c.Name == "older").FilePath;
 
-        XppConfigurationChoice choice = XppConfigurations.Choose(all, null, olderFile.ToUpperInvariant());
+        XppConfigurationChoice choice = XppConfigurations.Choose(all, olderFile.ToUpperInvariant());
 
         Assert.Equal("older", choice.Configuration?.Name);
-        Assert.Contains("Current", choice.Reason, StringComparison.Ordinal);
-        Assert.Equal("newer", XppConfigurations.Choose(all, "newer", olderFile).Configuration?.Name);
-        Assert.Equal("newer", XppConfigurations.Choose(all, null, Path.Combine(this.root, "gone__10.0.3.json")).Configuration?.Name);
+        Assert.Contains("Current in Manage local XPP configurations", choice.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void APinWinsAndAMissingPinChoosesNothing()
+    public void FallsBackWhenVisualStudiosCurrentConfigurationIsGoneOrBlank()
     {
         WriteConfig("older", "10.0.1", @"C:\a", new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         WriteConfig("newer", "10.0.2", @"C:\b", new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
         IReadOnlyList<XppConfiguration> all = XppConfigurations.List(this.root);
 
-        Assert.Equal("older", XppConfigurations.Choose(all, "OLDER").Configuration?.Name);
-        XppConfigurationChoice gone = XppConfigurations.Choose(all, "deleted");
-        Assert.Null(gone.Configuration);
-        Assert.Contains("no longer exists", gone.Reason, StringComparison.Ordinal);
+        Assert.Equal("newer", XppConfigurations.Choose(all, Path.Combine(this.root, "gone__10.0.3.json")).Configuration?.Name);
+        Assert.Equal("newer", XppConfigurations.Choose(all, "  ").Configuration?.Name);
+        Assert.Equal("older", XppConfigurations.Choose(all.Where(c => c.Name == "older").ToList(), Path.Combine(this.root, "gone__10.0.3.json")).Configuration?.Name);
+    }
+
+    [Fact]
+    public void MatchesTheCurrentFileWrittenByVisualStudioWithThreeUnderscores()
+    {
+        WriteConfig("nl-fo-uup", "10.0.2790.105", @"C:\uup", new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), separator: "___");
+        WriteConfig("newer", "10.0.2", @"C:\b", new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+        IReadOnlyList<XppConfiguration> all = XppConfigurations.List(this.root);
+
+        XppConfigurationChoice choice = XppConfigurations.Choose(all, Path.Combine(this.root, "nl-fo-uup___10.0.2790.105.json"));
+
+        Assert.Equal("nl-fo-uup", choice.Configuration?.Name);
+        Assert.Equal("10.0.2790.105", choice.Configuration?.Version);
+        Assert.Equal("nl-fo-uup__10.0.2790.105", XppConfigurations.IndexKey(choice.Configuration!));
     }
 
     [Fact]
@@ -145,7 +158,11 @@ public sealed class XppConfigurationTests : IDisposable
 
     [Theory]
     [InlineData("zelesta-dev__10.0.2790.105", "zelesta-dev", "10.0.2790.105")]
+    [InlineData("nl-fo-uup___10.0.2790.105", "nl-fo-uup", "10.0.2790.105")]
     [InlineData("my__config__10.0.1", "my__config", "10.0.1")]
+    [InlineData("my__config___10.0.1", "my__config", "10.0.1")]
+    [InlineData("_x___10.0.1", "_x", "10.0.1")]
+    [InlineData("___10.0.1", "_", "10.0.1")]
     [InlineData("noversion", "noversion", null)]
     [InlineData("name__notaversion", "name__notaversion", null)]
     public void SplitsTheFileName(string fileName, string name, string? version)
