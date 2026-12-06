@@ -138,6 +138,30 @@ async function* scanAt(dir: string, prefix: string, realRoot: string | null): As
   }
 }
 
+/** What decides a type+name collision: the file's package, model and path. */
+export type CollisionCandidate = Pick<ScannedFile, 'package' | 'model' | 'filePath'>;
+
+const ordinal = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The collision rule. When two files declare the same type and name, the index keeps one, chosen independently of the
+ * order the folder walk yields them in: the lowest package name wins, then the lowest model name, then the lowest file
+ * path. Names compare case-insensitively (as D365 and Windows do), in ordinal (code unit) order rather than a locale's,
+ * so every machine agrees; names equal apart from case fall back to a case-sensitive comparison.
+ * Negative when `a` wins, positive when `b` wins, 0 only for the same file.
+ */
+export function compareCollisionCandidates(a: CollisionCandidate, b: CollisionCandidate): number {
+  for (const [x, y] of [
+    [a.package, b.package],
+    [a.model, b.model],
+    [a.filePath, b.filePath],
+  ] as const) {
+    const folded = ordinal(x.toLowerCase(), y.toLowerCase());
+    if (folded !== 0) return folded;
+  }
+  return ordinal(a.package, b.package) || ordinal(a.model, b.model) || ordinal(a.filePath, b.filePath);
+}
+
 export interface LabelFileName {
   /** The label file id that `@<LabelFileId>:<LabelId>` references name. */
   labelFileId: string;
