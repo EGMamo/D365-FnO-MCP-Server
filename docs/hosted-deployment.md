@@ -243,6 +243,7 @@ report with a local peer, or this machine), and logged with the key name and the
 | Issue or revoke client access | `keys new <name>` / `keys revoke <name>` with the admin key, or the `/admin` page; no restart |
 | Replace the admin key | `keys reset-admin --registry azure-blob --account-url <url>` (needs your Azure access to `d365-keys`) |
 | Rotate acquisition credentials | Add a new Key Vault secret version, update the worker, verify, then retire the old credential |
+| Smoke-test a deployment | `MCP_SMOKE_API_KEY=<key> node scripts/mcp-deploy-smoke.mjs --url https://<host> [--expect-bundle-id sha256:… --expect-pointer-revision <n> --expect-app-version <a.b.c.d> --expect-usage-status not-imported]`: one MCP session (initialize, `get_index_stats` from an `azure-blob` artifact, `get_table_schema` for `CustTable`), always closed with `DELETE /mcp`. The deploy workflow runs it on staging before and after the swap preview and on production after the swap, against the bundle production served when the run started (or the `expected_*` inputs), and cancels or reverses the swap on a failure |
 | Check what is live | `GET /status` with a key: bundle id, pointer revision, application version and build time of what this replica activated at startup |
 | Diagnose mismatch | Read `index.applicationVersion` from `GET /status` (or `get_index_stats`) and compare it with the client's `X-D365-Client-Sdk-Version` |
 | Diagnose candidate failure | Inspect worker logs and validation report; do not alter the active database |
