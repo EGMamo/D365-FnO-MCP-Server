@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from './cli/args.js';
 import { CLIENT_HELP_TEXT } from './cli/clientArgs.js';
 import { VERSION } from './version.js';
@@ -55,8 +57,22 @@ async function main(): Promise<void> {
   if (!result.keepAlive || result.code !== 0) process.exit(result.code);
 }
 
-// Only when run as the program, so tests can import runClient.
-if (process.argv[1] && /clientIndex\.(js|ts)$/.test(process.argv[1])) {
+/**
+ * Whether this module is the program, not an import (tests import runClient). npm starts the command through a link
+ * (`node_modules/.bin/d365-fno-mcp`), so `process.argv[1]` is the link's path while Node loads the real file: both are
+ * resolved before they are compared. The name check covers a path that cannot be resolved (no extension given).
+ */
+function isEntryPoint(): boolean {
+  const script = process.argv[1];
+  if (!script) return false;
+  try {
+    return fs.realpathSync(script) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return /clientIndex\.(js|ts)$/.test(script);
+  }
+}
+
+if (isEntryPoint()) {
   main().catch((err: unknown) => {
     console.error(`Fatal: ${String(err)}`);
     process.exit(1);

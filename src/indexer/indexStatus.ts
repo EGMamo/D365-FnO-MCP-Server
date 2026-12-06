@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { getIndexStats } from './buildIndex.js';
 import { getMeta, INDEX_SCHEMA_VERSION, META_KEYS, openDb } from './db.js';
-import { scanPackagesDir } from './scanner.js';
+import { compareCollisionCandidates, scanPackagesDir, type CollisionCandidate } from './scanner.js';
 
 /** Answers whether a local index is current for a packages folder without rebuilding it. */
 
@@ -57,8 +57,8 @@ interface RecordedFiles {
   local: LocalIndex;
   /** file path -> recorded mtime, objects and label files together. */
   mtimes: Map<string, number>;
-  /** `type|name` of every indexed object, to ignore files that lose a name collision. */
-  keys: Set<string>;
+  /** `type|name` of every indexed object and the file it was kept from, to ignore files that lose a name collision. */
+  keys: Map<string, CollisionCandidate>;
 }
 
 function readLocalIndex(dbPath: string): RecordedFiles | null {
@@ -67,13 +67,13 @@ function readLocalIndex(dbPath: string): RecordedFiles | null {
   try {
     const stats = getIndexStats(db);
     const mtimes = new Map<string, number>();
-    const keys = new Set<string>();
-    const objects = db.prepare('SELECT type, name, file_path, file_mtime FROM ax_objects').all() as {
-      type: string; name: string; file_path: string; file_mtime: number;
+    const keys = new Map<string, CollisionCandidate>();
+    const objects = db.prepare('SELECT type, name, package, model, file_path, file_mtime FROM ax_objects').all() as {
+      type: string; name: string; package: string; model: string; file_path: string; file_mtime: number;
     }[];
     for (const row of objects) {
       mtimes.set(row.file_path, Number(row.file_mtime));
-      keys.add(`${row.type}|${row.name}`);
+      keys.set(`${row.type}|${row.name}`, { package: row.package, model: row.model, filePath: row.file_path });
     }
     const labels = db.prepare('SELECT source_file, file_mtime FROM ax_label_sources').all() as { source_file: string; file_mtime: number }[];
     for (const row of labels) mtimes.set(row.source_file, Number(row.file_mtime));
@@ -115,8 +115,10 @@ export async function checkIndexStatus(options: IndexStatusOptions): Promise<Ind
     seen.add(file.filePath);
     const mtime = recorded.mtimes.get(file.filePath);
     if (mtime === undefined) {
-      // A second file with an indexed type and name loses the collision; the indexer skips it too.
-      if (file.type === 'Label' || !recorded.keys.has(`${file.type}|${file.name}`)) {
+      // A new file with an indexed type and name counts only when it wins the collision (compareCollisionCandidates),
+      // as the indexer would then keep it; a losing one is skipped by the indexer too.
+      const indexed = file.type === 'Label' ? undefined : recorded.keys.get(`${file.type}|${file.name}`);
+      if (indexed === undefined || compareCollisionCandidates(file, indexed) < 0) {
         note({ path: file.filePath, kind: 'added', model: file.model });
       }
     } else if (file.mtime !== mtime) {

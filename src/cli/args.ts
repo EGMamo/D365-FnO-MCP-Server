@@ -77,6 +77,8 @@ Commands:
       D365_GATEWAY_STANDARD_INDEX_DB_PATH  Optional standard index, read-only; forwarded tools then run locally over both
       D365_GATEWAY_UPSTREAM_TIMEOUT_MS  Wait for the hosted server before using local results (default 15000)
       D365_GATEWAY_REINDEX_TTL_MS       Longest the custom index is served without a re-check (default 30000)
+      D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS  An agent session unused this long is closed (default 1800000)
+      D365_GATEWAY_SESSION_EVICT_AFTER_MS   With all 25 sessions taken, a new agent gets the slot of one idle this long (default 15000; 0 = off)
   acquire                   Run one private acquisition/build/validation/publication cycle
       --config <file>       Worker JSON config (default D365_ACQUISITION_CONFIG)
       --run-id <id>         Stable run identifier for restart idempotency (default UTC timestamp)
