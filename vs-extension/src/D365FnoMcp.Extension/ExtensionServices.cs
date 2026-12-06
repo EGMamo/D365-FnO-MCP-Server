@@ -136,7 +136,7 @@ internal sealed class ExtensionServices : IWorkspaceContextProvider, IVisualStud
 
     /// <summary>The XPP configuration the extension follows now, and why.</summary>
     public XppConfigurationChoice ChooseXppConfiguration() =>
-        XppConfigurations.ChooseDefault(this.Settings.Load().XppConfigurationName);
+        XppConfigurations.ChooseDefault();
 
     /// <summary>The custom models folder in effect: the override in the settings, else the XPP configuration's.</summary>
     public static string? EffectiveCustomFolder(ExtensionSettings settings, XppConfiguration? configuration) =>
@@ -307,7 +307,7 @@ internal sealed class ExtensionServices : IWorkspaceContextProvider, IVisualStud
     private async Task<(McpGateway Gateway, NodeGatewayProcess? Node)> StartGatewayAsync(string serverUrl, string apiKey, CancellationToken cancellationToken)
     {
         ExtensionSettings settings = this.Settings.Load();
-        XppConfigurationChoice choice = XppConfigurations.ChooseDefault(settings.XppConfigurationName);
+        XppConfigurationChoice choice = XppConfigurations.ChooseDefault();
         XppConfiguration? configuration = choice.Configuration;
         this.Log($"Following {choice.Reason}");
         string? sdkVersion = configuration?.Version ?? PackagesDirectoryLocator.SdkVersion(PackagesDirectoryLocator.Detect());
@@ -541,7 +541,7 @@ internal sealed class ExtensionServices : IWorkspaceContextProvider, IVisualStud
         }
 
         ExtensionSettings settings = this.Settings.Load();
-        XppConfiguration? configuration = XppConfigurations.ChooseDefault(settings.XppConfigurationName).Configuration;
+        XppConfiguration? configuration = XppConfigurations.ChooseDefault().Configuration;
         var now = new XppSnapshot(configuration?.Name, configuration?.Version, EffectiveCustomFolder(settings, configuration));
         if (now == this.startedFor)
         {
