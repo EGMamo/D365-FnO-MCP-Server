@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
@@ -436,10 +439,23 @@ describe('scanning a call for custom content', () => {
   const scan = vi.mocked(merge.privatePayloadReason);
   const scansOf = (args: Record<string, unknown>) => scan.mock.calls.filter(([value]) => JSON.stringify(value) === JSON.stringify(args)).length;
 
+  // The mock counts calls of the exported privatePayloadReason only; a scan through another merge.ts export
+  // (containsPrivatePayload) runs the module's internal binding and is invisible here. The source check
+  // below keeps the router and the server on the exported scanner, so the count covers every scan they run.
+  it('lets the router and the server scan for custom content only through privatePayloadReason', () => {
+    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'gateway');
+    for (const file of ['router.ts', 'server.ts']) {
+      const source = fs.readFileSync(path.join(root, file), 'utf-8');
+      expect(source, file).toContain('privatePayloadReason');
+      expect(source, file).not.toMatch(/\b(?:containsPrivatePayload|looksLikeSource|looksLikeOneLineXpp|carriesPrivatePayload)\b/);
+    }
+  });
+
   it.each([
     ['a merge tool', 'find_message_source', { text: 'Customer is blocked' }],
+    ['a merge tool keyed by object (get_table_schema)', 'get_table_schema', { tableName: 'CustTable' }],
     ['a forwarded tool', 'hosted_only_tool', { name: 'CustTable' }],
-    ['an owner-routed tool', 'get_table_schema', { tableName: 'CustTable' }],
+    ['an owner-routed tool that misses locally', 'get_enum_values', { enumName: 'NoYes' }],
   ])('scans the arguments of %s once', async (_label, name, args) => {
     const upstream = hosted();
     const client = await connect(upstream);
