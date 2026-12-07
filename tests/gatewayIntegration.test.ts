@@ -283,6 +283,8 @@ async function startHosted(port = 0): Promise<HostedStandIn> {
 interface StackOptions {
   /** D365_GATEWAY_PRIVATE_PREFIXES. */
   privatePrefixes?: string;
+  /** D365_GATEWAY_FORWARD_POLICY. */
+  forwardPolicy?: string;
   /** The key the gateway presents to the hosted server; the stand-in only accepts HOSTED_KEY. */
   hostedKey?: string;
   /** Stops the hosted server before the gateway starts. */
@@ -370,6 +372,7 @@ async function startStack(options: StackOptions = {}): Promise<Stack> {
       D365_GATEWAY_TOKEN: GATEWAY_TOKEN,
       D365_GATEWAY_UPSTREAM_TIMEOUT_MS: String(options.upstreamTimeoutMs ?? 5000),
       ...(options.privatePrefixes ? { D365_GATEWAY_PRIVATE_PREFIXES: options.privatePrefixes } : {}),
+      ...(options.forwardPolicy ? { D365_GATEWAY_FORWARD_POLICY: options.forwardPolicy } : {}),
       ...(options.appVersion ? { D365_APP_VERSION: options.appVersion } : {}),
       ...(options.targetModel ? { D365_TARGET_MODEL: 'ContosoModel', D365_WRITABLE_MODELS: 'ContosoPkg/ContosoModel' } : {}),
       ...(options.standardIndex ? { D365_GATEWAY_STANDARD_INDEX_DB_PATH: standardIndexDbPath } : {}),
@@ -890,6 +893,28 @@ describe('gateway with a standard index', () => {
       objects: 5,
     });
     expect(textsOf(status).join('')).not.toContain(root);
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('gateway with the allowlist forward policy', () => {
+  const stack = useStack({ standardIndex: true, forwardPolicy: 'allowlist' });
+
+  it('forwards only names the standard index knows and keeps everything else local', async () => {
+    const { call, hosted } = stack();
+    const mark = hosted.requests.length;
+
+    // CustTable is a standard object: the call still reaches the hosted server and merges.
+    const schema = await call('get_table_schema', { tableName: 'CustTable' });
+    expect(schema.isError).toBeFalsy();
+    expect(hosted.toolCalls(mark).map((entry) => entry.name)).toContain('get_table_schema');
+
+    // A custom name is not in the standard index: nothing is sent.
+    const mark2 = hosted.requests.length;
+    const search = await call('search_symbols', { query: 'ContosoLoyalty' });
+    expect(warningsOf(search)).toEqual([expect.stringContaining('standard index')]);
+    const missing = await call('get_enum_values', { enumName: 'ContosoMissingEnum' });
+    expect(warningsOf(missing)).toEqual([expect.stringContaining('standard index')]);
+    expect(hosted.toolCalls(mark2)).toEqual([]);
   }, TEST_TIMEOUT_MS);
 });
 

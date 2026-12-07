@@ -33,7 +33,8 @@ const baseConfig: GatewayConfig = {
   token: 'gateway-token-0123456789-abcdefghijklmnopqrstu',
   tokenFile: null,
   appVersion: '10.0.2095.13',
-  privatePrefixes: [],
+  privatePrefixes: [] as string[],
+  forwardPolicy: 'open',
   upstreamTimeoutMs: 5_000,
   reindexTtlMs: 60_000,
   workspace,
@@ -74,6 +75,7 @@ function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string
     config: baseConfig,
     localIndex,
     local,
+    standardNames: null,
     catalog: new HostedCatalog(local),
     layered: null,
     openUpstream(clientSdkVersion) {

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import {
   containsPrivateName,
+  containsUnlistedName,
   dedupeAcrossSides,
   dedupeBy,
   errorResult,
@@ -311,6 +312,45 @@ describe('containsPrivateName', () => {
     let nested: unknown = 'harmless';
     for (let depth = 0; depth < 40; depth += 1) nested = { next: nested };
     expect(containsPrivateName(nested, prefixes)).toBe(true);
+  });
+});
+
+describe('containsUnlistedName', () => {
+  const listed = new Set(['custtable', 'insert', 'accountnum', 'salesformletter', 'run', 'contosoloyaltycard']);
+  const isListed = (chain: readonly string[]) => chain.every((part) => listed.has(part.toLowerCase()));
+
+  it('passes chains whose every part is listed, ignoring case', () => {
+    expect(containsUnlistedName({ tableName: 'CustTable' }, isListed)).toBe(false);
+    expect(containsUnlistedName({ name: 'CustTable.insert' }, isListed)).toBe(false);
+    expect(containsUnlistedName({ name: 'ContosoLoyaltyCard' }, isListed)).toBe(false);
+    expect(containsUnlistedName({ nested: [{ field: 'AccountNum' }] }, isListed)).toBe(false);
+  });
+
+  it('flags a chain with any unlisted part', () => {
+    expect(containsUnlistedName({ tableName: 'CustTableX' }, isListed)).toBe(true);
+    expect(containsUnlistedName({ name: 'CustTable.zelHelper' }, isListed)).toBe(true);
+    expect(containsUnlistedName({ query: 'ContosoLoyaltyCard Points' }, isListed)).toBe(true);
+  });
+
+  it('hands the predicate whole dotted and colon chains, and free words on their own', () => {
+    const seen: string[][] = [];
+    const record = (chain: readonly string[]) => {
+      seen.push([...chain]);
+      return true;
+    };
+    containsUnlistedName({ query: 'find CustTable.insert @SYS:Label' }, record);
+    expect(seen).toEqual([['find'], ['CustTable', 'insert'], ['SYS', 'Label']]);
+  });
+
+  it('scans nested objects and arrays but not keys, numbers or booleans', () => {
+    expect(containsUnlistedName({ UnknownKey: 'CustTable', n: 1, flag: true, nothing: null }, isListed)).toBe(false);
+    expect(containsUnlistedName(['CustTable', ['insert', ['Unknown']]], isListed)).toBe(true);
+  });
+
+  it('treats absurdly deep values as private', () => {
+    let nested: unknown = 'CustTable';
+    for (let depth = 0; depth < 40; depth += 1) nested = { next: nested };
+    expect(containsUnlistedName(nested, isListed)).toBe(true);
   });
 });
 

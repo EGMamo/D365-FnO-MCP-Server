@@ -33,7 +33,7 @@ import {
 import { HOSTED_RETRY_MS, UpstreamSession, UpstreamUnavailableError, compareVersions } from './upstream.js';
 import { READ_ONLY_TOOL } from '../tools/annotations.js';
 import { addFileTargets } from '../workspace/fileTargets.js';
-import type { GatewayConfig, LocalIndex, LocalToolDefinition, LocalTools, RouteContext, UpstreamPort } from './types.js';
+import type { GatewayConfig, LocalIndex, LocalToolDefinition, LocalTools, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
 
 /**
  * The hybrid gateway's MCP endpoint. Each downstream agent session gets a low-level
@@ -287,6 +287,11 @@ export interface GatewayRuntime {
   readonly local: LocalTools;
   /** Handlers over the standard index with the custom one laid on top; null without a standard index. */
   readonly layered: LocalTools | null;
+  /**
+   * D365_GATEWAY_FORWARD_POLICY=allowlist: verifies reference chains against the standard index before
+   * anything is forwarded; null when the policy is open.
+   */
+  readonly standardNames: StandardNameCheck | null;
   readonly catalog: HostedCatalog;
   /** Opens the hosted connection of one downstream session; connects on first use. */
   openUpstream(clientSdkVersion?: string | null): UpstreamSession;
@@ -342,6 +347,8 @@ export function createGatewayRuntime(
     localIndex,
     local,
     layered: layered?.tools ?? null,
+    // Allowlist without a standard index verifies nothing: the empty check keeps every name home.
+    standardNames: config.forwardPolicy === 'allowlist' ? (layered ? layered.index.isStandardReference : () => false) : null,
     catalog,
     openUpstream(clientSdkVersion) {
       const upstream = connectTo(config, declarableVersion(clientSdkVersion) ?? declarableVersion(config.appVersion));
@@ -400,6 +407,7 @@ function routeContext(runtime: GatewayRuntime, upstream: UpstreamPort): RouteCon
     upstream,
     hostedTools: runtime.catalog.toolMap,
     privatePrefixes: runtime.config.privatePrefixes,
+    standardNames: runtime.standardNames,
     skewedTools: runtime.catalog.skewedTools,
     layered: runtime.layered,
   };
@@ -529,6 +537,7 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
       upstream: NO_UPSTREAM,
       hostedTools: new Map(),
       privatePrefixes: runtime.config.privatePrefixes,
+    standardNames: runtime.standardNames,
       skewedTools: new Set(),
       layered: runtime.layered,
     };
@@ -615,6 +624,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     hostedHost: config.hostedUrl === null ? null : new URL(config.hostedUrl).host,
     mode: localMode ? 'local' : 'hosted',
     port: config.port,
+    forwardPolicy: config.forwardPolicy,
   });
   // Built first so that settings the connection rejects fail before anything is opened.
   if (!localMode) connectTo(config, declarableVersion(config.appVersion));
@@ -628,6 +638,13 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     logger.warn('No D365_GATEWAY_PRIVATE_PREFIXES configured: names of custom objects may be sent to the hosted server', {
       hint: 'Set D365_GATEWAY_PRIVATE_PREFIXES to a comma-separated list of your object-name prefixes',
     });
+  }
+  if (!localMode && config.forwardPolicy === 'allowlist' && !config.standardIndexDbPath) {
+    // Nothing can be shown to be standard, so every name stays home: an honest fallback instead of forwarding blindly.
+    logger.warn(
+      'D365_GATEWAY_FORWARD_POLICY=allowlist without D365_GATEWAY_STANDARD_INDEX_DB_PATH: no name can be verified as standard, so nothing will be forwarded to the hosted server',
+      { hint: 'Set D365_GATEWAY_STANDARD_INDEX_DB_PATH to a standard index, or D365_GATEWAY_FORWARD_POLICY=open' }
+    );
   }
 
   logger.info('Indexing the custom models', { customDir: config.customMetadataDir });

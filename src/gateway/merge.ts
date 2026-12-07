@@ -222,6 +222,30 @@ export function containsPrivateName(value: unknown, prefixes: readonly string[])
   return scan(value, 0);
 }
 
+/**
+ * Identifier chains as object references are written: tokens joined by '.' or ':' (CustTable.insert,
+ * SalesFormLetter.run, @SYS:Label). A space or any other character starts a new chain.
+ */
+const IDENTIFIER_CHAIN = /[\p{L}_][\p{L}\p{N}_]*(?:[.:][\p{L}_][\p{L}\p{N}_]*)*/gu;
+
+/**
+ * Whether any string inside `value` (nested objects and arrays included) has an identifier chain that
+ * `isListed` does not accept. The predicate gets the whole chain, so a check can tell the reference
+ * `CustTable.insert` from a bare `insert`. Object keys are not scanned.
+ */
+export function containsUnlistedName(value: unknown, isListed: (chain: readonly string[]) => boolean): boolean {
+  const scan = (node: unknown, depth: number): boolean => {
+    if (typeof node === 'string') {
+      return (node.match(IDENTIFIER_CHAIN) ?? []).some((chain) => !isListed(chain.split(/[.:]/)));
+    }
+    if (typeof node !== 'object' || node === null) return false;
+    if (depth >= MAX_SCAN_DEPTH) return true;
+    const children = Array.isArray(node) ? node : Object.values(node);
+    return children.some((child) => scan(child, depth + 1));
+  };
+  return scan(value, 0);
+}
+
 /** A single string longer than this is a pasted payload, never a name or a short query. */
 export const MAX_FORWARDED_STRING_LENGTH = 4096;
 
