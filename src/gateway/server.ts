@@ -21,7 +21,7 @@ import { openLayeredIndex, type LayeredIndex } from './layeredIndex.js';
 import { openLocalIndex } from './localIndex.js';
 import { captureLocalTools } from './localTools.js';
 import { startCustomXrefImport } from './xrefImport.js';
-import { containsPrivatePayload, sanitizeReason } from './merge.js';
+import { privatePayloadReason, sanitizeReason } from './merge.js';
 import {
   LOCAL_ONLY_TOOL_NAMES,
   MERGE_TOOL_NAMES,
@@ -438,10 +438,13 @@ async function relayList<T>(request: () => Promise<T>, empty: T): Promise<T> {
 
 /** F03: a resource URI or prompt arguments that carry custom content are refused, never relayed. */
 function refusePrivatePayload(value: unknown): void {
-  if (containsPrivatePayload(value)) {
+  const reason = privatePayloadReason(value);
+  if (reason !== null) {
     throw new McpError(
       ErrorCode.InvalidParams,
-      'Not sent to the hosted server: the request contains custom content (XML markup, multi-line X++ source or a value over 4096 characters), which never leaves this machine.'
+      reason === 'depth'
+        ? 'Not sent to the hosted server: the request is nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content.'
+        : 'Not sent to the hosted server: the request contains custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine.'
     );
   }
 }
