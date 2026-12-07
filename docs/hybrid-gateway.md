@@ -489,7 +489,9 @@ statement without its `;`), XML escaped more than three levels deep or encoded i
 of escaped XML, shorter than 16 characters, compressed, or split across arguments), and prose that
 describes custom code. Keep such content out of free-text arguments of hosted tools, or combine this
 check with `D365_GATEWAY_PRIVATE_PREFIXES`. In the other direction,
-multi-line prose with `;`, `{` or `}`, or HTML such as `<br/>`, counts as custom content too: a
+multi-line prose with `;`, `{` or `}`, HTML such as `<br/>`, a one-line SQL statement that ends in
+`;` and names a column after `where` (`select AccountNum from CustTable where CustTable.Blocked = 0;`),
+or a sentence that writes `ttsbegin;`, counts as custom content too: a
 forwarded tool then answers locally or refuses, and a merge tool returns only local results.
 
 What happens then:
