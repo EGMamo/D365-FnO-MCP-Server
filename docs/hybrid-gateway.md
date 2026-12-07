@@ -450,8 +450,9 @@ the hosted server for most tools, and those arguments can contain custom object 
 | `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source`, `convert_security_customizations`, any call with custom content | Never. |
 
 - Resource reads (the `d365kb://` knowledge base) and prompt requests are relayed to the hosted
-  server with their URI and arguments, without the prefix check below. One that carries custom
-  content is refused instead.
+  server with their URI and arguments, without the prefix check or the forward policy below (their
+  values are knowledge-base slugs, not object names). One that carries custom content is refused
+  instead.
 
 **Custom content never leaves the machine**
 
@@ -485,14 +486,26 @@ in the same way; the warning or error then says it was the nesting depth, not cu
 Limits: a short value that matches none of these still goes upstream when the route forwards it. That
 covers other one-line X++ (an assignment such as `x = y + 1;`, a call such as `custTable.update();`,
 a bare `select custTable;` or `select count(RecId) from custTable;` without one of the cues, or a
-statement without its `;`), XML escaped more than three levels deep or encoded in other ways (base64
+statement without its `;`), one-line X++ that does not start the text or follow `;`, `{` or `}`
+(`Explain: select firstonly custTable where ...;`), X++ that is percent- or base64-encoded (only
+encoded XML is decoded), XML escaped more than three levels deep or encoded in other ways (base64
 of escaped XML, shorter than 16 characters, compressed, or split across arguments), and prose that
 describes custom code. Keep such content out of free-text arguments of hosted tools, or combine this
-check with `D365_GATEWAY_PRIVATE_PREFIXES`. In the other direction,
-multi-line prose with `;`, `{` or `}`, HTML such as `<br/>`, a one-line SQL statement that ends in
-`;` and names a column after `where` (`select AccountNum from CustTable where CustTable.Blocked = 0;`),
-or a sentence that writes `ttsbegin;`, counts as custom content too: a
-forwarded tool then answers locally or refuses, and a merge tool returns only local results.
+check with `D365_GATEWAY_PRIVATE_PREFIXES` or `D365_GATEWAY_FORWARD_POLICY=allowlist`.
+
+In the other direction, these count as custom content too, so a forwarded tool answers locally or
+refuses, and a merge tool returns only local results:
+
+- multi-line prose or messages with `;`, `{` or `}` (an infolog text such as `Cannot post voucher {1}.`
+  followed by a second line);
+- HTML such as `<b>bold</b>` or `<br/>`;
+- a one-line SQL statement that ends in `;` and names a column after `where`
+  (`select AccountNum from CustTable where CustTable.Blocked = 0;`);
+- a sentence that writes `ttsbegin;`, `ttscommit;` or `ttsabort;`, including a knowledge-base sample
+  that is only that line;
+- a sentence that starts with `select` and reads like a statement, such as
+  `Select firstonly returns one record; use it for lookups.`, `Select forupdate locks the row; be careful.`,
+  `select NoYes::Yes; then save.` or `select the line where order.Status is open; then confirm.`
 
 What happens then:
 
@@ -500,8 +513,11 @@ What happens then:
 | --- | --- |
 | Forwarded tool the gateway can run itself (it has a local handler) | Answered locally, from the custom index (and the standard index, if any), with a `hosted lookup skipped: the arguments contain custom content ...` warning. References to standard objects cannot be resolved without a standard index. |
 | Forwarded tool with no local handler | Error result (`isError: true`, one text item): "Not sent to the hosted server: the arguments contain custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only." For arguments nested too deep: "Not sent to the hosted server: the call has arguments nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content, and this tool is answered by the hosted server only." |
-| Owner-routed and merged tools | The local answer with the same warning; hosted calls a merge builds itself are checked too. |
-| Prompt request or resource read | MCP error `InvalidParams`: "Not sent to the hosted server: the request contains custom content ...". |
+| Owner-routed and merged tools | The local answer with the same warning; hosted calls a merge builds itself are checked too. For arguments nested too deep, the warning is `hosted lookup skipped: the call has arguments nested deeper than 32 levels, ...` instead, also when a private-prefix or allowlist check would have matched. |
+| Prompt request or resource read | MCP error `InvalidParams`: "Not sent to the hosted server: the request contains custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine." A nesting-depth variant exists but cannot normally be reached: prompt arguments and resource URIs are plain strings. |
+
+A call is checked for custom content once, and the result is reused on every route it takes; that
+check runs before the private-prefix and allowlist checks, so its reason is the one reported.
 
 Local mode sends nothing anywhere, so it is unaffected. The result contracts are unchanged: the first
 item is the tool's usual compact JSON or text, and the warning is the usual trailing
@@ -537,8 +553,22 @@ With a standard index configured, `allowlist` inverts the rule: a call is forwar
 name in its arguments is verifiable standard metadata (an object of the standard index, or a member of
 one, like `CustTable.insert`). A custom name with no prefix at all, or with a postfix, stays local with
 the same warnings. It is deliberately strict: a free-text search is held back too unless every word is
-an object name, and without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` nothing can be verified, so nothing
-is forwarded (the startup log says so). `D365_GATEWAY_PRIVATE_PREFIXES` still applies when both are set.
+an object name, and without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` nothing can be verified, so no call
+that names anything is forwarded (the startup log says so); a call without string arguments, such as
+`list_packages`, still is. `D365_GATEWAY_PRIVATE_PREFIXES` still applies when both are set, and the
+custom-content check runs first: a call with pasted XML or nested too deep reports that, not the allowlist.
+
+Limits of `allowlist`:
+
+- Only AOT object names, their members and AOT type names (`Table`, `Class`, ...) pass. Label ids
+  (`@SYS12345`), language codes (`de`, `en-US`), package and model names, rule monikers and ordinary
+  words are not object names, so `resolve_label`, `list_objects` with `package` and similar lookups get
+  local results only, or a refusal for hosted-only tools.
+- Argument names (object keys) are not checked, as with the prefix list.
+- Prompt requests and resource reads are not filtered by it (see above).
+- A merge tool whose hosted version takes different arguments (listed in `skewedTools`) is forwarded
+  without merging, so a call to it with an unknown or private name is refused instead of answered
+  locally.
 
 ## Security notes
 

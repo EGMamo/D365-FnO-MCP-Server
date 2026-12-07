@@ -1,0 +1,269 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
+import { buildIndex } from '../src/indexer/buildIndex.js';
+import { openDb } from '../src/indexer/db.js';
+import { openLayeredIndex, type LayeredIndex } from '../src/gateway/layeredIndex.js';
+import { openLocalIndex } from '../src/gateway/localIndex.js';
+import { captureLocalTools } from '../src/gateway/localTools.js';
+import { createGatewayRuntime, createGatewayServer, type GatewayRuntime } from '../src/gateway/server.js';
+import type { UpstreamSession } from '../src/gateway/upstream.js';
+import type { GatewayConfig, GatewayWorkspaceConfig, LocalIndex } from '../src/gateway/types.js';
+
+// D365_GATEWAY_FORWARD_POLICY=allowlist together with the F03 custom-content check, end to end through
+// createGatewayRuntime and one MCP session. The standard and custom models are synthetic, and the hosted
+// server is a recording fake: every byte that would leave the machine is in its mock calls.
+
+const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const fixture = (name: string) => fs.readFileSync(path.join(fixturesDir, name), 'utf-8');
+const table = (name: string, fields: string[]) =>
+  `<?xml version="1.0" encoding="utf-8"?><AxTable xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>${name}</Name><Fields>${fields
+    .map((field) => `<AxTableField i:type="AxTableFieldString"><Name>${field}</Name></AxTableField>`)
+    .join('')}</Fields></AxTable>`;
+
+/** Writes <root>/<Package>/<Model>/<AxType>/<Name>.xml */
+function stage(root: string, pkg: string, files: [string, string, string][]) {
+  for (const [typeDir, name, xml] of files) {
+    const dir = path.join(root, pkg, pkg, typeDir);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${name}.xml`), xml);
+  }
+}
+
+/** A custom name with no private prefix: only the allowlist can keep it home. */
+const CUSTOM = 'LoyaltyQaCanary';
+const AOT_XML = `<AxClass xmlns:i="x"><Name>${CUSTOM}</Name></AxClass>`;
+/** An object nested 40 levels deep around `leaf`. */
+const nested = (leaf: unknown, levels = 40): unknown => (levels === 0 ? leaf : { next: nested(leaf, levels - 1) });
+
+function hosted() {
+  return {
+    isAvailable: () => true,
+    serverVersion: '1.0.0',
+    lastError: null,
+    listTools: vi.fn(async (): Promise<Tool[]> => []),
+    callTool: vi.fn(async (): Promise<CallToolResult> => ({ content: [{ type: 'text', text: '[]' }] })),
+    listResources: vi.fn(async () => ({ resources: [] })),
+    readResource: vi.fn(async ({ uri }: { uri: string }) => ({ contents: [{ uri, text: 'hosted' }] })),
+    listPrompts: vi.fn(async () => ({ prompts: [] })),
+    getPrompt: vi.fn(async () => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text: 'hosted prompt' } }] })),
+    close: vi.fn(async () => undefined),
+  };
+}
+type Hosted = ReturnType<typeof hosted>;
+
+let root: string;
+let customDir: string;
+let standardDb: string;
+let localIndex: LocalIndex & { close(): void };
+let standard: LayeredIndex;
+
+const workspace = (): GatewayWorkspaceConfig => ({
+  workspaceDir: '',
+  customMetadataDir: customDir,
+  targetProject: '',
+  targetPackage: '',
+  targetModel: '',
+  targetSolution: '',
+  writableModels: [],
+});
+
+const configFor = (overrides: Partial<GatewayConfig>): GatewayConfig => ({
+  hostedUrl: 'https://hosted.example/mcp',
+  hostedApiKey: 'hosted-secret-key-0123456789-abcdefghijklmnop',
+  customMetadataDir: customDir,
+  localIndexDbPath: ':memory:',
+  standardIndexDbPath: standardDb,
+  port: 3101,
+  host: '127.0.0.1',
+  token: 'gateway-token-0123456789-abcdefghijklmnopqrstu',
+  tokenFile: null,
+  appVersion: '',
+  privatePrefixes: [],
+  forwardPolicy: 'allowlist',
+  upstreamTimeoutMs: 5_000,
+  reindexTtlMs: 60_000,
+  workspace: workspace(),
+  ...overrides,
+});
+
+beforeAll(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'gateway-forward-policy-'));
+  const standardDir = path.join(root, 'standard');
+  stage(standardDir, 'ApplicationSuite', [
+    ['AxTable', 'SampleStandardTable', table('SampleStandardTable', ['AccountNum', 'Name'])],
+    ['AxEnum', 'SampleEnum', fixture('AxEnumSample.xml')],
+  ]);
+  standardDb = path.join(root, 'standard.db');
+  const db = openDb(standardDb);
+  await buildIndex(db, standardDir, true);
+  db.close();
+
+  customDir = path.join(root, 'custom');
+  stage(customDir, 'LoyaltyPkg', [['AxTable', `${CUSTOM}Table`, table(`${CUSTOM}Table`, ['Points'])]]);
+  localIndex = (await openLocalIndex({ customDir, dbPath: path.join(root, 'custom.db'), ttlMs: 0, debounceMs: 0 })) as LocalIndex & {
+    close(): void;
+  };
+  standard = openLayeredIndex(standardDb, localIndex.attachUri);
+});
+
+afterAll(() => {
+  standard.close();
+  localIndex.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+const clients: Client[] = [];
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((client) => client.close()));
+});
+
+/** One MCP session over a runtime built by createGatewayRuntime, the way launchGateway wires it. */
+async function session(overrides: Partial<GatewayConfig> = {}, withStandard = true): Promise<{ client: Client; upstream: Hosted; runtime: GatewayRuntime }> {
+  const config = configFor(withStandard ? overrides : { standardIndexDbPath: null, ...overrides });
+  const upstream = hosted();
+  const layered = withStandard ? { index: standard, tools: captureLocalTools(standard.db, localIndex, config.workspace) } : null;
+  const runtime = createGatewayRuntime(config, localIndex, captureLocalTools(localIndex.db, localIndex, config.workspace), layered);
+  const patched: GatewayRuntime = { ...runtime, openUpstream: () => upstream as unknown as UpstreamSession, releaseUpstream: () => undefined };
+  const server = createGatewayServer(patched);
+  const client = new Client({ name: 'forward-policy-test', version: '0.0.0' });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  await client.connect(clientSide);
+  clients.push(client);
+  return { client, upstream, runtime: patched };
+}
+
+const call = async (client: Client, name: string, args: Record<string, unknown>) =>
+  (await client.callTool({ name, arguments: args })) as CallToolResult;
+const texts = (result: CallToolResult): string[] => result.content.map((item) => (item.type === 'text' ? item.text : `<${item.type}>`));
+function warningsOf(result: CallToolResult): string[] {
+  try {
+    return (JSON.parse(texts(result).at(-1) ?? '') as { gateway?: { warnings?: string[] } }).gateway?.warnings ?? [];
+  } catch {
+    return [];
+  }
+}
+/** Everything the hosted fake received, as one string. */
+const egress = (upstream: Hosted): string =>
+  JSON.stringify([upstream.callTool.mock.calls, upstream.getPrompt.mock.calls, upstream.readResource.mock.calls]);
+const sentTools = (upstream: Hosted): string[] => upstream.callTool.mock.calls.map((entry) => (entry as unknown[])[0] as string);
+
+const UNLISTED = expect.stringMatching(/^hosted lookup skipped: the arguments contain a name the standard index does not know/);
+const PAYLOAD = expect.stringMatching(/^hosted lookup skipped: the arguments contain custom content/);
+const DEPTH = expect.stringMatching(/^hosted lookup skipped: the call has arguments nested deeper than 32 levels/);
+
+describe('allowlist with a standard index', () => {
+  it('still sends standard lookups upstream: a merge tool and an owner-routed miss', async () => {
+    const { client, upstream } = await session();
+    const schema = await call(client, 'get_table_schema', { tableName: 'SampleStandardTable' });
+    expect(warningsOf(schema)).toEqual([]);
+    const enumValues = await call(client, 'get_enum_values', { enumName: 'SampleEnum' });
+    expect(warningsOf(enumValues)).toEqual([]);
+    expect(sentTools(upstream)).toEqual(expect.arrayContaining(['get_table_schema', 'get_enum_values']));
+  });
+
+  it('answers a custom object locally from the custom index, with nothing sent', async () => {
+    const { client, upstream } = await session();
+    const result = await call(client, 'get_table_schema', { tableName: `${CUSTOM}Table` });
+    expect(result.isError).toBeFalsy();
+    expect(texts(result)[0]).toContain('Points');
+    expect(egress(upstream)).not.toContain(CUSTOM);
+  });
+
+  it('keeps an unknown, unprefixed custom name home on the owner, merge and forward routes', async () => {
+    const { client, upstream } = await session();
+    const owner = await call(client, 'get_enum_values', { enumName: `${CUSTOM}Enum` });
+    expect(warningsOf(owner)).toEqual([UNLISTED]);
+    const merged = await call(client, 'search_symbols', { query: CUSTOM });
+    expect(warningsOf(merged)).toEqual([UNLISTED]);
+    const forwarded = await call(client, 'get_index_stats', { scope: CUSTOM });
+    expect(forwarded.isError).toBe(true);
+    expect(texts(forwarded)[0]).toMatch(/name the standard index does not know/);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CUSTOM);
+  });
+
+  it('reports custom content, not the allowlist, when a call carries both', async () => {
+    const { client, upstream } = await session();
+    const owner = await call(client, 'get_enum_values', { enumName: `${CUSTOM}Enum`, note: AOT_XML });
+    expect(warningsOf(owner)).toEqual([PAYLOAD]);
+    const merged = await call(client, 'find_message_source', { text: AOT_XML });
+    expect(warningsOf(merged)).toEqual([PAYLOAD]);
+    const forwarded = await call(client, 'get_index_stats', { scope: AOT_XML });
+    expect(texts(forwarded)[0]).toMatch(/custom content \(XML markup, X\+\+ source/);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CUSTOM);
+  });
+
+  it('reports nesting depth, not the allowlist, on the owner, merge and forward routes', async () => {
+    const { client, upstream } = await session();
+    const deep = nested(CUSTOM);
+    const owner = await call(client, 'get_enum_values', { enumName: `${CUSTOM}Enum`, extra: deep });
+    expect(warningsOf(owner)).toEqual([DEPTH]);
+    const merged = await call(client, 'find_message_source', { text: 'Customer', extra: deep });
+    expect(warningsOf(merged)).toEqual([DEPTH]);
+    const forwarded = await call(client, 'get_index_stats', { extra: deep });
+    expect(forwarded.isError).toBe(true);
+    expect(texts(forwarded)[0]).toMatch(/nested deeper than 32 levels/);
+    expect(texts(forwarded)[0]).not.toMatch(/standard index|XML|X\+\+/);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  // Known limits of the strict allowlist, pinned so a change is deliberate: identifiers that are not AOT
+  // object names (label ids, language codes, package names) are withheld too; calls without names pass.
+  it('withholds label ids, language codes and package names, which are not object names', async () => {
+    const { client, upstream } = await session();
+    expect(warningsOf(await call(client, 'resolve_label', { labelId: '@SYS12345' }))).toEqual([UNLISTED]);
+    expect(warningsOf(await call(client, 'resolve_label_by_language', { labelId: '@SYS12345', language: 'de' }))).toEqual([UNLISTED]);
+    expect(warningsOf(await call(client, 'list_objects', { package: 'ApplicationSuite' }))).toEqual([UNLISTED]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it('still forwards a call with no names at all', async () => {
+    const { client, upstream } = await session();
+    expect(warningsOf(await call(client, 'list_packages', {}))).toEqual([]);
+    expect(sentTools(upstream)).toContain('list_packages');
+  });
+});
+
+describe('allowlist without a standard index', () => {
+  it('wires an empty check: even a standard name stays home, and the open policy wires none', async () => {
+    const strict = await session({}, false);
+    expect(strict.runtime.standardNames).not.toBeNull();
+    expect(strict.runtime.layered).toBeNull();
+    const schema = await call(strict.client, 'get_table_schema', { tableName: 'CustTable' });
+    expect(warningsOf(schema)).toEqual([UNLISTED]);
+    const owner = await call(strict.client, 'get_enum_values', { enumName: 'NoYes' });
+    expect(warningsOf(owner)).toEqual([UNLISTED]);
+    const forwarded = await call(strict.client, 'get_index_stats', { scope: 'CustTable' });
+    expect(forwarded.isError).toBe(true);
+    expect(strict.upstream.callTool).not.toHaveBeenCalled();
+
+    const open = await session({ forwardPolicy: 'open' }, false);
+    expect(open.runtime.standardNames).toBeNull();
+    await call(open.client, 'get_table_schema', { tableName: 'CustTable' });
+    expect(sentTools(open.upstream)).toContain('get_table_schema');
+  });
+
+  it('still forwards a call without string arguments', async () => {
+    const { client, upstream } = await session({}, false);
+    await call(client, 'list_packages', {});
+    expect(sentTools(upstream)).toContain('list_packages');
+  });
+
+  it('does not filter prompt arguments or resource URIs by name; only custom content is refused there', async () => {
+    const { client, upstream } = await session({}, false);
+    await client.getPrompt({ name: 'd365_pattern_assistant', arguments: { topic: '02-chain-of-command' } });
+    await client.readResource({ uri: 'd365kb://02-chain-of-command' });
+    expect(upstream.getPrompt).toHaveBeenCalledTimes(1);
+    expect(upstream.readResource).toHaveBeenCalledTimes(1);
+    await expect(client.getPrompt({ name: 'd365_pattern_assistant', arguments: { topic: AOT_XML } })).rejects.toThrow(/custom content/);
+    expect(upstream.getPrompt).toHaveBeenCalledTimes(1);
+  });
+});
