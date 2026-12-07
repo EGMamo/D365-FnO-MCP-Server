@@ -171,6 +171,10 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
      UNION ALL SELECT 1 FROM ${STANDARD}.ax_datasources WHERE object_id = ? AND name = ? COLLATE NOCASE
      LIMIT 1`
   );
+  // Tool arguments also carry AOT type names ("Table", "Class", ...): a closed standard vocabulary, not a name.
+  const standardTypes = new Set(
+    (db.prepare(`SELECT DISTINCT type FROM ${STANDARD}.ax_objects`).all() as { type: string }[]).map((row) => row.type.toLowerCase())
+  );
   const referenceCache = new Map<string, boolean>();
   const isStandardReference = (chain: readonly string[]): boolean => {
     if (chain.length === 0) return false;
@@ -179,8 +183,11 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
     if (cached !== undefined) return cached;
     const head = standardObject.get(chain[0]) as { id: number } | undefined;
     const listed =
-      head !== undefined &&
-      chain.slice(1).every((part) => objectMember.get(head.id, part, head.id, part, head.id, part, head.id, part) !== undefined || standardObject.get(part) !== undefined);
+      standardTypes.has(chain[0].toLowerCase()) ||
+      (head !== undefined &&
+        chain
+          .slice(1)
+          .every((part) => objectMember.get(head.id, part, head.id, part, head.id, part, head.id, part) !== undefined || standardObject.get(part) !== undefined));
     referenceCache.set(key, listed);
     return listed;
   };

@@ -140,6 +140,9 @@ describe.each([
     expect(layered.isStandardReference(['samplestandardtable'])).toBe(true);
     expect(layered.isStandardReference(['SampleStandardTable', 'AccountNum'])).toBe(true);
     expect(layered.isStandardReference(['SampleStandardTable', 'NoSuchField'])).toBe(false);
+    // AOT type names are a closed standard vocabulary used as argument values.
+    expect(layered.isStandardReference(['Table'])).toBe(true);
+    expect(layered.isStandardReference(['NotAType'])).toBe(false);
     // The custom layer is visible in the layered view but is not standard metadata.
     expect(layered.isStandardReference(['ContosoLoyaltyTable'])).toBe(false);
     expect(layered.isStandardReference(['ContosoLoyaltyTable', 'Points'])).toBe(false);
