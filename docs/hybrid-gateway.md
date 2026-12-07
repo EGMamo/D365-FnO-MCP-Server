@@ -467,15 +467,28 @@ counts as carrying custom content when:
     (`<Field Name="x">`), a self-closing tag (`<Methods />`) or an AOT element (`<AxTable`, `<AxClass`, ...).
     A lone `<Name>` is not markup, so a .NET type such as `List<String>` still goes through. The same
     markup counts when it is entity-escaped (`&lt;AxClass&gt;`, `&#60;`, `&#x3C;`) or percent-encoded
-    (`%3CAxClass%3E`);
-  - multi-line X++ source: a line break (including U+2028, U+2029 and NEL) together with `;`, `{` or
-    `}`. A one-line message with a semicolon still goes through;
+    (`%3CAxClass%3E`), up to three levels deep (`&amp;lt;AxClass`, `%253CAxClass`), or when a base64
+    run of 16 or more characters (standard or URL-safe, UTF-8 or UTF-16) decodes to such markup.
+    Ordinary encoded text such as `Cust%20Table`, `Cust%2520Table` or `R&amp;D` still goes through, and
+    so does base64 that decodes to anything else;
+  - X++ source: a line break (including U+2028, U+2029 and NEL) together with `;`, `{` or `}`; or, on
+    one line, `ttsbegin;`, `ttscommit;` or `ttsabort;`, or a `select` or `while select` statement (at
+    the start of the text or after `;`, `{` or `}`) that ends in `;` or `{` and carries an X++ cue: a
+    select option such as `firstonly` or `forupdate`, `==`, `!=`, `::`, or member access after `where`
+    or `join` (`where custTable.AccountNum`). A one-line message with a semicolon, such as
+    `Please select the customer; then post.`, still goes through;
   - longer than 4096 characters.
 
+A call whose arguments are nested deeper than 32 levels is not scanned to the end, so it is withheld
+in the same way; the warning or error then says it was the nesting depth, not custom content.
+
 Limits: a short value that matches none of these still goes upstream when the route forwards it. That
-covers one-line X++ (`select firstOnly custTable;`), XML encoded in other ways (base64, double
-escaping), and prose that describes custom code. Keep such content out of free-text arguments of
-hosted tools, or combine this check with `D365_GATEWAY_PRIVATE_PREFIXES`. In the other direction,
+covers other one-line X++ (an assignment such as `x = y + 1;`, a call such as `custTable.update();`,
+a bare `select custTable;` or `select count(RecId) from custTable;` without one of the cues, or a
+statement without its `;`), XML escaped more than three levels deep or encoded in other ways (base64
+of escaped XML, shorter than 16 characters, compressed, or split across arguments), and prose that
+describes custom code. Keep such content out of free-text arguments of hosted tools, or combine this
+check with `D365_GATEWAY_PRIVATE_PREFIXES`. In the other direction,
 multi-line prose with `;`, `{` or `}`, or HTML such as `<br/>`, counts as custom content too: a
 forwarded tool then answers locally or refuses, and a merge tool returns only local results.
 
@@ -484,7 +497,7 @@ What happens then:
 | Route | Result |
 | --- | --- |
 | Forwarded tool the gateway can run itself (it has a local handler) | Answered locally, from the custom index (and the standard index, if any), with a `hosted lookup skipped: the arguments contain custom content ...` warning. References to standard objects cannot be resolved without a standard index. |
-| Forwarded tool with no local handler | Error result (`isError: true`, one text item): "Not sent to the hosted server: the arguments contain custom content (XML markup, multi-line X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only." |
+| Forwarded tool with no local handler | Error result (`isError: true`, one text item): "Not sent to the hosted server: the arguments contain custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only." For arguments nested too deep: "Not sent to the hosted server: the call has arguments nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content, and this tool is answered by the hosted server only." |
 | Owner-routed and merged tools | The local answer with the same warning; hosted calls a merge builds itself are checked too. |
 | Prompt request or resource read | MCP error `InvalidParams`: "Not sent to the hosted server: the request contains custom content ...". |
 

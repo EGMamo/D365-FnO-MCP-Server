@@ -147,6 +147,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Hybrid gateway: custom content is also recognised when it is escaped up to three levels (`&amp;lt;AxClass`,
+  `%253CAxClass`), base64 that decodes to XML markup, or one-line X++ (`ttsbegin;`, or a `select` /
+  `while select` statement with an X++ cue such as `firstonly`, `==` or `where custTable.AccountNum`). Arguments
+  nested deeper than 32 levels are withheld with a message that names the nesting depth instead of XML or X++.
+  The gateway scans a call's arguments once instead of up to three times. The custom-content message now says
+  "X++ source" rather than "multi-line X++ source".
 - **API alerts no longer fire on every restart or deployment.** `/health` answers 503 `starting` for about
   12 minutes while an instance loads the bundle, which tripped three alerts each time. `alert-api-5xx` is now a
   log alert on `AppServiceHTTPLogs` that leaves out `/health` and `/live` (the `Http5xx` metric has no path

@@ -265,7 +265,37 @@ export function looksLikeSource(text: string): boolean {
   return /[\r\n\u2028\u2029\u0085]/.test(text) && /[;{}]/.test(text);
 }
 
-/** Escaped spellings of the characters XML markup is made of: named, decimal and hex entities, and percent-encoding. */
+/** Options a select statement can carry before its table buffer: these words follow `select` only in X++. */
+const SELECT_OPTIONS =
+  'firstonly\\d*|firstfast|forupdate|nofetch|crosscompany|reverse|pessimisticlock|optimisticlock|repeatableread|generateonly|forceliterals|forceplaceholders|forcenestedloop|forceselectorder|validtimestate';
+
+/** `ttsbegin;`, `ttscommit;` or `ttsabort;`: not English words, so one is X++ on its own. */
+const TTS_STATEMENT = /\btts(?:begin|commit|abort)\s*;/i;
+
+/**
+ * A select (or while select) statement, at the start of the text or of a statement, that carries an X++ cue before
+ * the `;` or `{` ending it: a select option (`firstonly`, `forupdate`, ...), `==`, `!=`, `::`, or member access right
+ * after `where` or `join` (`where custTable.AccountNum`). Negated classes with a bound, so the check stays linear on the at most 4096 characters
+ * it sees. "Please select the customer; then post." has no cue and is not X++.
+ */
+const SELECT_STATEMENT = new RegExp(
+  `(?:^|[;{}])\\s*(?:while\\s+)?select\\s+(?:(?:${SELECT_OPTIONS})\\b[^;{}]{0,400}|[^;{}]{0,400}?(?:==|!=|::|\\b(?:where|join)\\s+[A-Za-z_]\\w*\\.[A-Za-z_]\\w*))[^;{}]{0,400}[;{]`,
+  'i'
+);
+
+/**
+ * One-line X++: a transaction statement, or a select statement with an X++ cue. Text without `;`, `{` or `}` is
+ * never X++ here, so prose without statement punctuation is not scanned further.
+ */
+export function looksLikeOneLineXpp(text: string): boolean {
+  if (!/[;{}]/.test(text)) return false;
+  return TTS_STATEMENT.test(text) || SELECT_STATEMENT.test(text);
+}
+
+/**
+ * Escaped spellings of the characters XML markup is made of: named, decimal and hex entities, and percent-encoding.
+ * The escapes of `&` and `%` themselves come last, so one pass undoes one level of escaping.
+ */
 const ESCAPED_MARKUP: ReadonlyArray<readonly [RegExp, string]> = [
   [/&lt;|&#0*60;|&#x0*3c;|%3c/gi, '<'],
   [/&gt;|&#0*62;|&#x0*3e;|%3e/gi, '>'],
@@ -275,40 +305,87 @@ const ESCAPED_MARKUP: ReadonlyArray<readonly [RegExp, string]> = [
   [/%3f/gi, '?'],
   [/%21/gi, '!'],
   [/%20/gi, ' '],
+  [/%3b/gi, ';'],
+  [/&amp;|&#0*38;|&#x0*26;|%26/gi, '&'],
+  [/%25/gi, '%'],
 ];
 
-/** XML markup, also when it was entity-escaped or percent-encoded (one level; each step is a linear replace). */
-function looksLikeXml(text: string): boolean {
-  if (XML_MARKUP.test(text)) return true;
-  if (!/[&%]/.test(text)) return false;
-  let unescaped = text;
-  for (const [pattern, character] of ESCAPED_MARKUP) unescaped = unescaped.replace(pattern, character);
-  return unescaped !== text && XML_MARKUP.test(unescaped);
+/** Levels of escaping undone; `&amp;amp;lt;` and `%25253C` are as deep as real double-encoding bugs go. */
+const MAX_UNESCAPE_LEVELS = 3;
+
+/** A base64 run long enough to hold an XML tag (16 characters decode to 12 bytes). */
+const BASE64_RUN = /[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9_-]{16,}={0,2}/g;
+
+/** XML markup in the text a base64 run decodes to, at any of the four alignments the run may start at. */
+function base64HidesXml(text: string): boolean {
+  for (const [run] of text.matchAll(BASE64_RUN)) {
+    if (!/[0-9+/_-]|[a-z][A-Z]|[A-Z]{2}/.test(run)) continue;
+    for (let offset = 0; offset < 4 && run.length - offset >= 16; offset++) {
+      const bytes = Buffer.from(run.slice(offset), run.includes('-') || run.includes('_') ? 'base64url' : 'base64');
+      const decoded = bytes.toString('utf8');
+      // A UTF-16 export decodes with a NUL after each ASCII character.
+      const plain = decoded.includes('\u0000') ? bytes.toString('utf16le') : decoded;
+      if (XML_MARKUP.test(plain) || XML_MARKUP.test(decoded.replaceAll('\u0000', ''))) return true;
+    }
+  }
+  return false;
 }
 
+/** XML markup, also when entity-escaped or percent-encoded (up to three levels) or base64-encoded. Each step is linear. */
+function looksLikeXml(text: string): boolean {
+  if (XML_MARKUP.test(text)) return true;
+  let current = text;
+  for (let level = 0; level < MAX_UNESCAPE_LEVELS && /[&%]/.test(current); level++) {
+    let unescaped = current;
+    for (const [pattern, character] of ESCAPED_MARKUP) unescaped = unescaped.replace(pattern, character);
+    if (unescaped === current) break;
+    if (XML_MARKUP.test(unescaped)) return true;
+    current = unescaped;
+  }
+  return base64HidesXml(text);
+}
+
+/** Why a value counts as custom content: its size, XML markup, X++ source, or nesting too deep to scan. */
+export type PrivatePayloadReason = 'size' | 'xml' | 'source' | 'depth';
+
 /** Why a single string counts as custom content, or null. */
-function privatePayloadKind(text: string): string | null {
+function privatePayloadKind(text: string): Exclude<PrivatePayloadReason, 'depth'> | null {
   if (text.length > MAX_FORWARDED_STRING_LENGTH) return 'size';
   if (looksLikeXml(text)) return 'xml';
-  if (looksLikeSource(text)) return 'source';
+  if (looksLikeSource(text) || looksLikeOneLineXpp(text)) return 'source';
   return null;
 }
 
 /**
- * True when any string in `value`, at any depth and including object keys, is caller-supplied custom content:
- * XML markup, multi-line X++ source, or a value over MAX_FORWARDED_STRING_LENGTH characters. Such content is
- * handled locally or refused, never sent to the hosted server (F03). Like containsPrivateName, a structure
- * nested deeper than MAX_SCAN_DEPTH counts as private.
+ * Why `value` counts as caller-supplied custom content, or null: a string in it, at any depth and including object
+ * keys, is XML markup, X++ source or a value over MAX_FORWARDED_STRING_LENGTH characters; or the value is nested
+ * deeper than MAX_SCAN_DEPTH (`depth`), so it was not scanned to the end. Such content is handled locally or
+ * refused, never sent to the hosted server (F03). The first reason found is returned.
  */
-export function containsPrivatePayload(value: unknown): boolean {
-  const scan = (node: unknown, depth: number): boolean => {
-    if (typeof node === 'string') return privatePayloadKind(node) !== null;
-    if (typeof node !== 'object' || node === null) return false;
-    if (depth >= MAX_SCAN_DEPTH) return true;
-    if (Array.isArray(node)) return node.some((child) => scan(child, depth + 1));
-    return Object.entries(node).some(([key, child]) => privatePayloadKind(key) !== null || scan(child, depth + 1));
+export function privatePayloadReason(value: unknown): PrivatePayloadReason | null {
+  const scan = (node: unknown, depth: number): PrivatePayloadReason | null => {
+    if (typeof node === 'string') return privatePayloadKind(node);
+    if (typeof node !== 'object' || node === null) return null;
+    if (depth >= MAX_SCAN_DEPTH) return 'depth';
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const reason = scan(child, depth + 1);
+        if (reason) return reason;
+      }
+      return null;
+    }
+    for (const [key, child] of Object.entries(node)) {
+      const reason = privatePayloadKind(key) ?? scan(child, depth + 1);
+      if (reason) return reason;
+    }
+    return null;
   };
   return scan(value, 0);
+}
+
+/** True when `value` carries custom content (see privatePayloadReason). */
+export function containsPrivatePayload(value: unknown): boolean {
+  return privatePayloadReason(value) !== null;
 }
 
 const MAX_REASON_LENGTH = 200;
