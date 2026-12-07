@@ -564,6 +564,9 @@ Limits of `allowlist`:
   (`@SYS12345`), language codes (`de`, `en-US`), package and model names, rule monikers and ordinary
   words are not object names, so `resolve_label`, `list_objects` with `package` and similar lookups get
   local results only, or a refusal for hosted-only tools.
+- A member must be listed under its object in the standard index. Kernel and inherited methods that the
+  object does not declare itself (`CustTable.insert` when CustTable does not override it) are withheld, and
+  so is `NoYes::Yes`: `::` splits the name, so `Yes` is checked as an object on its own. `NoYes.Yes` passes.
 - Argument names (object keys) are not checked, as with the prefix list.
 - Prompt requests and resource reads are not filtered by it (see above).
 - A merge tool whose hosted version takes different arguments (listed in `skewedTools`) is forwarded

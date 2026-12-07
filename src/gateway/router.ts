@@ -172,9 +172,10 @@ const PRIVATE_NAME_ERROR =
  * D365_GATEWAY_FORWARD_POLICY=allowlist: the standard index does not know a name in the arguments, so it
  * cannot be shown to be standard metadata and is treated like a private one.
  */
-const UNLISTED_NAME_WARNING = `${HOSTED_SKIPPED}: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY=allowlist), so nothing was sent to the hosted server; these are local results only`;
+// "D365_GATEWAY_FORWARD_POLICY=allowlist" would be one 37-character token, which sanitizeReason hides as a secret.
+const UNLISTED_NAME_WARNING = `${HOSTED_SKIPPED}: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY is allowlist), so nothing was sent to the hosted server; these are local results only`;
 const UNLISTED_NAME_ERROR =
-  'Not sent to the hosted server: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY=allowlist), and this tool is answered by the hosted server only.';
+  'Not sent to the hosted server: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY is allowlist), and this tool is answered by the hosted server only.';
 
 /** Whether the allowlist policy is on for this call and a name in `args` is not standard metadata. */
 const hasUnlistedName = (args: Record<string, unknown>, ctx: RouteContext): boolean =>
