@@ -225,6 +225,26 @@ describe('allowlist with a standard index', () => {
     expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
+  it('withholds Enum::Value and methods the standard table does not declare itself (kernel or inherited)', async () => {
+    const { client, upstream } = await session();
+    // A single '.' joins a chain; '::' splits it, so 'Open' is checked as an object name on its own.
+    expect(warningsOf(await call(client, 'search_symbols', { query: 'SampleEnum::Open' }))).toEqual([UNLISTED]);
+    expect(warningsOf(await call(client, 'search_symbols', { query: 'SampleStandardTable.insert' }))).toEqual([UNLISTED]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(warningsOf(await call(client, 'search_symbols', { query: 'SampleEnum.Open' }))).toEqual([]);
+    expect(warningsOf(await call(client, 'search_symbols', { query: 'SampleStandardTable.AccountNum' }))).toEqual([]);
+  });
+
+  it('names the setting in full in the warning and the error; the secret filter does not hide it', async () => {
+    const { client } = await session();
+    const warning = warningsOf(await call(client, 'search_symbols', { query: CUSTOM }))[0];
+    const error = texts(await call(client, 'get_index_stats', { scope: CUSTOM }))[0];
+    for (const text of [warning, error]) {
+      expect(text).toContain('(D365_GATEWAY_FORWARD_POLICY is allowlist)');
+      expect(text).not.toContain('redacted');
+    }
+  });
+
   it('still forwards a call with no names at all', async () => {
     const { client, upstream } = await session();
     expect(warningsOf(await call(client, 'list_packages', {}))).toEqual([]);
