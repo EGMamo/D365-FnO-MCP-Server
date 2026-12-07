@@ -352,6 +352,7 @@ describe('loadGatewayConfig numeric settings', () => {
       port: 3101,
       appVersion: '',
       privatePrefixes: [],
+      forwardPolicy: 'open',
       upstreamTimeoutMs: 15_000,
       reindexTtlMs: 30_000,
       workspace: {
@@ -424,6 +425,18 @@ describe('loadGatewayConfig optional settings', () => {
       targetSolution: 'My.sln',
       writableModels: ['MyPackage/My Model', 'Other/Other Model'],
     });
+  });
+
+  it('parses the forward policy: open by default, allowlist on request, nothing else', () => {
+    const policyOf = (value?: string) =>
+      loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_GATEWAY_FORWARD_POLICY: value })).forwardPolicy;
+    expect(policyOf(undefined)).toBe('open');
+    expect(policyOf('')).toBe('open');
+    expect(policyOf('open')).toBe('open');
+    expect(policyOf(' allowlist ')).toBe('allowlist');
+    expect(problemsOf(validEnv({ D365_GATEWAY_FORWARD_POLICY: 'strict' }))).toEqual([
+      'D365_GATEWAY_FORWARD_POLICY: must be one of: open, allowlist',
+    ]);
   });
 
   it('rejects writable models that are not Package/Model pairs', () => {
