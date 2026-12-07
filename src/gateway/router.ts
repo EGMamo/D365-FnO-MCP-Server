@@ -4,7 +4,7 @@ import { getObjectHeader } from '../indexer/db.js';
 import { CODE_TYPES } from '../tools/codeQuality.js';
 import { SECURITY_TYPE_TO_AOT } from '../tools/security.js';
 import { logger } from '../utils/logger.js';
-import { containsPrivateName, containsPrivatePayload, errorResult, sanitizeReason, warningsOf, withWarnings } from './merge.js';
+import { containsPrivateName, containsPrivatePayload, containsUnlistedName, errorResult, sanitizeReason, warningsOf, withWarnings } from './merge.js';
 import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
@@ -165,6 +165,18 @@ const PRIVATE_NAME_ERROR =
   'Not sent to the hosted server: the arguments contain a name with a private prefix (D365_GATEWAY_PRIVATE_PREFIXES), and this tool is answered by the hosted server only.';
 
 /**
+ * D365_GATEWAY_FORWARD_POLICY=allowlist: the standard index does not know a name in the arguments, so it
+ * cannot be shown to be standard metadata and is treated like a private one.
+ */
+const UNLISTED_NAME_WARNING = `${HOSTED_SKIPPED}: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY=allowlist), so nothing was sent to the hosted server; these are local results only`;
+const UNLISTED_NAME_ERROR =
+  'Not sent to the hosted server: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY=allowlist), and this tool is answered by the hosted server only.';
+
+/** Whether the allowlist policy is on for this call and a name in `args` is not standard metadata. */
+const hasUnlistedName = (args: Record<string, unknown>, ctx: RouteContext): boolean =>
+  ctx.standardNames !== null && ctx.standardNames !== undefined && containsUnlistedName(args, ctx.standardNames);
+
+/**
  * F03: caller-supplied custom content (pasted XML, X++ source, any value over 4096 characters) never leaves the
  * machine. A call carrying it is answered locally when the gateway can, with this warning; otherwise refused.
  */
@@ -219,6 +231,7 @@ async function forwardOnly(name: string, args: Record<string, unknown>, ctx: Rou
   if (isLocalMode(ctx)) return errorResult(localModeToolError(name));
   if (carriesPrivatePayload(name, args)) return runPayloadLocally(name, args, ctx);
   if (containsPrivateName(args, ctx.privatePrefixes)) return errorResult(PRIVATE_NAME_ERROR);
+  if (hasUnlistedName(args, ctx)) return errorResult(UNLISTED_NAME_ERROR);
   if (!ctx.upstream.isAvailable()) return errorResult(`hosted server unavailable: ${NOT_CONNECTED}.`);
   try {
     return await ctx.upstream.callTool(name, args);
@@ -301,6 +314,7 @@ async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteC
   const withheld = async (warning: string) => withWarnings(await ctx.local.call(name, checked.parsed), [warning]);
   if (carriesPrivatePayload(name, args)) return withheld(PRIVATE_PAYLOAD_WARNING);
   if (containsPrivateName(args, ctx.privatePrefixes)) return withheld(PRIVATE_NAME_WARNING);
+  if (hasUnlistedName(args, ctx)) return withheld(UNLISTED_NAME_WARNING);
   if (!ctx.upstream.isAvailable()) return withheld(unavailableWarning(NOT_CONNECTED));
   try {
     return await ctx.upstream.callTool(name, args);
@@ -325,7 +339,9 @@ function guardUpstream(
     ? PRIVATE_PAYLOAD_WARNING
     : containsPrivateName(args, ctx.privatePrefixes)
       ? PRIVATE_NAME_WARNING
-      : null;
+      : hasUnlistedName(args, ctx)
+        ? UNLISTED_NAME_WARNING
+        : null;
   const everythingPrivate = withheldAll !== null;
   let failure = !everythingPrivate && !ctx.upstream.isAvailable() ? unavailableWarning(NOT_CONNECTED) : null;
   let withheld: string | null = withheldAll;
@@ -346,6 +362,10 @@ function guardUpstream(
       if (containsPrivateName(callArgs, ctx.privatePrefixes)) {
         withheld ??= PRIVATE_NAME_WARNING;
         throw new HostedLegError(PRIVATE_NAME_WARNING);
+      }
+      if (hasUnlistedName(callArgs, ctx)) {
+        withheld ??= UNLISTED_NAME_WARNING;
+        throw new HostedLegError(UNLISTED_NAME_WARNING);
       }
       try {
         return await ctx.upstream.callTool(name, callArgs);
