@@ -367,6 +367,36 @@ describe('owner-routed tools', () => {
     expect(warningsOf(result)).toEqual([expect.stringContaining('private prefix')]);
   });
 
+  it('refuses a miss whose name the standard allowlist does not know', async () => {
+    const { ctx, upstream } = setup({ standardNames: (chain) => chain[0].toLowerCase() === 'custtable' });
+    const result = await executeToolCall('get_enum_values', { enumName: 'ContosoMissing' }, ctx);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(upstream.isAvailable).not.toHaveBeenCalled();
+    expect(result.isError).toBeFalsy();
+    expect(warningsOf(result)).toEqual([expect.stringContaining('standard index')]);
+  });
+
+  it('still forwards a miss whose name the allowlist knows', async () => {
+    const { ctx, upstream } = setup({ standardNames: (chain) => chain[0].toLowerCase() === 'custtable' });
+    await executeToolCall('get_enum_values', { enumName: 'CustTable' }, ctx);
+    expect(upstream.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a hosted-only tool when a name is outside the standard allowlist', async () => {
+    const { ctx, upstream } = setup({ standardNames: (chain) => chain[0].toLowerCase() === 'custtable' });
+    const result = await executeToolCall('get_bp_findings', { element: 'ContosoLoyaltyCard' }, ctx);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('standard index');
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it('treats every name as unlisted when the allowlist has no standard index', async () => {
+    const { ctx, upstream } = setup({ standardNames: () => false });
+    const result = await executeToolCall('get_bp_findings', { element: 'CustTable' }, ctx);
+    expect(result.isError).toBe(true);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
   it('refuses a miss when a private name sits in another argument', async () => {
     const { ctx, upstream } = setup({ privatePrefixes: ['Contoso'] });
     const result = await executeToolCall(
@@ -647,6 +677,29 @@ describe('merge tools', () => {
       strategies.search_symbols.mockResolvedValue(jsonResult([]));
       const result = await executeToolCall('search_symbols', { query: 'CustTable' }, ctx);
       expect(warningsOf(result)).toEqual([]);
+    });
+
+    it('withholds the hosted leg for a name outside the standard allowlist', async () => {
+      const { ctx, upstream } = setup({ standardNames: (chain) => chain[0].toLowerCase() === 'custtable' });
+      strategies.search_symbols.mockImplementation(async (_args, strategyCtx, raw) => {
+        expect(strategyCtx.upstream.isAvailable()).toBe(false);
+        await expect(strategyCtx.upstream.callTool('search_symbols', raw)).rejects.toThrow();
+        return jsonResult([]);
+      });
+      const result = await executeToolCall('search_symbols', { query: 'ContosoCust' }, ctx);
+      expect(upstream.callTool).not.toHaveBeenCalled();
+      expect(warningsOf(result)).toEqual([expect.stringContaining('standard index')]);
+    });
+
+    it('forwards a standard name when the allowlist is on', async () => {
+      const { ctx, upstream } = setup({ standardNames: (chain) => chain[0].toLowerCase() === 'custtable' });
+      strategies.search_symbols.mockImplementation(
+        async (_args, strategyCtx, raw) => (await strategyCtx.upstream.callTool('search_symbols', raw)) as CallToolResult
+      );
+      const result = await executeToolCall('search_symbols', { query: 'CustTable' }, ctx);
+      expect(upstream.callTool).toHaveBeenCalledTimes(1);
+      expect(warningsOf(result)).toEqual([]);
+      expect(textOf(result)).toBe('{"hosted":true}');
     });
   });
 

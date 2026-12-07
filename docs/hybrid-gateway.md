@@ -76,6 +76,7 @@ Set these in the environment or in a `.env` file in the folder you start the gat
 | `D365_GATEWAY_TOKEN` | _(generated)_ | Bearer token your agent presents. At least 32 characters, no whitespace, not a documentation placeholder; `openssl rand -hex 32` makes one. When unset, the gateway generates one and keeps it in a token file (see [Token](#3-start-and-find-the-token)). |
 | `D365_APP_VERSION` | _(empty)_ | Four-part application version of your own `PackagesLocalDirectory`, e.g. `10.0.2645.136`. The gateway declares it to the hosted server in `X-D365-Client-Sdk-Version`, which tells the agent when its index describes a different application version (see [SDK version warnings](../README.md#sdk-version-warnings)). A version your agent's client declares itself takes precedence. A value that is not printable ASCII of 64 characters or fewer is not sent, with a warning. |
 | `D365_GATEWAY_PRIVATE_PREFIXES` | _(empty)_ | Comma-separated name prefixes (for example your customer prefix) that must never be sent to the hosted server. See [Privacy](#privacy). |
+| `D365_GATEWAY_FORWARD_POLICY` | `open` | `open` forwards names as before (the prefix checks still apply). `allowlist` forwards only names the standard index knows: an object, or a member of one (`CustTable.insert`). Anything else is treated like a private name, so without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` nothing is forwarded. See [Privacy](#privacy). |
 | `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application, built with `index` (the file `serve` uses). The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
 | `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. SQL Server selects the rows: the gateway reads `dbo.Names` once, sends the IDs of the custom objects back as one JSON parameter and counts and streams only the `dbo.References` rows whose source or target is one of them (`OPENJSON`, so compatibility level 130 or later). When no `Names` row is a custom object, the import is a proven empty one. Older `SysXRef*` schemas, or a database without `OPENJSON`, fail instead of being read in full. Each SQL request times out after 2 minutes and the whole import after 3. A failure or timeout is logged, rolls the read back and keeps the previous import. The string is never logged. |
 | `D365_GATEWAY_UPSTREAM_TIMEOUT_MS` | `15000` | How long to wait for the hosted server before falling back to local results with a warning. 1000 to 120000. |
@@ -515,6 +516,15 @@ there is no protection, so keep the list in line with your customer and ISV pref
 gateway runs in hosted mode without `D365_GATEWAY_PRIVATE_PREFIXES`, every prefix check is a no-op
 and the startup log says so explicitly; set the variable before relying on the privacy promise.
 
+**Mitigation: `D365_GATEWAY_FORWARD_POLICY=allowlist`**
+
+With a standard index configured, `allowlist` inverts the rule: a call is forwarded only when every
+name in its arguments is verifiable standard metadata (an object of the standard index, or a member of
+one, like `CustTable.insert`). A custom name with no prefix at all, or with a postfix, stays local with
+the same warnings. It is deliberately strict: a free-text search is held back too unless every word is
+an object name, and without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` nothing can be verified, so nothing
+is forwarded (the startup log says so). `D365_GATEWAY_PRIVATE_PREFIXES` still applies when both are set.
+
 ## Security notes
 
 - **Loopback only.** The gateway binds `127.0.0.1`; no setting changes that.
@@ -598,6 +608,6 @@ and `workspace_build_project` builds the project and returns the compiler's erro
 | Few tools, descriptions start with `[hosted unavailable]` | The gateway has not reached the hosted server since it started. Fix the connection; the full list follows, and the client may need to refresh its tools. |
 | A custom object is missing from results | Check `local_index_status`: `objects` and `lastError`. The folder must be laid out as `<Package>/<Model>/Ax<Type>/*.xml`. A change appears at the next local call after the one-second quiet period; `watcher: "error"` means only the periodic re-check applies. |
 | A tool is listed in `skewedTools` | The hosted server's version of that tool takes different arguments or allows other values. It is forwarded without merging until the gateway and the hosted server match. |
-| `hosted lookup skipped` warning | An argument contains a name that starts with one of the `D365_GATEWAY_PRIVATE_PREFIXES`; nothing was sent upstream. |
+| `hosted lookup skipped` warning | An argument contains a name that starts with one of the `D365_GATEWAY_PRIVATE_PREFIXES`, or (with `D365_GATEWAY_FORWARD_POLICY=allowlist`) a name the standard index does not know; nothing was sent upstream. |
 | Rows have no `source` | The tool is owner-routed or forwarded; its answer comes from one side untagged. |
 | Anything else | Run `npm run doctor`, call `local_index_status`, and start the gateway with `MCP_LOG_LEVEL=DEBUG`. |
