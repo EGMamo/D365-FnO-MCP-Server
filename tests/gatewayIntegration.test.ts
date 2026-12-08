@@ -25,6 +25,7 @@ import { registerSemanticTools } from '../src/tools/semantic.js';
 import { VERSION } from '../src/version.js';
 import { seedDb, type SeedObject } from './helpers/toolHarness.js';
 import { descriptorXml } from './workspaceFixtures.js';
+import { TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
 
 // The gateway in front of a stand-in hosted server, both in this process and on ephemeral loopback
 // ports. The stand-in serves STANDARD objects only, behind an API key, and records every request body
@@ -513,6 +514,8 @@ describe('gateway with the hosted server up', () => {
     const instructions = client.getInstructions() ?? '';
     expect(instructions).toContain(HOSTED_INSTRUCTIONS);
     expect(instructions).toContain('local gateway');
+    // The stand-in hosted server predates the tool guidance, so the gateway adds it once.
+    expect(instructions.split(TOOL_FIRST_GUIDANCE)).toHaveLength(2);
 
     const status = payloadOf<{ localIndex: Record<string, unknown>; hosted: Record<string, unknown>; skewedTools: string[] }>(await call('local_index_status'));
     expect(status.localIndex).toMatchObject({ customDirName: 'custom', watcher: 'active', lastError: null });
@@ -944,6 +947,7 @@ describe('gateway in local mode', () => {
     expect(names).not.toContain('get_index_stats');
     expect(tools.some((tool) => (tool.description ?? '').includes('[hosted unavailable]'))).toBe(false);
     expect(client.getInstructions()).toContain('local mode');
+    expect(client.getInstructions()).toContain(TOOL_FIRST_GUIDANCE);
     expect(stack().hosted.requests).toEqual([]);
   }, TEST_TIMEOUT_MS);
 

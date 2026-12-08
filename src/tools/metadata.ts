@@ -113,7 +113,8 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_table_schema',
-    'Table details: fields, methods, properties and incoming references (the XML itself is left out; use get_element_xml for it). Each list is capped at maxItems (default 1000); clipped lists are reported under "truncated".',
+    'Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). ' +
+      'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). Each list is capped at maxItems (default 1000); clipped lists are reported under "truncated".',
     { tableName: z.string(), xrefLimit: z.number().int().min(1).max(500).default(100), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') },
     READ_ONLY_TOOL,
     async ({ tableName, xrefLimit, maxItems = DEFAULT_MAX_ITEMS }) => {
@@ -126,7 +127,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_class_hierarchy',
-    'Class inheritance',
+    'Class inheritance: the direct subclasses of an indexed class (classes that extend it). For its method bodies use get_method_source; for Chain of Command wrappers use find_extensions.',
     { className: z.string(), childLimit: z.number().int().min(1).max(500).default(100) },
     READ_ONLY_TOOL,
     async ({ className, childLimit }) => {
@@ -139,7 +140,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_method_signature',
-    'Method details',
+    'Signature of one method of an indexed class: return type, parameters, static/abstract and access modifier. For the method body, or a table or form method, use get_method_source.',
     { className: z.string(), methodName: z.string() },
     READ_ONLY_TOOL,
     async ({ className, methodName }) => {
@@ -231,7 +232,8 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_enum_values',
-    'Enum details. The values list is capped at maxItems (default 1000); a clipped list is reported under "truncated".',
+    'Enum details: label, whether it is extensible, and each value with its name, integer value and label. Use it to check MyEnum::Value names before writing X++. ' +
+      'To find code that reads or compares a field of this enum type, use find_field_access on the table field. The values list is capped at maxItems (default 1000); a clipped list is reported under "truncated".',
     { enumName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list; a clipped list is reported under "truncated".') },
     READ_ONLY_TOOL,
     async ({ enumName, maxItems = DEFAULT_MAX_ITEMS }) => {
@@ -250,7 +252,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_edt_details',
-    'Extended Data Type details',
+    'Extended Data Type details: the type it extends, base type, label, help text and string size.',
     { edtName: z.string() },
     READ_ONLY_TOOL,
     async ({ edtName }) => {
@@ -340,7 +342,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_element_xml',
-    'Raw XML of any AOT object. Output is capped at maxChars (default 100000); a truncated result says so and reports the full length so you can raise the cap or narrow with a get_* tool.',
+    'Raw XML of any indexed AOT object, including extensions (type TableExtension, FormExtension, ...), without searching PackagesLocalDirectory. Output is capped at maxChars (default 100000); a truncated result says so and reports the full length so you can raise the cap or narrow with a get_* tool.',
     {
       name: z.string(),
       type: z.enum(INDEXED_OBJECT_TYPES),
@@ -378,7 +380,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'list_objects',
-    'List AOT objects',
+    'List indexed AOT objects, paged, optionally filtered by type and package (for example every TableExtension in one package). To find objects by name, use search_symbols.',
     {
       type: z.enum(INDEXED_OBJECT_TYPES).optional(),
       package: z.string().optional(),
