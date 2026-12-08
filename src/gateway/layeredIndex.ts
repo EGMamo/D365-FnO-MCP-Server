@@ -78,6 +78,7 @@ export interface LayeredIndex {
   /**
    * Whether a reference chain names standard metadata only: its head a standard object, and every later
    * part a member of that object (method, field, enum value, datasource) or another standard object name.
+   * When several standard objects share the head's name, one of them must prove the whole chain.
    * Reads the standard index alone (never the layered view), so custom names can never pass.
    */
   isStandardReference(chain: readonly string[]): boolean;
@@ -170,6 +171,8 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
   // Reference chains are checked against the standard schema alone; results are cached because the
   // arguments of one agent session repeat the same few names.
   const standardObject = db.prepare(`SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE LIMIT 1`);
+  // Every standard object of one name (a Table and a Form are both called CustTable in the standard application).
+  const standardObjectsNamed = db.prepare(`SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE`);
   const objectMember = db.prepare(
     `SELECT 1 FROM ${STANDARD}.ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE
      UNION ALL SELECT 1 FROM ${STANDARD}.ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE
@@ -193,13 +196,16 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
     const typeQualified =
       standardTypes.has(chain[0].toLowerCase()) &&
       (chain.length === 1 || (chain.length === 2 && typedObject.get(chain[1], chain[0]) !== undefined));
-    const head = typeQualified ? undefined : (standardObject.get(chain[0]) as { id: number } | undefined);
+    // Several standard objects can share the head's name. One of them must prove the whole chain: every later
+    // part a member it declares (or a standard object name), never members collected from different owners.
+    const heads = typeQualified ? [] : (standardObjectsNamed.all(chain[0]) as { id: number }[]);
     const listed =
       typeQualified ||
-      (head !== undefined &&
+      heads.some((head) =>
         chain
           .slice(1)
-          .every((part) => objectMember.get(head.id, part, head.id, part, head.id, part, head.id, part) !== undefined || standardObject.get(part) !== undefined));
+          .every((part) => objectMember.get(head.id, part, head.id, part, head.id, part, head.id, part) !== undefined || standardObject.get(part) !== undefined)
+      );
     referenceCache.set(key, listed);
     return listed;
   };

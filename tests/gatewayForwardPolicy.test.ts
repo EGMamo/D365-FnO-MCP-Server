@@ -114,6 +114,9 @@ beforeAll(async () => {
     ['AxClass', 'SampleOtherClass', CLASS_WITHOUT_RUN],
     // A standard class that shares its name with the standard table SampleTable: an untyped owner is ambiguous.
     ['AxClass', 'SampleTable', CLASS_WITHOUT_RUN.replace(/SampleOtherClass/g, 'SampleTable')],
+    // ...and with a standard form, as in D365 (CustTable is a table and a form): the form declares only the data
+    // source FormOnlyDs, the table only find, AccountNum, LineNum and Amount, the class only other.
+    ['AxForm', 'SampleTable', fixture('AxFormSample.xml').replace('<Name>SampleForm</Name>', '<Name>SampleTable</Name>').replace('<Name>SampleTable</Name>\n      <Table>', '<Name>FormOnlyDs</Name>\n      <Table>')],
   ]);
   standardDb = path.join(root, 'standard.db');
   const db = openDb(standardDb);
@@ -295,6 +298,50 @@ describe('allowlist: a type word vouches for nothing after it', () => {
     const { client, upstream } = await session();
     expect(warningsOf(await call(client, name, args))).toEqual([]);
     expect(sentTools(upstream)).toContain(name);
+  });
+});
+
+describe('allowlist: a dotted name whose owner name several standard objects share', () => {
+  it.each(['SampleTable.find', 'SampleTable.AccountNum', 'SampleTable.FormOnlyDs', 'SampleTable.other', 'SampleTable'])(
+    'forwards %s: one standard object of that name declares every part',
+    async (query) => {
+      const { client, upstream } = await session();
+      expect(warningsOf(await call(client, 'search_symbols', { query }))).toEqual([]);
+      expect(upstream.callTool).toHaveBeenCalledWith('search_symbols', { query });
+    }
+  );
+
+  it.each([
+    // Each part is declared by a different SampleTable (table, form, class); none of them proves the chain.
+    'SampleTable.find.FormOnlyDs',
+    'SampleTable.FormOnlyDs.other',
+    `SampleTable.${CUSTOM}`,
+    `SampleTable.find.${CUSTOM}`,
+    'SampleTable.insert',
+  ])('withholds %s', async (query) => {
+    const { client, upstream } = await session();
+    expect(warningsOf(await call(client, 'search_symbols', { query }))).toEqual([UNLISTED_TEXT]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CUSTOM);
+  });
+
+  it('keeps the explicit-pair rule: a typed pair passes, an untyped or wrongly typed one does not', async () => {
+    const { client, upstream } = await session();
+    expect(warningsOf(await call(client, 'find_usages', { name: 'SampleTable', type: 'Table', method: 'find' }))).toEqual([]);
+    expect(warningsOf(await call(client, 'find_usages', { name: 'SampleTable', method: 'find' }))).toEqual([UNLISTED_TEXT]);
+    expect(warningsOf(await call(client, 'find_usages', { name: 'SampleTable', type: 'Form', method: 'find' }))).toEqual([UNLISTED_TEXT]);
+    expect(warningsOf(await call(client, 'get_method_source', { objectName: 'SampleTable', methodName: 'find', objectType: 'Form' }))).toEqual([
+      UNLISTED_TEXT,
+    ]);
+    expect(upstream.callTool.mock.calls.map((entry) => (entry as unknown[])[1])).toEqual([{ name: 'SampleTable', type: 'Table', method: 'find' }]);
+  });
+
+  it('changes nothing in default open mode', async () => {
+    const { client, upstream } = await session({ forwardPolicy: 'open' });
+    for (const query of ['SampleTable.find.FormOnlyDs', `SampleTable.${CUSTOM}`]) {
+      expect(warningsOf(await call(client, 'search_symbols', { query }))).toEqual([]);
+    }
+    expect(upstream.callTool).toHaveBeenCalledTimes(2);
   });
 });
 
