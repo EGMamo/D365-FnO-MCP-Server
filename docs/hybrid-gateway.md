@@ -309,14 +309,15 @@ Where the file comes from, and how to check it:
    `bundles/<bundle hash>/d365_index.db`; use the bundle that `deployment-pointers.json` lists as
    `active`, the one the hosted server serves. Ask whoever operates the hosted server for a copy: reading
    the artifact store needs their access.
-2. **Same bundle as the hosted server.** The bundle ID (`sha256:<hash>`, the folder name) must equal
-   `artifact.bundleId` in the hosted server's `GET /status`; `node scripts/mcp-deploy-smoke.mjs
-   --status-baseline --url <hosted url>` prints it (with the key in `MCP_SMOKE_API_KEY`).
+2. **Same bundle as the hosted server.** The bundle ID (`sha256:<hash>`) must equal
+   `artifact.bundleId` in the hosted server's `GET /status`. The folder name is the 64-character
+   hash without the `sha256:` prefix. Run `node scripts/mcp-deploy-smoke.mjs
+   --status-baseline --url <hosted url>` to print the bundle ID (with the key in `MCP_SMOKE_API_KEY`).
 3. **Unchanged file.** The SHA-256 of the copied file must equal `index.sha256` in that bundle's
    `manifest.json`, and `d365.applicationVersion` there must match your `D365_APP_VERSION`.
-4. **Standard models only.** `provenance` in the manifest lists every input. With
-   `D365_GATEWAY_FORWARD_POLICY=allowlist`, use only a bundle whose inputs are the standard packages,
-   never one that also holds customer models (see [the allowlist](#privacy)).
+4. **Standard models only.** Use the manifest's `provenance` entries to confirm with the hosted
+   server operator that every input is a standard package before using the bundle with
+   `D365_GATEWAY_FORWARD_POLICY=allowlist`. See [the allowlist](#privacy).
 
 Keep the file on local disk (not a network share) and replace it, with the same checks, when the
 hosted server moves to a new bundle.

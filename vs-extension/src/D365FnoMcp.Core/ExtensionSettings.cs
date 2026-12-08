@@ -40,9 +40,9 @@ public sealed class ExtensionSettings
     public string PrivatePrefixes { get; set; } = string.Empty;
 
     /// <summary>
-    /// Optional index of the standard application (a d365_index.db built with the server's index command). With
-    /// one, the Node gateway lays the custom models over it and answers on this machine the tools it would otherwise
-    /// forward, such as security paths and generators; empty forwards those to the hosted server.
+    /// Optional path to d365_index.db from the active standard-only bundle served by the hosted server.
+    /// With this file, the Node gateway runs tools such as security paths and generators locally using
+    /// both standard and custom models. An empty path lets the gateway forward those tools.
     /// </summary>
     public string StandardIndexPath { get; set; } = string.Empty;
 
