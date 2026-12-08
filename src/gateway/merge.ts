@@ -179,6 +179,17 @@ export function withWarnings(result: CallToolResult, warnings: readonly string[]
   return { ...result, content };
 }
 
+/** Rewrites each warning of the trailing warnings item with `fix`; the result is returned as is when none changes. */
+export function mapWarnings(result: CallToolResult, fix: (warning: string) => string): CallToolResult {
+  const content = [...contentOf(result)];
+  const existing = warningsIn(content.at(-1));
+  if (!existing) return result;
+  const next = existing.map(fix);
+  if (next.every((warning, index) => warning === existing[index])) return result;
+  content[content.length - 1] = warningItem([...new Set(next)]);
+  return { ...result, content };
+}
+
 /** A successful JSON result. extras (e.g. the hosted knowledge item) follow the payload; warnings come last. */
 export function jsonResult(value: unknown, extras: readonly ContentItem[] = [], warnings: readonly string[] = []): CallToolResult {
   const payload: ContentItem = { type: 'text', text: JSON.stringify(value) ?? 'null' };

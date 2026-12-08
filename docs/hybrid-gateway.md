@@ -76,7 +76,7 @@ Set these in the environment or in a `.env` file in the folder you start the gat
 | `D365_GATEWAY_TOKEN` | _(generated)_ | Bearer token your agent presents. At least 32 characters, no whitespace, not a documentation placeholder; `openssl rand -hex 32` makes one. When unset, the gateway generates one and keeps it in a token file (see [Token](#3-start-and-find-the-token)). |
 | `D365_APP_VERSION` | _(empty)_ | Four-part application version of your own `PackagesLocalDirectory`, e.g. `10.0.2645.136`. The gateway declares it to the hosted server in `X-D365-Client-Sdk-Version`, which tells the agent when its index describes a different application version (see [SDK version warnings](../README.md#sdk-version-warnings)). A version your agent's client declares itself takes precedence. A value that is not printable ASCII of 64 characters or fewer is not sent, with a warning. |
 | `D365_GATEWAY_PRIVATE_PREFIXES` | _(empty)_ | Comma-separated name prefixes (for example your customer prefix) that must never be sent to the hosted server. See [Privacy](#privacy). |
-| `D365_GATEWAY_FORWARD_POLICY` | `open` | `open` forwards names as before (the prefix checks still apply). `allowlist` forwards only names the standard index knows: an object, or a member of one (`CustTable.insert`). Anything else is treated like a private name, so without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` nothing is forwarded. See [Privacy](#privacy). |
+| `D365_GATEWAY_FORWARD_POLICY` | `open` | `open` forwards names as before (the prefix checks still apply). `allowlist` forwards only names the standard index knows: an object, or a member it declares (`CustTable.find`). Anything else is treated like a private name, so without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` no call that names anything is forwarded. The standard index must be the hosted standard bundle, never an index that holds customer models. See [Privacy](#privacy). |
 | `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application, built with `index` (the file `serve` uses). The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
 | `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. SQL Server selects the rows: the gateway reads `dbo.Names` once, sends the IDs of the custom objects back as one JSON parameter and counts and streams only the `dbo.References` rows whose source or target is one of them (`OPENJSON`, so compatibility level 130 or later). When no `Names` row is a custom object, the import is a proven empty one. Older `SysXRef*` schemas, or a database without `OPENJSON`, fail instead of being read in full. Each SQL request times out after 2 minutes and the whole import after 3. A failure or timeout is logged, rolls the read back and keeps the previous import. The string is never logged. |
 | `D365_GATEWAY_UPSTREAM_TIMEOUT_MS` | `15000` | How long to wait for the hosted server before falling back to local results with a warning. 1000 to 120000. |
@@ -558,6 +558,37 @@ that names anything is forwarded (the startup log says so); a call without strin
 `list_packages`, still is. `D365_GATEWAY_PRIVATE_PREFIXES` still applies when both are set, and the
 custom-content check runs first: a call with pasted XML or nested too deep reports that, not the allowlist.
 
+**The standard index must be the hosted standard bundle.** The allowlist trusts every name in
+`D365_GATEWAY_STANDARD_INDEX_DB_PATH`, and the gateway cannot tell a standard object from a customer
+one inside that file. Use the index file the hosted server is built from (Microsoft and ISV models
+only, for your application version). Never point it at an index built over a developer
+`PackagesLocalDirectory` that also holds your own or a customer's models: every custom name in it would
+pass as standard and be forwarded.
+
+What counts as standard, exactly:
+
+- **One name or a dotted chain:** the first part is a standard object, and every later part is a member it
+  declares (method, field, enum value, data source) or another standard object: `CustTable`,
+  `CustTable.find`, `NoYes.Yes`.
+- **An AOT type word** (`Table`, `Class`, `Enum`, ... as stored in the standard index) passes on its own,
+  and with exactly one more part only when that part is a standard object of that type: `Table`,
+  `Table.CustTable` and `Enum:NoYes` pass; `Table.Anything`, `Class.CustTable` (a table) and
+  `Table.CustTable.AccountNum` are withheld. A type word never vouches for the name after it.
+- **An owner and a member in separate arguments** pass only for these tools and argument pairs, and only
+  when the owner names exactly one standard object (of the given type) that declares the member itself:
+
+  | Tool | Owner | Member | Owner type |
+  | --- | --- | --- | --- |
+  | `get_method_signature` | `className` | `methodName` (a method) | `Class` |
+  | `get_method_source` | `objectName` | `methodName` (a method) | `objectType` when given; without it the owner name must be unique in the standard index. A call with `owner` (form methods) is withheld. |
+  | `find_usages` | `name` | `method` (a method) | `type` when given; otherwise the owner name must be unique. |
+  | `find_field_access` | `table` | `field` (a field) | `Table` |
+
+  Both values must be bare identifiers (`run`, not `Grid.run`, `run()` or ` run`). The member argument is
+  never accepted because its spelling is some other standard name: a `field` named after an unrelated
+  standard EDT or enum, on a table that does not declare it, is withheld. Pairs are not verified for a
+  tool listed in `skewedTools`, nor without a standard index. Every other argument is checked as usual.
+
 Limits of `allowlist`:
 
 - Only AOT object names, their members and AOT type names (`Table`, `Class`, ...) pass. Label ids
@@ -567,6 +598,12 @@ Limits of `allowlist`:
 - A member must be listed under its object in the standard index. Kernel and inherited methods that the
   object does not declare itself (`CustTable.insert` when CustTable does not override it) are withheld, and
   so is `NoYes::Yes`: `::` splits the name, so `Yes` is checked as an object on its own. `NoYes.Yes` passes.
+  Form methods owned by a data source or control, and members of an owner name several standard objects
+  share (when no type is given), are withheld as well.
+- Option values are words, not names: `find_field_access` with `access: "Write"` is withheld, and so are
+  free-text tools such as `get_task_guidance`, `search_docs`, `search_release_plans`,
+  `generate_kql_query`, and `find_message_source` or `search_labels` with ordinary text. This strictness
+  is deliberate; relaxing it is a go-live decision, not a default.
 - Argument names (object keys) are not checked, as with the prefix list.
 - Prompt requests and resource reads are not filtered by it (see above).
 - A merge tool whose hosted version takes different arguments (listed in `skewedTools`) is forwarded
