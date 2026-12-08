@@ -77,7 +77,7 @@ Set these in the environment or in a `.env` file in the folder you start the gat
 | `D365_APP_VERSION` | _(empty)_ | Four-part application version of your own `PackagesLocalDirectory`, e.g. `10.0.2645.136`. The gateway declares it to the hosted server in `X-D365-Client-Sdk-Version`, which tells the agent when its index describes a different application version (see [SDK version warnings](../README.md#sdk-version-warnings)). A version your agent's client declares itself takes precedence. A value that is not printable ASCII of 64 characters or fewer is not sent, with a warning. |
 | `D365_GATEWAY_PRIVATE_PREFIXES` | _(empty)_ | Comma-separated name prefixes (for example your customer prefix) that must never be sent to the hosted server. See [Privacy](#privacy). |
 | `D365_GATEWAY_FORWARD_POLICY` | `open` | `open` forwards names as before (the prefix checks still apply). `allowlist` forwards only names the standard index knows: an object, or a member it declares (`CustTable.find`). Anything else is treated like a private name, so without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` no call that names anything is forwarded. The standard index must be the hosted standard bundle, never an index that holds customer models. See [Privacy](#privacy). |
-| `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application, built with `index` (the file `serve` uses). The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
+| `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application: the `d365_index.db` of the validated bundle the hosted server serves (see [Standard index](#standard-index) for where it comes from and how to check it). The `index` command no longer builds one. The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
 | `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. SQL Server selects the rows: the gateway reads `dbo.Names` once, sends the IDs of the custom objects back as one JSON parameter and counts and streams only the `dbo.References` rows whose source or target is one of them (`OPENJSON`, so compatibility level 130 or later). When no `Names` row is a custom object, the import is a proven empty one. Older `SysXRef*` schemas, or a database without `OPENJSON`, fail instead of being read in full. Each SQL request times out after 2 minutes and the whole import after 3. A failure or timeout is logged, rolls the read back and keeps the previous import. The string is never logged. |
 | `D365_GATEWAY_UPSTREAM_TIMEOUT_MS` | `15000` | How long to wait for the hosted server before falling back to local results with a warning. 1000 to 120000. |
 | `D365_GATEWAY_REINDEX_TTL_MS` | `30000` | Longest the custom index is served without a re-check, in case the file watcher misses a change. 1000 to 3600000. |
@@ -296,8 +296,30 @@ are not registered in the gateway, and a hosted server refuses them.
 Forwarded tools are answered by the hosted index alone, so they cannot see custom objects: a custom
 role is missing from `find_security_path`, and `create_data_entity` does not know a custom table.
 Set `D365_GATEWAY_STANDARD_INDEX_DB_PATH` to an index of the standard application to fix that: the
-database of a bundle the hosted worker built (full local indexes are no longer built on developer
-machines), replaced when you move to a new application version. `setup` does not offer this setting.
+database of a bundle the hosted worker built, replaced when you move to a new application version.
+`setup` does not offer this setting, and no command on the developer machine builds or downloads it:
+the `index` command is retired ("No longer supported"), and an index built over a developer
+`PackagesLocalDirectory` would also hold your own models.
+
+Where the file comes from, and how to check it:
+
+1. **Source.** The hosted worker (`acquire`, then `prepare-bundle`) builds each bundle from the UDE
+   packages it acquires for one application version and publishes it to the artifact store (see
+   [Azure artifact contract](azure-artifact-contract.md)). The file is the bundle member
+   `bundles/<bundle hash>/d365_index.db`; use the bundle that `deployment-pointers.json` lists as
+   `active`, the one the hosted server serves. Ask whoever operates the hosted server for a copy: reading
+   the artifact store needs their access.
+2. **Same bundle as the hosted server.** The bundle ID (`sha256:<hash>`, the folder name) must equal
+   `artifact.bundleId` in the hosted server's `GET /status`; `node scripts/mcp-deploy-smoke.mjs
+   --status-baseline --url <hosted url>` prints it (with the key in `MCP_SMOKE_API_KEY`).
+3. **Unchanged file.** The SHA-256 of the copied file must equal `index.sha256` in that bundle's
+   `manifest.json`, and `d365.applicationVersion` there must match your `D365_APP_VERSION`.
+4. **Standard models only.** `provenance` in the manifest lists every input. With
+   `D365_GATEWAY_FORWARD_POLICY=allowlist`, use only a bundle whose inputs are the standard packages,
+   never one that also holds customer models (see [the allowlist](#privacy)).
+
+Keep the file on local disk (not a network share) and replace it, with the same checks, when the
+hosted server moves to a new bundle.
 
 The gateway opens the file read-only and lays the custom index over it through views on a second
 connection: each of `ax_objects`, `ax_fields`, `ax_methods`, `ax_enum_values`, `ax_datasources`,
@@ -560,16 +582,18 @@ custom-content check runs first: a call with pasted XML or nested too deep repor
 
 **The standard index must be the hosted standard bundle.** The allowlist trusts every name in
 `D365_GATEWAY_STANDARD_INDEX_DB_PATH`, and the gateway cannot tell a standard object from a customer
-one inside that file. Use the index file the hosted server is built from (Microsoft and ISV models
-only, for your application version). Never point it at an index built over a developer
-`PackagesLocalDirectory` that also holds your own or a customer's models: every custom name in it would
-pass as standard and be forwarded.
+one inside that file. Use the `d365_index.db` of the bundle the hosted server serves, obtained and
+checked as described under [Standard index](#standard-index). Never point it at an index built over a
+developer `PackagesLocalDirectory` that also holds your own or a customer's models: every custom name
+in it would pass as standard and be forwarded.
 
 What counts as standard, exactly:
 
 - **One name or a dotted chain:** the first part is a standard object, and every later part is a member it
   declares (method, field, enum value, data source) or another standard object: `CustTable`,
-  `CustTable.find`, `NoYes.Yes`.
+  `CustTable.find`, `NoYes.Yes`. Several standard objects can share a name (the table and the form
+  `CustTable`); one of them must declare every part, so `CustTable.find` passes through the table, but
+  members collected from the table and the form together do not.
 - **An AOT type word** (`Table`, `Class`, `Enum`, ... as stored in the standard index) passes on its own,
   and with exactly one more part only when that part is a standard object of that type: `Table`,
   `Table.CustTable` and `Enum:NoYes` pass; `Table.Anything`, `Class.CustTable` (a table) and
