@@ -351,7 +351,12 @@ export function createGatewayRuntime(
     local,
     layered: layered?.tools ?? null,
     // Allowlist without a standard index verifies nothing: the empty check keeps every name home.
-    standardNames: config.forwardPolicy === 'allowlist' ? (layered ? layered.index.isStandardReference : () => false) : null,
+    standardNames:
+      config.forwardPolicy === 'allowlist'
+        ? layered
+          ? Object.assign((chain: readonly string[]) => layered.index.isStandardReference(chain), { member: layered.index.isStandardMember })
+          : () => false
+        : null,
     catalog,
     openUpstream(clientSdkVersion) {
       const upstream = connectTo(config, declarableVersion(clientSdkVersion) ?? declarableVersion(config.appVersion));

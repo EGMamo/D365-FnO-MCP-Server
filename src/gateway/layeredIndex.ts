@@ -81,6 +81,12 @@ export interface LayeredIndex {
    * Reads the standard index alone (never the layered view), so custom names can never pass.
    */
   isStandardReference(chain: readonly string[]): boolean;
+  /**
+   * Whether `owner` names exactly one standard object (of type `type`, when one is given) and that object
+   * declares `member` (a method or a field) itself. Inherited and kernel members are not declared, and an owner
+   * name several standard objects share is ambiguous without a type, so both fail.
+   */
+  isStandardMember(owner: string, member: string, kind: 'method' | 'field', type?: string | null): boolean;
   close(): void;
 }
 
@@ -175,15 +181,21 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
   const standardTypes = new Set(
     (db.prepare(`SELECT DISTINCT type FROM ${STANDARD}.ax_objects`).all() as { type: string }[]).map((row) => row.type.toLowerCase())
   );
+  const typedObject = db.prepare(`SELECT 1 FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE AND type = ? COLLATE NOCASE LIMIT 1`);
   const referenceCache = new Map<string, boolean>();
   const isStandardReference = (chain: readonly string[]): boolean => {
     if (chain.length === 0) return false;
     const key = chain.join('.').toLowerCase();
     const cached = referenceCache.get(key);
     if (cached !== undefined) return cached;
-    const head = standardObject.get(chain[0]) as { id: number } | undefined;
+    // A type word is safe on its own and never vouches for what follows it: "Table" passes, and
+    // "Table.CustTable" only when CustTable is a standard table; "Table.Anything.more" never does.
+    const typeQualified =
+      standardTypes.has(chain[0].toLowerCase()) &&
+      (chain.length === 1 || (chain.length === 2 && typedObject.get(chain[1], chain[0]) !== undefined));
+    const head = typeQualified ? undefined : (standardObject.get(chain[0]) as { id: number } | undefined);
     const listed =
-      standardTypes.has(chain[0].toLowerCase()) ||
+      typeQualified ||
       (head !== undefined &&
         chain
           .slice(1)
@@ -192,11 +204,27 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
     return listed;
   };
 
+  // An explicit owner/member pair (className + methodName, table + field): the owner must name exactly one standard
+  // object (of that type, when one is given), and that object must declare the member itself, in the standard
+  // index alone. An owner name several standard objects share is ambiguous without a type, so it is not proven.
+  const ownerObjects = db.prepare(
+    `SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE AND (? IS NULL OR type = ? COLLATE NOCASE) LIMIT 2`
+  );
+  const declares = {
+    method: db.prepare(`SELECT 1 FROM ${STANDARD}.ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`),
+    field: db.prepare(`SELECT 1 FROM ${STANDARD}.ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`),
+  };
+  const isStandardMember = (owner: string, member: string, kind: 'method' | 'field', type?: string | null): boolean => {
+    const owners = ownerObjects.all(owner, type ?? null, type ?? null) as { id: number }[];
+    return owners.length === 1 && declares[kind].get(owners[0].id, member) !== undefined;
+  };
+
   return {
     db,
     // The file name only: the folder can name the developer's machine layout.
     status: () => ({ fileName: path.basename(file), objects, ...meta }),
     isStandardReference,
+    isStandardMember,
     close() {
       if (db.isOpen) db.close();
     },

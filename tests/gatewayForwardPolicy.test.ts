@@ -38,6 +38,16 @@ function stage(root: string, pkg: string, files: [string, string, string][]) {
 /** A custom name with no private prefix: only the allowlist can keep it home. */
 const CUSTOM = 'LoyaltyQaCanary';
 const AOT_XML = `<AxClass xmlns:i="x"><Name>${CUSTOM}</Name></AxClass>`;
+/** A standard class that declares only `other`, so `run` belongs to SampleClass, not to it. */
+const CLASS_WITHOUT_RUN = `<?xml version="1.0" encoding="utf-8"?><AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>SampleOtherClass</Name><SourceCode><Declaration><![CDATA[
+class SampleOtherClass
+{
+}
+]]></Declaration><Methods><Method><Name>other</Name><Source><![CDATA[
+    public void other()
+    {
+    }
+]]></Source></Method></Methods></SourceCode></AxClass>`;
 /** An object nested 40 levels deep around `leaf`. */
 const nested = (leaf: unknown, levels = 40): unknown => (levels === 0 ? leaf : { next: nested(leaf, levels - 1) });
 
@@ -98,6 +108,12 @@ beforeAll(async () => {
   stage(standardDir, 'ApplicationSuite', [
     ['AxTable', 'SampleStandardTable', table('SampleStandardTable', ['AccountNum', 'Name'])],
     ['AxEnum', 'SampleEnum', fixture('AxEnumSample.xml')],
+    // SampleClass declares construct, buildMessage and run; SampleTable declares find and the field AccountNum.
+    ['AxClass', 'SampleClass', fixture('AxClassSample.xml')],
+    ['AxTable', 'SampleTable', fixture('AxTableSample.xml')],
+    ['AxClass', 'SampleOtherClass', CLASS_WITHOUT_RUN],
+    // A standard class that shares its name with the standard table SampleTable: an untyped owner is ambiguous.
+    ['AxClass', 'SampleTable', CLASS_WITHOUT_RUN.replace(/SampleOtherClass/g, 'SampleTable')],
   ]);
   standardDb = path.join(root, 'standard.db');
   const db = openDb(standardDb);
@@ -154,6 +170,10 @@ const egress = (upstream: Hosted): string =>
   JSON.stringify([upstream.callTool.mock.calls, upstream.getPrompt.mock.calls, upstream.readResource.mock.calls]);
 const sentTools = (upstream: Hosted): string[] => upstream.callTool.mock.calls.map((entry) => (entry as unknown[])[0] as string);
 
+const UNLISTED_TEXT =
+  'hosted lookup skipped: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY is allowlist), so nothing was sent to the hosted server; these are local results only';
+const DEPTH_TEXT =
+  'hosted lookup skipped: the call has arguments nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content, so nothing was sent to the hosted server; these are local results only';
 const UNLISTED = expect.stringMatching(/^hosted lookup skipped: the arguments contain a name the standard index does not know/);
 const PAYLOAD = expect.stringMatching(/^hosted lookup skipped: the arguments contain custom content/);
 const DEPTH = expect.stringMatching(/^hosted lookup skipped: the call has arguments nested deeper than 32 levels/);
@@ -249,6 +269,127 @@ describe('allowlist with a standard index', () => {
     const { client, upstream } = await session();
     expect(warningsOf(await call(client, 'list_packages', {}))).toEqual([]);
     expect(sentTools(upstream)).toContain('list_packages');
+  });
+});
+
+describe('allowlist: a type word vouches for nothing after it', () => {
+  it.each([
+    ['search_symbols', { query: `Table.${CUSTOM}B1` }],
+    ['find_usages', { name: `Class:${CUSTOM}B2` }],
+    ['get_enum_values', { enumName: `Enum.${CUSTOM}B4` }],
+    ['search_symbols', { query: 'Table.SampleStandardTable.AccountNum' }],
+    ['search_symbols', { query: 'Class.SampleStandardTable' }],
+  ])('withholds %s %j', async (name, args) => {
+    const { client, upstream } = await session();
+    expect(warningsOf(await call(client, name, args))).toEqual([UNLISTED_TEXT]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CUSTOM);
+  });
+
+  it.each([
+    ['search_symbols', { query: 'Table' }],
+    ['search_symbols', { query: 'Table.SampleStandardTable' }],
+    ['search_symbols', { query: 'Enum:SampleEnum' }],
+    ['list_objects', { type: 'Table' }],
+  ])('still forwards %s %j: a plain type, or a type with a standard object of that type', async (name, args) => {
+    const { client, upstream } = await session();
+    expect(warningsOf(await call(client, name, args))).toEqual([]);
+    expect(sentTools(upstream)).toContain(name);
+  });
+});
+
+describe('allowlist: explicit owner/member pairs proven by the standard index', () => {
+  it.each([
+    ['get_method_signature', { className: 'SampleClass', methodName: 'run' }],
+    ['get_method_source', { objectName: 'SampleClass', methodName: 'buildMessage' }],
+    ['get_method_source', { objectName: 'SampleTable', methodName: 'find', objectType: 'Table' }],
+    ['find_usages', { name: 'SampleClass', method: 'run' }],
+    ['find_usages', { name: 'SampleClass', type: 'Class', method: 'construct' }],
+    ['find_usages', { name: 'SampleTable', type: 'Table', method: 'find' }],
+    ['get_method_source', { objectName: 'SampleTable', methodName: 'other', objectType: 'Class' }],
+    ['find_field_access', { table: 'SampleTable', field: 'AccountNum' }],
+  ])('forwards %s %j unchanged', async (name, args) => {
+    const { client, upstream } = await session();
+    const result = await call(client, name, args);
+    expect(warningsOf(result)).toEqual([]);
+    expect(upstream.callTool).toHaveBeenCalledWith(name, args);
+  });
+
+  it.each([
+    ['a private member of a standard class', 'get_method_signature', { className: 'SampleClass', methodName: `${CUSTOM}Method` }],
+    ['a standard member of another standard class', 'get_method_signature', { className: 'SampleOtherClass', methodName: 'run' }],
+    ['a standard member of another owner', 'find_usages', { name: 'SampleOtherClass', method: 'buildMessage' }],
+    ['a field of another table', 'find_field_access', { table: 'SampleStandardTable', field: 'Amount' }],
+    ['a method named as a field', 'find_field_access', { table: 'SampleTable', field: 'find' }],
+    ['a field named as a method', 'find_usages', { name: 'SampleTable', method: 'AccountNum' }],
+    ['the wrong owner type', 'find_usages', { name: 'SampleClass', type: 'Table', method: 'run' }],
+    ['the wrong owner type on get_method_source', 'get_method_source', { objectName: 'SampleTable', methodName: 'find', objectType: 'Class' }],
+    ['a table method asked as a class method', 'get_method_signature', { className: 'SampleTable', methodName: 'find' }],
+    ['a form owner (richer ownership)', 'get_method_source', { objectName: 'SampleClass', methodName: 'run', owner: 'form' }],
+    ['a dotted member', 'get_method_source', { objectName: 'SampleClass', methodName: 'Grid.run' }],
+    ['a member with spaces', 'get_method_signature', { className: 'SampleClass', methodName: ' run' }],
+    ['a member with a call', 'get_method_signature', { className: 'SampleClass', methodName: 'run()' }],
+    ['a second member key in another case', 'get_method_signature', { className: 'SampleClass', methodName: 'run', MethodName: `${CUSTOM}M` }],
+    ['an unknown owner', 'get_method_signature', { className: `${CUSTOM}Class`, methodName: 'run' }],
+    ['a member alone, without its owner', 'find_usages', { name: `${CUSTOM}Owner`, method: 'run' }],
+    // A member spelled like some other standard name still needs proof on its own owner.
+    ['a field named after an unrelated standard object', 'find_field_access', { table: 'SampleTable', field: 'SampleEnum' }],
+    ['a method named after another standard class', 'get_method_signature', { className: 'SampleClass', methodName: 'SampleOtherClass' }],
+    ['a member named after a type word', 'find_field_access', { table: 'SampleTable', field: 'Table' }],
+    ['a member that is a standard owner.member chain', 'get_method_source', { objectName: 'SampleClass', methodName: 'SampleTable.find' }],
+    ['a declared member with a form owner argument', 'get_method_source', { objectName: 'SampleClass', methodName: 'run', owner: 'SampleClass' }],
+    ['a form owner with a standard-looking member', 'get_method_source', { objectName: 'SampleClass', methodName: 'SampleClass', owner: 'SampleClass' }],
+    // SampleTable is both a standard table and a standard class: without a type the owner is ambiguous.
+    ['an ambiguous untyped owner on find_usages', 'find_usages', { name: 'SampleTable', method: 'find' }],
+    ['an ambiguous untyped owner on get_method_source', 'get_method_source', { objectName: 'SampleTable', methodName: 'find' }],
+    // Known limit: option values such as access: 'Write' are words, not object names, so they are withheld too.
+    ['a verified pair with an option value', 'find_field_access', { table: 'SampleTable', field: 'AccountNum', access: 'Write' }],
+  ])('withholds %s', async (_label, name, args) => {
+    const { client, upstream } = await session();
+    const result = await call(client, name, args);
+    expect(warningsOf(result)).toEqual([UNLISTED_TEXT]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CUSTOM);
+  });
+
+  it('verifies nothing for a skewed tool: its hosted arguments may mean something else', async () => {
+    const { client, upstream, runtime } = await session();
+    upstream.listTools.mockResolvedValue([
+      { name: 'find_usages', inputSchema: { type: 'object', properties: { symbol: { type: 'string' }, method: { type: 'string' } } } },
+    ]);
+    await runtime.catalog.refresh(upstream as never);
+    expect(runtime.catalog.skewedTools.has('find_usages')).toBe(true);
+    const result = await call(client, 'find_usages', { name: 'SampleClass', method: 'run' });
+    expect(result.isError).toBe(true);
+    expect(texts(result)[0]).toMatch(/name the standard index does not know/);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it('verifies no pair without a standard index', async () => {
+    const { client, upstream } = await session({}, false);
+    expect(warningsOf(await call(client, 'get_method_signature', { className: 'SampleClass', methodName: 'run' }))).toEqual([UNLISTED_TEXT]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+});
+
+describe('full warning text on merge routes', () => {
+  it.each(['get_table_schema', 'find_message_source'])('keeps the whole nesting-depth warning on %s', async (name) => {
+    const { client, upstream } = await session();
+    const args = name === 'get_table_schema' ? { tableName: 'SampleStandardTable', extra: nested('x') } : { text: 'Customer', extra: nested('x') };
+    expect(DEPTH_TEXT.length).toBeGreaterThan(200);
+    expect(warningsOf(await call(client, name, args))).toEqual([DEPTH_TEXT]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it.each(['get_table_schema', 'find_message_source'])('keeps the whole allowlist warning on %s', async (name) => {
+    const { client } = await session();
+    const args = name === 'get_table_schema' ? { tableName: `${CUSTOM}Missing` } : { text: CUSTOM };
+    expect(warningsOf(await call(client, name, args))).toEqual([UNLISTED_TEXT]);
+  });
+
+  it('keeps the whole nesting-depth warning in default open mode too', async () => {
+    const { client } = await session({ forwardPolicy: 'open' });
+    expect(warningsOf(await call(client, 'get_table_schema', { tableName: 'CustTable', extra: nested('x') }))).toEqual([DEPTH_TEXT]);
   });
 });
 
