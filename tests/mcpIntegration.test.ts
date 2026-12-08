@@ -11,6 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { openDb, upsertObject, upsertMethods, rebuildFts, setMeta, META_KEYS } from '../src/indexer/db.js';
 import { descriptorXml, projectXml, treeSnapshot } from './workspaceFixtures.js';
+import { TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entry = path.join(repoRoot, 'dist', 'src', 'index.js');
@@ -326,5 +327,7 @@ describe('compiled MCP server SDK version warning', () => {
     expect(instructions).toContain(INDEX_VERSION);
     expect(instructions).toContain('x-d365-client-sdk-version');
     expect(instructions).not.toContain('WARNING');
+    // Tool-first guidance, for clients that defer tools until a tool search loads them.
+    expect(instructions).toContain(TOOL_FIRST_GUIDANCE);
   }, 30_000);
 });

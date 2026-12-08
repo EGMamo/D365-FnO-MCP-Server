@@ -4,6 +4,7 @@ import path from 'path';
 import { config, VERSION } from '../config.js';
 import { openDb, openDbReadOnly, getMeta, INDEX_SCHEMA_VERSION, META_KEYS, type Database } from '../indexer/db.js';
 import { buildSessionInstructions } from '../indexer/appVersion.js';
+import { TOOL_FIRST_GUIDANCE } from './toolGuidance.js';
 import { readIndexApplicationVersion } from '../indexer/buildIndex.js';
 import { materializeAzureArtifactIndex, prepareArtifactBackedIndex } from './artifactStartup.js';
 import { setSourceFileReads } from '../indexer/sourceFiles.js';
@@ -139,7 +140,9 @@ export async function startServer(): Promise<void> {
     }
     const server = new McpServer(
       { name: 'd365-fno-mcp-server', version: VERSION },
-      { instructions: config.knowledgeFilter ? `${instructions.text}\n\n${TASK_GUIDANCE_HINT}` : instructions.text }
+      {
+        instructions: [TOOL_FIRST_GUIDANCE, instructions.text, ...(config.knowledgeFilter ? [TASK_GUIDANCE_HINT] : [])].join('\n\n'),
+      }
     );
     const knowledgeSession = new KnowledgeSession();
 

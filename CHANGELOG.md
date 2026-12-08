@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tool-first session instructions.** The server (and the gateway, in local mode or when the hosted server does
+  not send them) now tells the agent to use its tools before grepping the XML under PackagesLocalDirectory, to load
+  them with its tool search when its client defers MCP tools, and which tool answers what: method source, field
+  reads and comparisons, enum values, extension XML, and field defaults (`initValue`). The terse descriptions of
+  `get_class_hierarchy`, `get_method_signature`, `get_enum_values`, `get_edt_details`, `list_objects` and
+  `get_element_xml` now say what they return, and the tables-and-fields knowledge note covers default values.
+
 - **Four more performance rules in `check_xpp_best_practices`.** `QueryInLoop` (a select inside any while, for, do
   or while select loop; a braced nested while select stays `NestedSearch`), `UpdateInLoop` (record-by-record
   `update()` in a loop; suggests `update_recordset`), `ForUpdateOutsideTts` (a record selected `forupdate` is

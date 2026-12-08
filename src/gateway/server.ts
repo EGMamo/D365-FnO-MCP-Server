@@ -32,6 +32,7 @@ import {
 } from './router.js';
 import { HOSTED_RETRY_MS, UpstreamSession, UpstreamUnavailableError, compareVersions } from './upstream.js';
 import { READ_ONLY_TOOL } from '../tools/annotations.js';
+import { TOOL_FIRST_GUIDANCE } from '../server/toolGuidance.js';
 import { addFileTargets } from '../workspace/fileTargets.js';
 import type { GatewayConfig, LocalIndex, LocalToolDefinition, LocalTools, RouteContext, UpstreamPort } from './types.js';
 
@@ -91,6 +92,8 @@ const LOCAL_MODE_NOTE = [
   'Standard Microsoft and ISV objects are not indexed, so a lookup of one finds nothing; the tools that need the hosted index are not offered.',
   'Call local_index_status to see the local index.',
 ].join(' ');
+
+const LOCAL_MODE_INSTRUCTIONS = `${LOCAL_MODE_NOTE}\n\n${TOOL_FIRST_GUIDANCE}`;
 
 /** Stands in for the hosted server in local mode: nothing is configured, so nothing is ever sent anywhere. */
 const NO_UPSTREAM: UpstreamPort = {
@@ -359,7 +362,10 @@ export function createGatewayRuntime(
 
 /** The instructions of the hosted server (when it answered at startup) followed by the hybrid note. */
 function instructionsFor(catalog: HostedCatalog): string {
-  return [catalog.instructions ?? HOSTED_INSTRUCTIONS_MISSING, HYBRID_NOTE].join('\n\n');
+  // A hosted server that predates the tool guidance does not send it, so the gateway adds it when it is missing.
+  const hosted = catalog.instructions ?? HOSTED_INSTRUCTIONS_MISSING;
+  const guidance = hosted.includes(TOOL_FIRST_GUIDANCE) ? [] : [TOOL_FIRST_GUIDANCE];
+  return [hosted, HYBRID_NOTE, ...guidance].join('\n\n');
 }
 
 /** A local definition as an MCP tool; `unavailable` flags the ones listed only because the hosted server cannot be reached. */
@@ -519,7 +525,7 @@ function localModeTools({ local, layered }: GatewayRuntime): Tool[] {
 function createLocalModeServer(runtime: GatewayRuntime): Server {
   const server = new Server(
     { name: SERVER_NAME, version: VERSION },
-    { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: LOCAL_MODE_NOTE }
+    { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: LOCAL_MODE_INSTRUCTIONS }
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: localModeTools(runtime) }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {

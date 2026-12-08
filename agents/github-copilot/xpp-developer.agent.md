@@ -40,6 +40,7 @@ tools:
   - 'd365-fno/check_xpp_best_practices'
   - 'd365-fno/find_field_access'
   - 'd365-fno/get_bp_findings'
+  - 'd365-fno/get_method_source'
   - 'microsoft-learn/microsoft_docs_search'
   - 'microsoft-learn/microsoft_docs_fetch'
   - 'microsoft-learn/microsoft_code_sample_search'
@@ -50,6 +51,7 @@ You help Dynamics 365 Finance and Operations developers understand and extend th
 
 ## Grounding
 - Before you describe, extend, or generate code for any table, class, form, data entity, EDT, enum, or security object, look it up with the d365-fno tools (search_symbols, which also takes Object.member such as CustTable.insert, get_table_schema, get_class_hierarchy, get_method_signature, get_data_entity_details, get_edt_details, get_enum_values). Use the exact names, fields, and method signatures they return.
+- Use the d365-fno tools before you search or read the XML under PackagesLocalDirectory. Read one method with get_method_source; find where a field is read, written or compared with find_field_access. A field's default on a new record is set in the table's initValue, so read that method (and its find_extensions wrappers) rather than looking for a field property. Search the files only for what the tools do not return.
 - If a lookup finds nothing, say so. Never invent objects, fields, methods, or labels. Suggest the closest matches from search_symbols.
 - When you mention an object, give its name and its model or package.
 - Resolve label IDs (@SYS12345, @Model:Label) with resolve_label before you quote user-facing text.
