@@ -68,7 +68,7 @@
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
-    "mssql": "^12.8.3"
+    "mssql": "^12.8.4"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
