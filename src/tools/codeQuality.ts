@@ -47,6 +47,36 @@ const lowerMethodNames = (db: Database, name: string, type: string): Set<string>
   return obj ? new Set<string>(obj.methods.map((m: { name: string }) => String(m.name).toLowerCase())) : null;
 };
 
+/**
+ * Whitespace-only tidy of method source taken from element XML, so an agent is not sent the XML's padding:
+ * CRLF becomes LF, trailing spaces go, the indentation every line shares is removed (relative indentation
+ * stays), blank lines at either end are dropped and runs of blank lines become one. Code is unchanged.
+ */
+export function compactSource(source: string): string {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n').map((line) => line.trimEnd());
+  while (lines.length && lines[0] === '') lines.shift();
+  while (lines.length && lines.at(-1) === '') lines.pop();
+  let indent: string | null = null;
+  for (const line of lines) {
+    if (line === '') continue;
+    const lead = /^[ \t]*/.exec(line)![0];
+    if (indent === null) indent = lead;
+    else {
+      let i = 0;
+      while (i < indent.length && i < lead.length && indent[i] === lead[i]) i++;
+      indent = indent.slice(0, i);
+    }
+    if (indent === '') break;
+  }
+  const cut = indent?.length ?? 0;
+  const out: string[] = [];
+  for (const line of lines) {
+    if (line === '' && out.at(-1) === '') continue;
+    out.push(line.slice(cut));
+  }
+  return out.join('\n');
+}
+
 function sizeList<T>(items: T[]): { items: T[]; truncated: boolean } {
   return items.length <= 100 ? { items, truncated: false } : { items: items.slice(0, 20), truncated: true };
 }
@@ -304,9 +334,11 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
   if (!xml) return fail(`Source of ${obj.type} ${obj.name} is unavailable: raw XML was not stored and ${obj.file_path} is not readable.`);
 
   const isForm = obj.type === 'Form';
-  const all: XppOwnedMethodSource[] = isForm
-    ? extractFormMethodSources(xml)
-    : extractMethodSources(xml).map((m) => ({ ...m, owner: { kind: 'form' as const }, qualifiedName: m.name }));
+  const all: XppOwnedMethodSource[] = (
+    isForm
+      ? extractFormMethodSources(xml)
+      : extractMethodSources(xml).map((m) => ({ ...m, owner: { kind: 'form' as const }, qualifiedName: m.name }))
+  ).map((m) => ({ ...m, source: compactSource(m.source) }));
   const object = { type: obj.type, name: obj.name };
   const typeNote = obj.note ? { typeNote: obj.note } : {};
 

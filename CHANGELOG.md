@@ -131,6 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`typeNote`, e.g. "CustVendPaymModeTable is a Map, not a Table"). The hybrid gateway does the same when
   deciding who owns the object, so a custom element asked for with the wrong type is answered locally instead
   of being sent to the hosted server.
+- `get_method_source` sends tidier source: CRLF becomes LF, and trailing spaces, the indentation the XML adds
+  to every line and padding blank lines are removed (relative indentation is kept). Output is about 10–25%
+  smaller and `totalChars` counts the tidied text.
 
 ### Changed
 
