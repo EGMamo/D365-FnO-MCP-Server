@@ -9,6 +9,11 @@ Streamable HTTP.
 - Repo + agent guide: `AGENTS.md`
 - Full README + config table: `README.md`
 - Agent-centric install steps: `llms-install.md`
+- Documentation index: `docs/README.md`
+- Technical reference: `docs/technical-reference.md`
+- Deployment guide (all topologies): `docs/deployment-guide.md`
+- Operations runbook: `docs/operations-runbook.md`
+- Contributing: `CONTRIBUTING.md`
 - Operator docs (hosted deployments): `docs/hosted-deployment.md`
 - User/admin workflows: `docs/user-and-admin-guide.md`
 - Local agent definitions (Copilot/Claude): `docs/local-agents.md`
