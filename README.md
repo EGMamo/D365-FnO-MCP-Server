@@ -22,6 +22,18 @@ A Model Context Protocol (MCP) server that gives AI coding assistants first-clas
 - **Hybrid gateway** — `gateway` runs a loopback MCP endpoint that indexes only your custom models on your machine, forwards everything else to the hosted server and merges both into search, label, schema, reference and impact answers. The contents of your custom code are never sent to the hosted server. See [docs/hybrid-gateway.md](docs/hybrid-gateway.md).
 - **User and operator guide** — [docs/user-and-admin-guide.md](docs/user-and-admin-guide.md) separates developer workflows from server configuration, index maintenance, and access controls.
 
+## Documentation
+
+The [documentation index](docs/README.md) lists every guide by role. The main ones:
+
+| For | Read |
+| --- | --- |
+| Deploying (local, container, Azure) | [Deployment guide](docs/deployment-guide.md) |
+| Running a hosted environment | [Operations runbook](docs/operations-runbook.md) |
+| How it works | [Technical reference](docs/technical-reference.md) |
+| Using it day to day | [User and administrator guide](docs/user-and-admin-guide.md) |
+| Changing the code | [CONTRIBUTING](CONTRIBUTING.md) |
+
 ## Prerequisites
 
 - Node.js **24 or higher**
@@ -959,6 +971,8 @@ What the server reads, stores, sends and logs, and the limits of its results:
 [docs/responsible-ai-faq.md](docs/responsible-ai-faq.md).
 
 ## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules the code follows and the pull request checklist.
 
 ```bash
 npm install
