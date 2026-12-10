@@ -20,7 +20,7 @@ import type { GatewayConfig, GatewayWorkspaceConfig, LocalIndex } from '../src/g
 // server is a recording fake: every byte that would leave the machine is in its mock calls.
 
 const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
-const fixture = (name: string) => fs.readFileSync(path.join(fixturesDir, name), 'utf-8');
+const fixture = (name: string) => fs.readFileSync(path.join(fixturesDir, name), 'utf-8').replace(/\r\n/g, '\n');
 const table = (name: string, fields: string[]) =>
   `<?xml version="1.0" encoding="utf-8"?><AxTable xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>${name}</Name><Fields>${fields
     .map((field) => `<AxTableField i:type="AxTableFieldString"><Name>${field}</Name></AxTableField>`)
