@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { getMethodSource } from '../src/tools/codeQuality.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { getMethodSource, registerCodeQualityTools } from '../src/tools/codeQuality.js';
 import { seedDb } from './helpers/toolHarness.js';
 
 const xml = (methods: Record<string, string>) =>
@@ -34,6 +38,60 @@ describe('get_method_source', () => {
     const ghost = await getMethodSource(db, { objectName: 'Calcc', methodName: 'add', objectType: 'Class' });
     expect(ghost.isError).toBe(true);
     expect(ghost.content[0].text).toContain('Did you mean: Calc');
+  });
+});
+
+describe('get_method_source on maps, views and queries', () => {
+  const mapXml =
+    `<AxMap><Name>CustVendPaymModeTable</Name><SourceCode><Declaration><![CDATA[public class CustVendPaymModeTable extends common\n{\n}]]></Declaration><Methods>` +
+    `<Method><Name>isBridgingByBankAccount</Name><Source><![CDATA[public boolean isBridgingByBankAccount()\n{\n    return this.BridgingAccountByBank == NoYes::Yes;\n}]]></Source></Method>` +
+    `</Methods></SourceCode></AxMap>`;
+  const viewXml = `<AxView><Name>OpenLines</Name><SourceCode><Methods><Method><Name>lineAmount</Name><Source><![CDATA[private static str lineAmount() { return ''; }]]></Source></Method></Methods></SourceCode></AxView>`;
+  const db = seedDb([
+    { type: 'Map', name: 'CustVendPaymModeTable', raw_xml: mapXml },
+    { type: 'View', name: 'OpenLines', raw_xml: viewXml },
+  ]);
+  const parse = async (args: Parameters<typeof getMethodSource>[1]) => JSON.parse((await getMethodSource(db, args)).content[0].text);
+
+  it('returns a map method when asked as a Map, and finds it without a type', async () => {
+    for (const objectType of ['Map', undefined] as const) {
+      const res = await parse({ objectName: 'CustVendPaymModeTable', objectType, methodName: 'isBridgingByBankAccount' });
+      expect(res.object).toEqual({ type: 'Map', name: 'CustVendPaymModeTable' });
+      expect(res.sources[0].source).toContain('BridgingAccountByBank');
+      expect(res.typeNote).toBeUndefined();
+    }
+  });
+
+  it('falls back to the real type when the given one is wrong, and says so', async () => {
+    const res = await parse({ objectName: 'CustVendPaymModeTable', objectType: 'Table', methodName: 'isBridgingByBankAccount' });
+    expect(res.object.type).toBe('Map');
+    expect(res.typeNote).toBe('CustVendPaymModeTable is a Map, not a Table; showing the Map.');
+    expect(res.sources[0].source).toContain('BridgingAccountByBank');
+  });
+
+  it('accepts objectType "Map" through the tool schema', async () => {
+    const server = new McpServer({ name: 'map-schema', version: '0.0.0' });
+    registerCodeQualityTools(server, db);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'map-schema-client', version: '0.0.0' });
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    try {
+      const result = (await client.callTool({
+        name: 'get_method_source',
+        arguments: { objectName: 'CustVendPaymModeTable', objectType: 'Map', methodName: 'isBridgingByBankAccount' },
+      })) as CallToolResult;
+      expect(result.isError).toBeFalsy();
+      const text = (result.content[0] as { text: string }).text;
+      expect(JSON.parse(text).sources[0].source).toContain('BridgingAccountByBank');
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('lists view methods', async () => {
+    const res = await parse({ objectName: 'OpenLines', objectType: 'View' });
+    expect(res.methods).toEqual(['lineAmount']);
   });
 });
 

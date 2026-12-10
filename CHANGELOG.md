@@ -121,6 +121,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any other Host are refused with 403 before rate limiting and auth, closing the DNS-rebinding window
   the gateway already closed for itself.
 
+### Fixed
+
+- `get_method_source`, `check_xpp_best_practices` and `find_field_access` read views, maps and queries too:
+  `objectType` accepts `View`, `Map` and `Query`. Before, asking for a map method such as
+  `CustVendPaymModeTable.isBridgingByBankAccount` was rejected with "Invalid option", and agents fell back to
+  grepping PackagesLocalDirectory.
+- A wrong `objectType` no longer fails: the tools fall back to the type the element has and say so
+  (`typeNote`, e.g. "CustVendPaymModeTable is a Map, not a Table"). The hybrid gateway does the same when
+  deciding who owns the object, so a custom element asked for with the wrong type is answered locally instead
+  of being sent to the hosted server.
+
 ### Changed
 
 - **API alerts no longer fire on every restart or deployment.** `/health` answers 503 `starting` for about

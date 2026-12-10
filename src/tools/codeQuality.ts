@@ -16,8 +16,8 @@ import { selectWheres, whereNotIndexedFindings, type TableIndexInfo } from '../x
 import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
 
-/** AOT element types that carry X++ method source. */
-export const CODE_TYPES = ['Class', 'Table', 'Form', 'DataEntity'] as const;
+/** AOT element types that carry X++ method source, in the order a lookup without a type tries them. */
+export const CODE_TYPES = ['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map', 'Query'] as const;
 const MAX_INLINE_SOURCE = 500_000;
 
 interface CodeObject {
@@ -27,11 +27,17 @@ interface CodeObject {
   file_path: string;
 }
 
-function findCodeObject(db: Database, name: string, type?: string): CodeObject | null {
-  const types = type ? [type] : [...CODE_TYPES];
+/**
+ * The indexed element with code named `name`. A given type is tried first; when nothing of that type
+ * has the name, the other types with code are tried, and `note` says which type the element really is
+ * (an agent guessing Map for a table, or Table for a map, still gets the source).
+ */
+function findCodeObject(db: Database, name: string, type?: string): (CodeObject & { note?: string }) | null {
+  const types = type ? [type, ...CODE_TYPES.filter((t) => t !== type)] : [...CODE_TYPES];
   for (const t of types) {
     const row = dbUtils.getObjectHeader(db, name, t);
-    if (row) return row;
+    if (!row) continue;
+    return type && row.type !== type ? { ...row, note: `${row.name} is a ${row.type}, not a ${type}; showing the ${row.type}.` } : row;
   }
   return null;
 }
@@ -107,9 +113,9 @@ async function checkBestPractices(db: Database, args: BestPracticeArgs): Promise
     const xml = await loadObjectXml(obj);
     if (!xml) return fail(`Source of ${obj.type} ${obj.name} is unavailable: raw XML was not stored and ${obj.file_path} is not readable.`);
     methods = extractMethodSources(xml);
-    target = { type: obj.type, name: obj.name };
+    target = { type: obj.type, name: obj.name, ...(obj.note ? { note: obj.note } : {}) };
   } else {
-    return fail('Provide objectName (an indexed class, table, form or data entity) or source (X++ or AOT XML).');
+    return fail('Provide objectName (an indexed class, table, form, data entity, view, map or query) or source (X++ or AOT XML).');
   }
 
   const decl = methods.find((m) => m.name === 'classDeclaration');
@@ -302,11 +308,13 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
     ? extractFormMethodSources(xml)
     : extractMethodSources(xml).map((m) => ({ ...m, owner: { kind: 'form' as const }, qualifiedName: m.name }));
   const object = { type: obj.type, name: obj.name };
+  const typeNote = obj.note ? { typeNote: obj.note } : {};
 
   if (!args.methodName) {
     if (isForm) {
       return ok(JSON.stringify({
         object,
+        ...typeNote,
         methodCount: all.length,
         methodsByOwner: groupByOwner(all),
         truncated: all.length > MAX_LISTED_METHODS,
@@ -314,7 +322,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
       }));
     }
     const names = all.map((m) => m.name);
-    return ok(JSON.stringify({ object, methodCount: names.length, methods: names.slice(0, MAX_LISTED_METHODS), truncated: names.length > MAX_LISTED_METHODS }));
+    return ok(JSON.stringify({ object, ...typeNote, methodCount: names.length, methods: names.slice(0, MAX_LISTED_METHODS), truncated: names.length > MAX_LISTED_METHODS }));
   }
 
   let methodName = args.methodName;
@@ -331,14 +339,14 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
     if (isForm) {
       const groups = Object.entries(groupByOwner(all)).map(([label, names]) => `${label}: ${names.join(', ')}`);
       return fail([
-        `Method ${methodName}${where} was not found in ${obj.type} ${obj.name}.`,
+        `${obj.note ? `${obj.note} ` : ''}Method ${methodName}${where} was not found in ${obj.type} ${obj.name}.`,
         groups.length ? `Methods by owner — ${groups.join('; ')}${all.length > MAX_LISTED_METHODS ? '; ...' : ''}.` : 'No method source is present in this element.',
         'Call get_method_source without methodName to list methods; use "<owner>.<method>" to pick a data source or control method.',
       ]);
     }
     const names = all.map((m) => m.name);
     return fail([
-      `Method ${methodName} was not found in ${obj.type} ${obj.name}.`,
+      `${obj.note ? `${obj.note} ` : ''}Method ${methodName} was not found in ${obj.type} ${obj.name}.`,
       names.length ? `Methods with source: ${names.slice(0, 50).join(', ')}${names.length > 50 ? ', ...' : ''}.` : 'No method source is present in this element.',
       'Call get_method_source without methodName to list all methods.',
     ]);
@@ -356,7 +364,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
       ? { method: m.name, owner: ownerLabel(m.owner), qualifiedName: m.qualifiedName, source: body, totalChars: m.source.length, truncated: cut }
       : { method: m.name, source: body, totalChars: m.source.length, truncated: cut };
   });
-  const result: Record<string, unknown> = { object, sources, truncated };
+  const result: Record<string, unknown> = { object, ...typeNote, sources, truncated };
   if (isForm && matches.length > 1) {
     result.note = `${matches.length} owners define ${methodName}: ${matches.map((m) => m.qualifiedName).join(', ')}. Use "<owner>.<method>" to fetch only one.`;
   }
@@ -366,13 +374,13 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
 export function registerCodeQualityTools(server: McpServer, db: Database): void {
   server.tool(
     'check_xpp_best_practices',
-    'Static best-practice review of X++ code: an indexed class, table, form or data entity, or pasted X++/AOT XML. ' +
+    'Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. ' +
       `Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): ${BP_RULES.map((r) => r.moniker).join(', ')}. ` +
       'WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). ' +
       'Reports rule, severity, method and line. Heuristic; complements compiler BP results (get_bp_findings).',
     {
       objectName: z.string().min(1).optional().describe('Indexed element name.'),
-      objectType: z.enum(CODE_TYPES).optional().describe('Element type (default: first match of Class, Table, Form, DataEntity).'),
+      objectType: z.enum(CODE_TYPES).optional().describe(`Element type (default: first match of ${CODE_TYPES.join(', ')}). A wrong type falls back to the type the element has.`),
       source: z.string().optional().describe('Pasted X++ code or AOT element XML instead of an indexed object.'),
       rules: z.array(z.string()).max(20).optional().describe('Only these rule monikers.'),
       minSeverity: z.enum(['Error', 'Warning', 'Info']).optional().describe('Lowest severity to report (default Info).'),
@@ -384,14 +392,14 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
 
   server.tool(
     'get_method_source',
-    'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form or data entity, read from the stored element XML. ' +
+    'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form, data entity, view, map or query, read from the stored element XML. ' +
       'Omit methodName to list the element\'s methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); ' +
       'name one with "<owner>.<method>", e.g. "CustTable.init" or "Grid.selectionChanged", or pass owner. Names match case-insensitively. ' +
       'Output is capped by maxChars (default 60000) and reports truncation.',
     {
       objectName: z.string().min(1),
       methodName: z.string().min(1).optional().describe('Method name; on forms "<owner>.<method>" also works. Omit to list the methods.'),
-      objectType: z.enum(CODE_TYPES).optional().describe('Narrow to one element type when names collide.'),
+      objectType: z.enum(CODE_TYPES).optional().describe('Element type to try first when names collide; a wrong type falls back to the type the element has.'),
       owner: z.string().min(1).optional().describe('Forms only: "form", or the data source, "DataSource.Field" or control that owns the method.'),
       maxChars: z.number().int().min(500).max(500_000).optional().describe('Maximum source characters to return.'),
     },
@@ -401,7 +409,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
 
   server.tool(
     'find_field_access',
-    'Find where a table field is read vs written across indexed X++ (classes, tables, forms, data entities): assignments, +=/-=, ' +
+    'Find where a table field is read vs written across indexed X++ (classes, tables, forms, data entities, views, maps, queries): assignments, +=/-=, ' +
       'setField(fieldNum()), update_recordset setting and insert_recordset targets are writes; everything else is a read. ' +
       'Uses the TRUDUtilsD365 read/write heuristic (MIT); narrowed by the XRef snapshot when imported.',
     {
