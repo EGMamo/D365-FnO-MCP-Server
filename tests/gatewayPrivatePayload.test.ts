@@ -408,6 +408,8 @@ describe('gateway routing of private payloads (hybrid mode)', () => {
 });
 
 describe('arguments nested too deep to scan', () => {
+  const expectedWarning =
+    'hosted lookup skipped: the call has arguments nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content, so nothing was sent to the hosted server; these are local results only';
   const wording = (text: string) => {
     expect(text).toMatch(/nesting depth/);
     expect(text).not.toMatch(/XML|X\+\+|4096|custom content \(/);
@@ -428,6 +430,7 @@ describe('arguments nested too deep to scan', () => {
     const result = (await client.callTool({ name: 'find_message_source', arguments: { text: 'Customer', extra: nested('Contoso') } })) as CallToolResult;
     const warnings = warningsOf(result);
     expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toBe(expectedWarning);
     expect(warnings[0]).toMatch(/^hosted lookup skipped: /);
     wording(warnings[0]!);
     expect(warnings[0]).not.toMatch(/private prefix/);
