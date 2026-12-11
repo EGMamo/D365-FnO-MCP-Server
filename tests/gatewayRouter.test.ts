@@ -336,11 +336,12 @@ describe('owner-routed tools', () => {
     expect(upstream.callTool).toHaveBeenCalledWith('get_enum_values', { enumName: 'NoYes', unknownKey: 1 });
   });
 
-  it('looks for a method source in the object type that was asked for', async () => {
+  it('answers a method source locally when the asked-for type is wrong but the name is local', async () => {
     const { ctx, upstream } = setup();
-    // ContosoCustHelper is a Class; asking for a Table of that name is a miss.
+    // ContosoCustHelper is a Class; X++ classes, tables, views and maps share one namespace, so a Table of
+    // that name cannot exist upstream. The local tool falls back to the Class, and nothing is sent upstream.
     await executeToolCall('get_method_source', { objectName: 'ContosoCustHelper', objectType: 'Table', methodName: 'run' }, ctx);
-    expect(upstream.callTool).toHaveBeenCalledTimes(1);
+    expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
   it('looks for a Chain of Command target among classes, tables and forms', async () => {

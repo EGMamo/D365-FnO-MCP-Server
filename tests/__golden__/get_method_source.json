@@ -13,8 +13,8 @@
         "sources": [
           {
             "method": "post",
-            "source": "\n    public void post()\n    {\n        GoldCustTrans custTrans;\n        GoldCustTable custTable = GoldCustTable::find(accountNum);\n\n        if (!custTable.validateWrite())\n        {\n            throw error(\"@GoldLabels:PostFailed\");\n        }\n\n        while select custTrans\n            where custTrans.AccountNum == accountNum\n               && custTrans.Posted == NoYes::No\n        {\n            GoldCustTable checkTable;\n            select firstonly checkTable\n                where checkTable.AccountNum == custTrans.AccountNum;\n\n            custTrans.Posted = NoYes::Yes;\n            custTrans.update();\n        }\n\n        this.posted(accountNum, new EventHandlerResult());\n    }\n",
-            "totalChars": 684,
+            "source": "public void post()\n{\n    GoldCustTrans custTrans;\n    GoldCustTable custTable = GoldCustTable::find(accountNum);\n\n    if (!custTable.validateWrite())\n    {\n        throw error(\"@GoldLabels:PostFailed\");\n    }\n\n    while select custTrans\n        where custTrans.AccountNum == accountNum\n           && custTrans.Posted == NoYes::No\n    {\n        GoldCustTable checkTable;\n        select firstonly checkTable\n            where checkTable.AccountNum == custTrans.AccountNum;\n\n        custTrans.Posted = NoYes::Yes;\n        custTrans.update();\n    }\n\n    this.posted(accountNum, new EventHandlerResult());\n}",
+            "totalChars": 602,
             "truncated": false
           }
         ],
@@ -39,8 +39,8 @@
             "method": "init",
             "owner": "form",
             "qualifiedName": "init",
-            "source": "\n    public void init()\n    {\n        super();\n        info(\"@GoldLabels:FormOpened\");\n    }\n",
-            "totalChars": 93,
+            "source": "public void init()\n{\n    super();\n    info(\"@GoldLabels:FormOpened\");\n}",
+            "totalChars": 71,
             "truncated": false
           }
         ],

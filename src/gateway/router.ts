@@ -55,14 +55,18 @@ const byName =
     return typeof name === 'string' ? { name, types } : null;
   };
 
-/** The type comes from another arg when given, otherwise any of `fallback`. */
+/**
+ * The type comes from another arg when given, otherwise any of `fallback`. A given type is followed by the
+ * other `fallback` types, as the local tools fall back when the type is wrong: a custom map asked for as a
+ * Table is still answered locally instead of being sent to the hosted server.
+ */
 const byNameAndType =
   (nameKey: string, typeKey: string, fallback: readonly string[]): OwnerLookup =>
   (args) => {
     const name = args[nameKey];
     const type = args[typeKey];
     if (typeof name !== 'string') return null;
-    return { name, types: typeof type === 'string' ? [type] : fallback };
+    return { name, types: typeof type === 'string' ? [type, ...fallback.filter((t) => t !== type)] : fallback };
   };
 
 const securityObject: OwnerLookup = (args) => {

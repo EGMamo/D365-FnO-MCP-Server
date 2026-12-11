@@ -245,10 +245,10 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Owner-routed | `get_data_entity_details` | By `entityName` (DataEntity). |
 | Owner-routed | `get_entity_relationships` | By `entity` (DataEntity, AOT name). A public entity or collection name is not found locally, so it goes to the hosted server. |
 | Owner-routed | `get_method_signature` | By `className` (Class). |
-| Owner-routed | `get_method_source` | By `objectName`, among the given `objectType` or Class, Table, Form and DataEntity. |
+| Owner-routed | `get_method_source` | By `objectName`, among the given `objectType` or Class, Table, Form, DataEntity, View, Map and Query. A custom element asked for under the wrong type is still answered locally, with a `typeNote`. |
 | Owner-routed | `get_element_xml` | By `name` and `type`. |
 | Owner-routed | `get_security_object` | By `name` and `type` (Role, Duty or Privilege). |
-| Owner-routed | `check_xpp_best_practices` | By `objectName`, among the given `objectType` or Class, Table, Form and DataEntity. With `source` it always runs locally and nothing is sent upstream. |
+| Owner-routed | `check_xpp_best_practices` | By `objectName`, among the given `objectType` or Class, Table, Form, DataEntity, View, Map and Query. A custom element asked for under the wrong type is still answered locally, with a `typeNote`. With `source` it always runs locally and nothing is sent upstream. |
 | Owner-routed | `create_coc_extension`, `create_class_extension` | By `targetClass` (Class, Table or Form). A custom target is drafted locally. |
 | Owner-routed | `create_table_extension` | By `targetTable`. |
 | Owner-routed | `create_event_handler` | By `targetName` among the given `targetType` or Table and Class. |
