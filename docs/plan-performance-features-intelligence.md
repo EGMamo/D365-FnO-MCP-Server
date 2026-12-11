@@ -92,6 +92,12 @@ Features and intelligence
 - Emit JSON; store per-commit results as a CI artifact and fail the job on >25% regression against
   `master`.
 
+Status (2026-12-11): implemented in `scripts/bench/` (`run.mjs`, `corpus.mjs`, `tools.mjs`,
+`compare.mjs`) and the CI `bench` job, which compares each pull request with its base commit on the
+same runner. Tool p95 is reported but only p50, indexing and bundle size can fail the job (p95 of a
+few hundred calls is too noisy on shared runners). Not yet done: the full-SDK nightly on the Azure
+acquisition runner. Baseline figures are in `docs/production-readiness.md`.
+
 ### A2. Cheap wins on the read path
 
 1. Pragmas on open (both `openDb` and `openDbReadOnly`): `mmap_size=1GiB` (or file size), 

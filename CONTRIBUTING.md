@@ -69,7 +69,9 @@ The [technical reference](docs/technical-reference.md#3-source-layout) maps ever
 | `npm run check` | typecheck, lint, build, `knowledge-check`, tests — what CI runs |
 | `npm run test:e2e` | Build, then the MCP-over-HTTP integration test (needs permission to bind local sockets) |
 | `npm run test:golden:update` | Re-records `tests/__golden__/*.json` |
-| `npm run bench` | Build, then the benchmark harness in `scripts/bench.mjs` |
+| `npm run bench` | Build, then the A1 benchmark harness (`scripts/bench/run.mjs`): indexing, bundle size and tool latency over a synthetic corpus; `-- --objects N --labels M --out file.json --baseline other.json` |
+| `npm run bench:compare` | Compare two benchmark JSON files; exits 1 on a >25% regression |
+| `npm run bench:lookups` | Build, then the older SQL-level lookup probe (`scripts/bench/lookups.mjs`) |
 | `dotnet test vs-extension/tests/D365FnoMcp.Core.Tests` | VS extension core tests (Windows) |
 | `bicep build infra/main.bicep` and `bicep lint infra/main.bicep` | Infrastructure checks |
 
