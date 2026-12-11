@@ -111,6 +111,11 @@ npm run build:agents
 ## Key docs
 
 - `README.md` — full feature list + configuration table
+- `docs/README.md` — documentation index by role
+- `docs/technical-reference.md` — components, data model, HTTP and MCP surface, security model, extending
+- `docs/deployment-guide.md` — every deployment topology, CI/CD, release, rollback
+- `docs/operations-runbook.md` — alerts, incident procedures, key and index operations
+- `CONTRIBUTING.md` — development workflow, rules, tests, pull requests, releases
 - `llms-install.md` — step-by-step install instructions written for agents
 - `docs/user-and-admin-guide.md` — user + operator workflows
 - `docs/hosted-deployment.md` — hosted-mode and artifact bundle model
