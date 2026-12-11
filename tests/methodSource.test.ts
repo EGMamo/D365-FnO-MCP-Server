@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { getMethodSource } from '../src/tools/codeQuality.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { compactSource, getMethodSource, registerCodeQualityTools } from '../src/tools/codeQuality.js';
 import { seedDb } from './helpers/toolHarness.js';
 
 const xml = (methods: Record<string, string>) =>
@@ -34,6 +38,116 @@ describe('get_method_source', () => {
     const ghost = await getMethodSource(db, { objectName: 'Calcc', methodName: 'add', objectType: 'Class' });
     expect(ghost.isError).toBe(true);
     expect(ghost.content[0].text).toContain('Did you mean: Calc');
+  });
+});
+
+describe('get_method_source on maps, views and queries', () => {
+  const mapXml =
+    `<AxMap><Name>CustVendPaymModeTable</Name><SourceCode><Declaration><![CDATA[public class CustVendPaymModeTable extends common\n{\n}]]></Declaration><Methods>` +
+    `<Method><Name>isBridgingByBankAccount</Name><Source><![CDATA[public boolean isBridgingByBankAccount()\n{\n    return this.BridgingAccountByBank == NoYes::Yes;\n}]]></Source></Method>` +
+    `</Methods></SourceCode></AxMap>`;
+  const viewXml = `<AxView><Name>OpenLines</Name><SourceCode><Methods><Method><Name>lineAmount</Name><Source><![CDATA[private static str lineAmount() { return ''; }]]></Source></Method></Methods></SourceCode></AxView>`;
+  const db = seedDb([
+    { type: 'Map', name: 'CustVendPaymModeTable', raw_xml: mapXml },
+    { type: 'View', name: 'OpenLines', raw_xml: viewXml },
+  ]);
+  const parse = async (args: Parameters<typeof getMethodSource>[1]) => JSON.parse((await getMethodSource(db, args)).content[0].text);
+
+  it('returns a map method when asked as a Map, and finds it without a type', async () => {
+    for (const objectType of ['Map', undefined] as const) {
+      const res = await parse({ objectName: 'CustVendPaymModeTable', objectType, methodName: 'isBridgingByBankAccount' });
+      expect(res.object).toEqual({ type: 'Map', name: 'CustVendPaymModeTable' });
+      expect(res.sources[0].source).toContain('BridgingAccountByBank');
+      expect(res.typeNote).toBeUndefined();
+    }
+  });
+
+  it('falls back to the real type when the given one is wrong, and says so', async () => {
+    const res = await parse({ objectName: 'CustVendPaymModeTable', objectType: 'Table', methodName: 'isBridgingByBankAccount' });
+    expect(res.object.type).toBe('Map');
+    expect(res.typeNote).toBe('CustVendPaymModeTable is a Map, not a Table; showing the Map.');
+    expect(res.sources[0].source).toContain('BridgingAccountByBank');
+  });
+
+  it('accepts objectType "Map" through the tool schema', async () => {
+    const server = new McpServer({ name: 'map-schema', version: '0.0.0' });
+    registerCodeQualityTools(server, db);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'map-schema-client', version: '0.0.0' });
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    try {
+      const result = (await client.callTool({
+        name: 'get_method_source',
+        arguments: { objectName: 'CustVendPaymModeTable', objectType: 'Map', methodName: 'isBridgingByBankAccount' },
+      })) as CallToolResult;
+      expect(result.isError).toBeFalsy();
+      const text = (result.content[0] as { text: string }).text;
+      expect(JSON.parse(text).sources[0].source).toContain('BridgingAccountByBank');
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('lists view methods', async () => {
+    const res = await parse({ objectName: 'OpenLines', objectType: 'View' });
+    expect(res.methods).toEqual(['lineAmount']);
+  });
+});
+
+describe('compactSource', () => {
+  it('turns CRLF into LF, drops trailing spaces and the shared indent, and keeps relative indentation', () => {
+    const raw = '\r\n    internal static boolean ok()  \r\n    {\r\n        return true;\t\r\n    }\r\n\r\n';
+    expect(compactSource(raw)).toBe('internal static boolean ok()\n{\n    return true;\n}');
+  });
+
+  it('collapses runs of blank lines to one, inside the body only', () => {
+    expect(compactSource('\n\n\ta();\n\n\n\n\tb();\n\n')).toBe('a();\n\nb();');
+  });
+
+  it('removes only the indentation every line shares, tabs and spaces compared as written', () => {
+    expect(compactSource('\t  a();\n\t    b();\n\tc();')).toBe('  a();\n    b();\nc();');
+    expect(compactSource('\ta();\n    b();')).toBe('\ta();\n    b();');
+  });
+
+  it('leaves source with nothing to tidy unchanged', () => {
+    const tidy = 'public int add(int a, int b)\n{\n    return a + b;\n}';
+    expect(compactSource(tidy)).toBe(tidy);
+  });
+});
+
+describe('get_method_source output size', () => {
+  // Shaped like Visual Studio's AOT XML: CRLF, the method indented inside the element, padding lines.
+  const body = [
+    '',
+    '    internal static BankAccountID getBridgingBankAccount(ModuleCustVend _moduleCustVend, LedgerJournalTrans _ledgerJournalTrans)',
+    '    {',
+    '        BankAccountID bankAccountId;',
+    '        CustVendPaymModeTable paymModeTable = CustVendPaymModeTable::findModule(_moduleCustVend, _ledgerJournalTrans.PaymMode);',
+    '        if (paymModeTable.isBridgingByBankAccount())',
+    '        {',
+    '            bankAccountId = _ledgerJournalTrans.BridgingBankAccount;',
+    '        }',
+    '        return bankAccountId;',
+    '    }',
+    '',
+    '',
+  ].join('\r\n');
+  const db = seedDb([{
+    type: 'Map',
+    name: 'CustVendPaymModeTable',
+    raw_xml: `<AxMap><Name>CustVendPaymModeTable</Name><SourceCode><Methods><Method><Name>getBridgingBankAccount</Name><Source><![CDATA[${body}]]></Source></Method></Methods></SourceCode></AxMap>`,
+  }]);
+
+  it('sends no CR, no shared indent and no padding lines, and counts totalChars after the tidy', async () => {
+    const res = JSON.parse((await getMethodSource(db, { objectName: 'CustVendPaymModeTable', methodName: 'getBridgingBankAccount' })).content[0].text);
+    const source: string = res.sources[0].source;
+    expect(source).not.toContain('\r');
+    expect(source.startsWith('internal static BankAccountID')).toBe(true);
+    expect(source).toContain('\n    BankAccountID bankAccountId;');
+    expect(source.endsWith('}')).toBe(true);
+    expect(res.sources[0].totalChars).toBe(source.length);
+    expect(source.length).toBeLessThan(body.length * 0.9);
   });
 });
 
