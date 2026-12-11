@@ -4,6 +4,18 @@ import type { Database } from '../indexer/db.js';
 /** Where a merged row came from. */
 export type ResultSource = 'local' | 'hosted';
 
+/**
+ * D365_GATEWAY_FORWARD_POLICY: 'open' forwards names as before (the private-prefix checks still apply);
+ * 'allowlist' forwards only reference chains the standard index knows.
+ */
+export type ForwardPolicy = 'open' | 'allowlist';
+
+/**
+ * Verifies one reference chain (the identifier tokens of a dotted/colon name, e.g. ['CustTable', 'insert'])
+ * against the standard index: true when every part is standard metadata.
+ */
+export type StandardNameCheck = (chain: readonly string[]) => boolean;
+
 /** Settings for the local get_visual_studio_workspace tool (same env names as the server). */
 export interface GatewayWorkspaceConfig {
   workspaceDir: string;
@@ -45,6 +57,11 @@ export interface GatewayConfig {
   appVersion: string;
   /** Object-name prefixes that must never be sent upstream. */
   privatePrefixes: string[];
+  /**
+   * D365_GATEWAY_FORWARD_POLICY: 'open' (default) forwards as before; 'allowlist' forwards only names the
+   * standard index knows, and nothing at all without one.
+   */
+  forwardPolicy: ForwardPolicy;
   upstreamTimeoutMs: number;
   reindexTtlMs: number;
   /** D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS: an agent session unused this long is closed. Absent means 30 minutes. */
@@ -132,6 +149,11 @@ export interface RouteContext {
   hostedTools: ReadonlyMap<string, Tool>;
   /** Object-name prefixes that must never be sent upstream. */
   privatePrefixes: readonly string[];
+  /**
+   * D365_GATEWAY_FORWARD_POLICY=allowlist: checks each reference chain against the standard index before
+   * anything is forwarded; null (or absent) when the policy is open.
+   */
+  standardNames?: StandardNameCheck | null;
   /** Merge tools whose hosted schema differs from the local one; they are forwarded instead of merged. */
   skewedTools: ReadonlySet<string>;
   /**

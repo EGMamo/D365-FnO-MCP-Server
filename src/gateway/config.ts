@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { parseApiKeys } from '../server/apiKeys.js';
 import { canonicalRoot, errorMessage, isMissing, safeSegment } from '../workspace/safety.js';
-import type { GatewayConfig } from './types.js';
+import type { ForwardPolicy, GatewayConfig } from './types.js';
 
 /**
  * Pure configuration loading for the hybrid gateway: parses an environment
@@ -68,6 +68,7 @@ const gatewayEnvSchema = z.object({
   D365_GATEWAY_TOKEN: z.string().trim().default(''),
   D365_APP_VERSION: z.string().trim().default(''),
   D365_GATEWAY_PRIVATE_PREFIXES: z.string().default(''),
+  D365_GATEWAY_FORWARD_POLICY: z.string().trim().default(''),
   D365_GATEWAY_UPSTREAM_TIMEOUT_MS: z.string().trim().default(''),
   D365_GATEWAY_REINDEX_TTL_MS: z.string().trim().default(''),
   D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS: z.string().trim().default(''),
@@ -297,6 +298,9 @@ function parseToken(raw: string, issue: ReportIssue): string | null {
   return problems.length === 0 ? raw : null;
 }
 
+/** The values D365_GATEWAY_FORWARD_POLICY accepts: open forwards as before; allowlist forwards only standard names. */
+export const FORWARD_POLICIES = ['open', 'allowlist'] as const;
+
 /** The comma-separated prefixes; an entry the name filter could never match is reported by position, not echoed. */
 function parsePrivatePrefixes(raw: string, issue: ReportIssue): string[] {
   const prefixes = raw.split(',').map((prefix) => prefix.trim()).filter(Boolean);
@@ -310,6 +314,14 @@ function parsePrivatePrefixes(raw: string, issue: ReportIssue): string[] {
     );
   });
   return valid ? prefixes : [];
+}
+
+/** D365_GATEWAY_FORWARD_POLICY: empty means open (the default); anything else must be a known policy. */
+function parseForwardPolicy(raw: string, issue: ReportIssue): ForwardPolicy {
+  if (!raw) return 'open';
+  if ((FORWARD_POLICIES as readonly string[]).includes(raw)) return raw as ForwardPolicy;
+  issue('D365_GATEWAY_FORWARD_POLICY', `must be one of: ${FORWARD_POLICIES.join(', ')}`);
+  return 'open';
 }
 
 /** Comma-separated literal Package/Model pairs, validated as the server validates them. */
@@ -360,6 +372,7 @@ export const gatewayConfigSchema = gatewayEnvSchema.transform((env, ctx): Valida
     token: parseToken(env.D365_GATEWAY_TOKEN, issue),
     appVersion: env.D365_APP_VERSION,
     privatePrefixes: parsePrivatePrefixes(env.D365_GATEWAY_PRIVATE_PREFIXES, issue),
+    forwardPolicy: parseForwardPolicy(env.D365_GATEWAY_FORWARD_POLICY, issue),
     upstreamTimeoutMs: parseIntegerSetting(
       env,
       'D365_GATEWAY_UPSTREAM_TIMEOUT_MS',

@@ -135,6 +135,20 @@ describe.each([
     expect(fieldsOf('SampleOverlayTable')).toEqual(['CustomField']);
   });
 
+  it('checks reference chains against the standard index only', () => {
+    expect(layered.isStandardReference(['SampleStandardTable'])).toBe(true);
+    expect(layered.isStandardReference(['samplestandardtable'])).toBe(true);
+    expect(layered.isStandardReference(['SampleStandardTable', 'AccountNum'])).toBe(true);
+    expect(layered.isStandardReference(['SampleStandardTable', 'NoSuchField'])).toBe(false);
+    // AOT type names are a closed standard vocabulary used as argument values.
+    expect(layered.isStandardReference(['Table'])).toBe(true);
+    expect(layered.isStandardReference(['NotAType'])).toBe(false);
+    // The custom layer is visible in the layered view but is not standard metadata.
+    expect(layered.isStandardReference(['ContosoLoyaltyTable'])).toBe(false);
+    expect(layered.isStandardReference(['ContosoLoyaltyTable', 'Points'])).toBe(false);
+    expect(layered.isStandardReference([])).toBe(false);
+  });
+
   it('answers a forwarded security tool across both layers', async () => {
     const tools = captureLocalTools(layered.db, localIndex, workspace(customDir));
     const result = await tools.call('find_security_path', { objectType: 'Form', objectName: 'SampleForm' });

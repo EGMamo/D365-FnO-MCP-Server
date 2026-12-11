@@ -75,6 +75,12 @@ export interface LayeredIndex {
   /** Read-only connection whose ax_* names see the standard and custom indexes as one. */
   readonly db: Database;
   status(): StandardIndexStatus;
+  /**
+   * Whether a reference chain names standard metadata only: its head a standard object, and every later
+   * part a member of that object (method, field, enum value, datasource) or another standard object name.
+   * Reads the standard index alone (never the layered view), so custom names can never pass.
+   */
+  isStandardReference(chain: readonly string[]): boolean;
   close(): void;
 }
 
@@ -155,10 +161,42 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
     schemaVersion: readMeta(db, META_KEYS.schemaVersion),
   };
 
+  // Reference chains are checked against the standard schema alone; results are cached because the
+  // arguments of one agent session repeat the same few names.
+  const standardObject = db.prepare(`SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE LIMIT 1`);
+  const objectMember = db.prepare(
+    `SELECT 1 FROM ${STANDARD}.ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE
+     UNION ALL SELECT 1 FROM ${STANDARD}.ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE
+     UNION ALL SELECT 1 FROM ${STANDARD}.ax_enum_values WHERE object_id = ? AND name = ? COLLATE NOCASE
+     UNION ALL SELECT 1 FROM ${STANDARD}.ax_datasources WHERE object_id = ? AND name = ? COLLATE NOCASE
+     LIMIT 1`
+  );
+  // Tool arguments also carry AOT type names ("Table", "Class", ...): a closed standard vocabulary, not a name.
+  const standardTypes = new Set(
+    (db.prepare(`SELECT DISTINCT type FROM ${STANDARD}.ax_objects`).all() as { type: string }[]).map((row) => row.type.toLowerCase())
+  );
+  const referenceCache = new Map<string, boolean>();
+  const isStandardReference = (chain: readonly string[]): boolean => {
+    if (chain.length === 0) return false;
+    const key = chain.join('.').toLowerCase();
+    const cached = referenceCache.get(key);
+    if (cached !== undefined) return cached;
+    const head = standardObject.get(chain[0]) as { id: number } | undefined;
+    const listed =
+      standardTypes.has(chain[0].toLowerCase()) ||
+      (head !== undefined &&
+        chain
+          .slice(1)
+          .every((part) => objectMember.get(head.id, part, head.id, part, head.id, part, head.id, part) !== undefined || standardObject.get(part) !== undefined));
+    referenceCache.set(key, listed);
+    return listed;
+  };
+
   return {
     db,
     // The file name only: the folder can name the developer's machine layout.
     status: () => ({ fileName: path.basename(file), objects, ...meta }),
+    isStandardReference,
     close() {
       if (db.isOpen) db.close();
     },
