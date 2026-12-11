@@ -94,20 +94,25 @@ Visual Studio state. See the [write tool reference](../README.md#mcp-tools).
 
 | Pattern | Setup | Main constraint |
 | --- | --- | --- |
+| Local gateway | `setup --mode local`, then `gateway` | Custom models only; standard objects need a hosted server. |
 | Local HTTP | `MCP_TRANSPORT=http`, `MCP_HOST=127.0.0.1`, `MCP_API_KEYS` | Bind locally unless you provide a trusted TLS reverse proxy and network controls. |
 | Hosted | Azure worker promotes a validated index; API uses named HTTP keys | Read-only runtime; only the private worker may build or promote production indexes. |
 | Visual Studio gateway | Extension loopback gateway plus hosted API | Hosted metadata and local workspace tools share one MCP connection; hosted credentials stay in Credential Manager. |
 
-Run `doctor` for local setup.
+Run `doctor` for local setup. The [deployment guide](deployment-guide.md) walks
+through every pattern end to end, and the [operations runbook](operations-runbook.md)
+covers alerts and incidents.
 See the [configuration reference](../README.md#configuration) and
 [hosted deployment](hosted-deployment.md) for complete environment variables,
 client setup, capacity planning, and Azure operations.
 
 ### Maintain the index
 
-For a local source, run `index` against `PackagesLocalDirectory`; optionally
-run `index-xref` against `DynamicsXrefDB`. Runtime startup does not index local
-packages. `index-status` compares a local package tree with its local index.
+Full local indexes of `PackagesLocalDirectory` are no longer built: `index`
+exits with an explanation. Developers' custom models are indexed by the
+[hybrid gateway](hybrid-gateway.md) on their own machine. Runtime startup does
+not index local packages. `index-status` compares a local package tree with an
+existing local index.
 
 For hosted use, schedule the private Azure acquisition worker. It downloads the
 approved SDK, builds a sibling candidate, validates it and atomically promotes

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- New [technical reference](docs/technical-reference.md) (components, data model, HTTP and MCP surface, gateway
+  routes, security model, observability, how to add a tool), [deployment guide](docs/deployment-guide.md) (local,
+  hosted + gateway, self-hosted container and Azure, CI/CD settings, release, rollback, pause and teardown),
+  [operations runbook](docs/operations-runbook.md) (alert responses, incident procedures, index and key operations,
+  secret rotation, recovery), [CONTRIBUTING.md](CONTRIBUTING.md) and a [documentation index](docs/README.md).
+- The user and administrator guide no longer tells operators to run `index` against `PackagesLocalDirectory`, which
+  has not been supported since local indexing was limited to custom models.
+
 ### Removed
 
 - Visual Studio extension (0.2.4): the **Select Tools...** command, the tool picker in Configure Connection and
