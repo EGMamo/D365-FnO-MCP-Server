@@ -211,7 +211,7 @@ describe('buildIndex with fixtures', () => {
     expect(stats.totalLabels).toBe(2);
   });
 
-  it('suggestObjectNames offers typo and substring candidates (exported for scripts/bench.mjs)', () => {
+  it('suggestObjectNames offers typo and substring candidates (exported for scripts/bench/lookups.mjs)', () => {
     expect(suggestObjectNames(db, 'SampleTabl', 'Table')).toContain('SampleTable');
     expect(suggestObjectNames(db, 'ample', 'Table')).toContain('SampleTable');
     expect(suggestObjectNames(db, 'ZzzNoSuchName', 'Table')).toEqual([]);
