@@ -51,7 +51,9 @@
     "test:golden:update": "vitest run tests/goldenMaster.test.ts --update",
     "test:e2e": "npm run build && vitest run tests/mcpIntegration.test.ts",
     "test:watch": "vitest",
-    "bench": "npm run build && node scripts/bench.mjs"
+    "bench": "npm run build && node scripts/bench/run.mjs",
+    "bench:lookups": "npm run build && node scripts/bench/lookups.mjs",
+    "bench:compare": "node scripts/bench/compare.mjs"
   },
   "dependencies": {
     "@azure/identity": "^4.14.0",

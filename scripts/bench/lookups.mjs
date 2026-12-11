@@ -1,5 +1,5 @@
 /**
- * Read-path benchmark over a deterministic synthetic corpus (npm run bench [-- --objects 50000]; requires npm run build).
+ * Read-path benchmark over a deterministic synthetic corpus (npm run bench:lookups [-- --objects 50000]).
  * Measures corpus build, FTS rebuild, and per-call latency percentiles for the hot lookup paths on a
  * disk-backed database. The corpus is synthetic: it shows relative cost and regressions, not the
  * latency of a real Finance and Operations install.
@@ -23,7 +23,7 @@ import {
   upsertFields,
   upsertMethods,
   upsertObject,
-} from '../dist/src/indexer/db.js';
+} from '../../dist/src/indexer/db.js';
 
 const argIdx = process.argv.indexOf('--objects');
 const OBJECTS = argIdx > 0 ? Math.max(100, Number(process.argv[argIdx + 1]) || 20000) : 20000;

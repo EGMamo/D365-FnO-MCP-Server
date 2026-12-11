@@ -62,12 +62,20 @@ their external dependencies.
   limits. `telemetry`, `entities` and `knowledge` were only counted for limit-style code, not
   exercised with large inputs, so they remain unverified.
 
-- `npm run bench` (`scripts/bench.mjs`): A1 read-path harness over a deterministic synthetic
-  corpus in a disk-backed database. At 20,000 objects on this machine: build 1.1 s, FTS rebuild
-  14 ms, p95 under 0.1 ms for prefix search and exact/lowercase lookups, 0.34 ms for typo
-  suggestions, about 2.1 ms for a type-filtered search matching thousands of rows. The corpus
-  is synthetic and the harness does not yet cover incremental indexing, concurrency, or real
-  Finance and Operations sizes, so A1 stays open.
+- A1 benchmark harness, `npm run bench` (`scripts/bench/`): generates a deterministic synthetic
+  PackagesLocalDirectory from the parser fixtures (12 cross-referencing objects per unit, label
+  files in five languages), then measures full index build, an incremental no-op run, one label file
+  changed, one object file changed, the hosted snapshot (bundle) size, and p50/p95/p99 of the 12
+  most-called tools through an in-process MCP client. Emits JSON; `scripts/bench/compare.mjs` fails
+  on a >25% regression beyond a per-metric noise floor. CI (`bench` job) benchmarks each pull
+  request's base and head on the same runner at 10,000 objects / 400,000 labels and keeps the JSON
+  per commit as an artifact. At 50,000 objects / 2,000,000 labels on a 4-core cloud VM (Node 24,
+  2026-12-11): full build 40 s, no-op 2.5 s, one label file 3.1 s, one object file 2.4 s; bundle
+  338 MiB (working index 900 MiB); tool p50 under 1.2 ms except `search_labels` 187 ms (substring
+  scan over every label row, no match), `find_field_access` 43 ms, `check_entity_odata_readiness`
+  9.4 ms, `search_release_plans` 3.9 ms and `get_index_stats` 2.7 ms. Still open: the full-SDK
+  nightly on the Azure acquisition runner and a concurrency measurement.
+  The older SQL-level probe moved to `npm run bench:lookups` (`scripts/bench/lookups.mjs`).
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 
@@ -160,12 +168,12 @@ it does not establish full-SDK, disk-backed, concurrent, or end-to-end tool late
 | Deployment | Run Linux/Windows Node 24 CI, container smoke tests, infrastructure checks, and staged hosted startup/rollback under the actual deployment identity. |
 | Live integrations | Run the opt-in read-only DynamicsXrefDB contract against an authorized development database; validate generated X++ through the Finance Operations compiler. |
 | Semantic guidance | Install the configured embedding model and run the three skipped semantic tests plus a representative relevance evaluation. Header validation alone is insufficient. |
-| Performance | Build the A1 benchmark harness and representative corpus; measure full/incremental indexing, label updates, tool latency percentiles, concurrency, and bundle size. A targeted 50,000-object lookup probe is not the full benchmark. |
+| Performance | A1 harness is in place (`npm run bench`, CI `bench` job). Remaining: run it nightly against the full SDK on the Azure acquisition runner and add a concurrency measurement; then meet the A2 p95 targets it now reports against. |
 | Resource limits | Implement and verify A4/A5/A6/A7 incremental FTS, indexer throughput, query cancellation/workers, and bounded tool responses. |
 | Metadata and source coverage | Complete B1/B2 extension/view/map/security-policy coverage and method-source indexing, including deployment bundle/capability evidence. |
 | Features and intelligence | Complete the remaining generators, impact analysis/index diff, tool schemas/descriptions, explainable ranking, grounded hotspot fixes, privilege recommendations, and gated semantic object search in Tracks B/C. |
 
-Next implementation priority: A1 measurement, then the remaining Phase 8 read-path,
+Next implementation priority: the remaining Phase 8 read-path (A2, measured with `npm run bench`),
 response-budget, incremental-FTS, and tool-description work. Full-SDK performance targets and
 feature coverage must be proven before declaring their roadmap phases complete.
 

@@ -263,11 +263,69 @@ jobs:
         if: always()
         run: docker rm -f mcp-empty mcp || true
 
+  # A1 benchmark (scripts/bench/run.mjs) at CI size. A pull request benchmarks its
+  # base commit and itself on the same runner with the same harness, so runner
+  # speed cancels out, and fails on a >25% regression beyond each metric's noise
+  # floor (scripts/bench/compare.mjs). Master runs keep the result per commit.
+  bench:
+    needs: changes
+    if: needs.changes.outputs.server == 'true' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    env:
+      BENCH_ARGS: --objects 10000 --labels 400000 --calls 100
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out the base commit
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - run: npm ci && npm run build
+      # The base is built from its own sources and lockfile, then measured with
+      # this commit's harness and corpus. A base the harness cannot drive (an API
+      # it calls is missing there) leaves the run without a comparison, not red.
+      - name: Benchmark the base commit
+        id: base
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          (cd base && npm ci && npm run build)
+          node scripts/bench/run.mjs $BENCH_ARGS --dist base/dist --out bench-base.json
+      - name: Benchmark this commit
+        run: node scripts/bench/run.mjs $BENCH_ARGS --out bench.json
+      - name: Compare with the base commit
+        if: steps.base.outcome == 'success'
+        run: node scripts/bench/compare.mjs bench-base.json bench.json --markdown bench-compare.md
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f bench-compare.md ]; then cat bench-compare.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f bench.json ]; then
+            { echo; echo '```json'; node -e "const r=require('./bench.json'); console.log(JSON.stringify({corpus:r.corpus, indexing:{full:r.indexing.full.ms, noop:r.indexing.noop.median_ms, oneLabelFile:r.indexing.oneLabelFileChanged.median_ms, oneObjectFile:r.indexing.oneObjectFileChanged.median_ms}, bundleBytes:r.bundle.bytes, tools:r.tools.map(t=>[t.label,t.p50_ms,t.p95_ms])}, null, 1))"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep the result
+        if: always()
+        # As with the VSIX upload: an artifact quota must not turn the check red.
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-${{ github.sha }}
+          path: |
+            bench.json
+            bench-base.json
+            bench-compare.md
+          if-no-files-found: ignore
+          retention-days: 90
+
   # One check that stands for the whole run, for branch protection: a job that
   # a path rule skips passes, a job that fails or is cancelled fails this one.
   ci-ok:
     if: always()
-    needs: [changes, build, audit, vs-extension, infra, docker]
+    needs: [changes, build, audit, vs-extension, infra, docker, bench]
     runs-on: ubuntu-latest
     steps:
       - env:
