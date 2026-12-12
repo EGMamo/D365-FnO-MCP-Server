@@ -539,8 +539,9 @@ What happens then:
 | Owner-routed and merged tools | The local answer with the same warning; hosted calls a merge builds itself are checked too. For arguments nested too deep, the warning is `hosted lookup skipped: the call has arguments nested deeper than 32 levels, ...` instead, also when a private-prefix or allowlist check would have matched. |
 | Prompt request or resource read | MCP error `InvalidParams`: "Not sent to the hosted server: the request contains custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine." A nesting-depth variant exists but cannot normally be reached: prompt arguments and resource URIs are plain strings. |
 
-A call is checked for custom content once, and the result is reused on every route it takes; that
-check runs before the private-prefix and allowlist checks, so its reason is the one reported.
+On routes that may send the original arguments upstream, they are checked for custom content once
+and the result is reused; that check runs before the private-prefix and allowlist checks, so its
+reason is the one reported. Local-only and layered local routes do not need this check.
 
 Local mode sends nothing anywhere, so it is unaffected. The result contracts are unchanged: the first
 item is the tool's usual compact JSON or text, and the warning is the usual trailing
