@@ -1,9 +1,60 @@
+function Get-AzureCreateFailureRecords {
+    param([string]$CreateFailure)
+
+    $start = $CreateFailure.IndexOf('{')
+    $end = $CreateFailure.LastIndexOf('}')
+    if ($start -lt 0 -or $end -le $start) { return }
+    try {
+        $root = $CreateFailure.Substring($start, $end - $start + 1) | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        Write-Verbose 'Azure CLI validation error was not JSON; relying on deployment operation details.'
+        return
+    }
+
+    $records = [Collections.Generic.List[object]]::new()
+    $visit = {
+        param($node, [string]$inheritedTarget)
+        if ($null -eq $node) { return }
+        $properties = $node.PSObject.Properties
+        $target = [string]$properties['target']?.Value
+        if ($properties['resourceId']) { $target = [string]$properties['resourceId'].Value }
+        if (-not $target) { $target = $inheritedTarget }
+        $code = [string]$properties['code']?.Value
+        if ($code) {
+            $records.Add([pscustomobject]@{
+                Type = ''; Name = ''; Target = $target; Code = $code
+                Message = [string]$properties['message']?.Value
+            })
+        }
+        foreach ($property in @('error', 'details')) {
+            if ($properties[$property]) {
+                foreach ($child in @($properties[$property].Value)) { & $visit $child $target }
+            }
+        }
+    }
+    & $visit $root ''
+    return $records.ToArray()
+}
+
+function Get-AzureQuotaFailureHint {
+    param([object[]]$FailureRecords = @(), [string]$CreateFailure = '')
+
+    foreach ($failure in @($FailureRecords) + @(Get-AzureCreateFailureRecords $CreateFailure)) {
+        $code = [string]$failure.PSObject.Properties['Code']?.Value
+        $message = [string]$failure.PSObject.Properties['Message']?.Value
+        if ($code -match '(?i)quota' -or ($code -eq 'OperationNotAllowed' -and $message -match '(?i)\bquota\b')) {
+            return ' Azure reported a quota limit. Request a quota increase for the affected resource and region before retrying.'
+        }
+    }
+    return ''
+}
+
 function Get-SpotWorkerFailureHint {
     param(
         [string]$WorkerPriority,
         [string]$WorkerVmName,
         [object[]]$FailureRecords = @(),
-        [string]$DeploymentFailure = '',
         [string]$CreateFailure = '',
         [switch]$CustomParameterFile,
         [string]$ParameterPath
@@ -35,69 +86,14 @@ function Get-SpotWorkerFailureHint {
     )
 
     $workerCodes = [Collections.Generic.List[string]]::new()
-    foreach ($failure in $FailureRecords) {
-        $type = [string]$failure.Type
-        $name = [string]$failure.Name
-        $target = [string]$failure.Target
+    foreach ($failure in @($FailureRecords) + @(Get-AzureCreateFailureRecords $CreateFailure)) {
+        $type = [string]$failure.PSObject.Properties['Type']?.Value
+        $name = [string]$failure.PSObject.Properties['Name']?.Value
+        $target = [string]$failure.PSObject.Properties['Target']?.Value
         if (($type -ieq 'Microsoft.Compute/virtualMachines' -and $name -ceq $WorkerVmName) -or
             $target -match $workerTargetPattern) {
-            $code = [string]$failure.Code
-            if ($code) { $workerCodes.Add($code) }
-            if ([string]$failure.Message -match '(?i)This size does not support Azure Spot') {
-                $workerCodes.Add('SpotSkuNotSupported')
-            }
-        }
-    }
-
-    foreach ($text in @($DeploymentFailure, $CreateFailure)) {
-        if (-not $text) { continue }
-        foreach ($line in ($text -split '\r?\n')) {
-            if ($line -notmatch $workerTargetPattern) { continue }
-            foreach ($code in @($capacityCodes) + @($documentedSpotCodes)) {
-                if ($line -match "(?i)(?<![A-Za-z0-9_])$([regex]::Escape($code))(?![A-Za-z0-9_])") {
-                    $workerCodes.Add($code)
-                }
-            }
-            if ($line -match '(?i)This size does not support Azure Spot') {
-                $workerCodes.Add('SpotSkuNotSupported')
-            }
-        }
-    }
-
-    if ($CreateFailure) {
-        $jsonStart = $CreateFailure.IndexOf('{')
-        $jsonEnd = $CreateFailure.LastIndexOf('}')
-        if ($jsonStart -ge 0 -and $jsonEnd -gt $jsonStart) {
-            try {
-                $root = $CreateFailure.Substring($jsonStart, $jsonEnd - $jsonStart + 1) | ConvertFrom-Json
-                $visit = {
-                    param($node, [string]$inheritedTarget)
-                    if ($null -eq $node) { return }
-                    $properties = $node.PSObject.Properties
-                    $codeProperty = $properties['code']
-                    $targetProperty = $properties['target']
-                    $resourceProperty = $properties['resourceId']
-                    $messageProperty = $properties['message']
-                    $target = if ($targetProperty) { [string]$targetProperty.Value } else { '' }
-                    if ($resourceProperty) { $target += " $([string]$resourceProperty.Value)" }
-                    if (-not $target) { $target = $inheritedTarget }
-                    $message = if ($messageProperty) { [string]$messageProperty.Value } else { '' }
-                    if (($target -match $workerTargetPattern) -and $codeProperty) {
-                        $workerCodes.Add([string]$codeProperty.Value)
-                    }
-                    if (($target -match $workerTargetPattern) -and $message -match '(?i)This size does not support Azure Spot') {
-                        $workerCodes.Add('SpotSkuNotSupported')
-                    }
-                    $details = $properties['details']
-                    if ($details) {
-                        foreach ($child in @($details.Value)) { & $visit $child $target }
-                    }
-                }
-                & $visit $root ''
-            }
-            catch {
-                Write-Verbose 'Azure CLI validation error was not JSON; relying on deployment operation details.'
-            }
+            $code = [string]$failure.PSObject.Properties['Code']?.Value
+            if ($code -in $capacityCodes -or $code -in $documentedSpotCodes) { $workerCodes.Add($code) }
         }
     }
 

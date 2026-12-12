@@ -693,16 +693,24 @@ try {
     }
     catch {
         Write-Verbose $_.Exception.Message
-        $deploymentFailure = Write-DeploymentFailure $deploymentName
+        $null = Write-DeploymentFailure $deploymentName
         $priorityHint = Get-SpotWorkerFailureHint `
             -WorkerPriority $targetWorkerPriority `
             -WorkerVmName $vmName `
             -FailureRecords $script:DeploymentFailureRecords `
-            -DeploymentFailure $deploymentFailure `
             -CreateFailure $deploymentCreateError `
             -CustomParameterFile:(-not [string]::IsNullOrWhiteSpace($ParameterFile)) `
             -ParameterPath $paramPath
-        throw "Deployment '$deploymentName' failed.$priorityHint Fix the errors above and run the script again; it redeploys incrementally over the resources that were created."
+        $quotaHint = Get-AzureQuotaFailureHint -FailureRecords $script:DeploymentFailureRecords -CreateFailure $deploymentCreateError
+        $codeHint = ''
+        if ($script:DeploymentFailureRecords.Count -eq 0 -and $deploymentCreateError) {
+            # Only print validated codes: deployment CLI errors can echo secret parameters.
+            $codes = @(Get-AzureCreateFailureRecords $deploymentCreateError | ForEach-Object { $_.Code })
+            $codes += @([regex]::Matches($deploymentCreateError, '(?m)^\s*(?:ERROR:\s*)?Code:\s*([A-Za-z][A-Za-z0-9_]{0,127})\s*$') | ForEach-Object { $_.Groups[1].Value })
+            $codes = @($codes | Where-Object { $_ -match '^[A-Za-z][A-Za-z0-9_]{0,127}$' } | Sort-Object -Unique)
+            if ($codes.Count -gt 0) { $codeHint = " Azure error code(s): $($codes -join ', ')." }
+        }
+        throw "Deployment '$deploymentName' failed.$codeHint$priorityHint$quotaHint Fix the errors above and run the script again; it redeploys incrementally over the resources that were created."
     }
     $result = $json | ConvertFrom-Json
 }
