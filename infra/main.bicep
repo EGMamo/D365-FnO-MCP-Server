@@ -80,7 +80,7 @@ param workerRoot string = 'F:\\worker'
 param workerScheduleHoursUtc array = [2]
 @description('Days on which acquisition runs start, for example [\'Sunday\']. Empty uses the cost profile: [\'Sunday\'] (minimal) or every day. With fewer than every day, the freshness alert is off, because log alerts cannot look back more than 2 days; the failed-run alert still applies.')
 param workerScheduleWeekDays array = []
-@description('Worker VM priority. Empty uses the cost profile: Spot (minimal) or Regular. A Spot worker costs about 80% less; when Azure evicts it or has no Spot capacity, the run fails, the failed-run alert fires and the next scheduled run tries again. Changing it on an existing VM needs azure-pause.ps1 first.')
+@description('Worker VM priority. Empty uses the cost profile: Spot (minimal) or Regular. When Azure evicts a Spot worker, the run fails and the next scheduled run tries again. If deployment has no Spot capacity, rerun with workerPriority=Regular. Changing it on an existing VM needs azure-pause.ps1 first.')
 @allowed(['', 'Regular', 'Spot'])
 param workerPriority string = ''
 @description('Windows_Server applies Azure Hybrid Benefit to the worker (Windows Server licences with Software Assurance, or a Dev/Test subscription), billing it at the Linux rate. Empty pays the Windows licence by the hour.')
@@ -157,6 +157,7 @@ module network 'modules/network.bicep' = {
     privateEndpointSubnetPrefix: privateEndpointSubnetPrefix
     workerSubnetPrefix: workerSubnetPrefix
     deployNatGateway: !workerPublicIp
+    deployPrivateDnsZones: privateNetworking
   }
 }
 

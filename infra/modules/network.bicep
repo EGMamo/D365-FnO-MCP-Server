@@ -1,7 +1,6 @@
 // Private network: App Service VNet integration, private endpoints and the
 // worker subnet, with a NAT gateway for controlled outbound egress (unless the
-// worker has its own public IP) and private
-// DNS zones for Blob Storage, Key Vault and Container Registry.
+// worker has its own public IP) and optional private DNS zones for private endpoints.
 
 param location string
 param tags object
@@ -15,6 +14,7 @@ param workerSubnetPrefix string
 
 @description('Create the NAT gateway for the app and worker subnets. Off only when the worker has its own public IP and the API has no VNet integration (the minimal cost profile).')
 param deployNatGateway bool = true
+param deployPrivateDnsZones bool = true
 
 resource natIp 'Microsoft.Network/publicIPAddresses@2024-05-01' = if (deployNatGateway) {
   name: 'pip-nat-${namePrefix}'
@@ -153,13 +153,13 @@ var zoneNames = [
   'privatelink${environment().suffixes.acrLoginServer}'
 ]
 
-resource zones 'Microsoft.Network/privateDnsZones@2024-06-01' = [for zone in zoneNames: {
+resource zones 'Microsoft.Network/privateDnsZones@2024-06-01' = [for zone in zoneNames: if (deployPrivateDnsZones) {
   name: zone
   location: 'global'
   tags: tags
 }]
 
-resource zoneLinks 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = [for (zone, i) in zoneNames: {
+resource zoneLinks 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = [for (zone, i) in zoneNames: if (deployPrivateDnsZones) {
   parent: zones[i]
   name: 'link-${vnet.name}'
   location: 'global'
@@ -173,6 +173,6 @@ resource zoneLinks 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-0
 output appSubnetId string = vnet.properties.subnets[0].id
 output privateEndpointSubnetId string = vnet.properties.subnets[1].id
 output workerSubnetId string = vnet.properties.subnets[2].id
-output blobDnsZoneId string = zones[0].id
-output vaultDnsZoneId string = zones[1].id
-output registryDnsZoneId string = zones[2].id
+output blobDnsZoneId string = deployPrivateDnsZones ? zones[0]!.id : ''
+output vaultDnsZoneId string = deployPrivateDnsZones ? zones[1]!.id : ''
+output registryDnsZoneId string = deployPrivateDnsZones ? zones[2]!.id : ''

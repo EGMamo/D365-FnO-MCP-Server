@@ -28,6 +28,8 @@
     'dev'), 'standard' (the default otherwise) or 'minimal' (dev only: no private networking or NAT
     gateway, a Spot worker run weekly). See costProfile in infra/main.bicep. An existing
     environment moves to 'minimal' through scripts/azure-pause.ps1 first; this script says so.
+    Use -WorkerPriority Regular to choose a non-Spot worker. A Spot capacity allocation failure
+    gives a clear retry instruction without silently increasing the cost.
 
     The worker VM's local administrator password is read from D365_WORKER_ADMIN_PASSWORD when set,
     otherwise prompted without echo. It reaches the template only through that process environment
@@ -117,6 +119,11 @@ param(
     # 'standard' otherwise. Ignored with -ParameterFile, which sets costProfile itself.
     [ValidateSet('standard', 'cheapest', 'minimal')]
     [string]$CostProfile,
+
+    # Worker priority. Defaults to Spot for minimal and Regular otherwise. With -ParameterFile,
+    # set workerPriority in the file instead.
+    [ValidateSet('Regular', 'Spot')]
+    [string]$WorkerPriority,
 
     # Convert existing resources whose new settings cannot be applied in place: worker disks whose
     # type changes (the VM must be deallocated; disk contents are kept) and the registry private
@@ -326,6 +333,7 @@ function Write-DeploymentFailure([string]$Name) {
         $hints += 'You may not create role assignments here. You need Owner, or User Access Administrator, on the resource group.'
     }
     foreach ($hint in $hints) { Write-Host "`nWhat to do: $hint" -ForegroundColor Yellow }
+    return $text
 }
 
 # Deletes the given resources, cheapest dependents first, retrying what still has dependents.
@@ -471,6 +479,7 @@ else {
 # -- 4. Parameters -------------------------------------------------------------------------------
 Write-Step 'Parameters'
 if ($ParameterFile) {
+    if ($WorkerPriority) { throw 'When using -ParameterFile, set workerPriority in that file and omit -WorkerPriority.' }
     $paramPath = (Resolve-Path -LiteralPath $ParameterFile).Path
     Write-Info "Using $paramPath."
 }
@@ -526,6 +535,7 @@ else {
         "param alertEmailReceivers = $(ConvertTo-BicepArray $AlertEmail)"
     )
     if ($apiImage) { $lines += "param apiImage = $(ConvertTo-BicepString $apiImage)" }
+    if ($WorkerPriority) { $lines += "param workerPriority = $(ConvertTo-BicepString $WorkerPriority)" }
     if ($schedulerEnabled) { $lines += 'param workerSchedulerEnabled = true' }
     $lines += "param workerAdminPassword = readEnvironmentVariable('$PasswordVariable')"
 
@@ -563,8 +573,9 @@ try {
     $targetMinimal = $targetProfile -eq 'minimal'
     $targetCheapest = $targetProfile -in @('cheapest', 'minimal')
     $targetDiskType = & $paramValue 'workerDiskType' $(if ($targetCheapest) { 'StandardSSD_LRS' } else { 'Premium_LRS' })
+    $targetWorkerPriority = & $paramValue 'workerPriority' $(if ($targetMinimal) { 'Spot' } else { 'Regular' })
     $targetPremiumRegistry = (& $paramValue 'enablePrivateNetworking' 'true') -ne 'false' -and -not $targetCheapest
-    Write-Verbose "Target settings: profile $targetProfile, worker disk type $targetDiskType, Premium registry $targetPremiumRegistry."
+    Write-Verbose "Target settings: profile $targetProfile, worker disk type $targetDiskType, worker priority $targetWorkerPriority, Premium registry $targetPremiumRegistry."
 
     function Assert-WorkerDeallocated {
         $power = Invoke-Az vm get-instance-view -g $ResourceGroup -n $vmName --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
@@ -584,7 +595,7 @@ try {
     if ($targetMinimal) {
         $leftovers = @(Invoke-Az resource list -g $ResourceGroup --query "[?type=='Microsoft.Network/natGateways' || type=='Microsoft.Network/privateEndpoints'].name" -o json | ConvertFrom-Json)
         $vmPriority = Invoke-AzQuiet vm show -g $ResourceGroup -n $vmName --query "priority || 'Regular'" -o tsv
-        if ($LASTEXITCODE -eq 0 -and $vmPriority -ne 'Spot') { $leftovers += "$vmName ($vmPriority)" }
+        if ($LASTEXITCODE -eq 0 -and $vmPriority -ne $targetWorkerPriority) { $leftovers += "$vmName ($vmPriority)" }
         Write-Verbose "Resources the minimal profile replaces: $($leftovers -join ', ')"
         if ($leftovers.Count -gt 0) {
             $message = "The minimal profile cannot be applied in place to $($leftovers -join ', '): a VM cannot become Spot, its data disk cannot shrink, and the NAT gateway and private endpoints would keep billing. Run ./scripts/azure-pause.ps1 -ResourceGroup $ResourceGroup first (it keeps the bundles, secrets, identities and images), then run this script again with -CostProfile minimal."
@@ -658,8 +669,13 @@ try {
     }
     catch {
         Write-Verbose $_.Exception.Message
-        Write-DeploymentFailure $deploymentName
-        throw "Deployment '$deploymentName' failed. Fix the errors above and run the script again; it redeploys incrementally over the resources that were created."
+        $deploymentFailure = Write-DeploymentFailure $deploymentName
+        $priorityHint = ''
+        if ($targetWorkerPriority -eq 'Spot' -and $deploymentFailure -match '(?i)(AllocationFailed|ZonalAllocationFailed|OverconstrainedAllocationRequest|insufficient.*capacity|spot.*capacity)') {
+            $retry = if ($ParameterFile) { "set workerPriority = 'Regular' in $paramPath and run the deployment again" } else { 'rerun with -WorkerPriority Regular' }
+            $priorityHint = " Azure could not allocate the Spot worker. If Spot capacity is unavailable in this region, $retry. Regular costs more and is not evicted for Spot capacity."
+        }
+        throw "Deployment '$deploymentName' failed.$priorityHint Fix the errors above and run the script again; it redeploys incrementally over the resources that were created."
     }
     $result = $json | ConvertFrom-Json
 }
