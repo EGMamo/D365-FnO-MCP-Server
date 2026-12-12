@@ -28,6 +28,11 @@ in with a device code (`az login --use-device-code`) instead of a browser, for e
 when the browser sign-in is blocked. Both scripts document their
 parameters in `Get-Help`.
 
+The minimal profile defaults to a Spot worker. Set `-WorkerPriority Regular` on
+`azure-deploy.ps1` to choose Regular instead. If Azure reports an allocation/capacity failure for
+the Spot VM, the script explains how to retry with Regular rather than silently increasing cost.
+With `-ParameterFile`, set `param workerPriority = 'Regular'` (or `'Spot'`) in that file.
+
 Both scripts take `-LogLevel Error|Warning|Info|Verbose|Debug` (default `Info`); `-Verbose` and
 `-Debug` also work. `Verbose` adds each az command, the values behind each decision and step
 timings, and passes `--verbose` to az; `Debug` adds internal values and passes `--debug`. Calls that
@@ -63,7 +68,7 @@ otherwise; `main.dev.bicepparam` uses `cheapest`.
 | Worker VM (`workerPriority` overrides) | Regular | Regular | Spot, deallocated on eviction |
 | Acquisition runs (`workerScheduleWeekDays` overrides) | Daily | Daily | Sundays; no freshness alert |
 | Container registry | Premium with a private endpoint | Basic, no private endpoint; the API pulls with its identity over the public endpoint | As `cheapest` |
-| Private networking (`enablePrivateNetworking`) | On | On | Off, whatever the parameter says |
+| Private networking (`enablePrivateNetworking`) | On | On | Off |
 | Worker egress | NAT gateway | NAT gateway | Public IP on the worker NIC; the subnet NSG still denies all inbound |
 | `/live` availability test | 3 locations every 5 minutes | 2 locations every 15 minutes | As `cheapest` |
 
@@ -74,13 +79,14 @@ Benefit to the worker in any profile (Windows Server licences with Software Assu
 subscription) and bills it at the Linux rate.
 
 `minimal` trades away things production needs: Storage and Key Vault accept public traffic (still
-Entra ID only), a Spot eviction or a lack of Spot capacity fails that run (the failed-run alert
-fires and the next scheduled run retries), and the index can be up to a week old. Log alerts cannot
-look back more than 2 days, so with runs on fewer than every day the freshness alert is not deployed.
+Entra ID only), a Spot eviction fails that run (the failed-run alert fires and the next scheduled
+run retries), and the index can be up to a week old. If Spot capacity is unavailable while deploying,
+choose `-WorkerPriority Regular`; this costs more but avoids Spot-capacity allocation failures. Log
+alerts cannot look back more than 2 days, so with runs on fewer than every day the freshness alert is not deployed.
 Pass `workerScheduleWeekDays` with all seven days to get daily runs and the alert back. P0v3 is the smallest plan with slots; the
 staging slot shares its 4 GB during a deployment, so if the memory alert fires or the slot fails
-to become ready, set `apiPlanSku=P1v3`. Storage and Key Vault keep their private endpoints in both
-profiles because organization policies commonly require them.
+to become ready, set `apiPlanSku=P1v3`. Private DNS zones are deployed only when private networking
+and its private endpoints are enabled.
 
 Moving an existing environment to `minimal`: a VM cannot change priority, a disk cannot shrink,
 and an incremental deployment would leave the NAT gateway and private endpoints billing. Run
@@ -140,7 +146,7 @@ the repository, run it again from a clone of the new location: the owner ID chan
 | Module | Resources |
 | --- | --- |
 | `monitoring` | Log Analytics workspace, workspace-based Application Insights (local auth off), action group |
-| `network` | VNet with app-integration, private-endpoint and worker subnets; NAT gateway for egress; deny-all inbound NSGs; private DNS zones for Blob, Key Vault and ACR |
+| `network` | VNet with app-integration, private-endpoint and worker subnets; NAT gateway for egress except in minimal; deny-all inbound NSGs; private DNS zones for Blob, Key Vault and ACR only when private networking is enabled |
 | `identities` | User-assigned identities for the API, the worker and the GitHub deploy workflow. The deploy identity has no federated credential until `scripts/azure-github-trust.ps1` adds one |
 | `storage` | StorageV2 account with Shared Key and public blob access disabled; `d365-artifacts`, `d365-sources` and `d365-operations` containers; versioning and soft delete; lifecycle rules that never touch bundles |
 | `keyVault` (x2) | One RBAC vault for API secrets and one for worker secrets, purge protection on. Separate vaults keep the internet-facing API's identity away from the worker's Power Platform credential; vaults have no fixed cost |

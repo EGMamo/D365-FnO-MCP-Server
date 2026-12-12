@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `workerLicenseType` (Azure Hybrid Benefit) work in every profile. `azure-deploy.ps1 -CostProfile minimal` and the
   `deploy` walkthrough offer it; an existing environment moves to it through `azure-pause.ps1`.
 
+### Fixed
+
+- Minimal deployments no longer create unused private DNS zones, and the post-deploy secret seeding step leaves
+  public Key Vault access enabled when the deployed profile has no private networking. The deploy script supports
+  `-WorkerPriority Regular`; a Spot allocation failure now explains how to retry with Regular without silently
+  increasing the cost.
+
 ### Documentation
 
 - New [technical reference](docs/technical-reference.md) (components, data model, HTTP and MCP surface, gateway
