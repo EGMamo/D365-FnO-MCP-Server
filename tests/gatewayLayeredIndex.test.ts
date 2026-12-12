@@ -149,6 +149,27 @@ describe.each([
     expect(layered.isStandardReference([])).toBe(false);
   });
 
+  it('accepts a type word alone, or with one standard object of that type, and nothing more', () => {
+    expect(layered.isStandardReference(['Table', 'SampleStandardTable'])).toBe(true);
+    expect(layered.isStandardReference(['table', 'samplestandardtable'])).toBe(true);
+    expect(layered.isStandardReference(['Table', 'NoSuchStandardName'])).toBe(false);
+    expect(layered.isStandardReference(['Table', 'ContosoLoyaltyTable'])).toBe(false);
+    // The type is honoured: SampleStandardTable is a table, not a role.
+    expect(layered.isStandardReference(['SecurityRole', 'SampleStandardTable'])).toBe(false);
+    expect(layered.isStandardReference(['Table', 'SampleStandardTable', 'AccountNum'])).toBe(false);
+    expect(layered.isStandardReference(['Table', 'Table'])).toBe(false);
+  });
+
+  it('verifies an owner/member pair against what the standard object declares itself', () => {
+    expect(layered.isStandardMember('SampleStandardTable', 'AccountNum', 'field')).toBe(true);
+    expect(layered.isStandardMember('samplestandardtable', 'accountnum', 'field', 'Table')).toBe(true);
+    expect(layered.isStandardMember('SampleStandardTable', 'AccountNum', 'field', 'Class')).toBe(false);
+    expect(layered.isStandardMember('SampleStandardTable', 'AccountNum', 'method')).toBe(false);
+    expect(layered.isStandardMember('SampleOverlayTable', 'CustomField', 'field')).toBe(false);
+    expect(layered.isStandardMember('ContosoLoyaltyTable', 'Points', 'field')).toBe(false);
+    expect(layered.isStandardMember('SampleStandardTable', 'Points', 'field')).toBe(false);
+  });
+
   it('answers a forwarded security tool across both layers', async () => {
     const tools = captureLocalTools(layered.db, localIndex, workspace(customDir));
     const result = await tools.call('find_security_path', { objectType: 'Form', objectName: 'SampleForm' });

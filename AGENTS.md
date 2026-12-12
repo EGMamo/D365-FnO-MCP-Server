@@ -32,8 +32,8 @@ npm run start -- setup
 # validates config + DB access
 npm run start -- doctor
 
-# builds the SQLite index (first run can be minutes)
-npm run start -- index
+# The standard index comes from a validated hosted bundle built by the Azure worker.
+# See docs/hosted-deployment.md and docs/hybrid-gateway.md#standard-index.
 
 # runs the MCP server (Streamable HTTP)
 npm run start -- serve

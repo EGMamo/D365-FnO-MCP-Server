@@ -41,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `get_class_hierarchy`, `get_method_signature`, `get_enum_values`, `get_edt_details`, `list_objects` and
   `get_element_xml` now say what they return, and the tables-and-fields knowledge note covers default values.
 
+- **`D365_GATEWAY_FORWARD_POLICY=allowlist` for the hybrid gateway.** The default `open` forwards names as before.
+  `allowlist` forwards a tool call only when every identifier in its arguments is an object of the standard index
+  (`D365_GATEWAY_STANDARD_INDEX_DB_PATH`, which must be the hosted standard bundle), a member it declares
+  (`CustTable.find`), an AOT type word on its own, or a type word followed by one standard object of that type.
+  `get_method_signature`, `get_method_source`, `find_usages` and `find_field_access` also pass an owner and a member
+  given in separate arguments, once the standard index shows that exactly one standard owner declares that member.
+  Anything else is treated like a private-prefix name (local answer with a warning, or a refusal). Without a standard
+  index nothing with a name is forwarded. The custom-content check still runs first, so its warning (or the
+  nesting-depth one) wins when a call has both. It is strict on purpose: label ids, language codes, package names,
+  option values and free-text words are withheld too, and prompt and resource relays are not filtered by name.
+- Hybrid gateway: a merge tool now shows the whole nesting-depth or allowlist warning; it was cut at 200 characters.
 - **Four more performance rules in `check_xpp_best_practices`.** `QueryInLoop` (a select inside any while, for, do
   or while select loop; a braced nested while select stays `NestedSearch`), `UpdateInLoop` (record-by-record
   `update()` in a loop; suggests `update_recordset`), `ForUpdateOutsideTts` (a record selected `forupdate` is
@@ -155,6 +166,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Hybrid gateway: custom content is also recognised when it is escaped up to three levels (`&amp;lt;AxClass`,
+  `%253CAxClass`), base64 that decodes to XML markup, or one-line X++ (`ttsbegin;`, or a `select` /
+  `while select` statement with an X++ cue such as `firstonly`, `==` or `where custTable.AccountNum`). Arguments
+  nested deeper than 32 levels are withheld with a message that names the nesting depth instead of XML or X++.
+  The gateway scans a call's arguments once instead of up to three times. The custom-content message now says
+  "X++ source" rather than "multi-line X++ source".
 - **API alerts no longer fire on every restart or deployment.** `/health` answers 503 `starting` for about
   12 minutes while an instance loads the bundle, which tripped three alerts each time. `alert-api-5xx` is now a
   log alert on `AppServiceHTTPLogs` that leaves out `/health` and `/live` (the `Http5xx` metric has no path

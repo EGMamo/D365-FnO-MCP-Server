@@ -4,11 +4,21 @@ import { getObjectHeader } from '../indexer/db.js';
 import { CODE_TYPES } from '../tools/codeQuality.js';
 import { SECURITY_TYPE_TO_AOT } from '../tools/security.js';
 import { logger } from '../utils/logger.js';
-import { containsPrivateName, containsPrivatePayload, containsUnlistedName, errorResult, sanitizeReason, warningsOf, withWarnings } from './merge.js';
+import {
+  containsPrivateName,
+  containsUnlistedName,
+  errorResult,
+  mapWarnings,
+  privatePayloadReason,
+  type PrivatePayloadReason,
+  sanitizeReason,
+  warningsOf,
+  withWarnings,
+} from './merge.js';
 import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
-import type { LocalTools, MergeFn, RouteContext, UpstreamPort } from './types.js';
+import type { LocalTools, MergeFn, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
 
 /** How the gateway answers a tool call: from the local index only, by whoever owns the named object, by merging both sides, or by the hosted server alone. */
 export type RouteKind = 'local' | 'owner' | 'merge' | 'forward';
@@ -172,21 +182,95 @@ const PRIVATE_NAME_ERROR =
  * D365_GATEWAY_FORWARD_POLICY=allowlist: the standard index does not know a name in the arguments, so it
  * cannot be shown to be standard metadata and is treated like a private one.
  */
-const UNLISTED_NAME_WARNING = `${HOSTED_SKIPPED}: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY=allowlist), so nothing was sent to the hosted server; these are local results only`;
+// "D365_GATEWAY_FORWARD_POLICY=allowlist" would be one 37-character token, which sanitizeReason hides as a secret.
+const UNLISTED_NAME_WARNING = `${HOSTED_SKIPPED}: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY is allowlist), so nothing was sent to the hosted server; these are local results only`;
 const UNLISTED_NAME_ERROR =
-  'Not sent to the hosted server: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY=allowlist), and this tool is answered by the hosted server only.';
+  'Not sent to the hosted server: the arguments contain a name the standard index does not know (D365_GATEWAY_FORWARD_POLICY is allowlist), and this tool is answered by the hosted server only.';
 
-/** Whether the allowlist policy is on for this call and a name in `args` is not standard metadata. */
-const hasUnlistedName = (args: Record<string, unknown>, ctx: RouteContext): boolean =>
-  ctx.standardNames !== null && ctx.standardNames !== undefined && containsUnlistedName(args, ctx.standardNames);
+/**
+ * Explicit owner/member argument pairs the allowlist verifies exactly: the member argument passes only when the
+ * standard index shows that the owner (of the given type, when there is one) declares that member itself.
+ * `forbidden` arguments change what the member means (a form's owner), so with one present nothing is verified.
+ */
+interface MemberPair {
+  owner: string;
+  member: string;
+  kind: 'method' | 'field';
+  type: { fixed: string } | { key: string };
+  forbidden?: readonly string[];
+}
+const MEMBER_PAIRS: ReadonlyMap<string, MemberPair> = new Map<string, MemberPair>([
+  ['get_method_signature', { owner: 'className', member: 'methodName', kind: 'method', type: { fixed: 'Class' } }],
+  ['get_method_source', { owner: 'objectName', member: 'methodName', kind: 'method', type: { key: 'objectType' }, forbidden: ['owner'] }],
+  ['find_usages', { owner: 'name', member: 'method', kind: 'method', type: { key: 'type' } }],
+  ['find_field_access', { owner: 'table', member: 'field', kind: 'field', type: { fixed: 'Table' } }],
+]);
+
+/** One bare identifier, nothing else: "SalesFormLetter", not "Grid.init", " find" or "find()". */
+const PLAIN_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The member argument of `name`, when the call has one: `verified` is true only when the standard index proves
+ * it is declared by the requested standard owner for these exact arguments. Null for other tools, or without one.
+ */
+function memberArgument(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: RouteContext,
+  check: StandardNameCheck
+): { key: string; verified: boolean } | null {
+  const pair = MEMBER_PAIRS.get(name);
+  if (!pair || args[pair.member] === undefined) return null;
+  const unverified = { key: pair.member, verified: false };
+  // A skewed tool takes other arguments on the hosted server, so its pair cannot be read as this gateway reads it.
+  if (!check.member || ctx.skewedTools.has(name)) return unverified;
+  const owner = args[pair.owner];
+  const member = args[pair.member];
+  if (typeof owner !== 'string' || typeof member !== 'string' || !PLAIN_IDENTIFIER.test(owner) || !PLAIN_IDENTIFIER.test(member)) return unverified;
+  if (pair.forbidden?.some((key) => args[key] !== undefined)) return unverified;
+  let type: string | null = null;
+  if ('fixed' in pair.type) type = pair.type.fixed;
+  else if (args[pair.type.key] !== undefined) {
+    const given = args[pair.type.key];
+    if (typeof given !== 'string' || !PLAIN_IDENTIFIER.test(given)) return unverified;
+    type = given;
+  }
+  return { key: pair.member, verified: check.member(owner, member, pair.kind, type) };
+}
+
+/**
+ * Whether the allowlist policy is on for this call and a name in `args` is not standard metadata. The member
+ * argument of the tools in MEMBER_PAIRS needs proof in context: it passes only when verified with its owner,
+ * never because its spelling happens to be some other standard name. Every other argument, the owner included,
+ * is checked as usual.
+ */
+function hasUnlistedName(name: string, args: Record<string, unknown>, ctx: RouteContext): boolean {
+  const check = ctx.standardNames;
+  if (check === null || check === undefined) return false;
+  const member = memberArgument(name, args, ctx, check);
+  if (member === null) return containsUnlistedName(args, check);
+  if (!member.verified) return true;
+  return containsUnlistedName(Object.fromEntries(Object.entries(args).filter(([key]) => key !== member.key)), check);
+}
 
 /**
  * F03: caller-supplied custom content (pasted XML, X++ source, any value over 4096 characters) never leaves the
  * machine. A call carrying it is answered locally when the gateway can, with this warning; otherwise refused.
  */
-const PAYLOAD_DESCRIPTION = 'custom content (XML markup, multi-line X++ source or a value over 4096 characters)';
+const PAYLOAD_DESCRIPTION = 'custom content (XML markup, X++ source or a value over 4096 characters)';
 const PRIVATE_PAYLOAD_WARNING = `${HOSTED_SKIPPED}: the arguments contain ${PAYLOAD_DESCRIPTION}, so nothing was sent to the hosted server; these are local results only`;
 const PRIVATE_PAYLOAD_ERROR = `Not sent to the hosted server: the arguments contain ${PAYLOAD_DESCRIPTION}, which never leaves this machine, and this tool is answered by the hosted server only.`;
+
+/** Arguments nested deeper than the scan goes were not checked to the end, so they are withheld too, and said so. */
+const TOO_DEEP = 'arguments nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content';
+const NESTING_DEPTH_WARNING = `${HOSTED_SKIPPED}: the call has ${TOO_DEEP}, so nothing was sent to the hosted server; these are local results only`;
+const NESTING_DEPTH_ERROR = `Not sent to the hosted server: the call has ${TOO_DEEP}, and this tool is answered by the hosted server only.`;
+
+/** Why a call's arguments must not go to the hosted server, computed once per call; null when they may. */
+type PayloadVerdict = PrivatePayloadReason | null;
+
+const payloadWarning = (verdict: PrivatePayloadReason): string => (verdict === 'depth' ? NESTING_DEPTH_WARNING : PRIVATE_PAYLOAD_WARNING);
+const payloadError = (verdict: PrivatePayloadReason): string => (verdict === 'depth' ? NESTING_DEPTH_ERROR : PRIVATE_PAYLOAD_ERROR);
 
 /**
  * Arguments that hold pasted custom content by definition, whatever their text looks like, in lower case. Keys are
@@ -197,11 +281,15 @@ const PAYLOAD_ARGUMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['check_xpp_best_practices', new Set(['source'])],
 ]);
 
-/** Whether a call's arguments carry custom content that must not be sent to the hosted server. */
-export function carriesPrivatePayload(name: string, args: Record<string, unknown>): boolean {
+/** Why a call's arguments must not be sent to the hosted server (custom content or too deep to check), or null. */
+export function payloadVerdict(name: string, args: Record<string, unknown>): PayloadVerdict {
   const payloadKeys = PAYLOAD_ARGUMENTS.get(name);
-  if (payloadKeys && Object.entries(args).some(([key, value]) => value !== undefined && payloadKeys.has(key.toLowerCase()))) return true;
-  return containsPrivatePayload(args);
+  if (payloadKeys) {
+    for (const [key, value] of Object.entries(args)) {
+      if (value !== undefined && payloadKeys.has(key.toLowerCase())) return key.toLowerCase() === 'xml' ? 'xml' : 'source';
+    }
+  }
+  return privatePayloadReason(args);
 }
 
 const unavailableWarning = (reason: string) => `${HOSTED_UNAVAILABLE}: ${reason}`;
@@ -231,11 +319,11 @@ const LOCAL_MODE_HINT =
 const isLocalMode = (ctx: RouteContext): boolean => ctx.upstream.configured === false;
 
 /** Sends a call to the hosted server alone. Privacy and availability are checked before anything is sent. */
-async function forwardOnly(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
+async function forwardOnly(name: string, args: Record<string, unknown>, ctx: RouteContext, payload: PayloadVerdict): Promise<CallToolResult> {
   if (isLocalMode(ctx)) return errorResult(localModeToolError(name));
-  if (carriesPrivatePayload(name, args)) return runPayloadLocally(name, args, ctx);
+  if (payload !== null) return runPayloadLocally(name, args, ctx, payload);
   if (containsPrivateName(args, ctx.privatePrefixes)) return errorResult(PRIVATE_NAME_ERROR);
-  if (hasUnlistedName(args, ctx)) return errorResult(UNLISTED_NAME_ERROR);
+  if (hasUnlistedName(name, args, ctx)) return errorResult(UNLISTED_NAME_ERROR);
   if (!ctx.upstream.isAvailable()) return errorResult(`hosted server unavailable: ${NOT_CONNECTED}.`);
   try {
     return await ctx.upstream.callTool(name, args);
@@ -252,12 +340,17 @@ async function forwardOnly(name: string, args: Record<string, unknown>, ctx: Rou
  * A call that carries custom content and would otherwise go to the hosted server: run by the local handler (over
  * the custom index only) with a warning saying so, or refused when the gateway has no handler for the tool.
  */
-async function runPayloadLocally(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
-  if (!ctx.local.has(name) || HOSTED_INDEX_TOOLS.has(name)) return errorResult(PRIVATE_PAYLOAD_ERROR);
+async function runPayloadLocally(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: RouteContext,
+  payload: PrivatePayloadReason
+): Promise<CallToolResult> {
+  if (!ctx.local.has(name) || HOSTED_INDEX_TOOLS.has(name)) return errorResult(payloadError(payload));
   const checked = parseLocally(name, args, ctx);
   if ('rejected' in checked) return checked.rejected;
   await ctx.localIndex.ensureFresh();
-  return withWarnings(await ctx.local.call(name, checked.parsed), [PRIVATE_PAYLOAD_WARNING]);
+  return withWarnings(await ctx.local.call(name, checked.parsed), [payloadWarning(payload)]);
 }
 
 /** The tools/call arguments of a request, which may arrive without any. */
@@ -299,9 +392,9 @@ function ownsLocally(ref: ObjectRef, ctx: RouteContext): boolean {
   return ref.types.some((type) => getObjectHeader(ctx.localIndex.db, ref.name, type) !== null);
 }
 
-async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
+async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteContext, payload: PayloadVerdict): Promise<CallToolResult> {
   const lookup = OWNER_LOOKUPS.get(name);
-  if (!lookup || !ctx.local.has(name)) return forwardOnly(name, args, ctx);
+  if (!lookup || !ctx.local.has(name)) return forwardOnly(name, args, ctx, payload);
   const checked = parseLocally(name, args, ctx);
   if ('rejected' in checked) return checked.rejected;
   await ctx.localIndex.ensureFresh();
@@ -316,9 +409,9 @@ async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteC
   // The hosted server owns it, unless the call cannot or must not go there: then the local answer
   // (usually "not found", with local suggestions) is all there is, and the warning says why.
   const withheld = async (warning: string) => withWarnings(await ctx.local.call(name, checked.parsed), [warning]);
-  if (carriesPrivatePayload(name, args)) return withheld(PRIVATE_PAYLOAD_WARNING);
+  if (payload !== null) return withheld(payloadWarning(payload));
   if (containsPrivateName(args, ctx.privatePrefixes)) return withheld(PRIVATE_NAME_WARNING);
-  if (hasUnlistedName(args, ctx)) return withheld(UNLISTED_NAME_WARNING);
+  if (hasUnlistedName(name, args, ctx)) return withheld(UNLISTED_NAME_WARNING);
   if (!ctx.upstream.isAvailable()) return withheld(unavailableWarning(NOT_CONNECTED));
   try {
     return await ctx.upstream.callTool(name, args);
@@ -334,16 +427,17 @@ async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteC
  * hosted calls does not wait for a timeout on each. `warnings` says what, if anything, was lost.
  */
 function guardUpstream(
-  name: string,
+  toolName: string,
   args: Record<string, unknown>,
-  ctx: RouteContext
+  ctx: RouteContext,
+  payload: PayloadVerdict
 ): { port: UpstreamPort; warnings: () => string[] } {
   // Custom content first: its warning is the one shown when a call has both.
-  const withheldAll = carriesPrivatePayload(name, args)
-    ? PRIVATE_PAYLOAD_WARNING
+  const withheldAll = payload !== null
+    ? payloadWarning(payload)
     : containsPrivateName(args, ctx.privatePrefixes)
       ? PRIVATE_NAME_WARNING
-      : hasUnlistedName(args, ctx)
+      : hasUnlistedName(toolName, args, ctx)
         ? UNLISTED_NAME_WARNING
         : null;
   const everythingPrivate = withheldAll !== null;
@@ -359,15 +453,17 @@ function guardUpstream(
     async callTool(name, callArgs) {
       if (withheldAll !== null) throw new HostedLegError(withheldAll);
       if (failure !== null) throw new HostedLegError(failure);
-      if (containsPrivatePayload(callArgs)) {
-        withheld ??= PRIVATE_PAYLOAD_WARNING;
-        throw new HostedLegError(PRIVATE_PAYLOAD_WARNING);
+      // The call's own arguments were checked once already; only arguments the strategy built are scanned here.
+      const legPayload = callArgs === args ? null : privatePayloadReason(callArgs);
+      if (legPayload !== null) {
+        withheld ??= payloadWarning(legPayload);
+        throw new HostedLegError(payloadWarning(legPayload));
       }
       if (containsPrivateName(callArgs, ctx.privatePrefixes)) {
         withheld ??= PRIVATE_NAME_WARNING;
         throw new HostedLegError(PRIVATE_NAME_WARNING);
       }
-      if (hasUnlistedName(callArgs, ctx)) {
+      if (hasUnlistedName(name, callArgs, ctx)) {
         withheld ??= UNLISTED_NAME_WARNING;
         throw new HostedLegError(UNLISTED_NAME_WARNING);
       }
@@ -395,24 +491,30 @@ function strategyFor(name: string): MergeFn | undefined {
 
 /** Adds the warnings a result does not already say (a strategy may have noticed the same failure). */
 function addMissingWarnings(result: CallToolResult, warnings: readonly string[]): CallToolResult {
-  const known = warningsOf(result);
+  // A strategy reports a withheld leg through sanitizeReason, which cuts text at 200 characters ("...these are lo…").
+  // These warnings are the gateway's own fixed texts, so the full one replaces the cut one.
+  const restored = mapWarnings(
+    result,
+    (entry) => (entry.endsWith('…') ? warnings.find((warning) => warning.startsWith(entry.slice(0, -1))) : undefined) ?? entry
+  );
+  const known = warningsOf(restored);
   const missing = warnings.filter((warning) => {
     const kind = warning.split(':')[0];
     return !known.some((entry) => entry.startsWith(kind));
   });
-  return withWarnings(result, missing);
+  return withWarnings(restored, missing);
 }
 
-async function runMerge(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
+async function runMerge(name: string, args: Record<string, unknown>, ctx: RouteContext, payload: PayloadVerdict): Promise<CallToolResult> {
   const strategy = strategyFor(name);
-  if (!ctx.local.has(name) || !strategy) return forwardOnly(name, args, ctx);
+  if (!ctx.local.has(name) || !strategy) return forwardOnly(name, args, ctx, payload);
   const checked = parseLocally(name, args, ctx);
   if ('rejected' in checked) return checked.rejected;
   await ctx.localIndex.ensureFresh();
   // Local mode: the custom index is the whole answer, so there is nothing to merge and nothing to warn about.
   if (isLocalMode(ctx)) return ctx.local.call(name, checked.parsed);
 
-  const hosted = guardUpstream(name, args, ctx);
+  const hosted = guardUpstream(name, args, ctx, payload);
   try {
     const result = await strategy(checked.parsed, { ...ctx, upstream: hosted.port }, args);
     return addMissingWarnings(result, hosted.warnings());
@@ -440,7 +542,8 @@ async function runLayered(name: string, args: Record<string, unknown>, layered: 
 
 /** A merge tool whose hosted schema differs from the local one: hosted answer only, with a warning. */
 async function runSkewed(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
-  const result = await forwardOnly(name, args, ctx);
+  // Only reached for a call without custom content (see executeToolCall).
+  const result = await forwardOnly(name, args, ctx, null);
   if (result.isError) return result;
   return withWarnings(result, [
     `${name} takes different arguments on the hosted server than in this gateway; the call was forwarded without merging local results`,
@@ -465,15 +568,18 @@ export async function executeToolCall(
       case 'local':
         return await runLocal(name, args, ctx);
       case 'owner':
-        return await runOwner(name, args, ctx);
-      case 'merge':
+        return await runOwner(name, args, ctx, payloadVerdict(name, args));
+      case 'merge': {
+        // The arguments are scanned for custom content once per call; every path below reuses the verdict.
+        const payload = payloadVerdict(name, args);
         // Custom content is never forwarded, so a skewed tool given some is answered by the local merge path instead.
-        return ctx.skewedTools.has(name) && !carriesPrivatePayload(name, args) ? await runSkewed(name, args, ctx) : await runMerge(name, args, ctx);
+        return ctx.skewedTools.has(name) && payload === null ? await runSkewed(name, args, ctx) : await runMerge(name, args, ctx, payload);
+      }
       case 'forward':
         if (ctx.layered?.has(name) && !HOSTED_INDEX_TOOLS.has(name) && !ctx.skewedTools.has(name)) {
           return await runLayered(name, args, ctx.layered, ctx);
         }
-        return await forwardOnly(name, args, ctx);
+        return await forwardOnly(name, args, ctx, payloadVerdict(name, args));
     }
   } catch (error) {
     const reason = failureReason(error);
