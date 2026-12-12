@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `costProfile=minimal` for dev environments, about $120 a month instead of $290: no private networking or NAT
+  gateway (the worker gets a public IP, inbound still denied), a Spot worker with a 256 GB data disk, and weekly
+  acquisition runs without the freshness alert. New parameters `workerScheduleWeekDays`, `workerPriority` and
+  `workerLicenseType` (Azure Hybrid Benefit) work in every profile. `azure-deploy.ps1 -CostProfile minimal` and the
+  `deploy` walkthrough offer it; an existing environment moves to it through `azure-pause.ps1`.
+
 ### Documentation
 
 - New [technical reference](docs/technical-reference.md) (components, data model, HTTP and MCP surface, gateway
