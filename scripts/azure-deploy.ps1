@@ -199,6 +199,7 @@ $PasswordVariable = 'D365_WORKER_ADMIN_PASSWORD'
 # Resource group tags written by azure-pause.ps1 and removed after a successful deployment.
 $PausedTags = @('d365mcp-paused-at', 'd365mcp-paused-api-image', 'd365mcp-paused-scheduler')
 $PausedImageTag = 'd365mcp-paused-api-image'
+. (Join-Path $PSScriptRoot 'azure-deploy-helpers.ps1')
 $Providers = @(
     'Microsoft.Authorization', 'Microsoft.Compute', 'Microsoft.ContainerRegistry', 'Microsoft.Insights',
     'Microsoft.KeyVault', 'Microsoft.Logic', 'Microsoft.ManagedIdentity', 'Microsoft.Network',
@@ -281,6 +282,7 @@ function Test-VmPassword([string]$Value) {
 function Write-DeploymentFailure([string]$Name) {
     Write-Host "`nDeployment '$Name' failed:" -ForegroundColor Red
     $seenText = [Text.StringBuilder]::new()
+    $script:DeploymentFailureRecords = [Collections.Generic.List[object]]::new()
     $errorJson = Invoke-AzQuiet deployment group show -g $ResourceGroup -n $Name --query properties.error -o json
     if ($LASTEXITCODE -ne 0 -or -not $errorJson -or $errorJson -eq 'null') {
         Write-Host "No error details recorded; run: az deployment group show -g $ResourceGroup -n $Name"
@@ -297,6 +299,13 @@ function Write-DeploymentFailure([string]$Name) {
             $target = $leaf.PSObject.Properties['target']?.Value
             Write-Host "- $($leaf.code)$(if ($target) { " on $target" }): $($leaf.message)"
             [void]$seenText.AppendLine("$($leaf.code) $target $($leaf.message)")
+            $script:DeploymentFailureRecords.Add([pscustomobject]@{
+                Type = ''
+                Name = ''
+                Target = [string]$target
+                Code = [string]$leaf.code
+                Message = [string]$leaf.message
+            })
         }
     }
 
@@ -314,6 +323,13 @@ function Write-DeploymentFailure([string]$Name) {
             if ($op.type -eq 'Microsoft.Resources/deployments') { $pending.Enqueue($op.name); continue }
             Write-Host "- $($op.type) '$($op.name)': $($op.code): $($op.message)"
             [void]$seenText.AppendLine("$($op.type) $($op.name) $($op.code) $($op.message)")
+            $script:DeploymentFailureRecords.Add([pscustomobject]@{
+                Type = [string]$op.type
+                Name = [string]$op.name
+                Target = ''
+                Code = [string]$op.code
+                Message = [string]$op.message
+            })
         }
     }
 
@@ -664,17 +680,28 @@ try {
     Write-Step 'Deploying'
     $deploymentName = "$WorkloadName-$EnvironmentName-$((Get-Date).ToUniversalTime().ToString('yyyyMMddHHmm'))"
     Write-Info "Deployment '$deploymentName' (a first deployment takes about 20-30 minutes)..."
+    $deploymentCreateError = ''
     try {
-        $json = Invoke-AzSensitive deployment group create -g $ResourceGroup -n $deploymentName -p $paramPath -o json --only-show-errors 2>$null
+        Write-Verbose 'az deployment group create (carries a secret: arguments are not shown, no --verbose/--debug)'
+        $deploymentOutput = @(& az deployment group create -g $ResourceGroup -n $deploymentName -p $paramPath -o json --only-show-errors 2>&1)
+        $deploymentExitCode = $LASTEXITCODE
+        if ($deploymentExitCode -ne 0) {
+            $deploymentCreateError = ($deploymentOutput | ForEach-Object { "$_" }) -join "`n"
+            throw "az deployment group create failed (exit $deploymentExitCode)."
+        }
+        $json = $deploymentOutput -join [Environment]::NewLine
     }
     catch {
         Write-Verbose $_.Exception.Message
         $deploymentFailure = Write-DeploymentFailure $deploymentName
-        $priorityHint = ''
-        if ($targetWorkerPriority -eq 'Spot' -and $deploymentFailure -match '(?i)(AllocationFailed|ZonalAllocationFailed|OverconstrainedAllocationRequest|insufficient.*capacity|spot.*capacity)') {
-            $retry = if ($ParameterFile) { "set workerPriority = 'Regular' in $paramPath and run the deployment again" } else { 'rerun with -WorkerPriority Regular' }
-            $priorityHint = " Azure could not allocate the Spot worker. If Spot capacity is unavailable in this region, $retry. Regular costs more and is not evicted for Spot capacity."
-        }
+        $priorityHint = Get-SpotWorkerFailureHint `
+            -WorkerPriority $targetWorkerPriority `
+            -WorkerVmName $vmName `
+            -FailureRecords $script:DeploymentFailureRecords `
+            -DeploymentFailure $deploymentFailure `
+            -CreateFailure $deploymentCreateError `
+            -CustomParameterFile:(-not [string]::IsNullOrWhiteSpace($ParameterFile)) `
+            -ParameterPath $paramPath
         throw "Deployment '$deploymentName' failed.$priorityHint Fix the errors above and run the script again; it redeploys incrementally over the resources that were created."
     }
     $result = $json | ConvertFrom-Json
