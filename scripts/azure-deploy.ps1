@@ -25,7 +25,9 @@
       7. Prints the outputs and, with -PostDeploy, runs scripts/azure-post-deploy.ps1.
 
     -CostProfile picks the sizing: 'cheapest' (the default for environment names starting with
-    'dev') or 'standard' (the default otherwise). See costProfile in infra/main.bicep.
+    'dev'), 'standard' (the default otherwise) or 'minimal' (dev only: no private networking or NAT
+    gateway, a Spot worker run weekly). See costProfile in infra/main.bicep. An existing
+    environment moves to 'minimal' through scripts/azure-pause.ps1 first; this script says so.
 
     The worker VM's local administrator password is read from D365_WORKER_ADMIN_PASSWORD when set,
     otherwise prompted without echo. It reaches the template only through that process environment
@@ -113,7 +115,7 @@ param(
 
     # Sizing profile. Defaults to 'cheapest' for environment names starting with 'dev' and to
     # 'standard' otherwise. Ignored with -ParameterFile, which sets costProfile itself.
-    [ValidateSet('standard', 'cheapest')]
+    [ValidateSet('standard', 'cheapest', 'minimal')]
     [string]$CostProfile,
 
     # Convert existing resources whose new settings cannot be applied in place: worker disks whose
@@ -557,10 +559,12 @@ try {
         param($name, $default)
         if ($paramText -match "(?m)^\s*param\s+$name\s*=\s*'?([\w.-]*)'?\s*(//.*)?$" -and $Matches[1]) { $Matches[1] } else { $default }
     }
-    $targetCheapest = (& $paramValue 'costProfile' 'standard') -eq 'cheapest'
+    $targetProfile = & $paramValue 'costProfile' 'standard'
+    $targetMinimal = $targetProfile -eq 'minimal'
+    $targetCheapest = $targetProfile -in @('cheapest', 'minimal')
     $targetDiskType = & $paramValue 'workerDiskType' $(if ($targetCheapest) { 'StandardSSD_LRS' } else { 'Premium_LRS' })
     $targetPremiumRegistry = (& $paramValue 'enablePrivateNetworking' 'true') -ne 'false' -and -not $targetCheapest
-    Write-Verbose "Target settings: cheapest profile $targetCheapest, worker disk type $targetDiskType, Premium registry $targetPremiumRegistry."
+    Write-Verbose "Target settings: profile $targetProfile, worker disk type $targetDiskType, Premium registry $targetPremiumRegistry."
 
     function Assert-WorkerDeallocated {
         $power = Invoke-Az vm get-instance-view -g $ResourceGroup -n $vmName --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
@@ -573,6 +577,21 @@ try {
     $conversions = @()
     $prefix = "$WorkloadName-$EnvironmentName"
     $vmName = "vm-worker-$prefix"
+
+    # A VM's priority cannot change, a disk cannot shrink, and an incremental deployment leaves the
+    # NAT gateway and private endpoints billing. azure-pause.ps1 deletes exactly these, and the
+    # resume below recreates them with the minimal settings.
+    if ($targetMinimal) {
+        $leftovers = @(Invoke-Az resource list -g $ResourceGroup --query "[?type=='Microsoft.Network/natGateways' || type=='Microsoft.Network/privateEndpoints'].name" -o json | ConvertFrom-Json)
+        $vmPriority = Invoke-AzQuiet vm show -g $ResourceGroup -n $vmName --query "priority || 'Regular'" -o tsv
+        if ($LASTEXITCODE -eq 0 -and $vmPriority -ne 'Spot') { $leftovers += "$vmName ($vmPriority)" }
+        Write-Verbose "Resources the minimal profile replaces: $($leftovers -join ', ')"
+        if ($leftovers.Count -gt 0) {
+            $message = "The minimal profile cannot be applied in place to $($leftovers -join ', '): a VM cannot become Spot, its data disk cannot shrink, and the NAT gateway and private endpoints would keep billing. Run ./scripts/azure-pause.ps1 -ResourceGroup $ResourceGroup first (it keeps the bundles, secrets, identities and images), then run this script again with -CostProfile minimal."
+            if ($WhatIfOnly) { Write-Warning $message @script:WarnAtAllLevels } else { throw $message }
+        }
+    }
+
     $disks = @(Invoke-Az disk list -g $ResourceGroup --query "[?name=='osdisk-worker-$prefix' || name=='datadisk-worker-$prefix'].{id:id, name:name, sku:sku.name}" -o json | ConvertFrom-Json)
     $disksToConvert = @($disks | Where-Object { $_.sku -ne $targetDiskType })
     Write-Debug "Worker disks: $(@($disks | ForEach-Object { "$($_.name) $($_.sku)" }) -join ', ')"

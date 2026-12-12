@@ -23,8 +23,8 @@ param tags object = {}
 @description('Deploy the API (App Service plan, site, staging slot) and the alerts that watch it. Set false to stand up only the worker, storage, vaults and registry, for example when the subscription has no App Service quota yet. A later redeploy with true adds them.')
 param deployApi bool = true
 
-@description('standard: production sizing. cheapest: the lowest-cost settings that keep the same architecture, for dev and test (P0v3 plan, Standard SSD worker disks, Basic ACR without a private endpoint, availability test from 2 locations every 15 minutes). Explicit SKU parameters below override the profile.')
-@allowed(['standard', 'cheapest'])
+@description('standard: production sizing. cheapest: the lowest-cost settings that keep the same architecture, for dev and test (P0v3 plan, Standard SSD worker disks, Basic ACR without a private endpoint, availability test from 2 locations every 15 minutes). minimal: cheapest plus fewer always-on resources, for dev only (no private networking or NAT gateway, a Spot worker with its own public IP and no inbound rules, a 256 GB data disk, weekly acquisition runs, no freshness alert). Explicit parameters below override the profile.')
+@allowed(['standard', 'cheapest', 'minimal'])
 param costProfile string = 'standard'
 
 // ── API ────────────────────────────────────────────────────────────────────
@@ -65,8 +65,9 @@ param sourceRetentionDays int = 0
 
 // ── Worker ─────────────────────────────────────────────────────────────────
 param workerVmSize string = 'Standard_D8s_v5'
-@minValue(128)
-param workerDataDiskSizeGb int = 512
+@description('Worker data disk size in GB, at least 128. 0 uses the cost profile: 256 (minimal) or 512. Azure cannot shrink a disk; see infra/README.md before lowering it on an existing environment.')
+@minValue(0)
+param workerDataDiskSizeGb int = 0
 @description('Worker OS and data disk type. Empty uses the cost profile: Premium_LRS (standard) or StandardSSD_LRS (cheapest). Disks bill while the VM is deallocated.')
 @allowed(['', 'Premium_LRS', 'StandardSSD_LRS'])
 param workerDiskType string = ''
@@ -77,6 +78,14 @@ param workerAdminPassword string
 param workerRoot string = 'F:\\worker'
 @description('UTC hours at which acquisition runs start.')
 param workerScheduleHoursUtc array = [2]
+@description('Days on which acquisition runs start, for example [\'Sunday\']. Empty uses the cost profile: [\'Sunday\'] (minimal) or every day. With fewer than every day, the freshness alert is off, because log alerts cannot look back more than 2 days; the failed-run alert still applies.')
+param workerScheduleWeekDays array = []
+@description('Worker VM priority. Empty uses the cost profile: Spot (minimal) or Regular. A Spot worker costs about 80% less; when Azure evicts it or has no Spot capacity, the run fails, the failed-run alert fires and the next scheduled run tries again. Changing it on an existing VM needs azure-pause.ps1 first.')
+@allowed(['', 'Regular', 'Spot'])
+param workerPriority string = ''
+@description('Windows_Server applies Azure Hybrid Benefit to the worker (Windows Server licences with Software Assurance, or a Dev/Test subscription), billing it at the Linux rate. Empty pays the Windows licence by the hour.')
+@allowed(['', 'Windows_Server'])
+param workerLicenseType string = ''
 @minValue(1)
 @maxValue(23)
 param workerRunTimeoutHours int = 6
@@ -84,7 +93,7 @@ param workerRunTimeoutHours int = 6
 param workerSchedulerEnabled bool = false
 
 // ── Networking ─────────────────────────────────────────────────────────────
-@description('Private endpoints for Storage, Key Vault and ACR with public access disabled, and VNet integration for the API. The VNet, worker subnet and NAT gateway are always created.')
+@description('Private endpoints for Storage, Key Vault and ACR with public access disabled, and VNet integration for the API. The VNet and worker subnet are always created. Ignored (always off) in the minimal profile.')
 param enablePrivateNetworking bool = true
 param vnetAddressPrefix string = '10.40.0.0/22'
 param appSubnetPrefix string = '10.40.0.0/26'
@@ -105,12 +114,21 @@ param freshnessWindow string = 'P2D'
 param authFailureThreshold int = 50
 
 var namePrefix = '${workloadName}-${environmentName}'
-var cheapest = costProfile == 'cheapest'
+var minimal = costProfile == 'minimal'
+// minimal keeps every cheapest setting.
+var cheapest = costProfile == 'cheapest' || minimal
+var privateNetworking = enablePrivateNetworking && !minimal
+// Without private networking the API has no VNet integration, so only the worker needs egress: a
+// NAT gateway bills around the clock, a public IP on the worker NIC (inbound still denied) does not.
+var workerPublicIp = minimal
+var effectiveWorkerDataDiskSizeGb = workerDataDiskSizeGb > 0 ? max(workerDataDiskSizeGb, 128) : (minimal ? 256 : 512)
+var effectiveWorkerScheduleWeekDays = empty(workerScheduleWeekDays) && minimal ? ['Sunday'] : workerScheduleWeekDays
+var effectiveWorkerPriority = empty(workerPriority) ? (minimal ? 'Spot' : 'Regular') : workerPriority
 var effectiveApiPlanSku = empty(apiPlanSku) ? (cheapest ? 'P0v3' : 'P1v3') : apiPlanSku
 var effectiveWorkerDiskType = empty(workerDiskType) ? (cheapest ? 'StandardSSD_LRS' : 'Premium_LRS') : workerDiskType
 // Premium ACR exists only for its private endpoint. The cheapest profile uses Basic and pulls over
 // the registry's public endpoint with the API identity (anonymous pull and the admin user stay off).
-var registryPrivateEndpoint = enablePrivateNetworking && !cheapest
+var registryPrivateEndpoint = privateNetworking && !cheapest
 // Storage account and registry names allow only lowercase letters and digits.
 var compactName = toLower(replace(replace('${workloadName}${environmentName}', '-', ''), '_', ''))
 var suffix = take(uniqueString(resourceGroup().id, namePrefix), 6)
@@ -138,6 +156,7 @@ module network 'modules/network.bicep' = {
     appSubnetPrefix: appSubnetPrefix
     privateEndpointSubnetPrefix: privateEndpointSubnetPrefix
     workerSubnetPrefix: workerSubnetPrefix
+    deployNatGateway: !workerPublicIp
   }
 }
 
@@ -150,7 +169,7 @@ module identities 'modules/identities.bicep' = {
   }
 }
 
-var privateEndpointSubnetId = enablePrivateNetworking ? network.outputs.privateEndpointSubnetId : ''
+var privateEndpointSubnetId = privateNetworking ? network.outputs.privateEndpointSubnetId : ''
 
 module storage 'modules/storage.bicep' = {
   name: 'storage'
@@ -168,11 +187,11 @@ module storage 'modules/storage.bicep' = {
     rejectedRetentionDays: rejectedRetentionDays
     runReportRetentionDays: runReportRetentionDays
     sourceRetentionDays: sourceRetentionDays
-    enablePrivateNetworking: enablePrivateNetworking
+    enablePrivateNetworking: privateNetworking
     allowedSubnetIds: [network.outputs.workerSubnetId, network.outputs.appSubnetId]
     allowedIpRanges: storageAllowedIpRanges
     privateEndpointSubnetId: privateEndpointSubnetId
-    blobDnsZoneId: enablePrivateNetworking ? network.outputs.blobDnsZoneId : ''
+    blobDnsZoneId: privateNetworking ? network.outputs.blobDnsZoneId : ''
     workspaceId: monitoring.outputs.workspaceId
   }
 }
@@ -186,10 +205,10 @@ module apiVault 'modules/keyVault.bicep' = {
     tags: allTags
     name: take('kv-api-${environmentName}-${suffix}', 24)
     secretReaderPrincipalIds: [identities.outputs.apiPrincipalId]
-    enablePrivateNetworking: enablePrivateNetworking
+    enablePrivateNetworking: privateNetworking
     allowedSubnetIds: [network.outputs.appSubnetId]
     privateEndpointSubnetId: privateEndpointSubnetId
-    vaultDnsZoneId: enablePrivateNetworking ? network.outputs.vaultDnsZoneId : ''
+    vaultDnsZoneId: privateNetworking ? network.outputs.vaultDnsZoneId : ''
     workspaceId: monitoring.outputs.workspaceId
   }
 }
@@ -204,10 +223,10 @@ module workerVault 'modules/keyVault.bicep' = {
     tags: allTags
     name: take('kv-wrk-${environmentName}-${suffix}', 24)
     secretReaderPrincipalIds: [identities.outputs.workerPrincipalId]
-    enablePrivateNetworking: enablePrivateNetworking
+    enablePrivateNetworking: privateNetworking
     allowedSubnetIds: [network.outputs.workerSubnetId]
     privateEndpointSubnetId: privateEndpointSubnetId
-    vaultDnsZoneId: enablePrivateNetworking ? network.outputs.vaultDnsZoneId : ''
+    vaultDnsZoneId: privateNetworking ? network.outputs.vaultDnsZoneId : ''
     workspaceId: monitoring.outputs.workspaceId
   }
 }
@@ -248,8 +267,8 @@ module api 'modules/apiApp.bicep' = if (deployApi) {
     artifactContainerName: storage.outputs.artifactContainerName
     keyRegistryContainerName: storage.outputs.keyRegistryContainerName
     allowedIngressCidrs: allowedIngressCidrs
-    enablePrivateNetworking: enablePrivateNetworking
-    appSubnetId: enablePrivateNetworking ? network.outputs.appSubnetId : ''
+    enablePrivateNetworking: privateNetworking
+    appSubnetId: privateNetworking ? network.outputs.appSubnetId : ''
     workspaceId: monitoring.outputs.workspaceId
   }
 }
@@ -263,12 +282,16 @@ module worker 'modules/worker.bicep' = {
     subnetId: network.outputs.workerSubnetId
     workerIdentityId: identities.outputs.workerIdentityId
     vmSize: workerVmSize
-    dataDiskSizeGb: workerDataDiskSizeGb
+    dataDiskSizeGb: effectiveWorkerDataDiskSizeGb
     diskType: effectiveWorkerDiskType
     adminUsername: workerAdminUsername
     adminPassword: workerAdminPassword
     workerRoot: workerRoot
     scheduleHoursUtc: workerScheduleHoursUtc
+    scheduleWeekDays: effectiveWorkerScheduleWeekDays
+    priority: effectiveWorkerPriority
+    licenseType: workerLicenseType
+    publicIp: workerPublicIp
     runTimeoutHours: workerRunTimeoutHours
     schedulerEnabled: workerSchedulerEnabled
     workspaceId: monitoring.outputs.workspaceId
@@ -289,6 +312,8 @@ module alerts 'modules/alerts.bicep' = if (deployApi) {
     planId: api!.outputs.planId
     schedulerId: worker.outputs.schedulerId
     freshnessWindow: freshnessWindow
+    // Log alerts look back at most 2 days, so a schedule that skips days cannot have one.
+    freshnessAlert: empty(effectiveWorkerScheduleWeekDays) || length(effectiveWorkerScheduleWeekDays) == 7
     authFailureThreshold: authFailureThreshold
     availabilityTestCheap: cheapest
   }
@@ -314,3 +339,5 @@ output workerRunTimeoutHours int = workerRunTimeoutHours
 output costProfile string = costProfile
 output apiPlanSku string = effectiveApiPlanSku
 output workerDiskType string = effectiveWorkerDiskType
+output privateNetworking bool = privateNetworking
+output workerPriority string = effectiveWorkerPriority

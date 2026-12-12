@@ -55,20 +55,40 @@ Do not restore or deploy the old `D365_INDEX_URL`, `D365_INDEX_UPLOAD_KEYS` or
 sets it, defaulting to `cheapest` for environment names starting with `dev` and `standard`
 otherwise; `main.dev.bicepparam` uses `cheapest`.
 
-| Setting | `standard` | `cheapest` |
-| --- | --- | --- |
-| App Service plan (`apiPlanSku` overrides) | P1v3, 8 GB | P0v3, 4 GB |
-| Worker OS and data disks (`workerDiskType` overrides) | Premium SSD | Standard SSD |
-| Container registry | Premium with a private endpoint | Basic, no private endpoint; the API pulls with its identity over the public endpoint |
-| `/live` availability test | 3 locations every 5 minutes | 2 locations every 15 minutes |
+| Setting | `standard` | `cheapest` | `minimal` (dev only) |
+| --- | --- | --- | --- |
+| App Service plan (`apiPlanSku` overrides) | P1v3, 8 GB | P0v3, 4 GB | P0v3, 4 GB |
+| Worker OS and data disks (`workerDiskType` overrides) | Premium SSD | Standard SSD | Standard SSD |
+| Worker data disk (`workerDataDiskSizeGb` overrides) | 512 GB | 512 GB | 256 GB |
+| Worker VM (`workerPriority` overrides) | Regular | Regular | Spot, deallocated on eviction |
+| Acquisition runs (`workerScheduleWeekDays` overrides) | Daily | Daily | Sundays; no freshness alert |
+| Container registry | Premium with a private endpoint | Basic, no private endpoint; the API pulls with its identity over the public endpoint | As `cheapest` |
+| Private networking (`enablePrivateNetworking`) | On | On | Off, whatever the parameter says |
+| Worker egress | NAT gateway | NAT gateway | Public IP on the worker NIC; the subnet NSG still denies all inbound |
+| `/live` availability test | 3 locations every 5 minutes | 2 locations every 15 minutes | As `cheapest` |
 
-The rough monthly difference in West Europe is about $470 for `standard` and $290 for `cheapest`,
-with the worker VM running about 3 hours a night. P0v3 is the smallest plan with slots; the
+The rough monthly cost in West Europe at list prices is about $470 for `standard` and $290 for
+`cheapest`, with the worker VM running about 3 hours a night, and about $120 for `minimal`, most of
+it the P0v3 plan and the worker disks. `workerLicenseType=Windows_Server` applies Azure Hybrid
+Benefit to the worker in any profile (Windows Server licences with Software Assurance, or a Dev/Test
+subscription) and bills it at the Linux rate.
+
+`minimal` trades away things production needs: Storage and Key Vault accept public traffic (still
+Entra ID only), a Spot eviction or a lack of Spot capacity fails that run (the failed-run alert
+fires and the next scheduled run retries), and the index can be up to a week old. Log alerts cannot
+look back more than 2 days, so with runs on fewer than every day the freshness alert is not deployed.
+Pass `workerScheduleWeekDays` with all seven days to get daily runs and the alert back. P0v3 is the smallest plan with slots; the
 staging slot shares its 4 GB during a deployment, so if the memory alert fires or the slot fails
 to become ready, set `apiPlanSku=P1v3`. Storage and Key Vault keep their private endpoints in both
 profiles because organization policies commonly require them.
 
-Moving an existing environment between profiles: the plan, registry SKU and availability test
+Moving an existing environment to `minimal`: a VM cannot change priority, a disk cannot shrink,
+and an incremental deployment would leave the NAT gateway and private endpoints billing. Run
+`azure-pause.ps1` first, which deletes exactly those, then `azure-deploy.ps1 -CostProfile minimal`
+as the resume; `azure-deploy.ps1` stops with that advice when it finds them. The worker needs
+`azure-post-deploy.ps1 -Step SetupWorker,PrepareWorker` afterwards, as after any resume.
+
+Moving an existing environment between `standard` and `cheapest`: the plan, registry SKU and availability test
 update in place, but a disk's type only changes while the VM is deallocated, and a Premium registry
 cannot drop to Basic while it has a private endpoint. `azure-deploy.ps1` detects both and stops;
 rerun it with `-ReplaceIncompatible` to convert them (disk contents and images are kept).

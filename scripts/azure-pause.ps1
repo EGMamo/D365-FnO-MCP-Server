@@ -11,7 +11,7 @@
 
     Deleted (these are what cost money while nothing runs):
       App Service app, staging slot and plan; worker VM with its NIC, OS disk and data disk;
-      NAT gateway and its public IP; private endpoints; availability test and alert rules.
+      NAT gateway and public IPs (its own and the minimal profile's worker IP); private endpoints; availability test and alert rules.
       Every GitHub federated credential on the deploy identity, so no GitHub repository can sign
       in to the subscription while it is paused (scripts/azure-github-trust.ps1 adds one back).
     Kept (free or a few dollars a month):

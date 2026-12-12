@@ -1,6 +1,7 @@
 // Private Windows acquisition worker and its scheduler.
 //
-// The VM has no public IP and no inbound rules. It is deallocated outside
+// The VM has no inbound rules, and no public IP unless `publicIp` gives it one for
+// egress in place of the NAT gateway. It is deallocated outside
 // acquisition windows. A Logic App starts it on schedule, runs one
 // `d365-fno-mcp-server acquire` cycle through managed Run Command with a unique
 // run ID, records the outcome and always deallocates it again. The worker's
@@ -22,8 +23,7 @@ param workerIdentityId string
 @description('VM size. Size for the SDK set (~16 GB extracted), XRef restore, the candidate DB and validation.')
 param vmSize string
 
-@description('Data disk for worker scratch (SDK, XRef restore, candidate DB), in GB.')
-@minValue(128)
+@description('Data disk for worker scratch (SDK, XRef restore, candidate DB), in GB. main.bicep resolves the profile default.')
 param dataDiskSizeGb int
 
 @description('Storage type of the OS and data disks: Premium_LRS or StandardSSD_LRS.')
@@ -39,6 +39,19 @@ param workerRoot string
 @description('UTC hours at which the scheduler starts an acquisition run, for example [2].')
 param scheduleHoursUtc array
 
+@description('Days on which runs start, for example [\'Sunday\']. Empty runs every day.')
+param scheduleWeekDays array
+
+@description('Regular or Spot. A Spot VM is deallocated on eviction, like the scheduler does after a run.')
+param priority string
+
+@description('Windows_Server applies Azure Hybrid Benefit; empty pays the Windows licence by the hour.')
+@allowed(['', 'Windows_Server'])
+param licenseType string
+
+@description('Give the NIC a Standard public IP for outbound traffic, for subnets without a NAT gateway. The subnet NSG still denies all inbound traffic.')
+param publicIp bool
+
 @description('Whether scheduled runs are on. A new environment starts with them off until a first acquisition succeeds.')
 param schedulerEnabled bool
 
@@ -51,6 +64,16 @@ param workspaceId string
 
 var vmContributor = '9980e02c-c2be-4d73-94e8-173b1dc7cf3c'
 
+resource workerIp 'Microsoft.Network/publicIPAddresses@2024-05-01' = if (publicIp) {
+  name: 'pip-worker-${namePrefix}'
+  location: location
+  tags: tags
+  sku: { name: 'Standard' }
+  properties: {
+    publicIPAllocationMethod: 'Static'
+  }
+}
+
 resource nic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
   name: 'nic-worker-${namePrefix}'
   location: location
@@ -62,6 +85,7 @@ resource nic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
         properties: {
           privateIPAllocationMethod: 'Dynamic'
           subnet: { id: subnetId }
+          publicIPAddress: publicIp ? { id: workerIp!.id } : null
         }
       }
     ]
@@ -78,6 +102,11 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' = {
   }
   properties: {
     hardwareProfile: { vmSize: vmSize }
+    priority: priority
+    evictionPolicy: priority == 'Spot' ? 'Deallocate' : null
+    // -1: evicted only for capacity, never for price.
+    billingProfile: priority == 'Spot' ? { maxPrice: -1 } : null
+    licenseType: empty(licenseType) ? null : licenseType
     securityProfile: {
       securityType: 'TrustedLaunch'
       uefiSettings: { secureBootEnabled: true, vTpmEnabled: true }
@@ -233,13 +262,15 @@ resource scheduler 'Microsoft.Logic/workflows@2019-05-01' = {
         Schedule: {
           type: 'Recurrence'
           recurrence: {
-            frequency: 'Day'
+            frequency: empty(scheduleWeekDays) ? 'Day' : 'Week'
             interval: 1
             timeZone: 'UTC'
             // A recurrence without a start time also runs once whenever the workflow is saved or
             // enabled. A start time in the past only anchors the schedule.
             startTime: '2026-01-01T00:00:00Z'
-            schedule: { hours: scheduleHoursUtc, minutes: [0] }
+            schedule: empty(scheduleWeekDays)
+              ? { hours: scheduleHoursUtc, minutes: [0] }
+              : { weekDays: scheduleWeekDays, hours: scheduleHoursUtc, minutes: [0] }
           }
           runtimeConfiguration: {
             concurrency: { runs: 1, maximumWaitingRuns: 1 }
