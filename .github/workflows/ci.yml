@@ -215,16 +215,16 @@ jobs:
         run: |
           set -euo pipefail
           KEY=$(openssl rand -hex 32)
-          docker run -d --name mcp-empty -e MCP_API_KEYS="ci=$KEY" d365-fno-mcp-server:ci
+          docker run -d --name mcp-empty -p 8081:8080 -e MCP_API_KEYS="ci=$KEY" d365-fno-mcp-server:ci
           for _ in $(seq 1 30); do
-            if [ "$(docker inspect -f '{{.State.Running}}' mcp-empty)" != "true" ]; then break; fi
-            sleep 1
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/live || true)" = "200" ]; then break; fi
+            sleep 2
           done
-          if [ "$(docker inspect -f '{{.State.Running}}' mcp-empty)" = "true" ]; then
-            echo "The container must fail closed when the artifact store is empty."
-            exit 1
-          fi
-          docker logs mcp-empty 2>&1 | grep -q 'no active validated bundle'
+          curl -fsS http://127.0.0.1:8081/live | grep -q '"status":"alive"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/health)" = "503"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8081/mcp \
+            -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')" = "503"
           docker run -d --name mcp -p 8080:8080 \
             -e MCP_API_KEYS="ci=$KEY" \
             -e D365_ARTIFACT_STORE_PATH= \
