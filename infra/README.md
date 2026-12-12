@@ -93,6 +93,26 @@ and an incremental deployment would leave the NAT gateway and private endpoints 
 `azure-pause.ps1` first, which deletes exactly those, then `azure-deploy.ps1 -CostProfile minimal`
 as the resume; `azure-deploy.ps1` stops with that advice when it finds them. The worker needs
 `azure-post-deploy.ps1 -Step SetupWorker,PrepareWorker` afterwards, as after any resume.
+Fresh minimal deployments do not create private DNS zones. An older minimal deployment redeployed
+incrementally may still have the three zones from its earlier private-networking configuration:
+incremental deployments do not delete resources omitted from the template, and `azure-pause.ps1`
+keeps DNS zones. After confirming no remaining private endpoint or other workload uses them, remove
+their virtual network links and then the zones:
+
+```powershell
+$resourceGroup = '<resource-group>'
+$zones = @('privatelink.blob.core.windows.net', 'privatelink.vaultcore.azure.net', 'privatelink.azurecr.io')
+foreach ($zone in $zones) {
+    $links = az network private-dns link vnet list -g $resourceGroup -z $zone --query '[].name' -o tsv
+    foreach ($link in $links) {
+        az network private-dns link vnet delete -g $resourceGroup -z $zone -n $link --yes
+    }
+    az network private-dns zone delete -g $resourceGroup -n $zone --yes
+}
+```
+
+These are the public Azure zone names; use the actual names from
+`az network private-dns zone list -g <resource-group>` in other Azure clouds.
 
 Moving an existing environment between `standard` and `cheapest`: the plan, registry SKU and availability test
 update in place, but a disk's type only changes while the VM is deallocated, and a Premium registry

@@ -27,13 +27,14 @@ describe('minimal infrastructure profile', () => {
 
   it('exposes an explicit worker priority and explains how to recover from Spot capacity failures', () => {
     const deploy = read('scripts/azure-deploy.ps1');
+    const deployHelpers = read('scripts/azure-deploy-helpers.ps1');
     const main = read('infra/main.bicep');
     const docs = read('infra/README.md');
 
     expect(deploy).toMatch(/\[ValidateSet\('Regular', 'Spot'\)\]\s*\[string\]\$WorkerPriority/);
     expect(deploy).toContain('"param workerPriority = $(ConvertTo-BicepString $WorkerPriority)"');
-    expect(deploy).toContain('Azure could not allocate the Spot worker');
-    expect(deploy).toContain('rerun with -WorkerPriority Regular');
+    expect(deploy).toContain('Get-SpotWorkerFailureHint');
+    expect(deployHelpers).toContain('SkuNotAvailable');
     expect(main).toContain("@allowed(['', 'Regular', 'Spot'])");
     expect(docs).toContain('-WorkerPriority Regular');
     expect(docs).toMatch(/Spot capacity[\s\S]*Regular[\s\S]*costs more/i);
