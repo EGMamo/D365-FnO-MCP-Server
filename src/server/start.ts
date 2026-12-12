@@ -6,7 +6,11 @@ import { openDb, openDbReadOnly, getMeta, INDEX_SCHEMA_VERSION, META_KEYS, type 
 import { buildSessionInstructions } from '../indexer/appVersion.js';
 import { TOOL_FIRST_GUIDANCE } from './toolGuidance.js';
 import { readIndexApplicationVersion } from '../indexer/buildIndex.js';
-import { materializeAzureArtifactIndex, prepareArtifactBackedIndex } from './artifactStartup.js';
+import {
+  materializeAzureArtifactIndex,
+  NoActiveArtifactBundleError,
+  prepareArtifactBackedIndex,
+} from './artifactStartup.js';
 import { setSourceFileReads } from '../indexer/sourceFiles.js';
 import { startHttpServer, type SessionContext } from './httpTransport.js';
 import { createKeyAdminRouter } from './adminRoutes.js';
@@ -41,6 +45,7 @@ import { registerWithFileTargets } from '../workspace/fileTargets.js';
 
 /** How long a graceful shutdown may take before the process exits regardless. */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
+const ARTIFACT_STARTUP_RETRY_MS = 10_000;
 
 /** Boots the MCP server over authenticated HTTP. */
 export async function startServer(): Promise<void> {
@@ -306,12 +311,24 @@ export async function startServer(): Promise<void> {
 
   if (hosted) {
     // Listen first so the platform sees a live but unready replica while the
-    // bundle is materialized and validated; fail closed if that does not succeed.
-    void activateArtifactIndex()
-      .then(() => {
-        openIndex();
-        logger.info('MCP server ready', { indexDbPath: config.indexDbPath });
-      })
+    // bundle is materialized and validated. An empty store may be populated later.
+    const activateWhenAvailable = async () => {
+      for (;;) {
+        try {
+          await activateArtifactIndex();
+          openIndex();
+          logger.info('MCP server ready', { indexDbPath: config.indexDbPath });
+          return;
+        } catch (error) {
+          if (!(error instanceof NoActiveArtifactBundleError)) throw error;
+          logger.warn('No active validated artifact bundle; retrying startup', {
+            retryAfterMs: ARTIFACT_STARTUP_RETRY_MS,
+          });
+          await new Promise((resolve) => setTimeout(resolve, ARTIFACT_STARTUP_RETRY_MS));
+        }
+      }
+    };
+    void activateWhenAvailable()
       .catch((error: unknown) => {
         logger.fatal('Artifact startup failed; refusing to serve', {
           error: error instanceof Error ? error.message : String(error),

@@ -161,10 +161,12 @@ The hosted API needs:
 
 It does not accept `D365_INDEX_URL`, upload keys, publish SAS URLs or index packages from clients.
 Health becomes ready only after a valid active database is available.
-When `D365_ARTIFACT_STORE_PATH` is configured, startup requires an active pointer, validates the
-entire referenced bundle, stages its database at `D365_INDEX_DB_PATH`, and opens that local file
-read-only. Any contract, compatibility, capability, checksum or SQLite failure aborts startup and
-leaves the previous local snapshot untouched.
+When `D365_ARTIFACT_STORE_PATH` is configured, startup validates the entire bundle referenced by the
+active pointer, stages its database at `D365_INDEX_DB_PATH`, and opens that local file read-only. If
+there is no active validated bundle yet, the API keeps its listener live but unready and retries
+activation every 10 seconds; health remains 503 and authenticated MCP requests are refused until
+validation succeeds. Any contract, compatibility, capability, checksum or SQLite failure aborts
+startup and leaves the previous local snapshot untouched.
 
 ## Client connection
 
