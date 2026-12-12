@@ -76,8 +76,8 @@ Set these in the environment or in a `.env` file in the folder you start the gat
 | `D365_GATEWAY_TOKEN` | _(generated)_ | Bearer token your agent presents. At least 32 characters, no whitespace, not a documentation placeholder; `openssl rand -hex 32` makes one. When unset, the gateway generates one and keeps it in a token file (see [Token](#3-start-and-find-the-token)). |
 | `D365_APP_VERSION` | _(empty)_ | Four-part application version of your own `PackagesLocalDirectory`, e.g. `10.0.2645.136`. The gateway declares it to the hosted server in `X-D365-Client-Sdk-Version`, which tells the agent when its index describes a different application version (see [SDK version warnings](../README.md#sdk-version-warnings)). A version your agent's client declares itself takes precedence. A value that is not printable ASCII of 64 characters or fewer is not sent, with a warning. |
 | `D365_GATEWAY_PRIVATE_PREFIXES` | _(empty)_ | Comma-separated name prefixes (for example your customer prefix) that must never be sent to the hosted server. See [Privacy](#privacy). |
-| `D365_GATEWAY_FORWARD_POLICY` | `open` | `open` forwards names as before (the prefix checks still apply). `allowlist` forwards only names the standard index knows: an object, or a member of one (`CustTable.insert`). Anything else is treated like a private name, so without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` nothing is forwarded. See [Privacy](#privacy). |
-| `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application, built with `index` (the file `serve` uses). The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
+| `D365_GATEWAY_FORWARD_POLICY` | `open` | `open` forwards names as before (the prefix checks still apply). `allowlist` forwards only names the standard index knows: an object, or a member it declares (`CustTable.find`). Anything else is treated like a private name, so without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` no call that names anything is forwarded. The standard index must be the hosted standard bundle, never an index that holds customer models. See [Privacy](#privacy). |
+| `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application: the `d365_index.db` of the validated bundle the hosted server serves (see [Standard index](#standard-index) for where it comes from and how to check it). The `index` command no longer builds one. The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
 | `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. SQL Server selects the rows: the gateway reads `dbo.Names` once, sends the IDs of the custom objects back as one JSON parameter and counts and streams only the `dbo.References` rows whose source or target is one of them (`OPENJSON`, so compatibility level 130 or later). When no `Names` row is a custom object, the import is a proven empty one. Older `SysXRef*` schemas, or a database without `OPENJSON`, fail instead of being read in full. Each SQL request times out after 2 minutes and the whole import after 3. A failure or timeout is logged, rolls the read back and keeps the previous import. The string is never logged. |
 | `D365_GATEWAY_UPSTREAM_TIMEOUT_MS` | `15000` | How long to wait for the hosted server before falling back to local results with a warning. 1000 to 120000. |
 | `D365_GATEWAY_REINDEX_TTL_MS` | `30000` | Longest the custom index is served without a re-check, in case the file watcher misses a change. 1000 to 3600000. |
@@ -296,8 +296,31 @@ are not registered in the gateway, and a hosted server refuses them.
 Forwarded tools are answered by the hosted index alone, so they cannot see custom objects: a custom
 role is missing from `find_security_path`, and `create_data_entity` does not know a custom table.
 Set `D365_GATEWAY_STANDARD_INDEX_DB_PATH` to an index of the standard application to fix that: the
-database of a bundle the hosted worker built (full local indexes are no longer built on developer
-machines), replaced when you move to a new application version. `setup` does not offer this setting.
+database of a bundle the hosted worker built, replaced when you move to a new application version.
+`setup` does not offer this setting, and no command on the developer machine builds or downloads it:
+the `index` command is retired ("No longer supported"), and an index built over a developer
+`PackagesLocalDirectory` would also hold your own models.
+
+Where the file comes from, and how to check it:
+
+1. **Source.** The hosted worker (`acquire`, then `prepare-bundle`) builds each bundle from the UDE
+   packages it acquires for one application version and publishes it to the artifact store (see
+   [Azure artifact contract](azure-artifact-contract.md)). The file is the bundle member
+   `bundles/<bundle hash>/d365_index.db`; use the bundle that `deployment-pointers.json` lists as
+   `active`, the one the hosted server serves. Ask whoever operates the hosted server for a copy: reading
+   the artifact store needs their access.
+2. **Same bundle as the hosted server.** The bundle ID (`sha256:<hash>`) must equal
+   `artifact.bundleId` in the hosted server's `GET /status`. The folder name is the 64-character
+   hash without the `sha256:` prefix. Run `node scripts/mcp-deploy-smoke.mjs
+   --status-baseline --url <hosted url>` to print the bundle ID (with the key in `MCP_SMOKE_API_KEY`).
+3. **Unchanged file.** The SHA-256 of the copied file must equal `index.sha256` in that bundle's
+   `manifest.json`, and `d365.applicationVersion` there must match your `D365_APP_VERSION`.
+4. **Standard models only.** Use the manifest's `provenance` entries to confirm with the hosted
+   server operator that every input is a standard package before using the bundle with
+   `D365_GATEWAY_FORWARD_POLICY=allowlist`. See [the allowlist](#privacy).
+
+Keep the file on local disk (not a network share) and replace it, with the same checks, when the
+hosted server moves to a new bundle.
 
 The gateway opens the file read-only and lays the custom index over it through views on a second
 connection: each of `ax_objects`, `ax_fields`, `ax_methods`, `ax_enum_values`, `ax_datasources`,
@@ -450,8 +473,9 @@ the hosted server for most tools, and those arguments can contain custom object 
 | `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source`, `convert_security_customizations`, any call with custom content | Never. |
 
 - Resource reads (the `d365kb://` knowledge base) and prompt requests are relayed to the hosted
-  server with their URI and arguments, without the prefix check below. One that carries custom
-  content is refused instead.
+  server with their URI and arguments, without the prefix check or the forward policy below (their
+  values are knowledge-base slugs, not object names). One that carries custom content is refused
+  instead.
 
 **Custom content never leaves the machine**
 
@@ -467,26 +491,57 @@ counts as carrying custom content when:
     (`<Field Name="x">`), a self-closing tag (`<Methods />`) or an AOT element (`<AxTable`, `<AxClass`, ...).
     A lone `<Name>` is not markup, so a .NET type such as `List<String>` still goes through. The same
     markup counts when it is entity-escaped (`&lt;AxClass&gt;`, `&#60;`, `&#x3C;`) or percent-encoded
-    (`%3CAxClass%3E`);
-  - multi-line X++ source: a line break (including U+2028, U+2029 and NEL) together with `;`, `{` or
-    `}`. A one-line message with a semicolon still goes through;
+    (`%3CAxClass%3E`), up to three levels deep (`&amp;lt;AxClass`, `%253CAxClass`), or when a base64
+    run of 16 or more characters (standard or URL-safe, UTF-8 or UTF-16) decodes to such markup.
+    Ordinary encoded text such as `Cust%20Table`, `Cust%2520Table` or `R&amp;D` still goes through, and
+    so does base64 that decodes to anything else;
+  - X++ source: a line break (including U+2028, U+2029 and NEL) together with `;`, `{` or `}`; or, on
+    one line, `ttsbegin;`, `ttscommit;` or `ttsabort;`, or a `select` or `while select` statement (at
+    the start of the text or after `;`, `{` or `}`) that ends in `;` or `{` and carries an X++ cue: a
+    select option such as `firstonly` or `forupdate`, `==`, `!=`, `::`, or member access after `where`
+    or `join` (`where custTable.AccountNum`). A one-line message with a semicolon, such as
+    `Please select the customer; then post.`, still goes through;
   - longer than 4096 characters.
 
+A call whose arguments are nested deeper than 32 levels is not scanned to the end, so it is withheld
+in the same way; the warning or error then says it was the nesting depth, not custom content.
+
 Limits: a short value that matches none of these still goes upstream when the route forwards it. That
-covers one-line X++ (`select firstOnly custTable;`), XML encoded in other ways (base64, double
-escaping), and prose that describes custom code. Keep such content out of free-text arguments of
-hosted tools, or combine this check with `D365_GATEWAY_PRIVATE_PREFIXES`. In the other direction,
-multi-line prose with `;`, `{` or `}`, or HTML such as `<br/>`, counts as custom content too: a
-forwarded tool then answers locally or refuses, and a merge tool returns only local results.
+covers other one-line X++ (an assignment such as `x = y + 1;`, a call such as `custTable.update();`,
+a bare `select custTable;` or `select count(RecId) from custTable;` without one of the cues, or a
+statement without its `;`), one-line X++ that does not start the text or follow `;`, `{` or `}`
+(`Explain: select firstonly custTable where ...;`), X++ that is percent- or base64-encoded (only
+encoded XML is decoded), XML escaped more than three levels deep or encoded in other ways (base64
+of escaped XML, shorter than 16 characters, compressed, or split across arguments), and prose that
+describes custom code. Keep such content out of free-text arguments of hosted tools, or combine this
+check with `D365_GATEWAY_PRIVATE_PREFIXES` or `D365_GATEWAY_FORWARD_POLICY=allowlist`.
+
+In the other direction, these count as custom content too, so a forwarded tool answers locally or
+refuses, and a merge tool returns only local results:
+
+- multi-line prose or messages with `;`, `{` or `}` (an infolog text such as `Cannot post voucher {1}.`
+  followed by a second line);
+- HTML such as `<b>bold</b>` or `<br/>`;
+- a one-line SQL statement that ends in `;` and names a column after `where`
+  (`select AccountNum from CustTable where CustTable.Blocked = 0;`);
+- a sentence that writes `ttsbegin;`, `ttscommit;` or `ttsabort;`, including a knowledge-base sample
+  that is only that line;
+- a sentence that starts with `select` and reads like a statement, such as
+  `Select firstonly returns one record; use it for lookups.`, `Select forupdate locks the row; be careful.`,
+  `select NoYes::Yes; then save.` or `select the line where order.Status is open; then confirm.`
 
 What happens then:
 
 | Route | Result |
 | --- | --- |
 | Forwarded tool the gateway can run itself (it has a local handler) | Answered locally, from the custom index (and the standard index, if any), with a `hosted lookup skipped: the arguments contain custom content ...` warning. References to standard objects cannot be resolved without a standard index. |
-| Forwarded tool with no local handler | Error result (`isError: true`, one text item): "Not sent to the hosted server: the arguments contain custom content (XML markup, multi-line X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only." |
-| Owner-routed and merged tools | The local answer with the same warning; hosted calls a merge builds itself are checked too. |
-| Prompt request or resource read | MCP error `InvalidParams`: "Not sent to the hosted server: the request contains custom content ...". |
+| Forwarded tool with no local handler | Error result (`isError: true`, one text item): "Not sent to the hosted server: the arguments contain custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only." For arguments nested too deep: "Not sent to the hosted server: the call has arguments nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content, and this tool is answered by the hosted server only." |
+| Owner-routed and merged tools | The local answer with the same warning; hosted calls a merge builds itself are checked too. For arguments nested too deep, the warning is `hosted lookup skipped: the call has arguments nested deeper than 32 levels, ...` instead, also when a private-prefix or allowlist check would have matched. |
+| Prompt request or resource read | MCP error `InvalidParams`: "Not sent to the hosted server: the request contains custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine." A nesting-depth variant exists but cannot normally be reached: prompt arguments and resource URIs are plain strings. |
+
+On routes that may send the original arguments upstream, they are checked for custom content once
+and the result is reused; that check runs before the private-prefix and allowlist checks, so its
+reason is the one reported. Local-only and layered local routes do not need this check.
 
 Local mode sends nothing anywhere, so it is unaffected. The result contracts are unchanged: the first
 item is the tool's usual compact JSON or text, and the warning is the usual trailing
@@ -522,8 +577,64 @@ With a standard index configured, `allowlist` inverts the rule: a call is forwar
 name in its arguments is verifiable standard metadata (an object of the standard index, or a member of
 one, like `CustTable.insert`). A custom name with no prefix at all, or with a postfix, stays local with
 the same warnings. It is deliberately strict: a free-text search is held back too unless every word is
-an object name, and without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` nothing can be verified, so nothing
-is forwarded (the startup log says so). `D365_GATEWAY_PRIVATE_PREFIXES` still applies when both are set.
+an object name, and without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` nothing can be verified, so no call
+that names anything is forwarded (the startup log says so); a call without string arguments, such as
+`list_packages`, still is. `D365_GATEWAY_PRIVATE_PREFIXES` still applies when both are set, and the
+custom-content check runs first: a call with pasted XML or nested too deep reports that, not the allowlist.
+
+**The standard index must be the hosted standard bundle.** The allowlist trusts every name in
+`D365_GATEWAY_STANDARD_INDEX_DB_PATH`, and the gateway cannot tell a standard object from a customer
+one inside that file. Use the `d365_index.db` of the bundle the hosted server serves, obtained and
+checked as described under [Standard index](#standard-index). Never point it at an index built over a
+developer `PackagesLocalDirectory` that also holds your own or a customer's models: every custom name
+in it would pass as standard and be forwarded.
+
+What counts as standard, exactly:
+
+- **One name or a dotted chain:** the first part is a standard object, and every later part is a member it
+  declares (method, field, enum value, data source) or another standard object: `CustTable`,
+  `CustTable.find`, `NoYes.Yes`. Several standard objects can share a name (the table and the form
+  `CustTable`); one of them must declare every part, so `CustTable.find` passes through the table, but
+  members collected from the table and the form together do not.
+- **An AOT type word** (`Table`, `Class`, `Enum`, ... as stored in the standard index) passes on its own,
+  and with exactly one more part only when that part is a standard object of that type: `Table`,
+  `Table.CustTable` and `Enum:NoYes` pass; `Table.Anything`, `Class.CustTable` (a table) and
+  `Table.CustTable.AccountNum` are withheld. A type word never vouches for the name after it.
+- **An owner and a member in separate arguments** pass only for these tools and argument pairs, and only
+  when the owner names exactly one standard object (of the given type) that declares the member itself:
+
+  | Tool | Owner | Member | Owner type |
+  | --- | --- | --- | --- |
+  | `get_method_signature` | `className` | `methodName` (a method) | `Class` |
+  | `get_method_source` | `objectName` | `methodName` (a method) | `objectType` when given; without it the owner name must be unique in the standard index. A call with `owner` (form methods) is withheld. |
+  | `find_usages` | `name` | `method` (a method) | `type` when given; otherwise the owner name must be unique. |
+  | `find_field_access` | `table` | `field` (a field) | `Table` |
+
+  Both values must be bare identifiers (`run`, not `Grid.run`, `run()` or ` run`). The member argument is
+  never accepted because its spelling is some other standard name: a `field` named after an unrelated
+  standard EDT or enum, on a table that does not declare it, is withheld. Pairs are not verified for a
+  tool listed in `skewedTools`, nor without a standard index. Every other argument is checked as usual.
+
+Limits of `allowlist`:
+
+- Only AOT object names, their members and AOT type names (`Table`, `Class`, ...) pass. Label ids
+  (`@SYS12345`), language codes (`de`, `en-US`), package and model names, rule monikers and ordinary
+  words are not object names, so `resolve_label`, `list_objects` with `package` and similar lookups get
+  local results only, or a refusal for hosted-only tools.
+- A member must be listed under its object in the standard index. Kernel and inherited methods that the
+  object does not declare itself (`CustTable.insert` when CustTable does not override it) are withheld, and
+  so is `NoYes::Yes`: `::` splits the name, so `Yes` is checked as an object on its own. `NoYes.Yes` passes.
+  Form methods owned by a data source or control, and members of an owner name several standard objects
+  share (when no type is given), are withheld as well.
+- Option values are words, not names: `find_field_access` with `access: "Write"` is withheld, and so are
+  free-text tools such as `get_task_guidance`, `search_docs`, `search_release_plans`,
+  `generate_kql_query`, and `find_message_source` or `search_labels` with ordinary text. This strictness
+  is deliberate; relaxing it is a go-live decision, not a default.
+- Argument names (object keys) are not checked, as with the prefix list.
+- Prompt requests and resource reads are not filtered by it (see above).
+- A merge tool whose hosted version takes different arguments (listed in `skewedTools`) is forwarded
+  without merging, so a call to it with an unknown or private name is refused instead of answered
+  locally.
 
 ## Security notes
 

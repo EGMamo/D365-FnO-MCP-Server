@@ -90,9 +90,9 @@ internal sealed class SetCustomModelsCommand : Command
         if (effective is { Length: > 0 })
         {
             standardIndex = await shell.ShowPromptAsync(
-                "Optional: an index of the standard application (a d365_index.db built with the server's index command over your PackagesLocalDirectory). " +
-                "With one, tools such as security paths, SoD checks, BP findings and the generators run on this machine over the standard and custom models together, " +
-                "instead of on the hosted server, which never sees your custom code. It is only read. Leave empty to keep those tools on the hosted server.",
+                "Optional: enter the path to d365_index.db from the active standard-only bundle served by your hosted server. " +
+                "Ask the hosted server operator for a verified copy. The gateway opens it read-only and runs tools such as security paths, SoD checks, " +
+                "BP findings and generators on this machine using both standard and custom models. Leave empty to keep those tools on the hosted server.",
                 InputPromptOptions.Default with { Title = "D365 F&O MCP: standard index", DefaultText = settings.StandardIndexPath },
                 cancellationToken);
             if (standardIndex is null)
