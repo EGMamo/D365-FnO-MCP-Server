@@ -33,6 +33,13 @@ export interface PreparedArtifactIndex {
   pointerRevision: number;
 }
 
+export class NoActiveArtifactBundleError extends Error {
+  constructor(message = 'The configured artifact store has no active validated bundle.') {
+    super(message);
+    this.name = 'NoActiveArtifactBundleError';
+  }
+}
+
 function startupPolicy(options: ArtifactStartupOptions): ArtifactCompatibilityPolicy {
   return {
     serverVersion: options.serverVersion,
@@ -49,7 +56,7 @@ function startupPolicy(options: ArtifactStartupOptions): ArtifactCompatibilityPo
 export async function prepareArtifactBackedIndex(options: ArtifactStartupOptions): Promise<PreparedArtifactIndex> {
   const pointers = readArtifactPointers(options.storePath);
   if (!pointers.active) {
-    throw new Error('The configured artifact store has no active validated bundle.');
+    throw new NoActiveArtifactBundleError();
   }
   const bundle = await stageAndActivateArtifactBundleAsync(
     artifactBundleDirectory(options.storePath, pointers.active.bundleId),
@@ -196,7 +203,7 @@ async function materializeWithSignal(
   const snapshot = await options.store.readPointers(signal);
   const active = snapshot.pointers.active;
   if (!active || snapshot.etag === null) {
-    throw new Error('The configured Azure artifact store has no active validated bundle.');
+    throw new NoActiveArtifactBundleError('The configured Azure artifact store has no active validated bundle.');
   }
   const policy = startupPolicy(options);
   const localRoot = path.resolve(options.storePath);

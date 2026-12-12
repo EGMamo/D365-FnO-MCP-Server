@@ -165,17 +165,37 @@ describe('serve startup output', () => {
     expect(serve.stderr().includes(apiKey)).toBe(false);
   }, TIMEOUT_MS);
 
-  it('prints nothing in hosted artifact mode, where the listener is not ready to serve', async () => {
+  it('keeps hosted artifact mode live but unready while no bundle is available', async () => {
     const serve = startServe({
       D365_ARTIFACT_STORE_PATH: path.join(root, 'empty-artifacts'),
       D365_INDEX_DB_PATH: path.join(root, 'hosted', 'd365_index.db'),
     });
 
-    const [code] = (await once(serve.child, 'close')) as [number | null];
+    const port = await waitFor(serve, () => listeningPort(serve.stderr()), 'the listening log line');
+    const url = `http://localhost:${port}`;
 
-    expect(code).toBe(1);
-    // It did get as far as listening, which is where `serve` would have printed the entry.
-    expect(listeningPort(serve.stderr())).not.toBeNull();
+    expect((await fetch(`${url}/live`)).status).toBe(200);
+    const health = await fetch(`${url}/health`);
+    expect(health.status).toBe(503);
+    expect(await health.json()).toMatchObject({ status: 'starting' });
+    const refused = await fetch(`${url}/mcp`, {
+      method: 'POST',
+      headers: {
+        'X-API-Key': apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+      }),
+    });
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({
+      error: { code: -32000, message: 'Server is starting: the index is not ready' },
+    });
     expect(serve.stdout()).toBe('');
   }, TIMEOUT_MS);
 
