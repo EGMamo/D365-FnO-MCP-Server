@@ -195,8 +195,8 @@ It answers while a replica is still starting. See [Transport](../README.md#trans
 
 1. It checks the Azure CLI, PowerShell 7 and the GitHub CLI, and that you are signed in to Azure and GitHub. It
    never signs in for you.
-2. It asks for the subscription, region, environment name, resource group, cost profile (`cheapest` about $290 a
-   month, `standard` about $470, the worker VM included), an alert email, the Dataverse URL of the environment linked
+2. It asks for the subscription, region, environment name, resource group, cost profile (`minimal` about $120 a
+   month for dev only, `cheapest` about $290, `standard` about $470, the worker VM included), an alert email, the Dataverse URL of the environment linked
    to Finance and Operations, the worker app registration's application ID, the GitHub repository, and the name of
    your own developer key.
 3. It shows all of it and deploys only after you confirm. Then it runs `scripts/azure-deploy.ps1` and

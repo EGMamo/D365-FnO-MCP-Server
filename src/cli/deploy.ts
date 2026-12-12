@@ -52,7 +52,7 @@ export interface DeployAnswers {
   location: string;
   environmentName: string;
   resourceGroup: string;
-  costProfile: 'cheapest' | 'standard';
+  costProfile: 'minimal' | 'cheapest' | 'standard';
   alertEmail: string;
   dataverseUrl: string;
   workerApplicationId: string;
@@ -61,7 +61,7 @@ export interface DeployAnswers {
 }
 
 const REGIONS = ['northeurope', 'westeurope', 'uksouth', 'swedencentral', 'eastus', 'eastus2', 'westus3', 'australiaeast'] as const;
-const MONTHLY_COST = { cheapest: 'about $290 a month', standard: 'about $470 a month' } as const;
+const MONTHLY_COST = { minimal: 'about $120 a month', cheapest: 'about $290 a month', standard: 'about $470 a month' } as const;
 const ENVIRONMENT_NAME = /^[a-z0-9-]{1,8}$/;
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const DATAVERSE_URL = /^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\/?$/;
@@ -134,7 +134,7 @@ function answerProblem(field: keyof DeployAnswers, value: string): string | unde
     case 'resourceGroup':
       return RESOURCE_GROUP.test(value) ? undefined : 'A resource group name is 1 to 90 letters, digits, hyphens, underscores, dots or parentheses.';
     case 'costProfile':
-      return value === 'cheapest' || value === 'standard' ? undefined : 'Answer cheapest or standard.';
+      return value === 'minimal' || value === 'cheapest' || value === 'standard' ? undefined : 'Answer minimal, cheapest or standard.';
     case 'alertEmail':
       return value === '' || EMAIL.test(value) ? undefined : 'That is not an email address.';
     case 'dataverseUrl':
@@ -406,7 +406,7 @@ export function createDeployRunner(overrides: Partial<DeployDependencies> = {}):
       const location = await askField(prompt, 'Region', 'location', 'northeurope');
       const environmentName = await askField(prompt, 'Environment name', 'environmentName', 'dev');
       const resourceGroup = await askField(prompt, 'Resource group', 'resourceGroup', `rg-d365mcp-${environmentName}`);
-      const costProfile = (await askField(prompt, `Cost profile: cheapest (${MONTHLY_COST.cheapest}) or standard (${MONTHLY_COST.standard})`, 'costProfile', environmentName.startsWith('dev') ? 'cheapest' : 'standard')) as DeployAnswers['costProfile'];
+      const costProfile = (await askField(prompt, `Cost profile: minimal (${MONTHLY_COST.minimal}, dev only, weekly Spot worker, no private networking), cheapest (${MONTHLY_COST.cheapest}) or standard (${MONTHLY_COST.standard})`, 'costProfile', environmentName.startsWith('dev') ? 'cheapest' : 'standard')) as DeployAnswers['costProfile'];
       const alertEmail = await askField(prompt, 'Alert email (blank for none)', 'alertEmail', '');
       const dataverseUrl = await askField(prompt, 'Dataverse URL of the environment linked to Finance and Operations', 'dataverseUrl');
       const workerApplicationId = await askField(prompt, "Worker app registration's application (client) ID", 'workerApplicationId');

@@ -17,6 +17,9 @@ param schedulerId string
 @allowed(['PT6H', 'P1D', 'P2D'])
 param freshnessWindow string
 
+@description('Deploy the freshness alert. Off when runs do not start every day, since freshnessWindow cannot exceed 2 days.')
+param freshnessAlert bool = true
+
 @description('401 responses per 15 minutes that count as repeated authentication failures.')
 param authFailureThreshold int
 
@@ -325,7 +328,7 @@ resource workerFailed 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   }
 }
 
-resource stale 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
+resource stale 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = if (freshnessAlert) {
   name: 'alert-worker-freshness-${namePrefix}'
   location: location
   tags: tags
