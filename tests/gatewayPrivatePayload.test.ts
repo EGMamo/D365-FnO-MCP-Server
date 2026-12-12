@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
-import { containsPrivatePayload, looksLikeSource } from '../src/gateway/merge.js';
+import * as merge from '../src/gateway/merge.js';
+import { containsPrivatePayload, looksLikeOneLineXpp, looksLikeSource, privatePayloadReason } from '../src/gateway/merge.js';
 import { createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
 import type { UpstreamSession } from '../src/gateway/upstream.js';
 import type { GatewayConfig, LocalIndex } from '../src/gateway/types.js';
@@ -13,6 +17,12 @@ import { seedDb } from './helpers/toolHarness.js';
 // Everything here is synthetic; CANARY marks the private payload, so any leak shows in the recorded hosted traffic.
 
 const CANARY = 'QaCanaryF03x7';
+
+// Wraps the scan the router runs, to count how often it scans one call's arguments.
+vi.mock('../src/gateway/merge.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/gateway/merge.js')>();
+  return { ...actual, privatePayloadReason: vi.fn(actual.privatePayloadReason) };
+});
 
 const workspace = {
   workspaceDir: '',
@@ -66,12 +76,12 @@ function hosted() {
 }
 type Hosted = ReturnType<typeof hosted>;
 
-function runtimeFor(upstream: Hosted): GatewayRuntime {
+function runtimeFor(upstream: Hosted, overrides: Partial<GatewayConfig> = {}): GatewayRuntime {
   const db = seedDb([{ type: 'Class', name: 'ContosoLocalHelper' }]);
   const localIndex = { db, customDir: workspace.customMetadataDir, status: () => ({}), ensureFresh: async () => {} } as unknown as LocalIndex;
   const local = captureLocalTools(db, localIndex, workspace);
   return {
-    config,
+    config: { ...config, ...overrides },
     localIndex,
     local,
     standardNames: null,
@@ -89,8 +99,10 @@ afterEach(async () => {
   await Promise.all(clients.splice(0).map((client) => client.close()));
 });
 
-async function connect(upstream: Hosted): Promise<Client> {
-  const server = createGatewayServer(runtimeFor(upstream));
+let lastRuntime: GatewayRuntime | undefined;
+async function connect(upstream: Hosted, overrides: Partial<GatewayConfig> = {}): Promise<Client> {
+  lastRuntime = runtimeFor(upstream, overrides);
+  const server = createGatewayServer(lastRuntime);
   const client = new Client({ name: 'f03-test', version: '0.0.0' });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -113,6 +125,12 @@ const egress = (upstream: Hosted): string =>
 
 const PAYLOAD_WARNING = expect.stringMatching(/^hosted lookup skipped: the arguments contain custom content/);
 
+const base64 = (text: string, encoding: BufferEncoding = 'utf8') => Buffer.from(text, encoding).toString('base64');
+const AOT_XML = `<AxClass xmlns:i="x"><Name>${CANARY}</Name></AxClass>`;
+const ONE_LINE_SELECT = `select firstonly custTable where custTable.AccountNum == '${CANARY}';`;
+/** An object nested 40 levels deep around `leaf`. */
+const nested = (leaf: unknown, levels = 40): unknown => (levels === 0 ? leaf : { next: nested(leaf, levels - 1) });
+
 describe('containsPrivatePayload', () => {
   it.each([
     ['an XML declaration', '<?xml version="1.0"?><a/>'],
@@ -134,6 +152,22 @@ describe('containsPrivatePayload', () => {
     ['source split by a Unicode line separator', 'void run()\u2028{ x = 1; }'],
     ['source split by a paragraph separator', 'x = 1;\u2029y = 2;'],
     ['source split by NEL', 'x = 1;\u0085y = 2;'],
+    ['double entity-escaped AOT XML', '&amp;lt;AxClass&amp;gt;&amp;lt;Name&amp;gt;ContosoX&amp;lt;/Name&amp;gt;'],
+    ['double percent-encoded AOT XML', '%253CAxClass%253E%253CName%253EContosoX%253C%252FName%253E'],
+    ['triple percent-encoded AOT XML', '%25253CAxClass%25253E'],
+    ['percent-encoded entities', '%26lt%3BAxClass%26gt%3B'],
+    ['a numeric entity escaped again', 'ContosoX&amp;#60;/Name&amp;#62;'],
+    ['one-line select', ONE_LINE_SELECT],
+    ['one-line select with member access', 'select custTable where custTable.CreditMax > 0;'],
+    ['one-line while select', 'while select custTable where custTable.Blocked == CustVendorBlocked::No { info(custTable.AccountNum); }'],
+    ['one-line select after another statement', 'CustTable custTable; select forupdate custTable;'],
+    ['a one-line transaction', 'ttsbegin; custTable.update(); ttscommit;'],
+    ['ttsabort', 'TTSABORT;'],
+    ['base64 AOT XML', base64(AOT_XML)],
+    ['base64 XML declaration in a data URL', `data:application/xml;base64,${base64('<?xml version="1.0"?><AxTable/>')}`],
+    ['base64 AOT XML after a prefix character', `x${base64(AOT_XML)}`],
+    ['base64url AOT XML', Buffer.from(AOT_XML).toString('base64url')],
+    ['base64 UTF-16 AOT XML', base64(AOT_XML, 'utf16le')],
   ])('flags %s', (_label, value) => {
     expect(containsPrivatePayload(typeof value === 'string' ? { arg: value } : value)).toBe(true);
   });
@@ -151,8 +185,59 @@ describe('containsPrivatePayload', () => {
     ['an escaped .NET generic type name', 'List&lt;String&gt;'],
     ['a percent-encoded query', 'Cust%20Table'],
     ['one line with a Unicode separator and no punctuation', 'a\u2028b'],
+    ['a twice percent-encoded space', 'Cust%2520Table'],
+    ['an encoded percent sign', '50%25 off'],
+    ['an escaped ampersand', 'R&amp;D'],
+    ['a double-escaped comparison', 'qty &amp;lt; 5 and price &amp;gt; 3'],
+    ['a double-escaped .NET generic type name', 'List&amp;lt;String&amp;gt;'],
+    ['a sentence that starts with select', 'Please select the customer; then post.'],
+    ['a sentence that is a select', 'Select a vendor; the list updates.'],
+    ['a select sentence with a file name', 'Select the file report.pdf; then upload.'],
+    ['a sentence about select firstonly', 'Use select firstonly to read one record; it is faster.'],
+    ['a sentence with ttsbegin and no statement', 'Wrap the update in ttsbegin and ttscommit.'],
+    ['a sha256 digest', `sha256:${'ab12'.repeat(16)}`],
+    ['a long identifier', 'CustTableListPageInteractionHelper'],
+    ['base64 of a plain sentence', base64('This is just an ordinary sentence of text, no markup.')],
+    ['a GUID', '3f2504e0-4f89-11d3-9a0c-0305e82c3301'],
   ])('lets %s through', (_label, value) => {
     expect(containsPrivatePayload({ arg: value, list: [value], nested: { value } })).toBe(false);
+  });
+});
+
+describe('documented false positives stay flagged', () => {
+  it.each([
+    ['HTML line break', 'Line one<br/>Line two'],
+    ['multi-line prose with a semicolon', 'Customer is blocked;\nposting stopped.'],
+  ])('%s', (_label, value) => {
+    expect(containsPrivatePayload({ arg: value })).toBe(true);
+  });
+});
+
+describe('privatePayloadReason', () => {
+  it('says depth only for a value nested too deep to scan, and the content kind otherwise', () => {
+    expect(privatePayloadReason({ arg: nested('CustTable') })).toBe('depth');
+    expect(privatePayloadReason({ arg: AOT_XML })).toBe('xml');
+    expect(privatePayloadReason({ arg: ONE_LINE_SELECT })).toBe('source');
+    expect(privatePayloadReason({ arg: 'A'.repeat(4097) })).toBe('size');
+    expect(privatePayloadReason({ arg: 'CustTable', list: [1, 2, { x: 'y' }] })).toBeNull();
+  });
+});
+
+describe('looksLikeOneLineXpp', () => {
+  it('stays fast on the longest values it sees (4096 characters)', () => {
+    const shapes = [
+      `select ${'a.b == '.repeat(700)}`.slice(0, 4096),
+      `select firstonly ${'x '.repeat(2100)}`.slice(0, 4096),
+      ';select where x.y '.repeat(300).slice(0, 4096),
+      `${'{select '.repeat(600)}`.slice(0, 4096),
+    ];
+    const started = performance.now();
+    for (const shape of shapes) {
+      looksLikeOneLineXpp(shape);
+      containsPrivatePayload({ arg: shape });
+    }
+    containsPrivatePayload({ arg: 'A1b2'.repeat(1024) });
+    expect(performance.now() - started).toBeLessThan(200);
   });
 });
 
@@ -215,7 +300,7 @@ describe('gateway routing of private payloads (hybrid mode)', () => {
     const result = (await client.callTool({ name: 'hosted_only_tool', arguments: { body: SECURITY_EXPORT } })) as CallToolResult;
     expect(result.isError).toBe(true);
     expect(texts(result)).toEqual([
-      'Not sent to the hosted server: the arguments contain custom content (XML markup, multi-line X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only.',
+      'Not sent to the hosted server: the arguments contain custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine, and this tool is answered by the hosted server only.',
     ]);
     expect(upstream.callTool).not.toHaveBeenCalled();
   });
@@ -293,5 +378,108 @@ describe('gateway routing of private payloads (hybrid mode)', () => {
     expect(upstream.callTool).toHaveBeenCalled();
     const sent = upstream.callTool.mock.calls.map((call) => (call as unknown[])[1]);
     expect(sent).toContainEqual(expect.objectContaining(args));
+  });
+
+  it.each([
+    ['double entity-escaped XML', '&amp;lt;AxClass&amp;gt;&amp;lt;Name&amp;gt;' + CANARY],
+    ['double percent-encoded XML', `%253CAxClass%253E%253CName%253E${CANARY}`],
+    ['one-line X++', ONE_LINE_SELECT],
+    ['a one-line transaction', `ttsbegin; ${CANARY}.update(); ttscommit;`],
+  ])('refuses a hosted-only tool given %s', async (_label, body) => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({ name: 'hosted_only_tool', arguments: { body } })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    expect(texts(result)[0]).toMatch(/custom content \(XML markup, X\+\+ source/);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(egress(upstream)).not.toContain(CANARY);
+  });
+
+  it('answers a merge tool locally when the query is base64 AOT XML, and sends none of it', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const encoded = base64(AOT_XML);
+    const result = (await client.callTool({ name: 'find_message_source', arguments: { text: encoded } })) as CallToolResult;
+    expect(warningsOf(result)).toEqual([PAYLOAD_WARNING]);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    // The canary is inside the encoding, so look for the encoded value itself.
+    expect(egress(upstream)).not.toContain(encoded.slice(0, 24));
+  });
+});
+
+describe('arguments nested too deep to scan', () => {
+  const expectedWarning =
+    'hosted lookup skipped: the call has arguments nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content, so nothing was sent to the hosted server; these are local results only';
+  const wording = (text: string) => {
+    expect(text).toMatch(/nesting depth/);
+    expect(text).not.toMatch(/XML|X\+\+|4096|custom content \(/);
+  };
+
+  it('refuses a hosted-only tool and says nesting depth, not XML, X++ or size', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    const result = (await client.callTool({ name: 'hosted_only_tool', arguments: { filter: nested('CustTable') } })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    wording(texts(result)[0]!);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it('answers a merge tool locally with a nesting-depth warning, even with private prefixes set', async () => {
+    const upstream = hosted();
+    const client = await connect(upstream, { privatePrefixes: ['Contoso'] });
+    const result = (await client.callTool({ name: 'find_message_source', arguments: { text: 'Customer', extra: nested('Contoso') } })) as CallToolResult;
+    const warnings = warningsOf(result);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toBe(expectedWarning);
+    expect(warnings[0]).toMatch(/^hosted lookup skipped: /);
+    wording(warnings[0]!);
+    expect(warnings[0]).not.toMatch(/private prefix/);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+});
+
+describe('scanning a call for custom content', () => {
+  const scan = vi.mocked(merge.privatePayloadReason);
+  const scansOf = (args: Record<string, unknown>) => scan.mock.calls.filter(([value]) => JSON.stringify(value) === JSON.stringify(args)).length;
+
+  // The mock counts calls of the exported privatePayloadReason only; a scan through another merge.ts export
+  // (containsPrivatePayload) runs the module's internal binding and is invisible here. The source check
+  // below keeps the router and the server on the exported scanner, so the count covers every scan they run.
+  it('lets the router and the server scan for custom content only through privatePayloadReason', () => {
+    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'gateway');
+    for (const file of ['router.ts', 'server.ts']) {
+      const source = fs.readFileSync(path.join(root, file), 'utf-8');
+      expect(source, file).toContain('privatePayloadReason');
+      expect(source, file).not.toMatch(/\b(?:containsPrivatePayload|looksLikeSource|looksLikeOneLineXpp|carriesPrivatePayload)\b/);
+    }
+  });
+
+  it.each([
+    ['a merge tool', 'find_message_source', { text: 'Customer is blocked' }],
+    ['a merge tool keyed by object (get_table_schema)', 'get_table_schema', { tableName: 'CustTable' }],
+    ['a forwarded tool', 'hosted_only_tool', { name: 'CustTable' }],
+    ['an owner-routed tool that misses locally', 'get_enum_values', { enumName: 'NoYes' }],
+  ])('scans the arguments of %s once', async (_label, name, args) => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    scan.mockClear();
+    await client.callTool({ name, arguments: args });
+    expect(upstream.callTool).toHaveBeenCalled();
+    expect(scansOf(args)).toBe(1);
+  });
+
+  it('scans the arguments of a skewed merge tool once, and still forwards them', async () => {
+    const upstream = hosted();
+    upstream.listTools.mockResolvedValue([
+      { name: 'find_message_source', inputSchema: { type: 'object', properties: { message: { type: 'string' } } } },
+    ]);
+    const client = await connect(upstream);
+    await lastRuntime!.catalog.refresh(upstream as never);
+    expect(lastRuntime!.catalog.skewedTools.has('find_message_source')).toBe(true);
+    scan.mockClear();
+    const args = { message: 'Customer is blocked' };
+    await client.callTool({ name: 'find_message_source', arguments: args });
+    expect(upstream.callTool).toHaveBeenCalledWith('find_message_source', args);
+    expect(scansOf(args)).toBe(1);
   });
 });

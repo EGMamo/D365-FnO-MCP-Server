@@ -14,7 +14,14 @@ export type ForwardPolicy = 'open' | 'allowlist';
  * Verifies one reference chain (the identifier tokens of a dotted/colon name, e.g. ['CustTable', 'insert'])
  * against the standard index: true when every part is standard metadata.
  */
-export type StandardNameCheck = (chain: readonly string[]) => boolean;
+export type StandardNameCheck = ((chain: readonly string[]) => boolean) & {
+  /**
+   * Verifies an explicit owner/member pair (className + methodName, table + field) against the standard index:
+   * true only when a standard object named `owner` (of `type`, when given) declares `member` itself. Absent
+   * (as without a standard index) means no pair can be verified.
+   */
+  member?: (owner: string, member: string, kind: 'method' | 'field', type?: string | null) => boolean;
+};
 
 /** Settings for the local get_visual_studio_workspace tool (same env names as the server). */
 export interface GatewayWorkspaceConfig {
