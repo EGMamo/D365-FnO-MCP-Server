@@ -9,7 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { openDb, upsertObject, upsertMethods, rebuildFts, setMeta, META_KEYS } from '../src/indexer/db.js';
+import { createArtifactBundle } from '../src/indexer/artifactBundle.js';
+import { promoteArtifactBundle } from '../src/indexer/artifactPointers.js';
+import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../src/indexer/capabilityCoverage.js';
+import { INDEX_SCHEMA_VERSION, openDb, upsertObject, upsertMethods, rebuildFts, setMeta, META_KEYS } from '../src/indexer/db.js';
 import { descriptorXml, projectXml, treeSnapshot } from './workspaceFixtures.js';
 import { TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
 
@@ -274,30 +277,130 @@ describe('compiled MCP server deployment behavior', () => {
     expect(staleness).toMatchObject({ mode: 'snapshot', builtAt: '2026-09-25T20:00:00.000Z' });
   }, 30_000);
 
-  it('listens unready during artifact startup and exits when no bundle can be activated', async () => {
+  it('stays live but unready until a validated bundle appears, then activates it', async () => {
+    const storePath = path.join(root, 'empty-artifacts');
     const env = {
       ...environment,
-      D365_ARTIFACT_STORE_PATH: path.join(root, 'empty-artifacts'),
+      MCP_HOST: '127.0.0.1',
+      D365_ARTIFACT_STORE_PATH: storePath,
       D365_INDEX_DB_PATH: path.join(root, 'hosted', 'd365_index.db'),
     };
     const child = spawn(process.execPath, [entry, 'serve'], { env, cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
     children.push(child);
-    const messages: Array<{ message: string; level?: string; ready?: boolean }> = [];
     const lines = createInterface({ input: child.stderr! });
-    lines.on('line', (line) => {
-      if (line.startsWith('{')) messages.push(JSON.parse(line) as (typeof messages)[number]);
+    const port = await new Promise<number>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Timed out waiting for the hosted listener.')), 15_000);
+      lines.on('line', (line) => {
+        if (!line.startsWith('{')) return;
+        const message = JSON.parse(line) as { message?: string; port?: number };
+        if (message.message !== 'MCP HTTP transport listening' || typeof message.port !== 'number') return;
+        clearTimeout(timeout);
+        resolve(message.port);
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timeout);
+        reject(new Error(`Hosted server exited before listening (${code}).`));
+      });
     });
-    const [[code]] = (await Promise.all([once(child, 'exit'), once(lines, 'close')])) as [[number | null], unknown];
+    const baseUrl = `http://127.0.0.1:${port}`;
+    expect((await fetch(`${baseUrl}/live`)).status).toBe(200);
+    const health = await fetch(`${baseUrl}/health`);
+    expect(health.status).toBe(503);
+    expect(await health.json()).toEqual({ status: 'starting', version: '0.1.0' });
+    const refused = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'X-API-Key': apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'integration', version: '1' } },
+      }),
+    });
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({
+      error: { code: -32000, message: 'Server is starting: the index is not ready' },
+    });
+    expect(fs.existsSync(env.D365_INDEX_DB_PATH)).toBe(false);
 
-    expect(code).toBe(1);
-    const listening = messages.findIndex((entry) => entry.message === 'MCP HTTP transport listening');
-    const failed = messages.findIndex((entry) => entry.message === 'Artifact startup failed; refusing to serve');
-    expect(listening).toBeGreaterThanOrEqual(0);
-    expect(messages[listening]?.ready).toBe(false);
-    expect(failed).toBeGreaterThan(listening);
-    expect(JSON.stringify(messages[failed])).toContain('no active validated bundle');
-    expect(fs.existsSync(path.join(root, 'hosted', 'd365_index.db'))).toBe(false);
-  }, 30_000);
+    const sourceDb = openDb(environment.D365_INDEX_DB_PATH!);
+    setMeta(sourceDb, META_KEYS.appVersion, '10.0.2500.1');
+    setMeta(sourceDb, META_KEYS.schemaVersion, String(INDEX_SCHEMA_VERSION));
+    const capabilities = computeCapabilityInventory(sourceDb);
+    sourceDb.close();
+    const bundle = createArtifactBundle(environment.D365_INDEX_DB_PATH!, storePath, {
+      applicationVersion: '10.0.2500.1',
+      sdkVersion: '10.0.2500.1',
+      releaseId: 'integration-test',
+      generatorVersion: '0.1.0',
+      minimumServerVersion: '0.1.0',
+      maximumServerVersion: '0.1.0',
+      requiredCapabilities: [...DEFAULT_REQUIRED_CAPABILITIES],
+      capabilities,
+      provenance: {
+        packagesLocalDirectory: {
+          sourceId: 'packages-local-directory',
+          version: '10.0.2500.1',
+          acquiredAt: '2026-09-25T20:00:00.000Z',
+          sha256: 'a'.repeat(64),
+          bytes: 1000,
+        },
+        vsixAssets: [{
+          sourceId: 'unified-developer-experience-tools-vsix',
+          version: '10.0.2500.1',
+          acquiredAt: '2026-09-25T20:00:00.000Z',
+          sha256: 'b'.repeat(64),
+          bytes: 1000,
+        }],
+        dbrefx: {
+          sourceId: 'dbrefx-xref',
+          version: '10.0.2500.1',
+          acquiredAt: '2026-09-25T20:00:00.000Z',
+          sha256: 'c'.repeat(64),
+          bytes: 1000,
+        },
+        optionalInputs: [],
+      },
+      relativePathsRoot: root,
+      integrityCheck: true,
+    });
+    promoteArtifactBundle(storePath, bundle.manifest.bundleId, 0, {
+      serverVersion: '0.1.0',
+      minimumIndexSchemaVersion: INDEX_SCHEMA_VERSION,
+      maximumIndexSchemaVersion: INDEX_SCHEMA_VERSION,
+      requiredCapabilities: [...DEFAULT_REQUIRED_CAPABILITIES],
+    });
+
+    const deadline = Date.now() + 25_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      if ((await fetch(`${baseUrl}/health`)).status === 200) {
+        ready = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(ready).toBe(true);
+    const initialized = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'X-API-Key': apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'integration', version: '1' } },
+      }),
+    });
+    expect(initialized.status).toBe(200);
+  }, 45_000);
 });
 
 describe('compiled MCP server SDK version warning', () => {
