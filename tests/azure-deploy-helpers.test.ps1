@@ -48,9 +48,9 @@ foreach ($code in $capacityCodes) {
         code = $code
         message = 'allocation unavailable'
     }) | ConvertTo-Json -Compress
-    $deploymentFailure = Get-MockedDeploymentFailure
+    $null = Get-MockedDeploymentFailure
     $hint = Get-SpotWorkerFailureHint -WorkerPriority Spot -WorkerVmName $worker `
-        -FailureRecords $script:DeploymentFailureRecords -DeploymentFailure $deploymentFailure
+        -FailureRecords $script:DeploymentFailureRecords
     if ($hint -notmatch 'Azure could not allocate the Spot worker' -or $hint -notmatch 'Regular') {
         throw "$code from the worker VM should give the explicit Regular retry guidance."
     }
@@ -91,9 +91,9 @@ foreach ($code in $documentedSpotCodes) {
         code = $code
         message = 'Spot-specific failure'
     }) | ConvertTo-Json -Compress
-    $deploymentFailure = Get-MockedDeploymentFailure
+    $null = Get-MockedDeploymentFailure
     $hint = Get-SpotWorkerFailureHint -WorkerPriority Spot -WorkerVmName $worker `
-        -FailureRecords $script:DeploymentFailureRecords -DeploymentFailure $deploymentFailure
+        -FailureRecords $script:DeploymentFailureRecords
     if ($hint -notmatch [regex]::Escape($code) -or $hint -notmatch 'Regular') {
         throw "$code from the worker VM should be identified without claiming a capacity error."
     }
@@ -105,22 +105,20 @@ $script:MockDeploymentOperations = @([pscustomobject]@{
     code = 'Standard_D4_v3'
     message = 'This size does not support Azure Spot.'
 }) | ConvertTo-Json -Compress
-$deploymentFailure = Get-MockedDeploymentFailure
+$null = Get-MockedDeploymentFailure
 $skuHint = Get-SpotWorkerFailureHint -WorkerPriority Spot -WorkerVmName $worker `
-    -FailureRecords $script:DeploymentFailureRecords -DeploymentFailure $deploymentFailure
-if ($skuHint -notmatch 'SpotSkuNotSupported' -or $skuHint -notmatch 'Regular') {
-    throw 'The documented VM-size-does-not-support-Spot response should suggest an explicit Regular choice.'
-}
+    -FailureRecords $script:DeploymentFailureRecords
+Assert-Equal 'An unrecognized worker error code must not produce Spot guidance' '' $skuHint
 
 $mockValidationError = @'
 ERROR: {"code":"SkuNotAvailable","target":"/subscriptions/test/resourceGroups/rg-test/providers/Microsoft.Compute/virtualMachines/vm-worker-qa","message":"The requested tier is currently not available."}
 '@
 $script:MockDeploymentOperations = '[]'
 $script:MockDeploymentError = 'null'
-$deploymentFailure = Get-MockedDeploymentFailure
+$null = Get-MockedDeploymentFailure
 $hintWithoutDeploymentRecord = Get-SpotWorkerFailureHint `
     -WorkerPriority Spot -WorkerVmName $worker -FailureRecords $script:DeploymentFailureRecords `
-    -DeploymentFailure $deploymentFailure -CreateFailure $mockValidationError
+    -CreateFailure $mockValidationError
 if ($hintWithoutDeploymentRecord -notmatch 'Regular') {
     throw 'A VM-targeted Spot validation error without a deployment record should give explicit Regular guidance.'
 }
@@ -139,10 +137,10 @@ $script:MockDeploymentOperations = @([pscustomobject]@{
     code = 'AllocationFailed'
     message = 'allocation unavailable'
 }) | ConvertTo-Json -Compress
-$deploymentFailure = Get-MockedDeploymentFailure
+$null = Get-MockedDeploymentFailure
 Assert-Equal 'Non-VM resource errors must not be called a Spot worker failure' '' (
     Get-SpotWorkerFailureHint -WorkerPriority Spot -WorkerVmName $worker `
-        -FailureRecords $script:DeploymentFailureRecords -DeploymentFailure $deploymentFailure
+        -FailureRecords $script:DeploymentFailureRecords
 )
 $script:MockDeploymentOperations = @([pscustomobject]@{
     type = 'Microsoft.Compute/virtualMachines'
@@ -150,15 +148,113 @@ $script:MockDeploymentOperations = @([pscustomobject]@{
     code = 'SkuNotAvailable'
     message = 'unavailable'
 }) | ConvertTo-Json -Compress
-$deploymentFailure = Get-MockedDeploymentFailure
+$null = Get-MockedDeploymentFailure
 Assert-Equal 'A different VM error must not be called a Spot worker failure' '' (
     Get-SpotWorkerFailureHint -WorkerPriority Spot -WorkerVmName $worker `
-        -FailureRecords $script:DeploymentFailureRecords -DeploymentFailure $deploymentFailure
+        -FailureRecords $script:DeploymentFailureRecords
 )
 Assert-Equal 'Regular priority must not produce Spot failure guidance' '' (
     Get-SpotWorkerFailureHint -WorkerPriority Regular -WorkerVmName $worker `
-        -FailureRecords $script:DeploymentFailureRecords -DeploymentFailure $deploymentFailure -CreateFailure $mockValidationError
+        -FailureRecords $script:DeploymentFailureRecords -CreateFailure $mockValidationError
 )
+
+$workerTarget = '/subscriptions/test/resourceGroups/rg-test/providers/Microsoft.Compute/virtualMachines/vm-worker-qa'
+$planTarget = '/subscriptions/test/resourceGroups/rg-test/providers/Microsoft.Web/serverfarms/plan-test'
+$otherVmTarget = '/subscriptions/test/resourceGroups/rg-test/providers/Microsoft.Compute/virtualMachines/vm-worker-other'
+$scenarios = @(
+    @{ Name = 'worker SKU'; Target = $workerTarget; Code = 'SkuNotAvailable'; Expected = 'capacity' }
+    @{ Name = 'worker allocation'; Target = $workerTarget; Code = 'AllocationFailed'; Expected = 'capacity' }
+    @{ Name = 'worker overconstrained'; Target = $workerTarget; Code = 'OverconstrainedAllocationRequest'; Expected = 'capacity' }
+    @{ Name = 'App Service allocation'; Target = $planTarget; Code = 'AllocationFailed'; Expected = 'none' }
+    @{ Name = 'other VM allocation'; Target = $otherVmTarget; Code = 'AllocationFailed'; Expected = 'none' }
+    @{ Name = 'targeted preflight'; Create = "ERROR: {`"code`":`"SkuNotAvailable`",`"target`":`"$workerTarget`",`"message`":`"unavailable`"}"; Expected = 'capacity' }
+    @{ Name = 'nested preflight'; Create = "ERROR: {`"code`":`"DeploymentFailed`",`"target`":`"$workerTarget`",`"details`":[{`"code`":`"SkuNotAvailable`",`"message`":`"unavailable`"}]}"; Expected = 'capacity' }
+    @{ Name = 'non-VM preflight'; Create = "ERROR: {`"code`":`"SkuNotAvailable`",`"target`":`"$planTarget`"}"; Expected = 'none' }
+    @{ Name = 'worker quota'; Target = $workerTarget; Code = 'OperationNotAllowed'; Message = 'Regional vCPU quota exceeded'; Expected = 'none'; Quota = $true }
+    @{ Name = 'mixed validation'; Create = "ERROR: {`"code`":`"DeploymentFailed`",`"details`":[{`"code`":`"AuthorizationFailed`",`"target`":`"$workerTarget`"},{`"code`":`"SkuNotAvailable`",`"target`":`"$planTarget`"}]}"; Expected = 'none' }
+    @{ Name = 'targetless preflight'; Create = 'ERROR: {"code":"SkuNotAvailable","message":"The requested tier is currently not available."}'; Expected = 'none' }
+    @{ Name = 'Regular override'; Target = $workerTarget; Code = 'AllocationFailed'; Priority = 'Regular'; Expected = 'none' }
+)
+foreach ($scenario in $scenarios) {
+    $records = @()
+    if ($scenario.Target) {
+        $records = @([pscustomobject]@{ Type = ''; Name = ''; Target = $scenario.Target; Code = $scenario.Code; Message = $scenario.Message })
+    }
+    $priority = if ($scenario.Priority) { $scenario.Priority } else { 'Spot' }
+    $hint = Get-SpotWorkerFailureHint -WorkerPriority $priority -WorkerVmName $worker `
+        -FailureRecords $records -CreateFailure $scenario.Create
+    $actual = if ($hint -match 'Azure could not allocate the Spot worker') { 'capacity' } elseif ($hint) { 'spot-specific' } else { 'none' }
+    Assert-Equal $scenario.Name $scenario.Expected $actual
+    if ($scenario.Quota) {
+        $quotaHint = Get-AzureQuotaFailureHint -FailureRecords $records -CreateFailure $scenario.Create
+        if ($quotaHint -notmatch 'quota increase' -or $quotaHint -match 'Regular') {
+            throw 'A quota failure should suggest a quota increase, not a Spot workaround.'
+        }
+    }
+}
+
+$deploymentTry = $deployAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.TryStatementAst] -and
+        $node.Extent.Text.Contains('$deploymentCreateError = ($deploymentOutput')
+}, $true) | Sort-Object { $_.Extent.Text.Length } | Select-Object -First 1
+if (-not $deploymentTry) { throw 'Could not load the deployment create error handler.' }
+function az {
+    $global:LASTEXITCODE = $script:MockExitCode
+    return $script:MockCreateFailure
+}
+$script:MockExitCode = 1
+$deploymentName = 'qa-local'
+$ResourceGroup = 'rg-test'
+$paramPath = 'qa.bicepparam'
+$ParameterFile = ''
+$targetWorkerPriority = 'Spot'
+$vmName = $worker
+foreach ($scenario in $scenarios) {
+    $script:MockDeploymentError = 'null'
+    $script:MockDeploymentOperations = '[]'
+    $script:MockCreateFailure = if ($scenario.Create) { $scenario.Create } else { 'ERROR: deployment failed' }
+    if ($scenario.Target) {
+        $type = if ($scenario.Target -eq $planTarget) { 'Microsoft.Web/serverfarms' } else { 'Microsoft.Compute/virtualMachines' }
+        $name = ($scenario.Target -split '/')[-1]
+        $script:MockDeploymentOperations = @([pscustomobject]@{
+            type = $type; name = $name; code = $scenario.Code; message = $scenario.Message
+        }) | ConvertTo-Json -Compress
+    }
+    $targetWorkerPriority = if ($scenario.Priority) { $scenario.Priority } else { 'Spot' }
+    $deploymentCreateError = ''
+    $caught = ''
+    try { & ([scriptblock]::Create($deploymentTry.Extent.Text)) 6>$null }
+    catch { $caught = $_.Exception.Message }
+    $actual = if ($caught -match 'Azure could not allocate the Spot worker') { 'capacity' } elseif ($caught -match 'Spot-specific') { 'spot-specific' } else { 'none' }
+    Assert-Equal "Deployment handler: $($scenario.Name)" $scenario.Expected $actual
+    if ($scenario.Name -eq 'targetless preflight' -and $caught -notmatch 'SkuNotAvailable') {
+        throw "Targetless preflight should show its code: $caught"
+    }
+    if ($scenario.Quota -and $caught -notmatch 'quota increase') {
+        throw "Deployment handler should recommend a quota increase: $caught"
+    }
+}
+
+$script:MockDeploymentOperations = '[]'
+$script:MockCreateFailure = "ERROR: {`"code`":`"SkuNotAvailable`",`"message`":`"secret-value`"}"
+$caught = ''
+try { & ([scriptblock]::Create($deploymentTry.Extent.Text)) 6>$null }
+catch { $caught = $_.Exception.Message }
+if ($caught -notmatch 'SkuNotAvailable' -or $caught -match 'secret-value') {
+    throw 'Preflight diagnostics should show the error code without echoing potentially secret CLI output.'
+}
+$script:MockCreateFailure = "ERROR: (SkuNotAvailable) unavailable`nCode: SkuNotAvailable`nMessage: unavailable"
+$caught = ''
+try { & ([scriptblock]::Create($deploymentTry.Extent.Text)) 6>$null }
+catch { $caught = $_.Exception.Message }
+if ($caught -notmatch 'SkuNotAvailable' -or $caught -match 'Regular') {
+    throw 'Text-form preflight errors should show their code without inferring a worker target.'
+}
+$script:MockExitCode = 0
+$script:MockCreateFailure = '{"properties":{"provisioningState":"Succeeded"}}'
+$result = (& ([scriptblock]::Create($deploymentTry.Extent.Text + '; $json'))) | ConvertFrom-Json
+Assert-Equal 'Successful deployment JSON stays parseable' 'Succeeded' $result.properties.provisioningState
 
 $dnsResources = @(
     [pscustomobject]@{ type = 'Microsoft.Network/privateDnsZones'; name = 'privatelink.blob.core.windows.net' }
