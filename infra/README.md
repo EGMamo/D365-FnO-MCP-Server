@@ -28,6 +28,11 @@ in with a device code (`az login --use-device-code`) instead of a browser, for e
 when the browser sign-in is blocked. Both scripts document their
 parameters in `Get-Help`.
 
+The minimal profile defaults to a Spot worker. Set `-WorkerPriority Regular` on
+`azure-deploy.ps1` to choose Regular instead. If Azure reports an allocation/capacity failure for
+the Spot VM, the script explains how to retry with Regular rather than silently increasing cost.
+With `-ParameterFile`, set `param workerPriority = 'Regular'` (or `'Spot'`) in that file.
+
 Both scripts take `-LogLevel Error|Warning|Info|Verbose|Debug` (default `Info`); `-Verbose` and
 `-Debug` also work. `Verbose` adds each az command, the values behind each decision and step
 timings, and passes `--verbose` to az; `Debug` adds internal values and passes `--debug`. Calls that
@@ -55,20 +60,61 @@ Do not restore or deploy the old `D365_INDEX_URL`, `D365_INDEX_UPLOAD_KEYS` or
 sets it, defaulting to `cheapest` for environment names starting with `dev` and `standard`
 otherwise; `main.dev.bicepparam` uses `cheapest`.
 
-| Setting | `standard` | `cheapest` |
-| --- | --- | --- |
-| App Service plan (`apiPlanSku` overrides) | P1v3, 8 GB | P0v3, 4 GB |
-| Worker OS and data disks (`workerDiskType` overrides) | Premium SSD | Standard SSD |
-| Container registry | Premium with a private endpoint | Basic, no private endpoint; the API pulls with its identity over the public endpoint |
-| `/live` availability test | 3 locations every 5 minutes | 2 locations every 15 minutes |
+| Setting | `standard` | `cheapest` | `minimal` (dev only) |
+| --- | --- | --- | --- |
+| App Service plan (`apiPlanSku` overrides) | P1v3, 8 GB | P0v3, 4 GB | P0v3, 4 GB |
+| Worker OS and data disks (`workerDiskType` overrides) | Premium SSD | Standard SSD | Standard SSD |
+| Worker data disk (`workerDataDiskSizeGb` overrides) | 512 GB | 512 GB | 256 GB |
+| Worker VM (`workerPriority` overrides) | Regular | Regular | Spot, deallocated on eviction |
+| Acquisition runs (`workerScheduleWeekDays` overrides) | Daily | Daily | Sundays; no freshness alert |
+| Container registry | Premium with a private endpoint | Basic, no private endpoint; the API pulls with its identity over the public endpoint | As `cheapest` |
+| Private networking (`enablePrivateNetworking`) | On | On | Off |
+| Worker egress | NAT gateway | NAT gateway | Public IP on the worker NIC; the subnet NSG still denies all inbound |
+| `/live` availability test | 3 locations every 5 minutes | 2 locations every 15 minutes | As `cheapest` |
 
-The rough monthly difference in West Europe is about $470 for `standard` and $290 for `cheapest`,
-with the worker VM running about 3 hours a night. P0v3 is the smallest plan with slots; the
+The rough monthly cost in West Europe at list prices is about $470 for `standard` and $290 for
+`cheapest`, with the worker VM running about 3 hours a night, and about $120 for `minimal`, most of
+it the P0v3 plan and the worker disks. `workerLicenseType=Windows_Server` applies Azure Hybrid
+Benefit to the worker in any profile (Windows Server licences with Software Assurance, or a Dev/Test
+subscription) and bills it at the Linux rate.
+
+`minimal` trades away things production needs: Storage and Key Vault accept public traffic (still
+Entra ID only), a Spot eviction fails that run (the failed-run alert fires and the next scheduled
+run retries), and the index can be up to a week old. If Spot capacity is unavailable while deploying,
+choose `-WorkerPriority Regular`; this costs more but avoids Spot-capacity allocation failures. Log
+alerts cannot look back more than 2 days, so with runs on fewer than every day the freshness alert is not deployed.
+Pass `workerScheduleWeekDays` with all seven days to get daily runs and the alert back. P0v3 is the smallest plan with slots; the
 staging slot shares its 4 GB during a deployment, so if the memory alert fires or the slot fails
-to become ready, set `apiPlanSku=P1v3`. Storage and Key Vault keep their private endpoints in both
-profiles because organization policies commonly require them.
+to become ready, set `apiPlanSku=P1v3`. Private DNS zones are deployed only when private networking
+and its private endpoints are enabled.
 
-Moving an existing environment between profiles: the plan, registry SKU and availability test
+Moving an existing environment to `minimal`: a VM cannot change priority, a disk cannot shrink,
+and an incremental deployment would leave the NAT gateway and private endpoints billing. Run
+`azure-pause.ps1` first, which deletes exactly those, then `azure-deploy.ps1 -CostProfile minimal`
+as the resume; `azure-deploy.ps1` stops with that advice when it finds them. The worker needs
+`azure-post-deploy.ps1 -Step SetupWorker,PrepareWorker` afterwards, as after any resume.
+Fresh minimal deployments do not create private DNS zones. An older minimal deployment redeployed
+incrementally may still have the three zones from its earlier private-networking configuration:
+incremental deployments do not delete resources omitted from the template, and `azure-pause.ps1`
+keeps DNS zones. After confirming no remaining private endpoint or other workload uses them, remove
+their virtual network links and then the zones:
+
+```powershell
+$resourceGroup = '<resource-group>'
+$zones = @('privatelink.blob.core.windows.net', 'privatelink.vaultcore.azure.net', 'privatelink.azurecr.io')
+foreach ($zone in $zones) {
+    $links = az network private-dns link vnet list -g $resourceGroup -z $zone --query '[].name' -o tsv
+    foreach ($link in $links) {
+        az network private-dns link vnet delete -g $resourceGroup -z $zone -n $link --yes
+    }
+    az network private-dns zone delete -g $resourceGroup -n $zone --yes
+}
+```
+
+These are the public Azure zone names; use the actual names from
+`az network private-dns zone list -g <resource-group>` in other Azure clouds.
+
+Moving an existing environment between `standard` and `cheapest`: the plan, registry SKU and availability test
 update in place, but a disk's type only changes while the VM is deallocated, and a Premium registry
 cannot drop to Basic while it has a private endpoint. `azure-deploy.ps1` detects both and stops;
 rerun it with `-ReplaceIncompatible` to convert them (disk contents and images are kept).
@@ -120,7 +166,7 @@ the repository, run it again from a clone of the new location: the owner ID chan
 | Module | Resources |
 | --- | --- |
 | `monitoring` | Log Analytics workspace, workspace-based Application Insights (local auth off), action group |
-| `network` | VNet with app-integration, private-endpoint and worker subnets; NAT gateway for egress; deny-all inbound NSGs; private DNS zones for Blob, Key Vault and ACR |
+| `network` | VNet with app-integration, private-endpoint and worker subnets; NAT gateway for egress except in minimal; deny-all inbound NSGs; private DNS zones for Blob, Key Vault and ACR only when private networking is enabled |
 | `identities` | User-assigned identities for the API, the worker and the GitHub deploy workflow. The deploy identity has no federated credential until `scripts/azure-github-trust.ps1` adds one |
 | `storage` | StorageV2 account with Shared Key and public blob access disabled; `d365-artifacts`, `d365-sources` and `d365-operations` containers; versioning and soft delete; lifecycle rules that never touch bundles |
 | `keyVault` (x2) | One RBAC vault for API secrets and one for worker secrets, purge protection on. Separate vaults keep the internet-facing API's identity away from the worker's Power Platform credential; vaults have no fixed cost |
