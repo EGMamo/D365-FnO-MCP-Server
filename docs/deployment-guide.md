@@ -191,7 +191,7 @@ GitHub Actions  ──deploy.yml──► image → ACR → staging slot → smo
 | --- | --- |
 | Tenant ID, subscription ID | `az account list -o table` |
 | Resource group, region, environment name | `rg-d365mcp-prod`, `westeurope`, `prod` (names starting `dev` default to the `cheapest` profile) |
-| Cost profile | `cheapest` ≈ $290/month (P0v3, Standard SSD, Basic ACR) or `standard` ≈ $470/month (P1v3, Premium SSD, Premium ACR + private endpoint); both include ~3 h/night of worker VM |
+| Cost profile | `cheapest` ≈ $290/month (P0v3, Standard SSD, Basic ACR) or `standard` ≈ $470/month (P1v3, Premium SSD, Premium ACR + private endpoint); both include ~3 h/night of worker VM. `minimal` ≈ $120/month for dev only: no private networking or NAT gateway, a Spot worker run weekly, 256 GB disk ([details](../infra/README.md#cost-profiles)) |
 | Alert email | goes to the action group |
 | Dataverse URL | the Power Platform environment linked to F&O, `https://<org>.crm.dynamics.com` |
 | Worker app registration | a dedicated Entra app; its client secret is stored in the worker vault; added as an **application user** with Basic User (not System Administrator) in that environment |

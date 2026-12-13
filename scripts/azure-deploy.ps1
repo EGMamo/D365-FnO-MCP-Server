@@ -25,7 +25,11 @@
       7. Prints the outputs and, with -PostDeploy, runs scripts/azure-post-deploy.ps1.
 
     -CostProfile picks the sizing: 'cheapest' (the default for environment names starting with
-    'dev') or 'standard' (the default otherwise). See costProfile in infra/main.bicep.
+    'dev'), 'standard' (the default otherwise) or 'minimal' (dev only: no private networking or NAT
+    gateway, a Spot worker run weekly). See costProfile in infra/main.bicep. An existing
+    environment moves to 'minimal' through scripts/azure-pause.ps1 first; this script says so.
+    Use -WorkerPriority Regular to choose a non-Spot worker. A Spot capacity allocation failure
+    gives a clear retry instruction without silently increasing the cost.
 
     The worker VM's local administrator password is read from D365_WORKER_ADMIN_PASSWORD when set,
     otherwise prompted without echo. It reaches the template only through that process environment
@@ -113,8 +117,13 @@ param(
 
     # Sizing profile. Defaults to 'cheapest' for environment names starting with 'dev' and to
     # 'standard' otherwise. Ignored with -ParameterFile, which sets costProfile itself.
-    [ValidateSet('standard', 'cheapest')]
+    [ValidateSet('standard', 'cheapest', 'minimal')]
     [string]$CostProfile,
+
+    # Worker priority. Defaults to Spot for minimal and Regular otherwise. With -ParameterFile,
+    # set workerPriority in the file instead.
+    [ValidateSet('Regular', 'Spot')]
+    [string]$WorkerPriority,
 
     # Convert existing resources whose new settings cannot be applied in place: worker disks whose
     # type changes (the VM must be deallocated; disk contents are kept) and the registry private
@@ -190,6 +199,7 @@ $PasswordVariable = 'D365_WORKER_ADMIN_PASSWORD'
 # Resource group tags written by azure-pause.ps1 and removed after a successful deployment.
 $PausedTags = @('d365mcp-paused-at', 'd365mcp-paused-api-image', 'd365mcp-paused-scheduler')
 $PausedImageTag = 'd365mcp-paused-api-image'
+. (Join-Path $PSScriptRoot 'azure-deploy-helpers.ps1')
 $Providers = @(
     'Microsoft.Authorization', 'Microsoft.Compute', 'Microsoft.ContainerRegistry', 'Microsoft.Insights',
     'Microsoft.KeyVault', 'Microsoft.Logic', 'Microsoft.ManagedIdentity', 'Microsoft.Network',
@@ -272,6 +282,7 @@ function Test-VmPassword([string]$Value) {
 function Write-DeploymentFailure([string]$Name) {
     Write-Host "`nDeployment '$Name' failed:" -ForegroundColor Red
     $seenText = [Text.StringBuilder]::new()
+    $script:DeploymentFailureRecords = [Collections.Generic.List[object]]::new()
     $errorJson = Invoke-AzQuiet deployment group show -g $ResourceGroup -n $Name --query properties.error -o json
     if ($LASTEXITCODE -ne 0 -or -not $errorJson -or $errorJson -eq 'null') {
         Write-Host "No error details recorded; run: az deployment group show -g $ResourceGroup -n $Name"
@@ -288,6 +299,13 @@ function Write-DeploymentFailure([string]$Name) {
             $target = $leaf.PSObject.Properties['target']?.Value
             Write-Host "- $($leaf.code)$(if ($target) { " on $target" }): $($leaf.message)"
             [void]$seenText.AppendLine("$($leaf.code) $target $($leaf.message)")
+            $script:DeploymentFailureRecords.Add([pscustomobject]@{
+                Type = ''
+                Name = ''
+                Target = [string]$target
+                Code = [string]$leaf.code
+                Message = [string]$leaf.message
+            })
         }
     }
 
@@ -305,6 +323,13 @@ function Write-DeploymentFailure([string]$Name) {
             if ($op.type -eq 'Microsoft.Resources/deployments') { $pending.Enqueue($op.name); continue }
             Write-Host "- $($op.type) '$($op.name)': $($op.code): $($op.message)"
             [void]$seenText.AppendLine("$($op.type) $($op.name) $($op.code) $($op.message)")
+            $script:DeploymentFailureRecords.Add([pscustomobject]@{
+                Type = [string]$op.type
+                Name = [string]$op.name
+                Target = ''
+                Code = [string]$op.code
+                Message = [string]$op.message
+            })
         }
     }
 
@@ -324,6 +349,7 @@ function Write-DeploymentFailure([string]$Name) {
         $hints += 'You may not create role assignments here. You need Owner, or User Access Administrator, on the resource group.'
     }
     foreach ($hint in $hints) { Write-Host "`nWhat to do: $hint" -ForegroundColor Yellow }
+    return $text
 }
 
 # Deletes the given resources, cheapest dependents first, retrying what still has dependents.
@@ -469,6 +495,7 @@ else {
 # -- 4. Parameters -------------------------------------------------------------------------------
 Write-Step 'Parameters'
 if ($ParameterFile) {
+    if ($WorkerPriority) { throw 'When using -ParameterFile, set workerPriority in that file and omit -WorkerPriority.' }
     $paramPath = (Resolve-Path -LiteralPath $ParameterFile).Path
     Write-Info "Using $paramPath."
 }
@@ -524,6 +551,7 @@ else {
         "param alertEmailReceivers = $(ConvertTo-BicepArray $AlertEmail)"
     )
     if ($apiImage) { $lines += "param apiImage = $(ConvertTo-BicepString $apiImage)" }
+    if ($WorkerPriority) { $lines += "param workerPriority = $(ConvertTo-BicepString $WorkerPriority)" }
     if ($schedulerEnabled) { $lines += 'param workerSchedulerEnabled = true' }
     $lines += "param workerAdminPassword = readEnvironmentVariable('$PasswordVariable')"
 
@@ -557,10 +585,13 @@ try {
         param($name, $default)
         if ($paramText -match "(?m)^\s*param\s+$name\s*=\s*'?([\w.-]*)'?\s*(//.*)?$" -and $Matches[1]) { $Matches[1] } else { $default }
     }
-    $targetCheapest = (& $paramValue 'costProfile' 'standard') -eq 'cheapest'
+    $targetProfile = & $paramValue 'costProfile' 'standard'
+    $targetMinimal = $targetProfile -eq 'minimal'
+    $targetCheapest = $targetProfile -in @('cheapest', 'minimal')
     $targetDiskType = & $paramValue 'workerDiskType' $(if ($targetCheapest) { 'StandardSSD_LRS' } else { 'Premium_LRS' })
+    $targetWorkerPriority = & $paramValue 'workerPriority' $(if ($targetMinimal) { 'Spot' } else { 'Regular' })
     $targetPremiumRegistry = (& $paramValue 'enablePrivateNetworking' 'true') -ne 'false' -and -not $targetCheapest
-    Write-Verbose "Target settings: cheapest profile $targetCheapest, worker disk type $targetDiskType, Premium registry $targetPremiumRegistry."
+    Write-Verbose "Target settings: profile $targetProfile, worker disk type $targetDiskType, worker priority $targetWorkerPriority, Premium registry $targetPremiumRegistry."
 
     function Assert-WorkerDeallocated {
         $power = Invoke-Az vm get-instance-view -g $ResourceGroup -n $vmName --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
@@ -573,6 +604,21 @@ try {
     $conversions = @()
     $prefix = "$WorkloadName-$EnvironmentName"
     $vmName = "vm-worker-$prefix"
+
+    # A VM's priority cannot change, a disk cannot shrink, and an incremental deployment leaves the
+    # NAT gateway and private endpoints billing. azure-pause.ps1 deletes exactly these, and the
+    # resume below recreates them with the minimal settings.
+    if ($targetMinimal) {
+        $leftovers = @(Invoke-Az resource list -g $ResourceGroup --query "[?type=='Microsoft.Network/natGateways' || type=='Microsoft.Network/privateEndpoints'].name" -o json | ConvertFrom-Json)
+        $vmPriority = Invoke-AzQuiet vm show -g $ResourceGroup -n $vmName --query "priority || 'Regular'" -o tsv
+        if ($LASTEXITCODE -eq 0 -and $vmPriority -ne $targetWorkerPriority) { $leftovers += "$vmName ($vmPriority)" }
+        Write-Verbose "Resources the minimal profile replaces: $($leftovers -join ', ')"
+        if ($leftovers.Count -gt 0) {
+            $message = "The minimal profile cannot be applied in place to $($leftovers -join ', '): a VM cannot become Spot, its data disk cannot shrink, and the NAT gateway and private endpoints would keep billing. Run ./scripts/azure-pause.ps1 -ResourceGroup $ResourceGroup first (it keeps the bundles, secrets, identities and images), then run this script again with -CostProfile minimal."
+            if ($WhatIfOnly) { Write-Warning $message @script:WarnAtAllLevels } else { throw $message }
+        }
+    }
+
     $disks = @(Invoke-Az disk list -g $ResourceGroup --query "[?name=='osdisk-worker-$prefix' || name=='datadisk-worker-$prefix'].{id:id, name:name, sku:sku.name}" -o json | ConvertFrom-Json)
     $disksToConvert = @($disks | Where-Object { $_.sku -ne $targetDiskType })
     Write-Debug "Worker disks: $(@($disks | ForEach-Object { "$($_.name) $($_.sku)" }) -join ', ')"
@@ -634,13 +680,37 @@ try {
     Write-Step 'Deploying'
     $deploymentName = "$WorkloadName-$EnvironmentName-$((Get-Date).ToUniversalTime().ToString('yyyyMMddHHmm'))"
     Write-Info "Deployment '$deploymentName' (a first deployment takes about 20-30 minutes)..."
+    $deploymentCreateError = ''
     try {
-        $json = Invoke-AzSensitive deployment group create -g $ResourceGroup -n $deploymentName -p $paramPath -o json --only-show-errors 2>$null
+        Write-Verbose 'az deployment group create (carries a secret: arguments are not shown, no --verbose/--debug)'
+        $deploymentOutput = @(& az deployment group create -g $ResourceGroup -n $deploymentName -p $paramPath -o json --only-show-errors 2>&1)
+        $deploymentExitCode = $LASTEXITCODE
+        if ($deploymentExitCode -ne 0) {
+            $deploymentCreateError = ($deploymentOutput | ForEach-Object { "$_" }) -join "`n"
+            throw "az deployment group create failed (exit $deploymentExitCode)."
+        }
+        $json = $deploymentOutput -join [Environment]::NewLine
     }
     catch {
         Write-Verbose $_.Exception.Message
-        Write-DeploymentFailure $deploymentName
-        throw "Deployment '$deploymentName' failed. Fix the errors above and run the script again; it redeploys incrementally over the resources that were created."
+        $null = Write-DeploymentFailure $deploymentName
+        $priorityHint = Get-SpotWorkerFailureHint `
+            -WorkerPriority $targetWorkerPriority `
+            -WorkerVmName $vmName `
+            -FailureRecords $script:DeploymentFailureRecords `
+            -CreateFailure $deploymentCreateError `
+            -CustomParameterFile:(-not [string]::IsNullOrWhiteSpace($ParameterFile)) `
+            -ParameterPath $paramPath
+        $quotaHint = Get-AzureQuotaFailureHint -FailureRecords $script:DeploymentFailureRecords -CreateFailure $deploymentCreateError
+        $codeHint = ''
+        if ($script:DeploymentFailureRecords.Count -eq 0 -and $deploymentCreateError) {
+            # Only print validated codes: deployment CLI errors can echo secret parameters.
+            $codes = @(Get-AzureCreateFailureRecords $deploymentCreateError | ForEach-Object { $_.Code })
+            $codes += @([regex]::Matches($deploymentCreateError, '(?m)^\s*(?:ERROR:\s*)?Code:\s*([A-Za-z][A-Za-z0-9_]{0,127})\s*$') | ForEach-Object { $_.Groups[1].Value })
+            $codes = @($codes | Where-Object { $_ -match '^[A-Za-z][A-Za-z0-9_]{0,127}$' } | Sort-Object -Unique)
+            if ($codes.Count -gt 0) { $codeHint = " Azure error code(s): $($codes -join ', ')." }
+        }
+        throw "Deployment '$deploymentName' failed.$codeHint$priorityHint$quotaHint Fix the errors above and run the script again; it redeploys incrementally over the resources that were created."
     }
     $result = $json | ConvertFrom-Json
 }

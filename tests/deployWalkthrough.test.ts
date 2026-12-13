@@ -235,6 +235,19 @@ describe('deploy walkthrough', () => {
     expect(f.interactive[0]).not.toContain('-AlertEmail');
   });
 
+  it('accepts the minimal cost profile from flags and passes it to azure-deploy.ps1', async () => {
+    clone(root);
+    const f = fake(root);
+    const runner = createDeployRunner(f.deps);
+    await expect(
+      runner.fromFlags({ yes: true, 'environment-name': 'dev', 'cost-profile': 'cheap', 'dataverse-url': 'https://contoso.crm.dynamics.com', 'worker-application-id': APP_ID })
+    ).rejects.toThrow('Answer minimal, cheapest or standard.');
+    const plan = await runner.fromFlags({ yes: true, 'environment-name': 'dev', 'cost-profile': 'minimal', 'dataverse-url': 'https://contoso.crm.dynamics.com', 'worker-application-id': APP_ID });
+    expect(f.logs.join('\n')).toContain('cost profile      minimal (about $120 a month, worker VM included)');
+    await plan.run();
+    expect(f.interactive[0]).toEqual(expect.arrayContaining(['-CostProfile', 'minimal']));
+  });
+
   it('makes a key name from the user name', () => {
     expect(keyNameFrom('mahmoud')).toBe('mahmoud');
     expect(keyNameFrom('First Last')).toBe('FirstLast');

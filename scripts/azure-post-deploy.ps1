@@ -312,7 +312,7 @@ function Get-ArtifactDestination {
 }
 
 # Opens the vault to your current public IP with a temporary Secrets Officer role, runs the
-# action, then closes it again whatever happens.
+# action, then restores private networking when the deployed profile uses it.
 function Invoke-WithVaultAccess([string]$Vault, [scriptblock]$Action) {
     $me = Invoke-Az ad signed-in-user show --query id -o tsv
     $vaultId = Invoke-Az keyvault show -n $Vault --query id -o tsv
@@ -321,14 +321,18 @@ function Invoke-WithVaultAccess([string]$Vault, [scriptblock]$Action) {
     Invoke-Az role assignment create --assignee-object-id $me --assignee-principal-type User `
         --role 'Key Vault Secrets Officer' --scope $vaultId --output none | Out-Null
     try {
-        Invoke-Az keyvault update -n $Vault --public-network-access Enabled --default-action Deny --output none | Out-Null
-        Invoke-Az keyvault network-rule add -n $Vault --ip-address "$myIp/32" --output none | Out-Null
+        if ($script:PrivateNetworking) {
+            Invoke-Az keyvault update -n $Vault --public-network-access Enabled --default-action Deny --output none | Out-Null
+            Invoke-Az keyvault network-rule add -n $Vault --ip-address "$myIp/32" --output none | Out-Null
+        }
         & $Action
     }
     finally {
-        Write-Info "Closing $Vault to public traffic again..."
-        Invoke-AzBestEffort keyvault network-rule remove -n $Vault --ip-address "$myIp/32" --output none
-        Invoke-AzBestEffort keyvault update -n $Vault --public-network-access Disabled --output none
+        if ($script:PrivateNetworking) {
+            Write-Info "Closing $Vault to public traffic again..."
+            Invoke-AzBestEffort keyvault network-rule remove -n $Vault --ip-address "$myIp/32" --output none
+            Invoke-AzBestEffort keyvault update -n $Vault --public-network-access Disabled --output none
+        }
         if (-not $KeepVaultAccess) {
             Invoke-AzBestEffort role assignment delete --assignee $me --role 'Key Vault Secrets Officer' --scope $vaultId --output none
         }
@@ -409,6 +413,9 @@ function Resolve-Environment {
     $script:WorkerVault = & $value workerKeyVaultName
     $script:WorkerVm = & $value workerVmName
     $script:Scheduler = & $value schedulerName
+    $script:PrivateNetworking = $true
+    $networking = $outputs.PSObject.Properties['privateNetworking']
+    if ($networking) { $script:PrivateNetworking = [bool]$networking.Value.value }
     # Deployments from before this output used the template default.
     $timeout = $outputs.PSObject.Properties['workerRunTimeoutHours']
     $script:RunTimeoutHours = if ($timeout -and $timeout.Value.value) { [int]$timeout.Value.value } else { 6 }

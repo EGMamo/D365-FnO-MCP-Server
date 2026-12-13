@@ -11,7 +11,7 @@
 
     Deleted (these are what cost money while nothing runs):
       App Service app, staging slot and plan; worker VM with its NIC, OS disk and data disk;
-      NAT gateway and its public IP; private endpoints; availability test and alert rules.
+      NAT gateway and public IPs (its own and the minimal profile's worker IP); private endpoints; availability test and alert rules.
       Every GitHub federated credential on the deploy identity, so no GitHub repository can sign
       in to the subscription while it is paused (scripts/azure-github-trust.ps1 adds one back).
     Kept (free or a few dollars a month):
@@ -89,6 +89,7 @@ $script:AzLogArgs = @(if ($script:LogRank -ge 4) { '--debug' } elseif ($script:L
 $PausedAtTag = 'd365mcp-paused-at'
 $PausedImageTag = 'd365mcp-paused-api-image'
 $PausedSchedulerTag = 'd365mcp-paused-scheduler'
+. (Join-Path $PSScriptRoot 'azure-deploy-helpers.ps1')
 
 # Deleted, in this order; a resource whose dependents are not gone yet is retried.
 $DeleteOrder = [ordered]@{
@@ -222,7 +223,8 @@ foreach ($resource in $untagged) {
 }
 
 $registrySku = Invoke-AzQuiet acr show -g $ResourceGroup -n $registry --query sku.name -o tsv
-Write-Host "`nWhat stays billed: storage (by GB stored), container registry $registrySku, 3 private DNS zones (about `$1.50), Key Vaults and Log Analytics (by use, close to nothing while paused)."
+$dnsZoneSummary = Get-PrivateDnsZoneBillingSummary -Resources $all
+Write-Host "`nWhat stays billed: storage (by GB stored), container registry $registrySku, $dnsZoneSummary, Key Vaults and Log Analytics (by use, close to nothing while paused)."
 if ($registrySku -eq 'Premium') {
     Write-Warning "The registry is Premium (about `$50 a month). Run azure-deploy.ps1 -CostProfile cheapest -ReplaceIncompatible before pausing to move it to Basic (about `$5)."
 }

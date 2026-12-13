@@ -106,6 +106,10 @@ jobs:
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
       - run: npm ci
+      - name: Test Azure deployment helpers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/azure-deploy-helpers.test.ps1
       - name: Save the npm cache
         if: github.event_name == 'push' && steps.npm-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
