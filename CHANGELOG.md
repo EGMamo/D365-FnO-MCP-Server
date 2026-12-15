@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Method source index (Spike S4 / B2): `ax_method_source` keeps the X++ of every method of classes, tables, forms,
+  data entities, views, maps and queries, with a trigram index `ax_source_tri` (marker `method_source_version`, no
+  schema or contract change, layered for the gateway). `find_field_access`, `check_xpp_best_practices` and
+  `get_method_source` read it, with the element XML as the fallback for older bundles; `find_field_access` p50 at
+  50,000 objects fell from 26.5 to about 17.5 ms on this machine.
+- `search_code`: a text or regex across indexed X++ method source, returning object, type, method and line. A merged
+  tool in the hybrid gateway (custom matches first; the query goes upstream only through the privacy checks).
+- `D365_SNAPSHOT_DROP_RAW_XML=1`: a hosted snapshot without the element XML of the types with code (off by default).
+- Extension and security coverage (B1): `extends_object` on every extension; what form, data entity, EDT and query
+  extensions add (query extensions are now scanned from `AxQuerySimpleExtension`); `AxSecurityPolicy` (XDS) with
+  its tables and query; privilege table, field and entity field grants.
+- Advisory ranking (C2): `search_symbols` with `explain` reports a `score` and `why` per hit from `ax_object_rank`
+  (declared references, compiled usages, core package); the order does not change.
+- `analyze_sod_conflicts` presets: 10 Finance and Operations conflict pairs, resolved against the indexed duties.
+- Business terms for consultants and testers (supplier bill, purchase receipt, stock balance, accounting entry,
+  import template...), and a knowledge topic that ranks the primary object of each business area first.
+
 - Opt-in `D365_TOOL_PROFILE=core` on the server and the hybrid gateway: 30 high-frequency read tools instead of 65,
   about 6,000 instead of 12,200 tokens of tool definitions. `full` stays the default and unchanged.
 - Tool surface snapshot (`tests/toolSurfaceSnapshot.test.ts`, `npm run test:surface:update`): fails on an
@@ -41,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the working index size as a metric.
 
 ### Changed
+
+- `search_labels` description says when it is indexed (D365_INDEX_SEARCH_LANGUAGES) and when it scans.
+- The best-practice rule list moved from the `check_xpp_best_practices` description into its `rules` parameter.
+- `npm run bench` measures `search_code`, skips tools an older build lacks, and reports the bundle size with code XML
+  dropped.
 
 - `get_index_stats` reads object and label counts recorded in `ax_meta` by the last index run and recomputed when a
   snapshot is normalized; every write drops them, and an older index counts live (p50 1.6 ms to 0.03 ms).
