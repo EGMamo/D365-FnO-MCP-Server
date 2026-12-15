@@ -76,6 +76,16 @@ their external dependencies.
   9.4 ms, `search_release_plans` 3.9 ms and `get_index_stats` 2.7 ms. Still open: the full-SDK
   nightly on the Azure acquisition runner and a concurrency measurement.
   The older SQL-level probe moved to `npm run bench:lookups` (`scripts/bench/lookups.mjs`).
+- Wave 2 read path and indexer, `npm run bench` at 50,000 objects / 2,000,000 labels, master `474e31f` against
+  the Wave 2 branch on the same machine (Apple, 12 cores, 24 GB, Node 26, 2026-12-15): `search_labels` p50
+  134.9 ms to 0.28 ms (trigram index, en-US), `get_index_stats` 1.64 ms to 0.03 ms (counts in `ax_meta`),
+  `get_table_schema` 0.12 ms to 0.10 ms (statement cache); other tools within noise. Bundle 338.0 to 354.8 MiB
+  (ceiling 700 MiB), working index 1,083 to 1,099 MiB (ceiling 1.6 GiB). Full build 10.9 s to 11.3 s, no-op
+  0.89 s to 0.87 s, one label file 1.13 s to 1.24 s (trigram triggers), one object file 0.87 s both. Worker
+  threads cut an objects-only 50,000-file build from 3.7 s to 2.7 s; a 2,000,000-label build stays about 7.2 s
+  because label writes, not parsing, dominate it, so the full-corpus build barely moves. `scripts/bench/compare.mjs`
+  now fails a full-size run over either ceiling. Incremental FTS (A4) stays out: the trigram rebuild after a full
+  run is about 0.5 s.
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 

@@ -1,9 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Database } from '../indexer/db.js';
 import { z } from 'zod';
-import { likeContains, resolveLabel, resolveLabelByLanguage, searchLabelsFts } from '../indexer/db.js';
+import { resolveLabel, resolveLabelByLanguage, searchLabelsFts } from '../indexer/db.js';
+import { searchLabelsSubstring } from '../indexer/trigram.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { findMessageSource } from '../indexer/messageSource.js';
+import { jsonText } from './result.js';
 
 export function registerLabelsTools(server: McpServer, db: Database) {
   server.tool(
@@ -28,16 +30,9 @@ export function registerLabelsTools(server: McpServer, db: Database) {
     { query: z.string(), language: z.string().optional(), limit: z.number().int().min(1).max(500).default(20) },
     READ_ONLY_TOOL,
     async ({ query, language, limit }) => {
-      let sql = `SELECT label_id, language, value FROM ax_labels WHERE value LIKE ? ESCAPE '\\'`;
-      const params: (string | number)[] = [likeContains(query)];
-      if (language) {
-        sql += ` AND language = ? COLLATE NOCASE`;
-        params.push(language);
-      }
-      sql += ` LIMIT ?`;
-      params.push(limit);
-      const labels = db.prepare(sql).all(...params);
-      return { content: [{ type: 'text', text: JSON.stringify(labels) }] };
+      // The trigram index answers what it covers; the rest is the LIKE scan this tool always ran (src/indexer/trigram.ts).
+      const labels = searchLabelsSubstring(db, query, language, limit);
+      return { content: [{ type: 'text', text: jsonText(labels) }] };
     }
   );
 
@@ -62,7 +57,7 @@ export function registerLabelsTools(server: McpServer, db: Database) {
     READ_ONLY_TOOL,
     async ({ query, language, limit }) => {
       const labels = searchLabelsFts(db, query, language, limit);
-      return { content: [{ type: 'text', text: JSON.stringify(labels) }] };
+      return { content: [{ type: 'text', text: jsonText(labels) }] };
     }
   );
 
@@ -80,7 +75,7 @@ export function registerLabelsTools(server: McpServer, db: Database) {
     },
     READ_ONLY_TOOL,
     async ({ text, language, limit, usageLimit }) => ({
-      content: [{ type: 'text', text: JSON.stringify(findMessageSource(db, { text, language, limit, usageLimit })) }],
+      content: [{ type: 'text', text: jsonText(findMessageSource(db, { text, language, limit, usageLimit })) }],
     })
   );
 }

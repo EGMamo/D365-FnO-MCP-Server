@@ -129,6 +129,12 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `D365_ARTIFACT_MANAGED_IDENTITY_CLIENT_ID` | _(empty)_ | Client ID of a user-assigned managed identity; empty uses the default `DefaultAzureCredential` chain. |
 | `D365_ARTIFACT_REQUIRED_CAPABILITIES` | _(empty)_ | Comma-separated capabilities the active bundle must declare `complete`, for hosted startup and the `artifact` commands. Empty requires the ones the indexer covers completely, which is none yet (see `src/indexer/capabilityCoverage.ts`). A value that names no capability, or an unknown one, fails validation. |
 | `D365_INDEX_STORE_RAW_XML` | `1` | Set to `0` to keep full AOT XML out of `ax_objects.raw_xml` and reduce DB size. `get_element_xml` then reads the source XML from `file_path` on demand, so source files must remain available. |
+| `D365_INDEX_WORKERS` | CPUs - 1, at most 8 | Worker threads that parse AOT XML during `index`. They start only once a run has more than 256 files to parse; the main thread stays the only database writer and writes in scan order, so the index does not depend on the number of workers. `0` parses on the main thread. |
+| `D365_INDEX_SEARCH_LANGUAGES` | `en-US` | Label languages that get the trigram substring index (`ax_labels_tri`) used by `search_labels`. Comma-separated codes, or `*` for all (a larger bundle). Other languages are still searched, through the word index or a scan. A change re-indexes the trigram table on the next `index` run. |
+| `D365_SQLITE_CACHE_MB` | `64` | SQLite page cache per connection, in MiB. |
+| `D365_SQLITE_MMAP_MB` | `256` | SQLite memory-mapped read window per connection, in MiB (`0` turns it off). The defaults fit the 4 GB P0v3 hosted plan. |
+| `D365_PRETTY_JSON` | `0` | `1` indents JSON tool results. The default is compact JSON, which costs a client fewer tokens. |
+| `D365_MAX_RESULT_BYTES` | `262144` | Largest tool result, in bytes of text (256 KiB). A larger JSON result loses list items from the end (and long strings are shortened) so it stays valid JSON; other text is cut at a line break. A `{"truncated": ...}` item says what was left out. |
 | `D365_KNOWLEDGE_FILTER` | `1` | Passes index tool results through the knowledge base filter (see [Knowledge filter](#knowledge-filter)). Set to `0` for raw results. |
 | `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 30 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, docs search, workspace and task guidance) and leaves out the trace, telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 6,000 instead of 12,200 tokens on them (see [Tool profiles](#tool-profiles)). |
 | `D365_EMBEDDING_MODEL_DIR` | _(empty)_ | Folder holding the embedding model files. Empty uses `models/all-MiniLM-L6-v2` at the package root, where `fetch-model` puts it. |
@@ -686,16 +692,17 @@ version (`/status` and the header can trail a change to the index by up to a min
 
 `D365_TOOL_PROFILE=full` (the default) registers every tool below; existing `.mcp.json` entries and gateway
 sessions see no change. `D365_TOOL_PROFILE=core` registers only the core read tools listed in
-[`src/tools/profiles.ts`](src/tools/profiles.ts); a call to any other tool fails as an unknown tool. The hybrid
+[`src/tools/profiles.ts`](src/tools/profiles.ts); a call to any other tool fails as an unknown tool. In core, a
+core tool whose description points at a tool core leaves out is listed without that pointer (`CORE_DESCRIPTION_EDITS`). The hybrid
 gateway accepts the same setting. Measured on this version (tokens estimated as characters / 4, the size of
 `tools/list` that a client loads; `tests/__surface__/tool-surface-size.json` is rewritten by `npm run test:surface:update`):
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 65 | 4,765 | 7,421 | 12,186 |
-| `core` (server) | 30 | 2,503 | 3,470 | 5,973 |
-| `full` (gateway, adds `local_index_status`) | 66 | 4,819 | 7,442 | 12,261 |
-| `core` (gateway) | 31 | 2,557 | 3,491 | 6,048 |
+| `full` (server) | 65 | 4,788 | 7,421 | 12,209 |
+| `core` (server) | 30 | 2,415 | 3,470 | 5,884 |
+| `full` (gateway, adds `local_index_status`) | 66 | 4,842 | 7,442 | 12,284 |
+| `core` (gateway) | 31 | 2,468 | 3,491 | 5,959 |
 
 The 65 counts every tool the server can register (write tools and the knowledge filter on); a server with the
 default `D365_ENABLE_WRITE_TOOLS=0` lists 63. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its

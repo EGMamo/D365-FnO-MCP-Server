@@ -33,7 +33,7 @@ import {
 } from './router.js';
 import { HOSTED_RETRY_MS, UpstreamSession, UpstreamUnavailableError, compareVersions } from './upstream.js';
 import { computeSurfaceSkew, describeSurfaceSkew, type SurfaceSkew } from './surface.js';
-import { inToolProfile, type ToolProfile } from '../tools/profiles.js';
+import { describeForProfile, inToolProfile, type ToolProfile } from '../tools/profiles.js';
 import { READ_ONLY_TOOL } from '../tools/annotations.js';
 import { TOOL_FIRST_GUIDANCE } from '../server/toolGuidance.js';
 import { addFileTargets } from '../workspace/fileTargets.js';
@@ -435,7 +435,15 @@ function asTool(definition: LocalToolDefinition, unavailable: boolean): Tool {
  * no hosted list was ever received, the tools the local index can answer on its own.
  */
 function listedTools(runtime: GatewayRuntime): Tool[] {
-  return allListedTools(runtime).filter((tool) => offered(runtime.config, tool.name));
+  return offeredTools(runtime.config, allListedTools(runtime));
+}
+
+/** The tools the profile offers, each with its profile description (describeForProfile). */
+function offeredTools(config: GatewayConfig, tools: Tool[]): Tool[] {
+  const profile = profileOf(config);
+  return tools
+    .filter((tool) => offered(config, tool.name))
+    .map((tool) => (tool.description === undefined ? tool : { ...tool, description: describeForProfile(profile, tool.name, tool.description) }));
 }
 
 function allListedTools({ catalog, local, layered }: GatewayRuntime): Tool[] {
@@ -588,7 +596,7 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
     { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: LOCAL_MODE_INSTRUCTIONS }
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: localModeTools(runtime).filter((tool) => offered(runtime.config, tool.name)),
+    tools: offeredTools(runtime.config, localModeTools(runtime)),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const context: RouteContext = {

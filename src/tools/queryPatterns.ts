@@ -4,9 +4,10 @@ import type { Database } from '../indexer/db.js';
 import { getQueryPatterns } from '../indexer/queryPatterns.js';
 import type { QueryPattern } from '../knowledge/queryPatterns.js';
 import { READ_ONLY_TOOL } from './annotations.js';
+import { jsonText } from './result.js';
 
 const text = (value: unknown, isError = false) => ({
-  content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value) }],
+  content: [{ type: 'text' as const, text: typeof value === 'string' ? value : jsonText(value) }],
   ...(isError ? { isError: true } : {}),
 });
 

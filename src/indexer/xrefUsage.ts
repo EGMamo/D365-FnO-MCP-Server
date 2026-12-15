@@ -1,4 +1,5 @@
 import type { Database } from './db.js';
+import { prepareCached } from './db.js';
 
 export interface UsageRef {
   sourceType: string;
@@ -178,7 +179,7 @@ export function createUsageSchema(db: Database): void {
       source_json TEXT NOT NULL
     );
   `);
-  const columns = db.prepare('PRAGMA index_info(idx_ax_usage_target)').all() as { name: string }[];
+  const columns = prepareCached(db, 'PRAGMA index_info(idx_ax_usage_target)').all() as { name: string }[];
   if (columns.map((column) => column.name).join(',') !== 'target_name,target_type,target_method') {
     db.exec(`
       BEGIN IMMEDIATE;
@@ -206,7 +207,7 @@ export function stageUsageSnapshot(db: Database): void {
 }
 
 export function stageUsageBatch(db: Database, refs: UsageRef[]): void {
-  const insert = db.prepare(`INSERT INTO ax_usage_staging (${USAGE_COLUMNS}) VALUES (${Array(12).fill('?').join(',')})`);
+  const insert = prepareCached(db, `INSERT INTO ax_usage_staging (${USAGE_COLUMNS}) VALUES (${Array(12).fill('?').join(',')})`);
   db.exec('BEGIN');
   try {
     for (const ref of refs) insert.run(...usageValues(ref));
@@ -218,16 +219,16 @@ export function stageUsageBatch(db: Database, refs: UsageRef[]): void {
 }
 
 export function usageSnapshotVersion(db: Database): string | null {
-  const row = db.prepare('SELECT run_id FROM ax_usage_snapshot WHERE singleton = 1').get() as
+  const row = prepareCached(db, 'SELECT run_id FROM ax_usage_snapshot WHERE singleton = 1').get() as
     { run_id: string } | undefined;
   return row?.run_id ?? null;
 }
 
 export function getUsageSnapshotStatus(db: Database): object {
-  const snapshot = db.prepare('SELECT run_id, imported_at, row_count, source_json FROM ax_usage_snapshot WHERE singleton = 1')
+  const snapshot = prepareCached(db, 'SELECT run_id, imported_at, row_count, source_json FROM ax_usage_snapshot WHERE singleton = 1')
     .get() as { run_id: string; imported_at: string; row_count: number; source_json: string } | undefined;
   if (!snapshot) {
-    const hasLegacyRows = db.prepare('SELECT 1 FROM ax_usage_refs LIMIT 1').get() !== undefined;
+    const hasLegacyRows = prepareCached(db, 'SELECT 1 FROM ax_usage_refs LIMIT 1').get() !== undefined;
     return {
       status: hasLegacyRows ? 'legacy-unverified' : 'not-imported',
       message: hasLegacyRows
@@ -256,7 +257,7 @@ export function publishUsageSnapshot(
     }
     db.exec(`DELETE FROM ax_usage_refs;
       INSERT INTO ax_usage_refs (${USAGE_COLUMNS}) SELECT ${USAGE_COLUMNS} FROM ax_usage_staging`);
-    db.prepare(`INSERT INTO ax_usage_snapshot VALUES (1, ?, ?, ?, ?)
+    prepareCached(db, `INSERT INTO ax_usage_snapshot VALUES (1, ?, ?, ?, ?)
       ON CONFLICT(singleton) DO UPDATE SET run_id=excluded.run_id, imported_at=excluded.imported_at,
       row_count=excluded.row_count, source_json=excluded.source_json`)
       .run(runId, new Date().toISOString(), count, JSON.stringify(source));
@@ -280,7 +281,7 @@ export function findUsageRefs(
   if (targetMethod) { sql += ' AND target_method = ? COLLATE NOCASE'; params.push(targetMethod); }
   sql += ' ORDER BY source_name, source_method LIMIT ?';
   params.push(limit);
-  const rows = db.prepare(sql).all(...params) as Record<string, unknown>[];
+  const rows = prepareCached(db, sql).all(...params) as Record<string, unknown>[];
   return rows.map((row) => ({
     sourceType: String(row.source_type),
     sourceName: String(row.source_name),

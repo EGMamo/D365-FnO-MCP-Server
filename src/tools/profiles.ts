@@ -57,6 +57,31 @@ export const CORE_TOOL_NAMES: readonly string[] = Object.freeze([
 
 const CORE = new Set(CORE_TOOL_NAMES);
 
+/**
+ * Core-profile wording for the core tools whose full description sends the caller to a tool that core
+ * does not offer. Each entry replaces one exact phrase; `full` descriptions are never changed.
+ * tests/toolProfile.test.ts fails when a core description names a tool core leaves out, or when a phrase
+ * below no longer occurs in the description it edits (so an edit cannot go stale silently).
+ */
+export const CORE_DESCRIPTION_EDITS: Readonly<Record<string, readonly (readonly [string, string])[]>> = Object.freeze({
+  get_form_datasources: [['For a query use get_query_datasources; for form methods get_method_source;', 'For form methods use get_method_source;']],
+  list_objects: [['; for the package names use list_packages.', '.']],
+  get_index_stats: [['; for changed source files use get_index_staleness.', '.']],
+  get_data_entity_details: [['; for OData exposure, keys and granting roles use check_entity_odata_readiness.', '.']],
+  get_entity_relationships: [['; for OData exposure check_entity_odata_readiness.', '.']],
+  resolve_label: [['For another language use resolve_label_by_language; to find', 'To find']],
+  check_xpp_best_practices: [['; for compiler BP results imported from build logs use get_bp_findings.', '.']],
+  get_security_object: [['; to compare two roles diff_roles.', '.']],
+});
+
+/** The description `name` is listed with under `profile`: unchanged in full, without pointers to non-core tools in core. */
+export function describeForProfile(profile: ToolProfile, name: string, description: string): string {
+  if (profile === 'full') return description;
+  let text = description;
+  for (const [from, to] of CORE_DESCRIPTION_EDITS[name] ?? []) text = text.replace(from, to);
+  return text;
+}
+
 /** True when `name` is listed under `profile`. */
 export function inToolProfile(profile: ToolProfile, name: string): boolean {
   return profile === 'full' || CORE.has(name);
@@ -64,7 +89,7 @@ export function inToolProfile(profile: ToolProfile, name: string): boolean {
 
 /**
  * Runs `register` with `server.tool` patched so that a tool outside `profile` is not registered at all
- * (a client cannot list or call it). With `full` nothing is patched. Wrap the whole registration in it,
+ * (a client cannot list or call it), and a core tool gets its core description (describeForProfile). With `full` nothing is patched. Wrap the whole registration in it,
  * outermost, so the other registration wrappers bind to the patched function.
  */
 export function registerWithToolProfile(server: McpServer, profile: ToolProfile, register: () => void): void {
@@ -73,7 +98,13 @@ export function registerWithToolProfile(server: McpServer, profile: ToolProfile,
     return;
   }
   const original = server.tool.bind(server) as (...args: unknown[]) => unknown;
-  const patched = (...args: unknown[]) => (typeof args[0] === 'string' && !CORE.has(args[0]) ? undefined : original(...args));
+  const patched = (...args: unknown[]) => {
+    const [name, description] = args;
+    if (typeof name !== 'string') return original(...args);
+    if (!CORE.has(name)) return undefined;
+    if (typeof description === 'string') args[1] = describeForProfile(profile, name, description);
+    return original(...args);
+  };
   (server as unknown as { tool: typeof patched }).tool = patched;
   try {
     register();

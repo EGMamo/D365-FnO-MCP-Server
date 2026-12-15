@@ -104,7 +104,7 @@
   },
   {
     "name": "get_table_schema",
-    "description": "Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue).",
+    "description": "Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2660,7 +2660,7 @@
   },
   {
     "name": "generate_xpp_class",
-    "description": "Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation; extending a class: create_coc_extension.",
+    "description": "Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation (legacy RunBase: create_runbase_batch); extending a class: create_coc_extension.",
     "inputSchema": {
       "type": "object",
       "properties": {

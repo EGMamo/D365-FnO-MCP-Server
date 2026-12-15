@@ -1,18 +1,17 @@
 import type { Database } from './db.js';
-import { compareCollisionCandidates, parseLabelFileName, scanPackagesDir, type ScanOptions, type ScannedFile } from './scanner.js';
+import { compareCollisionCandidates, scanPackagesDir, type ScanOptions, type ScannedFile } from './scanner.js';
 import * as dbUtils from './db.js';
-import * as parser from './parser.js';
+import * as trigram from './trigram.js';
+import { parseLabelFile, LABEL_REF_TYPES, type ParsedObject } from './parseFile.js';
+import { createParsePool, type ParseJob, type ParseOutcome } from './parsePool.js';
+import { runtimeTuning } from '../runtimeTuning.js';
 import { getUsageSnapshotStatus } from './xrefUsage.js';
-import { extensionBaseName } from '../security/model.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { createHash } from 'crypto';
 import { logger } from '../utils/logger.js';
 import { detectAppVersionFromPackagesDir, parseAppVersion } from './appVersion.js';
 import { VERSION } from '../version.js';
-import { extractExtensionPoints, type ExtensionPoint } from '../xpp/extensionPoints.js';
-import { extractLabelRefs } from '../xpp/labelRefs.js';
-import { extractFormMethodSources, extractMethodSources } from '../xpp/scanner.js';
 
 /** Above this share of failed parses the scan is treated as untrustworthy and pruning is skipped. */
 const MAX_PRUNE_ERROR_RATIO = 0.5;
@@ -20,82 +19,27 @@ const MAX_PRUNE_ERROR_RATIO = 0.5;
 /** Minimum share of the already-indexed objects a scan must overlap before pruning is allowed. */
 const MIN_SCANNED_OBJECT_RATIO = 0.5;
 
-/**
- * One `ax_xref` row per extended object: `extension_of` from a Chain of Command class, `event_handler` from a
- * class with handlers for it. find_references and analyze_impact then list the extension classes.
- */
-function extensionXrefs(className: string, points: ExtensionPoint[]): dbUtils.XrefInput[] {
-  const seen = new Set<string>();
-  const out: dbUtils.XrefInput[] = [];
-  for (const p of points) {
-    const xrefKind = p.kind === 'coc' ? 'extension_of' : 'event_handler';
-    const key = `${xrefKind}|${p.targetType}|${p.targetName.toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ fromType: 'Class', fromName: className, toType: p.targetType, toName: p.targetName, xrefKind });
-  }
-  return out;
-}
-
-/** Object types whose method source is scanned for label references; re-read once by an index that predates `ax_label_refs`. */
-const LABEL_REF_TYPES = new Set(['Class', 'Table', 'TableExtension', 'Form', 'DataEntity', 'View', 'Map', 'Query']);
-
-/** Label references in an object's method source; form methods are named by owner (`DataSource.method`). */
-function labelRefsOf(type: string, content: string): dbUtils.LabelRefInput[] {
-  if (!content.includes('@')) return [];
-  const methods =
-    type === 'Form'
-      ? extractFormMethodSources(content).map((m) => ({ name: m.qualifiedName, source: m.source }))
-      : extractMethodSources(content);
-  return extractLabelRefs(methods);
-}
-
 /** Object types whose files declare relations; re-read once by an index that predates `ax_relations`. */
 const RELATION_SOURCE_TYPES = new Set(['Table', 'TableExtension', 'DataEntity', 'DataEntityExtension']);
-
-function tableRelationRows(owner: string, relations: parser.AxRelation[]): dbUtils.RelationInput[] {
-  return relations.map((r) => ({ kind: 'table', owner, ...r }));
-}
-
-function entityRelationRows(owner: string, relations: parser.AxRelation[]): dbUtils.RelationInput[] {
-  return relations.map((r) => ({ kind: 'entity', owner, ...r }));
-}
-
-function entityJoinRows(owner: string, joins: parser.AxDataSourceJoin[]): dbUtils.RelationInput[] {
-  return joins.map((j) => ({
-    kind: 'datasource',
-    owner,
-    name: j.dataSource,
-    related: j.table,
-    constraints: j.constraints,
-    extra: {
-      parentDataSource: j.parentDataSource,
-      parentTable: j.parentTable,
-      dataSource: j.dataSource,
-      joinMode: j.joinMode,
-      relationName: j.relationName,
-    },
-  }));
-}
 
 /** Files written per transaction. */
 const INDEX_BATCH_FILES = 500;
 
-/** Files read from disk ahead of the one being parsed and written. */
+/** Files read (and parsed) ahead of the one being written; more with worker threads. */
 const READ_AHEAD = 32;
 
 interface PendingFile {
   file: ScannedFile;
   existing: dbUtils.ExistingObjectRow | undefined;
-  read: Promise<{ content?: string; error?: unknown }>;
+  outcome: Promise<ParseOutcome>;
 }
 
-/** Settles with the error instead of rejecting, so a queued read never goes unhandled. */
-function readContent(filePath: string): PendingFile['read'] {
-  return fs.readFile(filePath, 'utf-8').then(
-    (content) => ({ content }),
-    (error: unknown) => ({ error })
-  );
+/** A size recorded before sizes were tracked (null) matches any size; the mtime decides alone, as it did. */
+const sameSize = (recorded: number | null | undefined, size: number | undefined): boolean =>
+  recorded === null || recorded === undefined || size === undefined || recorded === size;
+
+function parseJob(file: ScannedFile): ParseJob {
+  return { filePath: file.filePath, type: file.type, name: file.name, package: file.package };
 }
 
 export interface IndexStats {
@@ -134,18 +78,19 @@ export interface BuildIndexOptions extends ScanOptions {
    * While it is set the periodic `Indexing progress` log line is not written.
    */
   onProgress?: (progress: IndexProgress) => void;
+  /**
+   * Worker threads that parse AOT XML (default: D365_INDEX_WORKERS, else CPUs - 1, at most 8; 0 parses on the main
+   * thread). Workers start only once a run has many files to parse, so a small or incremental run stays in-thread.
+   */
+  indexWorkers?: number;
+  /** Files parsed in-thread before the workers start (default WORKER_START_THRESHOLD; tests use 0). */
+  indexWorkerStartAfter?: number;
 }
 
 function shouldStoreRawXml(env: NodeJS.ProcessEnv = process.env): boolean {
   const value = env.D365_INDEX_STORE_RAW_XML;
   if (value === undefined) return true;
   return !['0', 'false', 'no', 'off'].includes(value.trim().toLowerCase());
-}
-
-/** Labels of one `.label.txt` file, with the language and ids its file name implies. */
-function readLabelFile(filePath: string, content: string): dbUtils.LabelInput[] {
-  const { labelFileId, language } = parseLabelFileName(filePath);
-  return parser.parseLabels(content, labelFileId).map((l) => ({ ...l, language }));
 }
 
 /**
@@ -169,7 +114,7 @@ async function recoverUnderContributingLabelSources(
 
     try {
       const content = await fs.readFile(filePath, 'utf-8');
-      const labels = readLabelFile(filePath, content);
+      const labels = parseLabelFile(filePath, content);
       const added = writer.runInTransaction(() => {
         const count = writer.fillMissingLabels(labels, filePath);
         writer.updateLabelSourceMtime(filePath, source.file_mtime, labels.length);
@@ -257,6 +202,21 @@ export async function buildIndex(
   if (rebuildObjectFts) dbUtils.dropObjectFtsTriggers(db);
   if (rebuildLabelFts) dbUtils.dropLabelFtsTriggers(db);
 
+  // Trigram substring indexes (src/indexer/trigram.ts) follow the FTS tables: rebuilt in full after a run that
+  // rewrites most rows (or changes D365_INDEX_SEARCH_LANGUAGES), kept current by triggers otherwise. Readers ignore
+  // them while the marker is cleared.
+  const searchLanguages = runtimeTuning().D365_INDEX_SEARCH_LANGUAGES;
+  trigram.createTrigramTables(db);
+  const trigramReady = dbUtils.getMeta(db, dbUtils.META_KEYS.trigramVersion) === String(trigram.TRIGRAM_VERSION);
+  const languagesChanged = JSON.stringify(trigram.recordedTrigramLanguages(db)) !== JSON.stringify(searchLanguages);
+  const rebuildLabelTrigram = rebuildLabelFts || !trigramReady || languagesChanged;
+  const rebuildNameTrigram = rebuildObjectFts || !trigramReady;
+  if (rebuildLabelTrigram || rebuildNameTrigram) trigram.clearTrigramReady(db);
+  if (rebuildLabelTrigram) trigram.dropLabelTrigramTriggers(db);
+  else trigram.createLabelTrigramTriggers(db, searchLanguages);
+  if (rebuildNameTrigram) trigram.dropNameTrigramTriggers(db);
+  else trigram.createNameTrigramTriggers(db);
+
   // Older indexes keyed labels differently; drop them so every label file is read again.
   if (relabel) {
     db.exec('DELETE FROM ax_labels; DELETE FROM ax_label_sources;');
@@ -271,11 +231,9 @@ export async function buildIndex(
     logger.error('Failed to index file', { filePath: file.filePath, message: String(err) });
   };
 
-  const writeObject = (file: ScannedFile, existing: dbUtils.ExistingObjectRow | undefined, content: string) => {
-    // Keep the previous mtime until parsing succeeds, so a failed parse does not
+  const writeObject = (file: ScannedFile, existing: dbUtils.ExistingObjectRow | undefined, content: string | undefined, parsed: ParsedObject) => {
+    // Keep the previous mtime until the object is written, so a failed write does not
     // permanently poison the incremental index by marking the object as up to date.
-    const xrefs: dbUtils.XrefInput[] = [];
-
     writer.runInTransaction(() => {
       const objectId = writer.upsertObject({
         type: file.type,
@@ -283,277 +241,24 @@ export async function buildIndex(
         package: file.package,
         model: file.model,
         file_path: file.filePath,
-        raw_xml: storeRawXml ? content : null,
+        raw_xml: storeRawXml ? (content ?? null) : null,
         file_mtime: existing?.file_mtime ?? 0
       });
-
-      switch (file.type) {
-        case 'Table': {
-          const parsed = parser.parseAxTable(content, file.name, file.package);
-          writer.upsertFields(objectId, parsed.fields);
-          writer.upsertMethods(objectId, parsed.methods);
-          writer.upsertProperties(objectId, {
-            label: parsed.label,
-            extends: parsed.extends,
-            saveDataPerCompany: parsed.saveDataPerCompany,
-            indexes: parsed.indexes.join(','),
-          });
-          writer.upsertRelations(objectId, tableRelationRows(file.name, parsed.relations));
-          if (parsed.extends) {
-            xrefs.push({ fromType: 'Table', fromName: file.name, toType: 'Table', toName: parsed.extends, xrefKind: 'extends' });
-          }
-          for (const f of parsed.fields) {
-            if (f.edt) {
-              xrefs.push({ fromType: 'Table', fromName: file.name, toType: 'Edt', toName: f.edt, xrefKind: 'uses' });
-            }
-          }
-          break;
-        }
-        case 'TableExtension': {
-          const parsed = parser.parseAxTableExtension(content, file.name, file.package);
-          writer.upsertFields(objectId, parsed.fields);
-          writer.upsertProperties(objectId, { indexes: parsed.indexes.join(',') });
-          const baseTable = file.name.split('.')[0];
-          writer.upsertRelations(objectId, tableRelationRows(baseTable || file.name, parsed.relations));
-          if (baseTable && baseTable !== file.name) {
-            xrefs.push({ fromType: 'TableExtension', fromName: file.name, toType: 'Table', toName: baseTable, xrefKind: 'extends' });
-          }
-          for (const f of parsed.fields) {
-            if (f.edt) {
-              xrefs.push({ fromType: 'TableExtension', fromName: file.name, toType: 'Edt', toName: f.edt, xrefKind: 'uses' });
-            }
-          }
-          break;
-        }
-        case 'FormExtension':
-        case 'EdtExtension':
-        case 'EnumExtension':
-        case 'DataEntityExtension':
-        case 'QueryExtension':
-        case 'MenuExtension':
-        case 'MenuItemDisplayExtension':
-        case 'MenuItemActionExtension':
-        case 'MenuItemOutputExtension': {
-          if (file.type === 'EnumExtension') {
-            writer.upsertEnumValues(objectId, parser.parseAxEnum(content, file.name, file.package).values);
-          }
-          if (file.type === 'DataEntityExtension') {
-            const baseEntity = file.name.split('.')[0] || file.name;
-            writer.upsertRelations(objectId, [
-              ...entityRelationRows(baseEntity, parser.parseAxDataEntityRelations(content)),
-              ...entityJoinRows(baseEntity, parser.parseAxDataEntityJoins(content)),
-            ]);
-          }
-          // Extensions are named Base.Suffix; link them to the object they extend.
-          const baseType = file.type.slice(0, -'Extension'.length);
-          const baseName = file.name.split('.')[0];
-          if (baseName && baseName !== file.name) {
-            xrefs.push({ fromType: file.type, fromName: file.name, toType: baseType, toName: baseName, xrefKind: 'extends' });
-          }
-          break;
-        }
-        case 'Service': {
-          const parsed = parser.parseAxService(content, file.name, file.package);
-          writer.upsertProperties(objectId, {
-            class: parsed.className,
-            externalName: parsed.externalName,
-            operations: parsed.operations.map((o) => o.method || o.name).join(','),
-          });
-          if (parsed.className) {
-            xrefs.push({ fromType: 'Service', fromName: file.name, toType: 'Class', toName: parsed.className, xrefKind: 'service_class' });
-          }
-          break;
-        }
-        case 'ServiceGroup': {
-          const parsed = parser.parseAxServiceGroup(content, file.name, file.package);
-          for (const service of parsed.services) {
-            xrefs.push({ fromType: 'ServiceGroup', fromName: file.name, toType: 'Service', toName: service, xrefKind: 'group_service' });
-          }
-          break;
-        }
-        case 'View': {
-          const parsed = parser.parseAxView(content, file.name, file.package);
-          writer.upsertFields(objectId, parsed.fields);
-          writer.upsertDataSources(objectId, parsed.dataSources);
-          writer.upsertProperties(objectId, { label: parsed.label });
-          for (const ds of parsed.dataSources) {
-            if (ds.table) {
-              xrefs.push({ fromType: 'View', fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
-            }
-          }
-          break;
-        }
-        case 'Map': {
-          const parsed = parser.parseAxMap(content, file.name, file.package);
-          writer.upsertFields(objectId, parsed.fields);
-          writer.upsertProperties(objectId, { label: parsed.label });
-          for (const table of parsed.mappings) {
-            xrefs.push({ fromType: 'Map', fromName: file.name, toType: 'Table', toName: table, xrefKind: 'maps' });
-          }
-          break;
-        }
-        case 'Class': {
-          const parsed = parser.parseAxClass(content, file.name, file.package);
-          writer.upsertMethods(objectId, parsed.methods);
-          writer.upsertProperties(objectId, {
-            extends: parsed.extends,
-            implements: parsed.implements.join(','),
-            isAbstract: parsed.isAbstract,
-            isFinal: parsed.isFinal,
-          });
-          if (parsed.extends) {
-            xrefs.push({ fromType: 'Class', fromName: file.name, toType: 'Class', toName: parsed.extends, xrefKind: 'extends' });
-          }
-          for (const iface of parsed.implements) {
-            xrefs.push({ fromType: 'Class', fromName: file.name, toType: 'Class', toName: iface, xrefKind: 'implements' });
-          }
-          const points = extractExtensionPoints(parsed.declaration, parsed.methodSources);
-          writer.upsertExtensionPoints(objectId, file.name, points);
-          xrefs.push(...extensionXrefs(file.name, points));
-          break;
-        }
-        case 'Enum': {
-          const parsed = parser.parseAxEnum(content, file.name, file.package);
-          writer.upsertEnumValues(objectId, parsed.values);
-          writer.upsertProperties(objectId, { label: parsed.label, isExtensible: parsed.isExtensible });
-          break;
-        }
-        case 'Form': {
-          const parsed = parser.parseAxForm(content, file.name, file.package);
-          writer.upsertDataSources(objectId, parsed.dataSources);
-          writer.upsertFormControls(objectId, parsed.controls);
-          writer.upsertProperties(objectId, {
-            pattern: parsed.pattern,
-            patternVersion: parsed.patternVersion,
-            caption: parsed.caption,
-          });
-          for (const ds of parsed.dataSources) {
-            if (ds.table) {
-              xrefs.push({ fromType: 'Form', fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
-            }
-          }
-          break;
-        }
-        case 'Query': {
-          const parsed = parser.parseAxQuery(content, file.name, file.package);
-          writer.upsertDataSources(objectId, parsed.dataSources);
-          writer.upsertProperties(objectId, { title: parsed.title });
-          for (const ds of parsed.dataSources) {
-            if (ds.table) {
-              xrefs.push({ fromType: 'Query', fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
-            }
-          }
-          break;
-        }
-        case 'DataEntity': {
-          const parsed = parser.parseAxDataEntity(content, file.name, file.package);
-          writer.upsertFields(objectId, parsed.fields);
-          writer.upsertDataSources(objectId, parsed.dataSources);
-          writer.upsertProperties(objectId, {
-            publicEntityName: parsed.publicEntityName,
-            publicCollectionName: parsed.publicCollectionName,
-            stagingTable: parsed.stagingTable,
-            primaryKey: parsed.primaryKey,
-            isPublic: parsed.isPublic,
-            isReadOnly: parsed.isReadOnly,
-            entityCategory: parsed.entityCategory,
-            label: parsed.label,
-          });
-          writer.upsertRelations(objectId, [
-            ...entityRelationRows(file.name, parsed.relations),
-            ...entityJoinRows(file.name, parsed.joins),
-          ]);
-          for (const ds of parsed.dataSources) {
-            if (ds.table) {
-              xrefs.push({ fromType: 'DataEntity', fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
-            }
-          }
-          break;
-        }
-        case 'Edt': {
-          const parsed = parser.parseAxEdt(content, file.name, file.package);
-          writer.upsertProperties(objectId, {
-            extends: parsed.extends,
-            label: parsed.labelId,
-            helpText: parsed.helpText,
-            stringSize: parsed.stringSize,
-            edtType: parsed.edtType,
-          });
-          if (parsed.extends) {
-            xrefs.push({ fromType: 'Edt', fromName: file.name, toType: 'Edt', toName: parsed.extends, xrefKind: 'extends' });
-          }
-          break;
-        }
-        case 'SecurityRole':
-        case 'SecurityRoleExtension': {
-          const parsed = parser.parseAxSecurityRole(content, file.name, file.package);
-          writer.upsertProperties(objectId, { label: parsed.label, description: parsed.description });
-          const from = { fromType: file.type, fromName: file.name };
-          for (const duty of parsed.duties) {
-            xrefs.push({ ...from, toType: 'SecurityDuty', toName: duty, xrefKind: 'role_duty' });
-          }
-          for (const priv of parsed.privileges) {
-            xrefs.push({ ...from, toType: 'SecurityPrivilege', toName: priv, xrefKind: 'role_privilege' });
-          }
-          for (const role of parsed.subRoles) {
-            xrefs.push({ ...from, toType: 'SecurityRole', toName: role, xrefKind: 'subrole' });
-          }
-          if (file.type === 'SecurityRoleExtension') {
-            xrefs.push({ ...from, toType: 'SecurityRole', toName: extensionBaseName(file.name), xrefKind: 'extends' });
-          }
-          break;
-        }
-        case 'SecurityDuty':
-        case 'SecurityDutyExtension': {
-          const parsed = parser.parseAxSecurityDuty(content, file.name, file.package);
-          writer.upsertProperties(objectId, { label: parsed.label, description: parsed.description });
-          for (const priv of parsed.privileges) {
-            xrefs.push({ fromType: file.type, fromName: file.name, toType: 'SecurityPrivilege', toName: priv, xrefKind: 'duty_privilege' });
-          }
-          if (file.type === 'SecurityDutyExtension') {
-            xrefs.push({ fromType: file.type, fromName: file.name, toType: 'SecurityDuty', toName: extensionBaseName(file.name), xrefKind: 'extends' });
-          }
-          break;
-        }
-        case 'SecurityPrivilege': {
-          const parsed = parser.parseAxSecurityPrivilege(content, file.name, file.package);
-          writer.upsertProperties(objectId, { label: parsed.label, description: parsed.description });
-          writer.upsertSecurityGrants(objectId, parsed.grants);
-          for (const g of parsed.grants) {
-            xrefs.push({
-              fromType: 'SecurityPrivilege',
-              fromName: file.name,
-              toType: g.objectType,
-              toName: g.objectName,
-              xrefKind: g.kind === 'dataentity' ? 'entity_permission' : 'entrypoint',
-            });
-          }
-          break;
-        }
-        case 'MenuItemDisplay':
-        case 'MenuItemAction':
-        case 'MenuItemOutput': {
-          const parsed = parser.parseAxMenuItem(content, file.type, file.name);
-          writer.upsertProperties(objectId, {
-            label: parsed.label,
-            object: parsed.object,
-            objectType: parsed.objectType,
-            configurationKey: parsed.configurationKey,
-            linkedPermissionObject: parsed.linkedPermissionObject,
-          });
-          if (parsed.object) {
-            xrefs.push({ fromType: file.type, fromName: file.name, toType: parsed.objectType, toName: parsed.object, xrefKind: 'menuitem_target' });
-          }
-          break;
-        }
-      }
-
-      if (LABEL_REF_TYPES.has(file.type)) writer.upsertLabelRefs(objectId, labelRefsOf(file.type, content));
+      if (parsed.fields) writer.upsertFields(objectId, parsed.fields);
+      if (parsed.methods) writer.upsertMethods(objectId, parsed.methods);
+      if (parsed.enumValues) writer.upsertEnumValues(objectId, parsed.enumValues);
+      if (parsed.dataSources) writer.upsertDataSources(objectId, parsed.dataSources);
+      if (parsed.formControls) writer.upsertFormControls(objectId, parsed.formControls);
+      if (parsed.properties) writer.upsertProperties(objectId, parsed.properties);
+      if (parsed.relations) writer.upsertRelations(objectId, parsed.relations);
+      if (parsed.securityGrants) writer.upsertSecurityGrants(objectId, parsed.securityGrants);
+      if (parsed.extensionPoints) writer.upsertExtensionPoints(objectId, file.name, parsed.extensionPoints);
+      if (parsed.labelRefs) writer.upsertLabelRefs(objectId, parsed.labelRefs);
 
       writer.deleteXrefsFrom(file.type, file.name);
-      writer.upsertXrefs(xrefs);
+      writer.upsertXrefs(parsed.xrefs);
 
-      writer.updateObjectMtime(file.mtime, objectId);
+      writer.updateObjectMtime(file.mtime, objectId, file.size);
     });
   };
 
@@ -565,23 +270,27 @@ export async function buildIndex(
     if (db.isTransaction) db.exec('COMMIT');
   };
 
-  // Up to READ_AHEAD files are read from disk while earlier ones are parsed and written.
+  // Up to readAhead files are read and parsed (on the worker threads when there are any) while earlier ones are
+  // written. Results are written strictly in scan order, whatever order the workers finish in, so the rows and
+  // their ids do not depend on thread timing; each file is its own savepoint, so a failed one never poisons a batch.
+  const pool = createParsePool({ workers: options.indexWorkers, startAfter: options.indexWorkerStartAfter, storeRawXml });
+  const readAhead = Math.max(READ_AHEAD, pool.maxWorkers * 16);
   const queue: PendingFile[] = [];
-  const finish = async ({ file, existing, read }: PendingFile) => {
+  const finish = async ({ file, existing, outcome }: PendingFile) => {
     try {
-      const { content, error } = await read;
-      if (content === undefined) throw error;
+      const result = await outcome;
+      if (!result.ok) throw new Error(result.error);
       if (!db.isTransaction) db.exec('BEGIN');
       if (file.type === 'Label') {
-        const labels = readLabelFile(file.filePath, content);
+        const labels = result.labels ?? [];
         writer.runInTransaction(() => {
           writer.upsertLabels(labels, file.filePath);
-          writer.updateLabelSourceMtime(file.filePath, file.mtime, labels.length);
+          writer.updateLabelSourceMtime(file.filePath, file.mtime, labels.length, file.size);
         });
         stats.updated++;
         labelsChanged = true;
       } else {
-        writeObject(file, existing, content);
+        writeObject(file, existing, result.content, result.parsed!);
         if (!existing) stats.added++;
         else stats.updated++;
       }
@@ -661,7 +370,7 @@ export async function buildIndex(
           // owns some of this file's labels are repaired by the recovery pass
           // after the scan instead of by re-reading the file on every run.
           const existingLabelSource = writer.getLabelSource(file.filePath);
-          if (!force && existingLabelSource && existingLabelSource.file_mtime === file.mtime) {
+          if (!force && existingLabelSource && existingLabelSource.file_mtime === file.mtime && sameSize(existingLabelSource.file_size, file.size)) {
             stats.skipped++;
             continue;
           }
@@ -675,23 +384,26 @@ export async function buildIndex(
             (rereadRelations && RELATION_SOURCE_TYPES.has(file.type)) ||
             (rereadExtensions && file.type === 'Class') ||
             (rereadLabelRefs && LABEL_REF_TYPES.has(file.type));
-          if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime) {
+          if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime && sameSize(existing.file_size, file.size)) {
             stats.skipped++;
             continue;
           }
         }
         if (claim) claim.queued = true;
-        queue.push({ file, existing, read: readContent(file.filePath) });
+        queue.push({ file, existing, outcome: pool.parse(parseJob(file)) });
       } catch (err) {
         recordFailure(file, err);
         continue;
       }
 
-      if (queue.length >= READ_AHEAD) await finish(queue.shift()!);
+      if (queue.length >= readAhead) await finish(queue.shift()!);
     }
     while (queue.length > 0) await finish(queue.shift()!);
   } finally {
     commitBatch();
+    // Settle what is still queued (an aborted scan) before the workers go.
+    await Promise.allSettled(queue.map((pending) => pending.outcome));
+    await pool.close();
   }
   notify(true);
   stats.objectFiles = seenObjectFiles.size;
@@ -755,9 +467,22 @@ export async function buildIndex(
   } else {
     logger.info('Skipping FTS rebuild; changed rows were updated in place');
   }
+  if (rebuildLabelTrigram || rebuildNameTrigram) {
+    logger.info('Rebuilding trigram indexes', { labels: rebuildLabelTrigram, names: rebuildNameTrigram, languages: searchLanguages });
+    if (rebuildLabelTrigram) {
+      trigram.rebuildLabelTrigram(db, searchLanguages);
+      trigram.createLabelTrigramTriggers(db, searchLanguages);
+    }
+    if (rebuildNameTrigram) {
+      trigram.rebuildNameTrigram(db);
+      trigram.createNameTrigramTriggers(db);
+    }
+    trigram.markTrigramReady(db, searchLanguages);
+  }
 
   stats.durationMs = Date.now() - startTime;
   recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs);
+  dbUtils.recordIndexCounts(db);
   logger.info('Indexing complete', { ...stats });
 
   const summary = getIndexStats(db);
@@ -862,16 +587,17 @@ export function readIndexSchemaVersion(db: Database): number | null {
 export interface IndexStatsOptions {
   /** The server's own application version setting, used when the index records none. */
   configuredApplicationVersion?: string | null;
+  /** Count objects and labels now instead of reading the counts the last run recorded. */
+  live?: boolean;
 }
 
 export function getIndexStats(db: Database, options: IndexStatsOptions = {}): IndexStatsSummary {
-  const { objects: totalObjects, labels: totalLabels } = countIndexRows(db);
-
-  const typesRows = db.prepare(`SELECT type, COUNT(*) as count FROM ax_objects GROUP BY type`).all() as { type: string; count: number }[];
+  // Counts recorded by the last index run or snapshot; counted live when a write has invalidated them since,
+  // or the index predates them. `live` always counts (a snapshot verifies its copy against these numbers).
+  const counts = (options.live ? null : dbUtils.readIndexCounts(db)) ?? dbUtils.computeIndexCounts(db);
+  const { objects: totalObjects, labels: totalLabels } = counts;
   const byType: Record<string, number> = {};
-  for (const row of typesRows) {
-    byType[row.type] = row.count;
-  }
+  for (const type of Object.keys(counts.byType).sort()) byType[type] = counts.byType[type];
 
   const builtAt = dbUtils.getMeta(db, dbUtils.META_KEYS.builtAt);
   const storeRawXml = dbUtils.getMeta(db, dbUtils.META_KEYS.storeRawXml);

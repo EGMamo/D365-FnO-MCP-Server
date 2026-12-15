@@ -6,6 +6,8 @@ import { parseAxTableKeys } from '../indexer/parser.js';
 import { parseTraceMethodName, parseTraceTableNames } from '../indexer/traces.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { fail, ok, type ToolResult } from './generators.js';
+import { prepareCached } from '../indexer/db.js';
+import { jsonText } from './result.js';
 
 /*
  * Default thresholds follow Microsoft's Dynamics 365 FastTrack Trace Parser
@@ -48,7 +50,7 @@ function scopeWhere(scope: Scope, alias: string): { sql: string; params: string[
 }
 
 function hasTraces(db: Database): boolean {
-  return db.prepare('SELECT 1 FROM ax_trace_imports LIMIT 1').get() !== undefined;
+  return prepareCached(db, 'SELECT 1 FROM ax_trace_imports LIMIT 1').get() !== undefined;
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -67,12 +69,11 @@ export function resolveTraceMethod(db: Database, raw: string | null | undefined)
   if (!raw) return null;
   const ref = parseTraceMethodName(raw);
   if (!ref) return null;
-  const objects = db
-    .prepare(`SELECT id, type, name, package FROM ax_objects WHERE name = ? COLLATE NOCASE AND type IN (${CODE_TYPES.map(() => '?').join(',')})`)
+  const objects = prepareCached(db, `SELECT id, type, name, package FROM ax_objects WHERE name = ? COLLATE NOCASE AND type IN (${CODE_TYPES.map(() => '?').join(',')})`)
     .all(ref.className, ...CODE_TYPES) as { id: number; type: string; name: string; package: string }[];
   if (objects.length === 0) return null;
   objects.sort((a, b) => CODE_TYPES.indexOf(a.type) - CODE_TYPES.indexOf(b.type));
-  const hasMethod = db.prepare('SELECT name FROM ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1');
+  const hasMethod = prepareCached(db, 'SELECT name FROM ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1');
   for (const obj of objects) {
     const m = hasMethod.get(obj.id, ref.methodName) as { name: string } | undefined;
     if (m) return { type: obj.type, name: obj.name, package: obj.package, method: m.name, methodIndexed: true };
@@ -98,8 +99,7 @@ async function resolveTables(
   for (const sqlName of parseTraceTableNames(tableNames)) {
     let match = cache.get(sqlName);
     if (!match) {
-      const row = db
-        .prepare(`SELECT name, package, file_path, raw_xml FROM ax_objects WHERE type = 'Table' AND name = ? COLLATE NOCASE`)
+      const row = prepareCached(db, `SELECT name, package, file_path, raw_xml FROM ax_objects WHERE type = 'Table' AND name = ? COLLATE NOCASE`)
         .get(sqlName) as { name: string; package: string; file_path: string; raw_xml: string | null } | undefined;
       match = { sqlName, table: row?.name ?? null };
       if (row) {
@@ -132,12 +132,11 @@ interface SessionRow {
 
 function listTraceSessions(db: Database, source?: string, limit = 50): ToolResult {
   if (!hasTraces(db)) return fail(NO_TRACES);
-  const imports = db.prepare('SELECT * FROM ax_trace_imports ORDER BY imported_at DESC').all();
+  const imports = prepareCached(db, 'SELECT * FROM ax_trace_imports ORDER BY imported_at DESC').all();
   const where = scopeWhere({ source }, 's');
-  const sessions = db
-    .prepare(`SELECT * FROM ax_trace_sessions s WHERE ${where.sql} ORDER BY total_ms DESC LIMIT ?`)
+  const sessions = prepareCached(db, `SELECT * FROM ax_trace_sessions s WHERE ${where.sql} ORDER BY total_ms DESC LIMIT ?`)
     .all(...where.params, limit) as unknown as SessionRow[];
-  return ok(JSON.stringify({
+  return ok(jsonText({
     imports,
     sessions: sessions.map((s) => ({
       ...s,
@@ -162,7 +161,7 @@ function findNPlusOne(
   const minCalls = scope.minCalls ?? N_PLUS_ONE_MIN_CALLS;
   const maxAvgMs = scope.maxAvgMs ?? N_PLUS_ONE_MAX_AVG_MS;
   const where = scopeWhere(scope, 'm');
-  const rows = db.prepare(`
+  const rows = prepareCached(db, `
     SELECT * FROM ax_trace_methods m
     WHERE ${where.sql} AND m.worst_line_db_calls >= ?
       AND m.worst_line_db_ms / m.worst_line_db_calls < ?
@@ -179,7 +178,7 @@ function findNPlusOne(
     methodCalls: m.calls,
     totalDbCalls: m.db_calls,
   }));
-  return ok(JSON.stringify({
+  return ok(jsonText({
     thresholds: { minCalls, maxAvgMs },
     hint: 'Many cheap round-trips from one method call usually mean a select or find() inside a loop. ' +
       'Consider a join, exists join, set-based operation (insert_recordset/update_recordset/delete_from) or caching; ' +
@@ -201,7 +200,7 @@ async function findSlowSql(
   const minMs = scope.minMs ?? SLOW_SQL_MIN_MS;
   const column = scope.metric === 'total' ? 'total_ms' : 'max_ms';
   const where = scopeWhere(scope, 'q');
-  const rows = db.prepare(`
+  const rows = prepareCached(db, `
     SELECT * FROM ax_trace_sql q WHERE ${where.sql} AND q.${column} >= ?
     ORDER BY q.${column} DESC LIMIT ?`)
     .all(...where.params, minMs, scope.limit ?? 25) as unknown as SqlRow[];
@@ -221,7 +220,7 @@ async function findSlowSql(
       tables: await resolveTables(db, q.table_names, cache),
     });
   }
-  return ok(JSON.stringify({
+  return ok(jsonText({
     thresholds: { minMs, metric: scope.metric ?? 'max' },
     hint: 'Compare the WHERE/JOIN/ORDER BY columns with each table\'s indexes. Missing index coverage, ' +
       'a filter on a non-leading index field, or a large rowsFetched are the usual causes. Validate with the ' +
@@ -237,9 +236,9 @@ function getTopMethods(
   if (!hasTraces(db)) return fail(NO_TRACES);
   const column = { inclusive: 'inclusive_ms', exclusive: 'exclusive_ms', db: 'db_ms' }[scope.orderBy ?? 'exclusive'];
   const where = scopeWhere(scope, 'm');
-  const rows = db.prepare(`SELECT * FROM ax_trace_methods m WHERE ${where.sql} ORDER BY m.${column} DESC LIMIT ?`)
+  const rows = prepareCached(db, `SELECT * FROM ax_trace_methods m WHERE ${where.sql} ORDER BY m.${column} DESC LIMIT ?`)
     .all(...where.params, scope.limit ?? 25) as unknown as MethodRow[];
-  return ok(JSON.stringify({
+  return ok(jsonText({
     orderBy: scope.orderBy ?? 'exclusive',
     note: 'inclusiveMs sums every call, so recursive methods are counted more than once.',
     methods: rows.map((m) => ({
@@ -264,15 +263,15 @@ function searchTrace(db: Database, scope: Scope & { keyword: string; limit?: num
   const like = `%${keyword.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const limit = scope.limit ?? 25;
   const mw = scopeWhere(scope, 'm');
-  const methods = db.prepare(`
+  const methods = prepareCached(db, `
     SELECT * FROM ax_trace_methods m WHERE ${mw.sql} AND m.method_name LIKE ? ESCAPE '\\'
     ORDER BY m.inclusive_ms DESC LIMIT ?`).all(...mw.params, like, limit) as unknown as MethodRow[];
   const qw = scopeWhere(scope, 'q');
-  const statements = db.prepare(`
+  const statements = prepareCached(db, `
     SELECT * FROM ax_trace_sql q
     WHERE ${qw.sql} AND (q.statement LIKE ? ESCAPE '\\' OR q.table_names LIKE ? ESCAPE '\\' OR q.method_name LIKE ? ESCAPE '\\')
     ORDER BY q.total_ms DESC LIMIT ?`).all(...qw.params, like, like, like, limit) as unknown as SqlRow[];
-  return ok(JSON.stringify({
+  return ok(jsonText({
     keyword,
     methods: methods.map((m) => ({
       source: m.source, sessionId: m.session_id, method: m.method_name, calls: m.calls,

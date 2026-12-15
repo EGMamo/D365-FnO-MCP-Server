@@ -62,6 +62,10 @@ export async function connectToolServer(dist, dbFile, repoRoot) {
     load(dist, 'src/tools/traces.js'),
   ]);
 
+  // The result budget wrapper (src/tools/result.ts) exists from Wave 2 on; an older build is measured without it.
+  const result = await load(dist, 'src/tools/result.js').catch(() => null);
+  const withBudget = (register) => (result ? result.registerWithResultBudget(server, register) : register());
+
   const handle = db.openDbReadOnly(dbFile);
   const knowledgeDir = knowledge.findKnowledgeDir(repoRoot);
   // Topic rules only: the embedding model is an optional download, and loading it would make the
@@ -69,7 +73,7 @@ export async function connectToolServer(dist, dbFile, repoRoot) {
   const rules = await filter.KnowledgeFilter.create(knowledgeDir);
   const session = new filter.KnowledgeSession();
   const server = new McpServer({ name: 'd365-fno-bench', version: '0.0.0' });
-  toolWrapper.registerWithKnowledgeFilter(server, () => rules, () => {
+  withBudget(() => toolWrapper.registerWithKnowledgeFilter(server, () => rules, () => {
     metadata.registerMetadataTools(server, handle, { sourceFilesAvailable: false });
     labels.registerLabelsTools(server, handle);
     semantic.registerSemanticTools(server, handle);
@@ -87,8 +91,8 @@ export async function connectToolServer(dist, dbFile, repoRoot) {
       entities.registerEntityTools(server, handle);
       generators.registerGeneratorTools(server, handle);
     });
-  }, session);
-  knowledge.registerTaskGuidanceTool(server, () => rules, session);
+  }, session));
+  withBudget(() => knowledge.registerTaskGuidanceTool(server, () => rules, session));
 
   const client = new Client({ name: 'd365-fno-bench-client', version: '0.0.0' });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();

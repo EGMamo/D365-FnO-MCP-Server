@@ -26,7 +26,11 @@ const corpus = corpusModule as {
   generateCorpus(root: string, options: { objects: number; labels: number }): Corpus;
   changeLabelFile(target: Corpus['changeTargets']['label'], revision: number): void;
 };
-const compare = compareModule as { compareResults(baseline: BenchResult, current: BenchResult, threshold?: number): Comparison };
+const compare = compareModule as {
+  compareResults(baseline: BenchResult, current: BenchResult, threshold?: number): Comparison;
+  checkCeilings(result: BenchResult): { applied: boolean; breaches: { name: string }[] };
+  CEILINGS: { metrics: Record<string, number> };
+};
 
 function result(metrics: Record<string, Metric>, objects = 1000): BenchResult {
   return { corpus: { requested: { objects, labels: 5000 } }, metrics };
@@ -49,6 +53,22 @@ describe('bench compare', () => {
       'tool.b.p50': { value: 99, unit: 'ms' },
     });
     expect(compare.compareResults(base, cur).regressions).toEqual([]);
+  });
+
+  it('holds the full corpus to the hard ceilings: 700 MiB bundle, 1.6 GiB working index', () => {
+    const MiB = 1024 * 1024;
+    expect(compare.CEILINGS.metrics).toEqual({ 'bundle.bytes': 700 * MiB, 'bundle.working_index_bytes': 1.6 * 1024 * MiB });
+    const full = (bundle: number, working: number): BenchResult => ({
+      corpus: { requested: { objects: 50_000, labels: 2_000_000 } },
+      metrics: { 'bundle.bytes': { value: bundle, unit: 'bytes' }, 'bundle.working_index_bytes': { value: working, unit: 'bytes' } },
+    });
+    expect(compare.checkCeilings(full(355 * MiB, 1100 * MiB))).toMatchObject({ applied: true, breaches: [] });
+    expect(compare.checkCeilings(full(701 * MiB, 1100 * MiB)).breaches.map((b) => b.name)).toEqual(['bundle.bytes']);
+    expect(compare.checkCeilings(full(355 * MiB, 1700 * MiB)).breaches.map((b) => b.name)).toEqual(['bundle.working_index_bytes']);
+    // A full run without the working-index figure cannot prove it holds.
+    expect(compare.checkCeilings({ ...full(1, 1), metrics: { 'bundle.bytes': { value: 1, unit: 'bytes' } } }).breaches).toHaveLength(1);
+    // Smaller corpora (CI) are not held to them.
+    expect(compare.checkCeilings(result({ 'bundle.bytes': { value: 900 * MiB, unit: 'bytes' } }))).toMatchObject({ applied: false, breaches: [] });
   });
 
   it('reports when the two runs used different corpus sizes', () => {

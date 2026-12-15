@@ -204,4 +204,11 @@ describe('tool surface snapshot', () => {
     expect(sizes.core.totalTokens).toBeLessThan(sizes.full.totalTokens * 0.6);
     expect(sizes.gatewayCore.tools).toBe(sizes.core.tools + 1);
   });
+
+  it('gives a core gateway in front of a full hosted server the core descriptions', () => {
+    const coreDescriptions = new Map(core.map((tool) => [tool.name, tool.description]));
+    for (const tool of gatewayCore.filter((t) => coreDescriptions.has(t.name))) {
+      expect(tool.description, tool.name).toBe(coreDescriptions.get(tool.name));
+    }
+  });
 });

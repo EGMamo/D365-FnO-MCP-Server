@@ -3,6 +3,7 @@ import { logger } from '../utils/logger.js';
 import { findEmbeddingModelDir, loadEmbedder, loadWorkerEmbedder, type Embedder } from './embedder.js';
 import { buildTopicVectors, PassageCache, passageCachePath, scoreQuery, type TopicVectors } from './semantic.js';
 import { globMatches, loadTopics, rowMatches, type KnowledgeTopic } from './topics.js';
+import { jsonText, serializeJson, takeJsonPayload } from '../tools/result.js';
 
 /**
  * Post-processes index tool results with the knowledge base before they reach the client:
@@ -200,12 +201,16 @@ export class KnowledgeFilter {
     if (index < 0) return result;
     const first = result.content[index] as { type: 'text'; text: string };
 
-    let payload: unknown;
-    let isJson = true;
-    try {
-      payload = JSON.parse(first.text);
-    } catch {
-      isJson = false;
+    // A tool that built its text with jsonText hands over the value itself: no parse of text it just serialized.
+    let payload: unknown = takeJsonPayload(first.text);
+    let isJson = payload !== undefined;
+    if (!isJson) {
+      try {
+        payload = JSON.parse(first.text);
+        isJson = true;
+      } catch {
+        isJson = false;
+      }
     }
 
     const section: KnowledgeSection = { notes: [] };
@@ -292,8 +297,8 @@ export class KnowledgeFilter {
 
     if (section.notes.length === 0 && !section.filtered && !section.reordered) return result;
     const content = [...result.content];
-    if (changed) content[index] = { ...first, text: JSON.stringify(payload) };
-    content.push({ type: 'text', text: JSON.stringify({ knowledge: section }) });
+    if (changed) content[index] = { ...first, text: jsonText(payload) };
+    content.push({ type: 'text', text: serializeJson({ knowledge: section }) });
     return { ...result, content };
   }
 

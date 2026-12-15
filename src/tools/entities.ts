@@ -10,6 +10,8 @@ import { entitySemanticSections } from '../indexer/semantic.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { fail, ok, okClass, xmlCommentSafe, xmlEscape, type ToolResult } from './generators.js';
 import { withGeneratedFiles, type GeneratedFile } from './generatedFiles.js';
+import { prepareCached } from '../indexer/db.js';
+import { jsonText } from './result.js';
 
 const XMLNS = 'xmlns:i="http://www.w3.org/2001/XMLSchema-instance"';
 const GRANT_ORDER = ['Read', 'Update', 'Create', 'Correct', 'Delete', 'Invoke'] as const;
@@ -76,8 +78,7 @@ export function chooseNaturalKey(keys: AxTableKeys): { index: AxTableIndexDetail
 /** Other data entities already using a public entity or collection name. */
 function publicNameOwners(db: Database, value: string, exclude?: string): { entity: string; property: string }[] {
   return (
-    db
-      .prepare(
+    prepareCached(db, 
         `SELECT o.name AS entity, p.key AS property FROM ax_properties p
          JOIN ax_objects o ON o.id = p.object_id
          WHERE o.type = 'DataEntity' AND p.key IN ('publicEntityName', 'publicCollectionName')
@@ -88,7 +89,7 @@ function publicNameOwners(db: Database, value: string, exclude?: string): { enti
 }
 
 function json(value: unknown): ToolResult {
-  return ok(JSON.stringify(value));
+  return ok(jsonText(value));
 }
 
 function fileBlock(path: string, xml: string): string {

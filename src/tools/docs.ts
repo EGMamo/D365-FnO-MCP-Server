@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { fail, ok, type ToolResult } from './generators.js';
+import { prepareCached } from '../indexer/db.js';
 
 const NO_DOCS =
   'No documentation imported. Run `d365-fno-mcp-server index-docs --url <site>` (crawls the site) or ' +
@@ -19,7 +20,7 @@ interface SourceInfo {
 /** Imported sources, or null when the index predates the docs tables. */
 function sources(db: Database): SourceInfo[] | null {
   try {
-    return db.prepare('SELECT source, origin, imported_at, page_count FROM ax_doc_sources ORDER BY source').all() as unknown as SourceInfo[];
+    return prepareCached(db, 'SELECT source, origin, imported_at, page_count FROM ax_doc_sources ORDER BY source').all() as unknown as SourceInfo[];
   } catch {
     return null;
   }
@@ -63,8 +64,7 @@ function searchDocs(db: Database, args: SearchDocsArgs): ToolResult {
     }
     params.push(limit * 3);
     // Title and heading hits count more than body hits; several sections of one page are collapsed below.
-    return db
-      .prepare(`SELECT s.id, s.page_id, p.url, p.source, s.title, s.heading,
+    return prepareCached(db, `SELECT s.id, s.page_id, p.url, p.source, s.title, s.heading,
           snippet(ax_doc_sections_fts, 2, '«', '»', ' … ', 24) AS snippet
         FROM ax_doc_sections_fts
         JOIN ax_doc_sections s ON s.id = ax_doc_sections_fts.rowid
@@ -123,13 +123,12 @@ function getDocPage(db: Database, args: GetDocPageArgs): ToolResult {
   if (!info || info.length === 0) return fail(NO_DOCS);
   if (args.pageId === undefined && !args.url) return fail('Pass pageId or url.');
   const page = (args.pageId !== undefined
-    ? db.prepare('SELECT id, source, url, title FROM ax_doc_pages WHERE id = ?').get(args.pageId)
-    : db.prepare('SELECT id, source, url, title FROM ax_doc_pages WHERE url = ? ORDER BY id LIMIT 1').get(args.url as string)) as
+    ? prepareCached(db, 'SELECT id, source, url, title FROM ax_doc_pages WHERE id = ?').get(args.pageId)
+    : prepareCached(db, 'SELECT id, source, url, title FROM ax_doc_pages WHERE url = ? ORDER BY id LIMIT 1').get(args.url as string)) as
     { id: number; source: string; url: string; title: string } | undefined;
   if (!page) return fail(`Documentation page ${args.pageId ?? args.url} is not in the imported data. Use search_docs to find pages.`);
 
-  const sections = db
-    .prepare('SELECT ordinal, heading, body FROM ax_doc_sections WHERE page_id = ? ORDER BY ordinal')
+  const sections = prepareCached(db, 'SELECT ordinal, heading, body FROM ax_doc_sections WHERE page_id = ? ORDER BY ordinal')
     .all(page.id) as { ordinal: number; heading: string; body: string }[];
   const from = args.fromSection ?? 0;
   const maxChars = args.maxChars ?? 12_000;

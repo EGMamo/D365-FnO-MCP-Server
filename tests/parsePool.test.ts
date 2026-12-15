@@ -1,0 +1,129 @@
+/**
+ * A5: AOT XML is parsed on worker threads while the main thread stays the only writer, in scan order. The index a
+ * run writes must not depend on the number of workers, a file that fails to parse must fail alone, and a changed
+ * file size is noticed even when the mtime is the same.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildIndex } from '../src/indexer/buildIndex.js';
+import { getObjectByName, openDb, type Database } from '../src/indexer/db.js';
+import { createParsePool, runParseJob } from '../src/indexer/parsePool.js';
+
+// Same as the golden master: a sorted scan, so two runs see the files in the same order.
+vi.mock('../src/indexer/scanner.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/indexer/scanner.js')>();
+  return {
+    ...actual,
+    async *scanPackagesDir(...args: Parameters<typeof actual.scanPackagesDir>) {
+      const files = [];
+      for await (const file of actual.scanPackagesDir(...args)) files.push(file);
+      files.sort((a, b) => (a.filePath < b.filePath ? -1 : a.filePath > b.filePath ? 1 : 0));
+      yield* files;
+    },
+  };
+});
+
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const golden = path.join(testDir, 'fixtures', 'golden');
+
+/** Every row of every index table, in id order: what a bundle is built from. */
+function dump(db: Database): Record<string, unknown[]> {
+  const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ax\\_%' ESCAPE '\\' AND name NOT LIKE '%fts%' AND name NOT LIKE '%tri%' AND name <> 'ax_meta' ORDER BY name`).all() as { name: string }[]).map((t) => t.name);
+  return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
+}
+
+let root: string;
+beforeAll(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'parse-pool-'));
+});
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+async function indexWith(workers: number, dir = golden, name = `w${workers}`): Promise<{ db: Database; stats: Awaited<ReturnType<typeof buildIndex>> }> {
+  const db = openDb(path.join(root, `${name}.db`));
+  const stats = await buildIndex(db, dir, true, { indexWorkers: workers, indexWorkerStartAfter: 0 });
+  return { db, stats };
+}
+
+describe('parse pool', () => {
+  it('parses on worker threads and returns typed failures', async () => {
+    const pool = createParsePool({ workers: 2, startAfter: 0, storeRawXml: true });
+    try {
+      const file = path.join(golden, 'GoldenApp', 'GoldenApp', 'AxTable', 'GoldCustTable.xml');
+      const outcomes = await Promise.all([
+        pool.parse({ filePath: file, type: 'Table', name: 'GoldCustTable', package: 'GoldenApp' }),
+        pool.parse({ filePath: path.join(root, 'missing.xml'), type: 'Table', name: 'Missing', package: 'P' }),
+      ]);
+      expect(pool.startedWorkers).toBe(2);
+      expect(outcomes[0]).toEqual(await runParseJob({ filePath: file, type: 'Table', name: 'GoldCustTable', package: 'GoldenApp' }, true));
+      expect(outcomes[0]).toMatchObject({ ok: true, parsed: { fields: expect.any(Array) } });
+      expect(outcomes[1]).toMatchObject({ ok: false, error: expect.stringContaining('missing.xml') });
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it('stays on the main thread for a small run', async () => {
+    const pool = createParsePool({ workers: 4, storeRawXml: false });
+    try {
+      const file = path.join(golden, 'GoldenApp', 'GoldenApp', 'AxTable', 'GoldCustTable.xml');
+      expect(await pool.parse({ filePath: file, type: 'Table', name: 'GoldCustTable', package: 'GoldenApp' })).toMatchObject({ ok: true });
+      expect(pool.startedWorkers).toBe(0);
+    } finally {
+      await pool.close();
+    }
+  });
+});
+
+describe('indexing with worker threads', () => {
+  it('writes exactly the same rows, ids included, with 0 and 3 workers', async () => {
+    const inThread = await indexWith(0);
+    const pooled = await indexWith(3);
+    try {
+      expect(inThread.stats.errors).toBe(0);
+      expect({ ...pooled.stats, durationMs: 0 }).toEqual({ ...inThread.stats, durationMs: 0 });
+      expect(dump(pooled.db)).toEqual(dump(inThread.db));
+    } finally {
+      inThread.db.close();
+      pooled.db.close();
+    }
+  });
+
+  it('fails one unparsable file alone and keeps the rest of its batch', async () => {
+    const dir = path.join(root, 'broken');
+    fs.cpSync(golden, dir, { recursive: true });
+    const classDir = path.join(dir, 'GoldenApp', 'GoldenApp', 'AxClass');
+    fs.writeFileSync(path.join(classDir, 'Broken.xml'), '<AxClass><Name>Broken</Name');
+    const { db, stats } = await indexWith(3, dir, 'broken');
+    try {
+      expect(stats.errors).toBe(1);
+      expect(stats.errorsByType).toEqual({ Class: 1 });
+      expect(getObjectByName(db, 'Broken', 'Class')).toBeNull();
+      expect(getObjectByName(db, 'GoldCustTable', 'Table')).not.toBeNull();
+      expect(db.isTransaction).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('re-reads a file whose size changed even when its mtime did not', async () => {
+    const dir = path.join(root, 'sized');
+    fs.cpSync(golden, dir, { recursive: true });
+    const file = path.join(dir, 'GoldenApp', 'GoldenApp', 'AxTable', 'GoldCustTable.xml');
+    const { db } = await indexWith(0, dir, 'sized');
+    try {
+      const { mtime } = fs.statSync(file);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('</Fields>', '<AxTableField><Name>SizedField</Name></AxTableField></Fields>'));
+      fs.utimesSync(file, mtime, mtime);
+      const stats = await buildIndex(db, dir, false);
+      expect(stats.updated).toBe(1);
+      expect(getObjectByName(db, 'GoldCustTable', 'Table')!.fields.map((f) => f.name)).toContain('SizedField');
+      // Unchanged files stay skipped.
+      expect((await buildIndex(db, dir, false)).updated).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+});
