@@ -138,12 +138,20 @@ export function loadTopics(kbDir: string | null): KnowledgeTopic[] {
     });
 }
 
+/** Compiled globs: the knowledge filter tests every pattern of every topic against every result row. */
+const globCache = new Map<string, RegExp>();
+
 /** Case-insensitive glob with * and ?. */
 export function globMatches(pattern: string, value: string): boolean {
-  const regex = new RegExp(
-    `^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`,
-    'is'
-  );
+  let regex = globCache.get(pattern);
+  if (!regex) {
+    regex = new RegExp(
+      `^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`,
+      'is'
+    );
+    // Patterns come from topic headers, a fixed set; the bound only guards against unexpected growth.
+    if (globCache.size < 4096) globCache.set(pattern, regex);
+  }
   return regex.test(value);
 }
 
