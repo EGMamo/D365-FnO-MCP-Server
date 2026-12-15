@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { stripFrontMatter } from '../knowledge/topics.js';
 import type { KnowledgeFilter, KnowledgeSession } from '../knowledge/filter.js';
 import { READ_ONLY_TOOL } from './annotations.js';
+import { jsonText } from './result.js';
 
 const KB_DIR_NAME = 'd365-fno-assistant-knowledge';
 const RESOURCE_SUBDIR = 'resources';
@@ -224,7 +225,7 @@ export function registerTaskGuidanceTool(
         };
       }
       const guidance = await filter.guidance(task, session);
-      return { content: [{ type: 'text' as const, text: JSON.stringify(guidance) }] };
+      return { content: [{ type: 'text' as const, text: jsonText(guidance) }] };
     }
   );
 }

@@ -14,6 +14,7 @@ import {
 import * as dbUtils from '../indexer/db.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { axClassFile, withGeneratedFiles, xppClassText, type XppClassParts } from './generatedFiles.js';
+import { jsonText } from './result.js';
 
 export type ToolResult = {
   content: { type: 'text'; text: string }[];
@@ -733,7 +734,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
         controller: xppClassText(classes.controller),
         uiBuilder: xppClassText(classes.uiBuilder),
       };
-      return withGeneratedFiles(ok(JSON.stringify(result)), Object.values(classes).map(axClassFile));
+      return withGeneratedFiles(ok(jsonText(result)), Object.values(classes).map(axClassFile));
     }
   );
 }

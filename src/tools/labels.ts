@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { likeContains, resolveLabel, resolveLabelByLanguage, searchLabelsFts, prepareCached } from '../indexer/db.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { findMessageSource } from '../indexer/messageSource.js';
+import { jsonText } from './result.js';
 
 export function registerLabelsTools(server: McpServer, db: Database) {
   server.tool(
@@ -37,7 +38,7 @@ export function registerLabelsTools(server: McpServer, db: Database) {
       sql += ` LIMIT ?`;
       params.push(limit);
       const labels = prepareCached(db, sql).all(...params);
-      return { content: [{ type: 'text', text: JSON.stringify(labels) }] };
+      return { content: [{ type: 'text', text: jsonText(labels) }] };
     }
   );
 
@@ -62,7 +63,7 @@ export function registerLabelsTools(server: McpServer, db: Database) {
     READ_ONLY_TOOL,
     async ({ query, language, limit }) => {
       const labels = searchLabelsFts(db, query, language, limit);
-      return { content: [{ type: 'text', text: JSON.stringify(labels) }] };
+      return { content: [{ type: 'text', text: jsonText(labels) }] };
     }
   );
 
@@ -80,7 +81,7 @@ export function registerLabelsTools(server: McpServer, db: Database) {
     },
     READ_ONLY_TOOL,
     async ({ text, language, limit, usageLimit }) => ({
-      content: [{ type: 'text', text: JSON.stringify(findMessageSource(db, { text, language, limit, usageLimit })) }],
+      content: [{ type: 'text', text: jsonText(findMessageSource(db, { text, language, limit, usageLimit })) }],
     })
   );
 }

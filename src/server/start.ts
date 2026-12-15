@@ -42,6 +42,7 @@ import { KnowledgeSession, startKnowledgeFilter } from '../knowledge/filter.js';
 import { registerWithKnowledgeFilter } from '../knowledge/toolWrapper.js';
 import { registerWorkspaceTools } from '../tools/workspace.js';
 import { registerWithToolProfile } from '../tools/profiles.js';
+import { registerWithResultBudget } from '../tools/result.js';
 import { registerWithFileTargets } from '../workspace/fileTargets.js';
 
 /** How long a graceful shutdown may take before the process exits regardless. */
@@ -153,7 +154,9 @@ export async function startServer(): Promise<void> {
     const knowledgeSession = new KnowledgeSession();
 
     // D365_TOOL_PROFILE=core registers only the core read tools; full (the default) registers every one.
-    registerWithToolProfile(server, config.toolProfile, () => {
+    // Outermost first: the profile decides what is registered, then every result is capped
+    // (D365_MAX_RESULT_BYTES) after the knowledge filter has added to it.
+    registerWithToolProfile(server, config.toolProfile, () => registerWithResultBudget(server, () => {
       registerWithKnowledgeFilter(server, knowledgeFilter.current, () => {
         registerMetadataTools(server, db, {
           sourceFilesAvailable,
@@ -208,7 +211,7 @@ export async function startServer(): Promise<void> {
         customMetadataSource: config.customMetadataSource,
         enableWriteTools: config.enableWriteTools,
       });
-    });
+    }));
     registerKnowledgeResources(server, knowledgeDir);
 
     return server;
