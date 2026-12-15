@@ -5,6 +5,7 @@ import { extensionBaseName } from '../security/model.js';
 import { extractExtensionPoints, type ExtensionPoint } from '../xpp/extensionPoints.js';
 import { extractLabelRefs } from '../xpp/labelRefs.js';
 import { extractFormMethodSources, extractMethodSources } from '../xpp/scanner.js';
+import { extractMethodSourceRows, isSourceType, type MethodSourceRow } from './methodSource.js';
 
 /**
  * The parse half of an index run: AOT XML or a label file in, plain data out. It touches no database, so the
@@ -25,6 +26,8 @@ export interface ParsedObject {
   extensionPoints?: ExtensionPoint[];
   /** Set for LABEL_REF_TYPES only. */
   labelRefs?: dbUtils.LabelRefInput[];
+  /** Set for the element types with code (ax_method_source), possibly empty. */
+  methodSources?: MethodSourceRow[];
   xrefs: dbUtils.XrefInput[];
 }
 
@@ -355,6 +358,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
   }
 
   if (LABEL_REF_TYPES.has(file.type)) out.labelRefs = labelRefsOf(file.type, content);
+  if (isSourceType(file.type)) out.methodSources = extractMethodSourceRows(file.type, content);
   return out;
 }
 
