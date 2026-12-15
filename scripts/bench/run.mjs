@@ -11,6 +11,8 @@
  *   - bundle: the compact snapshot a hosted server is given (indexSnapshot.ts), its size and build time;
  *   - tools: p50/p95/p99 of the 12 most-called tools, called through an in-process MCP client over
  *     the snapshot, with response sizes.
+ * At the default (full) size it also exits 1 when the bundle or working index breaks a hard ceiling
+ * (CEILINGS in scripts/bench/compare.mjs: 700 MiB and 1.6 GiB).
  * Prints a summary on stderr and the JSON result on stdout (or to --out). The corpus is synthetic: the
  * figures show relative cost and regressions, not the latency of a real Finance and Operations install.
  */
@@ -22,7 +24,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changeLabelFile, changeObjectFile, generateCorpus } from './corpus.mjs';
 import { connectToolServer, toolCalls } from './tools.mjs';
-import { compareResults, toMarkdown } from './compare.mjs';
+import { ceilingsMarkdown, checkCeilings, compareResults, toMarkdown } from './compare.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -246,6 +248,7 @@ async function main() {
       'index.one_label_file': { value: indexing.oneLabelFileChanged.median_ms, unit: 'index_ms' },
       'index.one_object_file': { value: indexing.oneObjectFileChanged.median_ms, unit: 'index_ms' },
       'bundle.bytes': { value: bundleBytes, unit: 'bytes' },
+      'bundle.working_index_bytes': { value: dbBytes, unit: 'bytes' },
       'bundle.snapshot': { value: Math.round(bundleMs), unit: 'index_ms' },
     };
     for (const row of tools) {
@@ -284,12 +287,16 @@ async function main() {
       log(`tool errors: ${toolErrors.map((r) => `${r.label} (${r.first_error})`).join('; ')}`);
       process.exitCode = 1;
     }
+    const ceilings = checkCeilings(result);
+    if (ceilings.breaches.length) process.exitCode = 1;
     if (opts.baseline) {
       const comparison = compareResults(JSON.parse(fs.readFileSync(opts.baseline, 'utf8')), result, opts.threshold);
-      const md = toMarkdown(comparison);
+      const md = `${toMarkdown(comparison)}\n${ceilingsMarkdown(ceilings)}`;
       if (opts.markdown) fs.writeFileSync(opts.markdown, md);
       process.stderr.write(`\n${md}`);
       if (comparison.sameCorpus && comparison.regressions.length) process.exitCode = 1;
+    } else {
+      process.stderr.write(`\n${ceilingsMarkdown(ceilings)}`);
     }
   } finally {
     // A --workdir the caller named is never deleted; only the temporary one is.
