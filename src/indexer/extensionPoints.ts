@@ -1,6 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite';
 import type { Database } from './db.js';
-import { EXTENSIONS_VERSION, META_KEYS, getMeta, getObjectHeader, suggestObjectNames } from './db.js';
+import { EXTENSIONS_VERSION, META_KEYS, getMeta, getObjectHeader, suggestObjectNames, prepareCached } from './db.js';
 
 /** A row of `ax_extension_points` with the extension class's package and model. */
 export interface ExtensionPointRow {
@@ -32,7 +32,7 @@ export interface ExtensionQuery {
  * index built by an older version) or the last run predates the extraction.
  */
 export function extensionPointsStatus(db: Database): { available: boolean; note: string | null } {
-  if (db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'ax_extension_points'`).get() === undefined) {
+  if (prepareCached(db, `SELECT 1 FROM sqlite_master WHERE name = 'ax_extension_points'`).get() === undefined) {
     return {
       available: false,
       note: 'This index was built by a version without extension-point extraction (no ax_extension_points table). Run the index command again with this version.',
@@ -61,7 +61,7 @@ const KIND_ORDER = `CASE e.kind WHEN 'coc' THEN 0 WHEN 'pre' THEN 1 WHEN 'post' 
  * table (built by an older version) returns no rows.
  */
 export function findExtensionPoints(db: Database, query: ExtensionQuery): ExtensionPointRow[] {
-  if (db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'ax_extension_points'`).get() === undefined) return [];
+  if (prepareCached(db, `SELECT 1 FROM sqlite_master WHERE name = 'ax_extension_points'`).get() === undefined) return [];
   const where = ['e.target_name = ? COLLATE NOCASE'];
   const params: SQLInputValue[] = [query.name];
   if (query.type) {
@@ -77,8 +77,7 @@ export function findExtensionPoints(db: Database, query: ExtensionQuery): Extens
     params.push(query.element, `${query.element.replace(/[\\%_]/g, '\\$&')}.%`);
   }
   params.push(query.limit);
-  return db
-    .prepare(
+  return prepareCached(db, 
       `SELECT e.kind, e.class_name AS extensionClass, e.method, e.target_type AS targetType, e.target_name AS targetName,
               e.target_element AS targetElement, e.target_member AS targetMember, e.event, e.line,
               COALESCE(o.package, '') AS package, COALESCE(o.model, '') AS model

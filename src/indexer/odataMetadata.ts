@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { XMLParser } from 'fast-xml-parser';
 import type { Database } from './db.js';
+import { prepareCached } from './db.js';
 
 /**
  * Optional import of a saved OData `$metadata` document (`GET /data/$metadata`, saved to a file by the
@@ -138,8 +139,8 @@ export function publishODataMetadata(db: Database, origin: string, xml: string, 
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec('DELETE FROM ax_odata_navigation; DELETE FROM ax_odata_entity_types; DELETE FROM ax_odata_imports;');
-    const insertType = db.prepare('INSERT OR REPLACE INTO ax_odata_entity_types (name, entity_set, key_fields, property_count) VALUES (?, ?, ?, ?)');
-    const insertNav = db.prepare(
+    const insertType = prepareCached(db, 'INSERT OR REPLACE INTO ax_odata_entity_types (name, entity_set, key_fields, property_count) VALUES (?, ?, ?, ?)');
+    const insertNav = prepareCached(db, 
       'INSERT INTO ax_odata_navigation (entity_type, name, target_type, is_collection, partner, constraints) VALUES (?, ?, ?, ?, ?, ?)'
     );
     for (const t of types) {
@@ -149,7 +150,7 @@ export function publishODataMetadata(db: Database, origin: string, xml: string, 
         navigation++;
       }
     }
-    db.prepare('INSERT INTO ax_odata_imports VALUES (1, ?, ?, ?, ?, ?)').run(origin, new Date().toISOString(), sha256, types.length, navigation);
+    prepareCached(db, 'INSERT INTO ax_odata_imports VALUES (1, ?, ?, ?, ?, ?)').run(origin, new Date().toISOString(), sha256, types.length, navigation);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -169,8 +170,7 @@ export interface ODataImport {
 /** The current import, or null when none was made (or the index predates these tables). */
 export function odataImport(db: Database): ODataImport | null {
   try {
-    const row = db
-      .prepare('SELECT origin, imported_at, sha256, entity_type_count, navigation_count FROM ax_odata_imports WHERE id = 1')
+    const row = prepareCached(db, 'SELECT origin, imported_at, sha256, entity_type_count, navigation_count FROM ax_odata_imports WHERE id = 1')
       .get() as { origin: string; imported_at: string; sha256: string; entity_type_count: number; navigation_count: number } | undefined;
     return row
       ? { origin: row.origin, importedAt: row.imported_at, sha256: row.sha256, entityTypes: Number(row.entity_type_count), navigation: Number(row.navigation_count) }
@@ -184,12 +184,12 @@ export function odataImport(db: Database): ODataImport | null {
 export function odataEntityType(db: Database, publicEntityName: string): ODataEntityType | null {
   if (!publicEntityName) return null;
   try {
-    const row = db.prepare('SELECT name, entity_set, key_fields, property_count FROM ax_odata_entity_types WHERE name = ?').get(publicEntityName) as
+    const row = prepareCached(db, 'SELECT name, entity_set, key_fields, property_count FROM ax_odata_entity_types WHERE name = ?').get(publicEntityName) as
       | { name: string; entity_set: string; key_fields: string; property_count: number }
       | undefined;
     if (!row) return null;
     const navigation = (
-      db.prepare('SELECT name, target_type, is_collection, partner, constraints FROM ax_odata_navigation WHERE entity_type = ? ORDER BY id').all(row.name) as {
+      prepareCached(db, 'SELECT name, target_type, is_collection, partner, constraints FROM ax_odata_navigation WHERE entity_type = ? ORDER BY id').all(row.name) as {
         name: string;
         target_type: string;
         is_collection: number;

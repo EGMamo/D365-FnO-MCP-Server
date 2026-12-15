@@ -1,5 +1,5 @@
 import type { Database } from '../indexer/db.js';
-import { getObjectHeader, getSecurityGrants, getXrefsFrom, getXrefsTo, type SecurityGrantRow } from '../indexer/db.js';
+import { getObjectHeader, getSecurityGrants, getXrefsFrom, getXrefsTo, type SecurityGrantRow, prepareCached } from '../indexer/db.js';
 
 /**
  * Read-only traversal of the indexed security model:
@@ -282,6 +282,6 @@ export function analyzeSodConflicts(db: Database, rules: SodRule[], roles: strin
 
 export function listRoleNames(db: Database): string[] {
   return (
-    db.prepare(`SELECT name FROM ax_objects WHERE type = 'SecurityRole' ORDER BY name`).all() as { name: string }[]
+    prepareCached(db, `SELECT name FROM ax_objects WHERE type = 'SecurityRole' ORDER BY name`).all() as { name: string }[]
   ).map((r) => r.name);
 }

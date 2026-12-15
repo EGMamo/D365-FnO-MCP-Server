@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Database } from './db.js';
 import { GLOSSARY } from './glossaryTerms.js';
 import { matchScore, normalize, termForms } from './termMatch.js';
+import { prepareCached } from './db.js';
 
 /**
  * The curated business glossary (`glossaryTerms.ts`) and how it is matched and grounded. The glossary only
@@ -94,8 +95,7 @@ export interface ResolvedGlossaryEntry {
 }
 
 function objectNamed(db: Database, name: string, types: string[]): ResolvedObject | null {
-  const row = db
-    .prepare(
+  const row = prepareCached(db, 
       `SELECT id, type, name, package FROM ax_objects WHERE name = ? COLLATE NOCASE AND type IN (${types.map(() => '?').join(', ')})
        ORDER BY name = ? DESC, type = ? DESC LIMIT 1`
     )
@@ -119,7 +119,7 @@ export function resolveGlossaryEntry(db: Database, entry: GlossaryEntry): Resolv
   for (const ref of entry.fields ?? []) {
     const obj = objectNamed(db, ref.object, ['Table', 'View', 'DataEntity']);
     const field = obj
-      ? (db.prepare(`SELECT name, label_id, edt FROM ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`).get(obj.id, ref.field) as
+      ? (prepareCached(db, `SELECT name, label_id, edt FROM ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`).get(obj.id, ref.field) as
           | { name: string; label_id: string | null; edt: string | null }
           | undefined)
       : undefined;
@@ -133,11 +133,11 @@ export function resolveGlossaryEntry(db: Database, entry: GlossaryEntry): Resolv
       continue;
     }
     if (!ref.value) {
-      const label = db.prepare(`SELECT value FROM ax_properties WHERE object_id = ? AND key = 'label' LIMIT 1`).get(obj.id) as { value: string } | undefined;
+      const label = prepareCached(db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'label' LIMIT 1`).get(obj.id) as { value: string } | undefined;
       result.enums.push({ object: obj, label_id: label?.value ?? '' });
       continue;
     }
-    const value = db.prepare(`SELECT name, label_id FROM ax_enum_values WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`).get(obj.id, ref.value) as
+    const value = prepareCached(db, `SELECT name, label_id FROM ax_enum_values WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`).get(obj.id, ref.value) as
       | { name: string; label_id: string | null }
       | undefined;
     if (value) result.enums.push({ object: obj, value: value.name, label_id: value.label_id ?? '' });

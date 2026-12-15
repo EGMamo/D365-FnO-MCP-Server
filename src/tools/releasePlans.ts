@@ -5,6 +5,7 @@ import type { Database } from '../indexer/db.js';
 import type { ReleasePlan } from '../indexer/releasePlans.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { fail, ok, type ToolResult } from './generators.js';
+import { prepareCached } from '../indexer/db.js';
 
 const NO_PLANS =
   'No release plans imported. Run `d365-fno-mcp-server index-release-plans` (downloads from ' +
@@ -27,7 +28,7 @@ export function releaseStatus(plan: Pick<ReleasePlan, 'ga_date' | 'public_previe
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
 function importInfo(db: Database): { origin: string; imported_at: string; plan_count: number } | undefined {
-  return db.prepare('SELECT origin, imported_at, plan_count FROM ax_release_plan_imports WHERE id = 1').get() as
+  return prepareCached(db, 'SELECT origin, imported_at, plan_count FROM ax_release_plan_imports WHERE id = 1').get() as
     { origin: string; imported_at: string; plan_count: number } | undefined;
 }
 
@@ -61,7 +62,7 @@ function searchReleasePlans(db: Database, args: SearchReleasePlansArgs): ToolRes
   const today = args.today ?? todayIso();
 
   if (args.planId) {
-    const p = db.prepare('SELECT * FROM ax_release_plans WHERE plan_id = ?').get(args.planId) as ReleasePlan | undefined;
+    const p = prepareCached(db, 'SELECT * FROM ax_release_plans WHERE plan_id = ?').get(args.planId) as ReleasePlan | undefined;
     if (!p) return fail(`Release plan ${args.planId} is not in the imported data.`);
     return ok([
       `# ${p.feature_name}`,
@@ -89,8 +90,7 @@ function searchReleasePlans(db: Database, args: SearchReleasePlansArgs): ToolRes
     clauses.push('(ga_wave LIKE ? OR preview_wave LIKE ?)');
     params.push(`%${args.wave}%`, `%${args.wave}%`);
   }
-  const rows = db
-    .prepare(`SELECT * FROM ax_release_plans ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+  const rows = prepareCached(db, `SELECT * FROM ax_release_plans ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
       ORDER BY COALESCE(ga_date, public_preview_date, early_access_date, '9999') DESC, feature_name`)
     .all(...params) as unknown as ReleasePlan[];
   const status = args.status ?? 'any';
@@ -102,7 +102,7 @@ function searchReleasePlans(db: Database, args: SearchReleasePlansArgs): ToolRes
       `Imported ${info.imported_at.slice(0, 10)} from ${info.origin} (${info.plan_count} features).`,
   ];
   if (matches.length === 0) {
-    const products = (db.prepare('SELECT product, COUNT(*) AS n FROM ax_release_plans GROUP BY product ORDER BY n DESC').all() as
+    const products = (prepareCached(db, 'SELECT product, COUNT(*) AS n FROM ax_release_plans GROUP BY product ORDER BY n DESC').all() as
       { product: string; n: number }[]).map((p) => `${p.product} (${p.n})`);
     lines.push(`Imported products: ${products.join(', ')}.`);
   }
@@ -190,7 +190,7 @@ function checkFeatureImpact(db: Database, args: CheckFeatureImpactArgs): ToolRes
   let terms = (args.terms ?? []).map((t) => t.trim()).filter((t) => /^[\w.]{3,}$/.test(t)).slice(0, 10);
   if (args.planId) {
     if (!importInfo(db)) return fail(NO_PLANS);
-    const p = db.prepare('SELECT * FROM ax_release_plans WHERE plan_id = ?').get(args.planId) as ReleasePlan | undefined;
+    const p = prepareCached(db, 'SELECT * FROM ax_release_plans WHERE plan_id = ?').get(args.planId) as ReleasePlan | undefined;
     if (!p) return fail(`Release plan ${args.planId} is not in the imported data.`);
     lines.push(`# Impact: ${p.feature_name}`, `${p.product}${p.investment_area ? ` / ${p.investment_area}` : ''} — ${describeDates(p)}`);
     if (terms.length === 0) terms = suggestImpactTerms(`${p.feature_name} ${p.investment_area}`);
@@ -213,8 +213,7 @@ function checkFeatureImpact(db: Database, args: CheckFeatureImpactArgs): ToolRes
   const typeList = types.map(() => '?').join(',');
   const totals: string[] = [];
   for (const term of terms) {
-    const rows = db
-      .prepare(`SELECT type, name, package, model FROM ax_objects WHERE name LIKE ? ESCAPE '\\' AND type IN (${typeList}) LIMIT 5000`)
+    const rows = prepareCached(db, `SELECT type, name, package, model FROM ax_objects WHERE name LIKE ? ESCAPE '\\' AND type IN (${typeList}) LIMIT 5000`)
       .all(likeFragment(term), ...types) as { type: string; name: string; package: string; model: string }[];
     totals.push(`${term}: ${rows.length === 5000 ? '5000+' : rows.length}`);
     for (const r of rows) {
@@ -248,8 +247,7 @@ function checkFeatureImpact(db: Database, args: CheckFeatureImpactArgs): ToolRes
     const pkgList = packages.map(() => '?').join(',');
     const own = ranked.filter((h) => packages.some((p) => p.toLowerCase() === h.package.toLowerCase()));
     const termClause = terms.map(() => `x.to_name LIKE ? ESCAPE '\\'`).join(' OR ');
-    const refs = db
-      .prepare(`SELECT DISTINCT o.package, x.from_type, x.from_name, x.to_type, x.to_name, x.xref_kind
+    const refs = prepareCached(db, `SELECT DISTINCT o.package, x.from_type, x.from_name, x.to_type, x.to_name, x.xref_kind
         FROM ax_objects o JOIN ax_xref x ON x.from_type = o.type AND x.from_name = o.name
         WHERE o.package COLLATE NOCASE IN (${pkgList}) AND x.to_type IN (${typeList}) AND (${termClause})
         ORDER BY o.package, x.from_name LIMIT 500`)

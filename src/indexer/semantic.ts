@@ -1,5 +1,5 @@
 import type { Database } from './db.js';
-import { getMeta, getObjectHeader, META_KEYS, RELATIONS_VERSION, suggestObjectNames } from './db.js';
+import { getMeta, getObjectHeader, META_KEYS, RELATIONS_VERSION, suggestObjectNames, prepareCached } from './db.js';
 import type { AxRelationConstraint } from './parser.js';
 import { odataEntityType, odataImport } from './odataMetadata.js';
 import { curatedGlossary, matchGlossary, resolveGlossaryEntry, type GlossaryEntry } from './glossary.js';
@@ -18,7 +18,7 @@ import { matchScore, normalize, termForms } from './termMatch.js';
 /** Whether this index holds `ax_relations`, and whether it was filled by a run that extracts relations. */
 export function relationsStatus(db: Database): { available: boolean; note: string | null } {
   try {
-    db.prepare(`SELECT 1 FROM ax_relations LIMIT 1`).get();
+    prepareCached(db, `SELECT 1 FROM ax_relations LIMIT 1`).get();
   } catch {
     return {
       available: false,
@@ -74,7 +74,7 @@ function parseExtra(json: string): Record<string, string> {
 }
 
 function propertiesOf(db: Database, objectId: number | bigint): Record<string, string> {
-  const rows = db.prepare(`SELECT key, value FROM ax_properties WHERE object_id = ?`).all(objectId) as {
+  const rows = prepareCached(db, `SELECT key, value FROM ax_properties WHERE object_id = ?`).all(objectId) as {
     key: string;
     value: string;
   }[];
@@ -97,8 +97,7 @@ function labelText(db: Database, ref: string, language: string): string {
   const clean = ref.slice(1);
   const legacy = /^([A-Za-z]+)\d+$/.exec(clean);
   const ids = legacy ? [clean, `${legacy[1]}:${clean}`] : [clean];
-  const row = db
-    .prepare(
+  const row = prepareCached(db, 
       `SELECT value FROM ax_labels WHERE label_id IN (${ids.map(() => '?').join(', ')})
        ORDER BY language = ? COLLATE NOCASE DESC, language = 'en-US' DESC LIMIT 1`
     )
@@ -129,8 +128,7 @@ interface EntityRecord extends EntitySummary {
 
 function entityRecord(db: Database, id: number | bigint, name: string, language: string): EntityRecord {
   const props = propertiesOf(db, id);
-  const root = db
-    .prepare(`SELECT name, table_name FROM ax_datasources WHERE object_id = ? ORDER BY id LIMIT 1`)
+  const root = prepareCached(db, `SELECT name, table_name FROM ax_datasources WHERE object_id = ? ORDER BY id LIMIT 1`)
     .get(id) as { name: string; table_name: string } | undefined;
   return {
     id,
@@ -155,8 +153,7 @@ function summary(entity: EntityRecord): EntitySummary {
 export function findEntity(db: Database, input: string, language = 'en-US'): EntityRecord | null {
   const header = getObjectHeader(db, input, 'DataEntity');
   if (header) return entityRecord(db, header.id, header.name, language);
-  const byPublicName = db
-    .prepare(
+  const byPublicName = prepareCached(db, 
       `SELECT o.id, o.name FROM ax_properties p JOIN ax_objects o ON o.id = p.object_id
        WHERE o.type = 'DataEntity' AND p.key IN ('publicEntityName', 'publicCollectionName') AND p.value = ? COLLATE NOCASE
        ORDER BY o.name LIMIT 1`
@@ -168,8 +165,7 @@ export function findEntity(db: Database, input: string, language = 'en-US'): Ent
 /** Entities whose root data source reads `table`, public ones first. */
 function entitiesOverTable(db: Database, table: string): { id: number | bigint; name: string; isPublic: boolean }[] {
   // The root data source is the first one stored for an entity.
-  const rows = db
-    .prepare(
+  const rows = prepareCached(db, 
       `SELECT o.id, o.name,
          EXISTS (SELECT 1 FROM ax_properties p WHERE p.object_id = o.id AND p.key = 'isPublic' AND p.value = 'true') AS is_public
        FROM ax_datasources d JOIN ax_objects o ON o.id = d.object_id
@@ -328,8 +324,7 @@ const KIND_ORDER: RelationshipKind[] = [
 /** Entity field that maps `dataField` of the entity's root data source; empty when the entity does not expose it. */
 function entityFieldFor(db: Database, entity: { id: number | bigint; rootDataSource: string }, dataField: string): string {
   if (!dataField) return '';
-  const row = db
-    .prepare(
+  const row = prepareCached(db, 
       `SELECT name FROM ax_fields WHERE object_id = ? AND data_source = ? COLLATE NOCASE AND data_field = ? COLLATE NOCASE
        ORDER BY id LIMIT 1`
     )
@@ -363,8 +358,7 @@ function tableLineage(db: Database, table: string): string[] {
     chain.push(current);
     const header = getObjectHeader(db, current, 'Table');
     if (!header) break;
-    const parent = db
-      .prepare(`SELECT value FROM ax_properties WHERE object_id = ? AND key = 'extends'`)
+    const parent = prepareCached(db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'extends'`)
       .get(header.id) as { value: string } | undefined;
     current = parent?.value || null;
   }
@@ -402,8 +396,7 @@ function edgesOf(ctx: EdgeContext, entity: EntityRecord, depth: number): Relatio
   const linked = new Set<string>();
 
   // 1. Relations declared on the entity (its OData navigation properties).
-  const declared = db
-    .prepare(`SELECT * FROM ax_relations WHERE kind = 'entity' AND owner = ? COLLATE NOCASE ORDER BY id`)
+  const declared = prepareCached(db, `SELECT * FROM ax_relations WHERE kind = 'entity' AND owner = ? COLLATE NOCASE ORDER BY id`)
     .all(entity.name) as unknown as RelationRow[];
   for (const r of declared) {
     const target = cachedEntity(ctx, r.related);
@@ -430,8 +423,7 @@ function edgesOf(ctx: EdgeContext, entity: EntityRecord, depth: number): Relatio
   }
 
   // 2. Relations other entities declare towards this one.
-  const incomingDeclared = db
-    .prepare(
+  const incomingDeclared = prepareCached(db, 
       `SELECT * FROM ax_relations WHERE kind = 'entity' AND related = ? COLLATE NOCASE AND owner <> ? COLLATE NOCASE ORDER BY id`
     )
     .all(entity.name, entity.name) as unknown as RelationRow[];
@@ -499,8 +491,7 @@ function edgesOf(ctx: EdgeContext, entity: EntityRecord, depth: number): Relatio
   };
 
   const ownerPlaceholders = lineage.map(() => '?').join(', ');
-  const outgoing = db
-    .prepare(
+  const outgoing = prepareCached(db, 
       `SELECT * FROM ax_relations WHERE kind = 'table' AND owner COLLATE NOCASE IN (${ownerPlaceholders}) ORDER BY id`
     )
     .all(...lineage) as unknown as RelationRow[];
@@ -511,8 +502,7 @@ function edgesOf(ctx: EdgeContext, entity: EntityRecord, depth: number): Relatio
   }
 
   // Incoming table relations: compositions always (the lines of a header), the rest on request.
-  const incoming = db
-    .prepare(
+  const incoming = prepareCached(db, 
       `SELECT * FROM ax_relations WHERE kind = 'table' AND related = ? COLLATE NOCASE AND owner <> ? COLLATE NOCASE
          ${ctx.includeIncoming ? '' : `AND relationship_type = 'Composition' COLLATE NOCASE`}
        ORDER BY id LIMIT 500`
@@ -545,8 +535,7 @@ function edgesOf(ctx: EdgeContext, entity: EntityRecord, depth: number): Relatio
     });
   }
   if (ctx.includeIncoming) {
-    const derived = db
-      .prepare(
+    const derived = prepareCached(db, 
         `SELECT o.name FROM ax_properties p JOIN ax_objects o ON o.id = p.object_id
          WHERE o.type = 'Table' AND p.key = 'extends' AND p.value = ? COLLATE NOCASE ORDER BY o.name LIMIT 50`
       )
@@ -577,8 +566,7 @@ function edgesOf(ctx: EdgeContext, entity: EntityRecord, depth: number): Relatio
 
 /** How each embedded data source of the entity joins its parent, with the join fields resolved through table relations when the join names one. */
 function dataSourceJoins(db: Database, entityName: string): DataSourceJoinSummary[] {
-  const rows = db
-    .prepare(`SELECT * FROM ax_relations WHERE kind = 'datasource' AND owner = ? COLLATE NOCASE ORDER BY id`)
+  const rows = prepareCached(db, `SELECT * FROM ax_relations WHERE kind = 'datasource' AND owner = ? COLLATE NOCASE ORDER BY id`)
     .all(entityName) as unknown as RelationRow[];
   return rows.map((r) => {
     const extra = parseExtra(r.extra);
@@ -588,13 +576,11 @@ function dataSourceJoins(db: Database, entityName: string): DataSourceJoinSummar
     const relationName = extra.relationName ?? '';
     if (pairs.length === 0 && relationName) {
       // UseRelations: the join follows a relation declared on the joined table (towards the parent) or on the parent table.
-      const onChild = db
-        .prepare(`SELECT constraints FROM ax_relations WHERE kind = 'table' AND owner = ? COLLATE NOCASE AND name = ? COLLATE NOCASE LIMIT 1`)
+      const onChild = prepareCached(db, `SELECT constraints FROM ax_relations WHERE kind = 'table' AND owner = ? COLLATE NOCASE AND name = ? COLLATE NOCASE LIMIT 1`)
         .get(r.related, relationName) as { constraints: string } | undefined;
       const onParent = onChild
         ? undefined
-        : (db
-            .prepare(`SELECT constraints FROM ax_relations WHERE kind = 'table' AND owner = ? COLLATE NOCASE AND name = ? COLLATE NOCASE LIMIT 1`)
+        : (prepareCached(db, `SELECT constraints FROM ax_relations WHERE kind = 'table' AND owner = ? COLLATE NOCASE AND name = ? COLLATE NOCASE LIMIT 1`)
             .get(extra.parentTable ?? '', relationName) as { constraints: string } | undefined);
       const fields = parseConstraints((onChild ?? onParent)?.constraints ?? '[]').filter((c) => c.kind === 'field');
       pairs = onChild
@@ -820,8 +806,7 @@ function matchingLabels(db: Database, term: string, language: string): LabelMatc
     // Every word as a prefix of its singular stem, so 'customer' finds 'Customers' and 'orders' finds 'order'.
     const stem = (w: string) => (w.length > 3 && w.endsWith('ies') ? w.slice(0, -3) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
     const match = words.map((w) => `"${stem(w).replace(/"/g, '""')}"*`).join(' ');
-    rows = db
-      .prepare(
+    rows = prepareCached(db, 
         `SELECT l.label_id, l.value FROM ax_labels_fts f JOIN ax_labels l ON l.id = f.rowid
          WHERE f.ax_labels_fts MATCH ? AND l.language = ? COLLATE NOCASE AND length(l.value) <= 80
          ORDER BY length(l.value) LIMIT 400`
@@ -831,8 +816,7 @@ function matchingLabels(db: Database, term: string, language: string): LabelMatc
     rows = [];
   }
   if (rows.length === 0) {
-    rows = db
-      .prepare(
+    rows = prepareCached(db, 
         `SELECT label_id, value FROM ax_labels WHERE value LIKE ? ESCAPE '\\' AND language = ? COLLATE NOCASE
            AND length(value) <= 80 ORDER BY length(value) LIMIT 400`
       )
@@ -858,8 +842,7 @@ function objectsWithLabels(db: Database, labels: LabelMatch[], types: string[]):
   const byRef = new Map<string, LabelMatch>();
   for (const l of labels) for (const ref of labelReferences(l.labelId)) if (!byRef.has(ref)) byRef.set(ref, l);
   const refs = [...byRef.keys()];
-  const rows = db
-    .prepare(
+  const rows = prepareCached(db, 
       `SELECT o.id, o.type, o.name, p.value AS label FROM ax_properties p JOIN ax_objects o ON o.id = p.object_id
        WHERE p.key = 'label' AND p.value IN (${refs.map(() => '?').join(', ')})
          AND o.type IN (${types.map(() => '?').join(', ')})
@@ -874,8 +857,7 @@ function objectsByName(db: Database, term: string, types: string[]): { id: numbe
   const compact = normalize(term).replace(/ /g, '');
   if (compact.length < 3) return [];
   const pattern = `%${compact.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  return db
-    .prepare(
+  return prepareCached(db, 
       `SELECT id, type, name FROM ax_objects
        WHERE type IN (${types.map(() => '?').join(', ')}) AND name LIKE ? ESCAPE '\\'
        ORDER BY length(name) LIMIT 200`
@@ -961,8 +943,7 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
   }
   const compact = normalize(term).replace(/ /g, '');
   if (compact.length >= 3) {
-    const publicNames = db
-      .prepare(
+    const publicNames = prepareCached(db, 
         `SELECT o.id, o.name, p.value FROM ax_properties p JOIN ax_objects o ON o.id = p.object_id
          WHERE o.type = 'DataEntity' AND p.key IN ('publicEntityName', 'publicCollectionName') AND p.value LIKE ? ESCAPE '\\'
          ORDER BY length(p.value) LIMIT 200`
@@ -1006,8 +987,7 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
     const byRef = new Map<string, LabelMatch>();
     for (const l of labels.slice(0, 60)) for (const ref of labelReferences(l.labelId)) if (!byRef.has(ref)) byRef.set(ref, l);
     const refs = [...byRef.keys()];
-    const values = db
-      .prepare(
+    const values = prepareCached(db, 
         `SELECT o.name AS enum_name, v.name AS value_name, v.label_id FROM ax_enum_values v JOIN ax_objects o ON o.id = v.object_id
          WHERE v.label_id IN (${refs.map(() => '?').join(', ')}) AND o.type = 'Enum' LIMIT 100`
       )
@@ -1024,8 +1004,7 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
     const byRef = new Map<string, LabelMatch>();
     for (const l of labels.slice(0, 60)) for (const ref of labelReferences(l.labelId)) if (!byRef.has(ref)) byRef.set(ref, l);
     const refs = [...byRef.keys()];
-    const rows = db
-      .prepare(
+    const rows = prepareCached(db, 
         `SELECT o.type, o.name AS object_name, f.name AS field_name, f.label_id, f.edt FROM ax_fields f JOIN ax_objects o ON o.id = f.object_id
          WHERE f.label_id <> '' AND f.label_id IN (${refs.map(() => '?').join(', ')}) AND o.type IN ('Table', 'DataEntity')
          LIMIT 300`
