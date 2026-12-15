@@ -213,7 +213,62 @@ function resolveLocalFirst(tool: 'resolve_label' | 'resolve_label_by_language', 
   };
 }
 
+/** A search_code report, as the local tool and the hosted server print it. */
+interface CodeSearchReport {
+  matches: Record<string, unknown>[];
+  truncated: boolean;
+  notes: string[];
+  methodsMatched: number;
+}
+
+function codeSearchReport(json: unknown): CodeSearchReport | null {
+  if (typeof json !== 'object' || json === null || !Array.isArray((json as { matches?: unknown }).matches)) return null;
+  const report = json as Partial<CodeSearchReport>;
+  return {
+    matches: report.matches as Record<string, unknown>[],
+    truncated: report.truncated === true,
+    notes: Array.isArray(report.notes) ? report.notes.filter((note): note is string => typeof note === 'string') : [],
+    methodsMatched: typeof report.methodsMatched === 'number' ? report.methodsMatched : 0,
+  };
+}
+
+/**
+ * search_code: custom X++ is searched only in the local index and standard X++ by the hosted server (the query is
+ * sent only when the router's privacy checks pass). Local matches come first. A hosted match in an object the
+ * custom index also holds (an overlayered object) is dropped: the local copy is the code that runs.
+ */
+const searchCode: MergeFn = async (args, ctx, raw) => {
+  const { limit } = args as { limit: number };
+  const local = await ctx.local.call('search_code', args);
+  if (local.isError) return local;
+  const localReport = codeSearchReport(parsePayload(local).json);
+  if (localReport === null) return local;
+  const hosted = await askHosted('search_code', raw, ctx);
+  const { json, extras } = hosted.result === null ? { json: null, extras: [] } : parsePayload(hosted.result);
+  const hostedReport = codeSearchReport(json);
+  const warnings = [...hosted.warnings];
+  if (hosted.result !== null && hostedReport === null) warnings.push('hosted unavailable: the hosted answer is not a search_code report');
+
+  const overlayered = (row: Record<string, unknown>) =>
+    dbUtils.getObjectHeader(ctx.localIndex.db, textOf(row.object), textOf(row.type)) !== null;
+  const hostedRows = (hostedReport?.matches ?? []).filter((row) => !overlayered(row));
+  const merged = [...tag(localReport.matches, 'local'), ...tag(hostedRows, 'hosted')];
+  return jsonResult(
+    {
+      ...(json !== null && typeof json === 'object' ? json : {}),
+      ...(parsePayload(local).json as Record<string, unknown>),
+      matches: merged.slice(0, limit),
+      methodsMatched: localReport.methodsMatched + (hostedReport?.methodsMatched ?? 0),
+      truncated: localReport.truncated || (hostedReport?.truncated ?? false) || merged.length > limit,
+      notes: [...new Set([...localReport.notes, ...(hostedReport?.notes ?? []).map((note) => `(hosted index) ${note}`)])],
+    },
+    extras,
+    warnings
+  );
+};
+
 export const searchStrategies: Record<string, MergeFn> = {
+  search_code: searchCode,
   search_symbols: searchSymbols,
   list_objects: listObjects,
   list_packages: unionCounts('list_packages', 'package', (db) =>

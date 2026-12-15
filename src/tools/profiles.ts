@@ -72,6 +72,7 @@ export const CORE_DESCRIPTION_EDITS: Readonly<Record<string, readonly (readonly 
   resolve_label: [['For another language use resolve_label_by_language; to find', 'To find']],
   check_xpp_best_practices: [['; for compiler BP results imported from build logs use get_bp_findings.', '.']],
   get_security_object: [['; to compare two roles diff_roles.', '.']],
+  get_method_source: [['Finding code by text: search_code; field reads and writes', 'Field reads and writes']],
 });
 
 /** The description `name` is listed with under `profile`: unchanged in full, without pointers to non-core tools in core. */

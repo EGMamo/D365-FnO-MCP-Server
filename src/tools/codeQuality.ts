@@ -17,7 +17,7 @@ import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
 import { prepareCached } from '../indexer/db.js';
 import { jsonText } from './result.js';
-import { methodSourceCapability, objectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
+import { methodsWithSource, methodSourceCapability, objectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
 
 /** AOT element types that carry X++ method source, in the order a lookup without a type tries them. */
 export const CODE_TYPES = ['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map', 'Query'] as const;
@@ -423,18 +423,214 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
   return ok(jsonText(result));
 }
 
+export interface CodeSearchArgs {
+  query: string;
+  regex?: boolean;
+  objectType?: (typeof CODE_TYPES)[number];
+  objectName?: string;
+  limit?: number;
+}
+
+/** One line of method source that matched search_code. */
+export interface CodeSearchMatch {
+  object: string;
+  type: string;
+  /** The method; on forms "<owner>.<method>" for a data source, field or control method. */
+  method: string;
+  /** 1-based line inside the method source. */
+  line: number;
+  /** 1-based line of the element XML file, when it could be placed. */
+  fileLine?: number;
+  excerpt: string;
+}
+
+/** Methods read per search: enough for a page of matches, bounded so a common word cannot read the whole SDK. */
+const CODE_SEARCH_METHOD_CAP = 2000;
+/** Objects whose XML an older index (no method source rows) is scanned in. */
+const CODE_SEARCH_XML_OBJECT_CAP = 200;
+const EXCERPT_CHARS = 200;
+const REGEX_LINE_CHARS = 2000;
+
+const asciiLower = (text: string): string => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/**
+ * The longest run of literal characters a regex requires (outside groups, classes and optional parts), used to
+ * find candidate methods through the index; null when the regex has a top-level alternation (no literal is
+ * required). Escaped punctuation counts as literal; \w, \d and the like end a run.
+ */
+export function requiredLiteral(pattern: string): string | null {
+  let best = '';
+  let run = '';
+  let depth = 0;
+  const end = () => {
+    if (run.length > best.length) best = run;
+    run = '';
+  };
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '\\') {
+      const next = pattern[i + 1] ?? '';
+      i++;
+      if (depth === 0 && /[^A-Za-z0-9]/.test(next)) run += next;
+      else end();
+      continue;
+    }
+    if (c === '[') {
+      end();
+      while (i < pattern.length && pattern[i] !== ']') i += pattern[i] === '\\' ? 2 : 1;
+      continue;
+    }
+    if (c === '(') {
+      end();
+      depth++;
+      continue;
+    }
+    if (c === ')') {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (c === '|') {
+      if (depth === 0) return null;
+      continue;
+    }
+    if (depth > 0) continue;
+    if (c === '?' || c === '*' || c === '{') {
+      // The character before is optional (or repeated a variable number of times, possibly zero).
+      run = run.slice(0, -1);
+      end();
+      if (c === '{') while (i < pattern.length && pattern[i] !== '}') i++;
+      continue;
+    }
+    if (c === '+') {
+      end();
+      continue;
+    }
+    if ('.^$'.includes(c)) {
+      end();
+      continue;
+    }
+    run += c;
+  }
+  end();
+  return best;
+}
+
+interface CandidateMethod {
+  object: string;
+  type: string;
+  method: string;
+  source: string;
+  line: number;
+}
+
+/**
+ * search_code: lines of indexed X++ method source that contain a text (case-insensitive, like LIKE) or match a
+ * regex. Methods come from the method source index (src/indexer/methodSource.ts); an older index is scanned
+ * through the element XML of at most CODE_SEARCH_XML_OBJECT_CAP objects.
+ */
+export async function searchCode(db: Database, args: CodeSearchArgs): Promise<ToolResult> {
+  const limit = args.limit ?? 50;
+  const types = args.objectType ? [args.objectType] : [...CODE_TYPES];
+  const notes: string[] = [];
+  let test: (line: string) => boolean;
+  let literal: string;
+  if (args.regex) {
+    let re: RegExp;
+    try {
+      re = new RegExp(args.query, 'i');
+    } catch (error) {
+      return fail(`Invalid regex: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const required = requiredLiteral(args.query);
+    if (required === null || required.length < 3) {
+      return fail('A regex needs 3 or more literal characters that every match contains (outside groups, classes and alternatives), e.g. "CustTable::find\\(", so the index can narrow the search. Split an alternation into separate searches.');
+    }
+    literal = required;
+    test = (line) => re.test(line.length > REGEX_LINE_CHARS ? line.slice(0, REGEX_LINE_CHARS) : line);
+  } else {
+    literal = args.query;
+    const wanted = asciiLower(args.query);
+    test = (line) => asciiLower(line).includes(wanted);
+  }
+
+  const candidates: CandidateMethod[] = [];
+  let cappedMethods = false;
+  if (methodSourceCapability(db).rows) {
+    const rows = methodsWithSource(db, literal, { types, objectName: args.objectName, limit: CODE_SEARCH_METHOD_CAP + 1 });
+    cappedMethods = rows.length > CODE_SEARCH_METHOD_CAP;
+    for (const r of rows.slice(0, CODE_SEARCH_METHOD_CAP)) {
+      const method = r.owner_kind && r.owner_kind !== 'form' ? `${r.owner_name}.${r.method_name}` : r.method_name;
+      candidates.push({ object: r.name, type: r.type, method, source: r.source, line: r.line_offset });
+    }
+  } else {
+    notes.push('This index has no method source rows (built before Wave 3), so element XML was scanned instead, for at most 200 objects.');
+    const objects = prepareCached(db, `SELECT id, type, name, raw_xml, file_path FROM ax_objects
+        WHERE type IN (${types.map(() => '?').join(', ')}) AND raw_xml LIKE ? ESCAPE '\\' ${args.objectName ? 'AND name = ? COLLATE NOCASE' : ''}
+        ORDER BY name, type LIMIT ?`)
+      .all(...types, dbUtils.likeContains(literal), ...(args.objectName ? [args.objectName] : []), CODE_SEARCH_XML_OBJECT_CAP + 1) as unknown as CodeObject[];
+    cappedMethods = objects.length > CODE_SEARCH_XML_OBJECT_CAP;
+    const needle = asciiLower(literal);
+    for (const obj of objects.slice(0, CODE_SEARCH_XML_OBJECT_CAP)) {
+      const xml = await loadObjectXml(obj);
+      if (!xml) continue;
+      const methods: XppOwnedMethodSource[] = obj.type === 'Form'
+        ? extractFormMethodSources(xml)
+        : extractMethodSources(xml).map((m) => ({ ...m, owner: { kind: 'form' as const }, qualifiedName: m.name }));
+      for (const m of methods) {
+        if (asciiLower(m.source).includes(needle)) candidates.push({ object: obj.name, type: obj.type, method: m.qualifiedName, source: m.source, line: 0 });
+      }
+    }
+  }
+
+  const matches: CodeSearchMatch[] = [];
+  let truncated = cappedMethods;
+  let methodsMatched = 0;
+  outer: for (const c of candidates) {
+    const lines = c.source.replace(/\r\n?/g, '\n').split('\n');
+    let hit = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (!test(lines[i])) continue;
+      if (matches.length >= limit) {
+        truncated = true;
+        break outer;
+      }
+      hit = true;
+      const text = lines[i].trim();
+      matches.push({
+        object: c.object,
+        type: c.type,
+        method: c.method,
+        line: i + 1,
+        ...(c.line > 0 ? { fileLine: c.line + i } : {}),
+        excerpt: text.length > EXCERPT_CHARS ? `${text.slice(0, EXCERPT_CHARS)}…` : text,
+      });
+    }
+    if (hit) methodsMatched++;
+  }
+  if (truncated) notes.push(`More matches exist than shown; narrow with objectType, objectName or a longer query (limit ${limit}).`);
+  if (matches.length === 0 && candidates.length > 0 && !args.regex) notes.push('The text only occurs across line breaks; search for a part of one line.');
+
+  return ok(jsonText({
+    query: args.query,
+    regex: args.regex ?? false,
+    matches,
+    methodsMatched,
+    truncated,
+    notes,
+  }));
+}
+
 export function registerCodeQualityTools(server: McpServer, db: Database): void {
   server.tool(
     'check_xpp_best_practices',
     'Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. ' +
-      `Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): ${BP_RULES.map((r) => r.moniker).join(', ')}. ` +
-      'WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). ' +
+      '17 rules adapted from Microsoft Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops, select forupdate and firstonly, empty catch-all, TODOs and more (see rules). ' +
       'Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.',
     {
       objectName: z.string().min(1).optional().describe('Indexed element name.'),
       objectType: z.enum(CODE_TYPES).optional().describe(`Element type (default: first match of ${CODE_TYPES.join(', ')}). A wrong type falls back to the type the element has.`),
       source: z.string().optional().describe('Pasted X++ code or AOT element XML instead of an indexed object.'),
-      rules: z.array(z.string()).max(20).optional().describe('Only these rule monikers.'),
+      rules: z.array(z.string()).max(20).optional().describe(`Only these rule monikers: ${BP_RULES.map((r) => r.moniker).join(', ')}. WhereNotIndexed runs only when named here (it reads table indexes and is noisier).`),
       minSeverity: z.enum(['Error', 'Warning', 'Info']).optional().describe('Lowest severity to report (default Info).'),
       methods: z.array(z.string()).max(50).optional().describe('Only these methods.'),
     },
@@ -444,16 +640,15 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
 
   server.tool(
     'get_method_source',
-    'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form, data entity, view, map or query, read from the stored element XML. ' +
+    'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form, data entity, view, map or query. ' +
       'Omit methodName to list the element\'s methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); ' +
-      'name one with "<owner>.<method>", e.g. "CustTable.init" or "Grid.selectionChanged", or pass owner. Names match case-insensitively. ' +
-      'Output is capped by maxChars (default 60000) and reports truncation. Field reads and writes: find_field_access.',
+      'name one with "<owner>.<method>", e.g. "CustTable.init", or pass owner. Finding code by text: search_code; field reads and writes: find_field_access.',
     {
       objectName: z.string().min(1),
       methodName: z.string().min(1).optional().describe('Method name; on forms "<owner>.<method>" also works. Omit to list the methods.'),
       objectType: z.enum(CODE_TYPES).optional().describe('Element type to try first when names collide; a wrong type falls back to the type the element has.'),
       owner: z.string().min(1).optional().describe('Forms only: "form", or the data source, "DataSource.Field" or control that owns the method.'),
-      maxChars: z.number().int().min(500).max(500_000).optional().describe('Maximum source characters to return.'),
+      maxChars: z.number().int().min(500).max(500_000).optional().describe('Maximum source characters to return (default 60000); truncation is reported.'),
     },
     READ_ONLY_TOOL,
     async (args) => getMethodSource(db, args)
@@ -473,6 +668,22 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     },
     READ_ONLY_TOOL,
     async (args) => fieldAccessReport(db, args)
+  );
+
+  server.tool(
+    'search_code',
+    'Search the X++ method source of indexed classes, tables, forms, data entities, views, maps and queries for a text ' +
+      '(case-insensitive) or, with regex=true, a regular expression; returns object, type, method, line and the matching line. ' +
+      'Reads or writes of one table field: find_field_access; one method in full: get_method_source.',
+    {
+      query: z.string().min(3).max(200).refine((q) => !/[\r\n]/.test(q), 'One line of text.').describe('Text, or a regex with regex=true, matched per line.'),
+      regex: z.boolean().default(false).describe('Treat query as a regular expression (it must contain 3+ literal characters).'),
+      objectType: z.enum(CODE_TYPES).optional().describe('Only search this element type.'),
+      objectName: z.string().min(1).optional().describe('Only search this element.'),
+      limit: z.number().int().min(1).max(200).default(50).describe('Matching lines returned.'),
+    },
+    READ_ONLY_TOOL,
+    async (args) => searchCode(db, args)
   );
 
   server.tool(

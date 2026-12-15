@@ -173,6 +173,12 @@ const CASES: Record<string, Args[]> = {
     { objectName: 'GoldCustTable', objectType: 'Form', methodName: 'init' },
     { objectName: 'GoldCustTable_GoldenExt_Extension' },
   ],
+  search_code: [
+    { query: 'AccountNum' },
+    { query: 'select\\s+firstonly', regex: true, limit: 5 },
+    { query: 'select|update', regex: true },
+    { query: 'no such text anywhere' },
+  ],
   find_field_access: [
     { table: 'GoldCustTrans', field: 'Posted' },
     { table: 'GoldCustTable', field: 'AccountNum', access: 'Read' },
