@@ -591,7 +591,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
 
   server.tool(
     'generate_xpp_class',
-    'Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation; extending a class: create_coc_extension.',
+    'Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation (legacy RunBase: create_runbase_batch); extending a class: create_coc_extension.',
     {
       className: z.string(),
       extends: z.string().optional(),

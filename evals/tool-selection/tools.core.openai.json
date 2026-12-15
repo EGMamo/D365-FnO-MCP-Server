@@ -94,7 +94,7 @@
     "type": "function",
     "function": {
       "name": "get_table_schema",
-      "description": "Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue).",
+      "description": "Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -423,7 +423,7 @@
     "type": "function",
     "function": {
       "name": "get_form_datasources",
-      "description": "Data sources and controls of one indexed form. For a query use get_query_datasources; for form methods get_method_source; raw XML get_element_xml.",
+      "description": "Data sources and controls of one indexed form. For form methods use get_method_source; raw XML get_element_xml.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -449,7 +449,7 @@
     "type": "function",
     "function": {
       "name": "get_data_entity_details",
-      "description": "Shape of one data entity: fields and data sources. Optional: includeRelationships adds direct neighbours, includeBusinessTerms its labels and glossary terms. To walk related entities use get_entity_relationships; for OData exposure, keys and granting roles use check_entity_odata_readiness.",
+      "description": "Shape of one data entity: fields and data sources. Optional: includeRelationships adds direct neighbours, includeBusinessTerms its labels and glossary terms. To walk related entities use get_entity_relationships.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -556,7 +556,7 @@
     "type": "function",
     "function": {
       "name": "list_objects",
-      "description": "Page through indexed objects by type and/or package, with no name matching (e.g. every TableExtension in one package). To find objects by name use search_symbols; for the package names use list_packages.",
+      "description": "Page through indexed objects by type and/or package, with no name matching (e.g. every TableExtension in one package). To find objects by name use search_symbols.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -628,7 +628,7 @@
     "type": "function",
     "function": {
       "name": "get_index_stats",
-      "description": "Index health: object counts by type, labels, build time, versions, usage snapshot status (and the served bundle when hosted). Call it before concluding an object does not exist; for changed source files use get_index_staleness.",
+      "description": "Index health: object counts by type, labels, build time, versions, usage snapshot status (and the served bundle when hosted). Call it before concluding an object does not exist.",
       "parameters": {
         "type": "object",
         "properties": {},
@@ -640,7 +640,7 @@
     "type": "function",
     "function": {
       "name": "resolve_label",
-      "description": "Text of one label ID (@SYS12345, @File:Id, with or without @), en-US preferred. Use it when you have the ID. For another language use resolve_label_by_language; to find an ID from text use search_labels_fts.",
+      "description": "Text of one label ID (@SYS12345, @File:Id, with or without @), en-US preferred. Use it when you have the ID. To find an ID from text use search_labels_fts.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -756,7 +756,7 @@
     "type": "function",
     "function": {
       "name": "get_entity_relationships",
-      "description": "Neighbours of a data entity, with the kind of link (header-lines, lines-header, lookup, extends...), cardinality and join fields. Combines relations declared on the entity (OData navigation), relations declared on its root table and table extensions (mapped to the entities over the related table), table inheritance, and how its own data sources join. Accepts the AOT, public entity or collection name. For the entity fields use get_data_entity_details; for OData exposure check_entity_odata_readiness.",
+      "description": "Neighbours of a data entity, with the kind of link (header-lines, lines-header, lookup, extends...), cardinality and join fields. Combines relations declared on the entity (OData navigation), relations declared on its root table and table extensions (mapped to the entities over the related table), table inheritance, and how its own data sources join. Accepts the AOT, public entity or collection name. For the entity fields use get_data_entity_details.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -801,7 +801,7 @@
     "type": "function",
     "function": {
       "name": "check_xpp_best_practices",
-      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): BalancedTtsStatement, Breakpoint, CallsNext, DirectSQL, InsertInLoop, UpdateInLoop, QueryInLoop, ForUpdateOutsideTts, NestedSearch, DeleteFromNotUsed, SelectForUpdateAbsent, CatchAllWithEmptyHandlers, SelectUsingFirstOnly, BooleanExpressionWithLiteral, TODOComments, MissingMethodDocumentation, WhereNotIndexed. WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.",
+      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): BalancedTtsStatement, Breakpoint, CallsNext, DirectSQL, InsertInLoop, UpdateInLoop, QueryInLoop, ForUpdateOutsideTts, NestedSearch, DeleteFromNotUsed, SelectForUpdateAbsent, CatchAllWithEmptyHandlers, SelectUsingFirstOnly, BooleanExpressionWithLiteral, TODOComments, MissingMethodDocumentation, WhereNotIndexed. WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). Reports rule, severity, method and line. Heuristic, runs now on the code.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1028,7 +1028,7 @@
     "type": "function",
     "function": {
       "name": "get_security_object",
-      "description": "Describe an indexed security role, duty or privilege: its direct content (including role/duty extensions), where it is used, and for privileges the entry points and data entities it grants. flatten=true expands a role through sub-roles and duties into its effective privileges. To find which roles reach an object use find_security_path; to compare two roles diff_roles.",
+      "description": "Describe an indexed security role, duty or privilege: its direct content (including role/duty extensions), where it is used, and for privileges the entry points and data entities it grants. flatten=true expands a role through sub-roles and duties into its effective privileges. To find which roles reach an object use find_security_path.",
       "parameters": {
         "type": "object",
         "properties": {

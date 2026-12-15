@@ -686,16 +686,17 @@ version (`/status` and the header can trail a change to the index by up to a min
 
 `D365_TOOL_PROFILE=full` (the default) registers every tool below; existing `.mcp.json` entries and gateway
 sessions see no change. `D365_TOOL_PROFILE=core` registers only the core read tools listed in
-[`src/tools/profiles.ts`](src/tools/profiles.ts); a call to any other tool fails as an unknown tool. The hybrid
+[`src/tools/profiles.ts`](src/tools/profiles.ts); a call to any other tool fails as an unknown tool. In core, a
+core tool whose description points at a tool core leaves out is listed without that pointer (`CORE_DESCRIPTION_EDITS`). The hybrid
 gateway accepts the same setting. Measured on this version (tokens estimated as characters / 4, the size of
 `tools/list` that a client loads; `tests/__surface__/tool-surface-size.json` is rewritten by `npm run test:surface:update`):
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 65 | 4,765 | 7,421 | 12,186 |
-| `core` (server) | 30 | 2,503 | 3,470 | 5,973 |
-| `full` (gateway, adds `local_index_status`) | 66 | 4,819 | 7,442 | 12,261 |
-| `core` (gateway) | 31 | 2,557 | 3,491 | 6,048 |
+| `full` (server) | 65 | 4,788 | 7,421 | 12,209 |
+| `core` (server) | 30 | 2,415 | 3,470 | 5,884 |
+| `full` (gateway, adds `local_index_status`) | 66 | 4,842 | 7,442 | 12,284 |
+| `core` (gateway) | 31 | 2,468 | 3,491 | 5,959 |
 
 The 65 counts every tool the server can register (write tools and the knowledge filter on); a server with the
 default `D365_ENABLE_WRITE_TOOLS=0` lists 63. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
