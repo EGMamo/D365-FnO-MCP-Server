@@ -312,13 +312,19 @@ export function openDb(dbPath: string): Database {
   if (!labelSourceCols.has('label_count')) {
     db.exec(`ALTER TABLE ax_label_sources ADD COLUMN label_count INTEGER NOT NULL DEFAULT 0`);
   }
+  // File sizes, tracked with the mtime so a change that keeps the mtime is still noticed. NULL on rows written
+  // before sizes were tracked: such a row is compared by mtime alone until it is written again.
+  if (!labelSourceCols.has('file_size')) db.exec(`ALTER TABLE ax_label_sources ADD COLUMN file_size INTEGER`);
+  const objectCols = new Set((prepareCached(db, `PRAGMA table_info(ax_objects)`).all() as { name: string }[]).map((c) => c.name));
+  if (!objectCols.has('file_size')) db.exec(`ALTER TABLE ax_objects ADD COLUMN file_size INTEGER`);
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_ax_objects_name_nocase ON ax_objects(name COLLATE NOCASE, type, name);
     CREATE INDEX IF NOT EXISTS idx_ax_objects_package ON ax_objects(package, type, name, id);
-    -- Covers the indexer's change check, its path snapshot and the staleness report. file_mtime
-    -- sits after raw_xml in the row, so reading it from the table walks the XML's overflow pages.
-    CREATE INDEX IF NOT EXISTS idx_ax_objects_change_check ON ax_objects(name, type, file_mtime, file_path);
+    -- Covers the indexer's change check, its path snapshot and the staleness report. file_mtime and
+    -- file_size sit after raw_xml in the row, so reading them from the table walks the XML's overflow pages.
+    DROP INDEX IF EXISTS idx_ax_objects_change_check;
+    CREATE INDEX IF NOT EXISTS idx_ax_objects_change_check_size ON ax_objects(name, type, file_mtime, file_path, file_size);
     CREATE INDEX IF NOT EXISTS idx_ax_fields_object_id ON ax_fields(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_methods_object_id ON ax_methods(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_enum_values_object_id ON ax_enum_values(object_id);
@@ -558,12 +564,16 @@ export interface ExistingObjectRow {
   id: number | bigint;
   file_mtime: number;
   file_path: string;
+  /** Null when the row predates size tracking. */
+  file_size?: number | null;
 }
 
 export interface ExistingLabelSourceRow {
   source_file: string;
   file_mtime: number;
   label_count: number;
+  /** Null when the row predates size tracking. */
+  file_size?: number | null;
 }
 
 export interface FieldInput {
@@ -810,10 +820,10 @@ export function createIndexWriter(db: Database) {
   invalidateIndexCounts(db);
   // Without ANALYZE statistics SQLite picks the UNIQUE(type, name) index and reads the row.
   const selectExistingObject = prepareCached(db, 
-    `SELECT id, file_mtime, file_path FROM ax_objects INDEXED BY idx_ax_objects_change_check WHERE name = ? AND type = ?`
+    `SELECT id, file_mtime, file_path, file_size FROM ax_objects INDEXED BY idx_ax_objects_change_check_size WHERE name = ? AND type = ?`
   );
   const selectLabelSource = prepareCached(db, 
-    `SELECT source_file, file_mtime, label_count FROM ax_label_sources WHERE source_file = ?`
+    `SELECT source_file, file_mtime, label_count, file_size FROM ax_label_sources WHERE source_file = ?`
   );
   const upsertObjectStmt = prepareCached(db, `
     INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime)
@@ -826,7 +836,7 @@ export function createIndexWriter(db: Database) {
       file_mtime = excluded.file_mtime
     RETURNING id
   `);
-  const updateObjectMtime = prepareCached(db, `UPDATE ax_objects SET file_mtime = ? WHERE id = ?`);
+  const updateObjectMtime = prepareCached(db, `UPDATE ax_objects SET file_mtime = ?, file_size = ? WHERE id = ?`);
 
   const deleteFields = prepareCached(db, `DELETE FROM ax_fields WHERE object_id = ?`);
   const insertField = prepareCached(db, `
@@ -1015,11 +1025,12 @@ export function createIndexWriter(db: Database) {
     ON CONFLICT(label_id, language) DO NOTHING
   `);
   const upsertLabelSourceMtime = prepareCached(db, `
-    INSERT INTO ax_label_sources (source_file, file_mtime, label_count)
-    VALUES (?, ?, ?)
+    INSERT INTO ax_label_sources (source_file, file_mtime, label_count, file_size)
+    VALUES (?, ?, ?, ?)
     ON CONFLICT(source_file) DO UPDATE SET
       file_mtime = excluded.file_mtime,
-      label_count = excluded.label_count
+      label_count = excluded.label_count,
+      file_size = excluded.file_size
   `);
   const countLabelsBySource = prepareCached(db, `SELECT COUNT(*) as count FROM ax_labels WHERE source_file = ?`);
 
@@ -1056,8 +1067,8 @@ export function createIndexWriter(db: Database) {
       ) as { id: number | bigint };
       return result.id;
     },
-    updateObjectMtime(fileMtime: number, objectId: number | bigint): void {
-      updateObjectMtime.run(fileMtime, objectId);
+    updateObjectMtime(fileMtime: number, objectId: number | bigint, fileSize: number | null = null): void {
+      updateObjectMtime.run(fileMtime, fileSize, objectId);
     },
     upsertFields(objectId: number | bigint, fields: FieldInput[]): void {
       insertFields(objectId, fields || []);
@@ -1107,8 +1118,8 @@ export function createIndexWriter(db: Database) {
     countLabelsFromSource(sourceFile: string): number {
       return (countLabelsBySource.get(sourceFile) as { count: number }).count;
     },
-    updateLabelSourceMtime(sourceFile: string, fileMtime: number, labelCount: number = 0): void {
-      upsertLabelSourceMtime.run(sourceFile, fileMtime, labelCount);
+    updateLabelSourceMtime(sourceFile: string, fileMtime: number, labelCount: number = 0, fileSize: number | null = null): void {
+      upsertLabelSourceMtime.run(sourceFile, fileMtime, labelCount, fileSize);
     },
     deleteXrefsFrom(fromType: string, fromName: string): void {
       deleteXrefsByFrom.run(fromType, fromName);

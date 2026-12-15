@@ -10,6 +10,8 @@ export interface ScannedFile {
   model: string;
   filePath: string;
   mtime: number;
+  /** Bytes, from the same stat as `mtime`; undefined when the stat did not report it. */
+  size?: number;
 }
 
 const AOT_FOLDERS =
@@ -133,7 +135,8 @@ async function* scanAt(dir: string, prefix: string, realRoot: string | null): As
       package: pkg,
       model,
       filePath,
-      mtime
+      mtime,
+      size: file.size,
     };
   }
 }

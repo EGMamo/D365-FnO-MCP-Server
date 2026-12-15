@@ -4,5 +4,5 @@
     "outDir": "./dist-client"
   },
   "include": [],
-  "files": ["src/clientIndex.ts"]
+  "files": ["src/clientIndex.ts", "src/indexer/parseWorker.ts"]
 }
