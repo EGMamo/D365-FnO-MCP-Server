@@ -674,7 +674,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     'search_code',
     'Search the X++ method source of indexed classes, tables, forms, data entities, views, maps and queries for a text ' +
       '(case-insensitive) or, with regex=true, a regular expression; returns object, type, method, line and the matching line. ' +
-      'Reads or writes of one table field: find_field_access; one method in full: get_method_source.',
+      'Reads or writes of one table field: find_field_access; one method in full: get_method_source; its signature: get_method_signature.',
     {
       query: z.string().min(3).max(200).refine((q) => !/[\r\n]/.test(q), 'One line of text.').describe('Text, or a regex with regex=true, matched per line.'),
       regex: z.boolean().default(false).describe('Treat query as a regular expression (it must contain 3+ literal characters).'),

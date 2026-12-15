@@ -1614,7 +1614,7 @@
   },
   {
     "name": "search_code",
-    "description": "Search the X++ method source of indexed classes, tables, forms, data entities, views, maps and queries for a text (case-insensitive) or, with regex=true, a regular expression; returns object, type, method, line and the matching line. Reads or writes of one table field: find_field_access; one method in full: get_method_source.",
+    "description": "Search the X++ method source of indexed classes, tables, forms, data entities, views, maps and queries for a text (case-insensitive) or, with regex=true, a regular expression; returns object, type, method, line and the matching line. Reads or writes of one table field: find_field_access; one method in full: get_method_source; its signature: get_method_signature.",
     "inputSchema": {
       "type": "object",
       "properties": {
