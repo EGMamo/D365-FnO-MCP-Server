@@ -717,7 +717,7 @@ Labels:
 `resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`, `find_message_source`
 
 Security (roles, duties, privileges and menu items are indexed, including role/duty extensions):
-`get_security_object` (role/duty/privilege, optionally flattened with sub-roles and extensions), `find_security_path` (which roles, duties and privileges reach a form, class, report, menu item or data entity), `analyze_sod_conflicts` (report roles holding both duties of a user-supplied segregation-of-duties rule), `diff_roles` (compare two roles' effective duties and privileges)
+`get_security_object` (role/duty/privilege, optionally flattened with sub-roles and extensions), `find_security_path` (which roles, duties and privileges reach a form, class, report, menu item or data entity), `analyze_sod_conflicts` (report roles holding both duties of a segregation-of-duties rule: your own duty pairs, and/or 10 built-in Finance and Operations presets resolved against the indexed duties by name and label), `diff_roles` (compare two roles' effective duties and privileges)
 
 Data entities and agent exposure (previews only; table and entity keys are read from the stored XML):
 `check_entity_odata_readiness` (public names, key backed by a unique index, unsupported fields, OData URL, granting privileges/roles), `create_data_entity` (read-only entity for a table, keyed on its natural key), `create_security_privilege` (menu item and data entity grants with view/maintain presets), `create_readonly_role_for_entities` (privilege + duty + role granting Read on a list of entities, e.g. for an AI agent), `create_odata_action` (entity extension with a `[SysODataActionAttribute]` method)

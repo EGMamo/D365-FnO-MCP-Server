@@ -250,3 +250,27 @@ describe.skipIf(!modelDir)('knowledge embeddings (needs npm run fetch-model)', (
     expect(clean.semanticDuplicates).toEqual([]);
   }, 120_000);
 });
+
+describe('business-area ranking in the shipped topics (C3)', () => {
+  it('puts the primary table ahead of its look-alikes, without hiding them', async () => {
+    const filter = await KnowledgeFilter.create(findKnowledgeDir());
+    const rows = [
+      { name: 'VendInvoiceJourTmp', type: 'Table', package: 'ApplicationSuite' },
+      { name: 'VendInvoiceJourArchive', type: 'Table', package: 'ApplicationSuite' },
+      { name: 'VendInvoiceJour', type: 'Table', package: 'ApplicationSuite' },
+    ];
+    const result = await filter.apply('search_symbols', { query: 'VendInvoiceJour' }, json(rows));
+    const names = (JSON.parse(texts(result)[0]) as { name: string }[]).map((row) => row.name);
+    expect(names).toEqual(['VendInvoiceJour', 'VendInvoiceJourTmp', 'VendInvoiceJourArchive']);
+  });
+
+  it('leaves a result without a primary object in its order', async () => {
+    const filter = await KnowledgeFilter.create(findKnowledgeDir());
+    const rows = [
+      { name: 'ContosoB', type: 'Class', package: 'Contoso' },
+      { name: 'ContosoA', type: 'Class', package: 'Contoso' },
+    ];
+    const result = await filter.apply('search_symbols', { query: 'Contoso' }, json(rows));
+    expect((JSON.parse(texts(result)[0]) as { name: string }[]).map((row) => row.name)).toEqual(['ContosoB', 'ContosoA']);
+  });
+});

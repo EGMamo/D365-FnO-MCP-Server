@@ -706,3 +706,29 @@ describe('semantic tools', () => {
     bare.close();
   });
 });
+
+describe("Tariq's priority business terms (C3)", () => {
+  // Consultant and tester wording, each to the curated entry it must reach (lifecycle and scope included).
+  const CASES: [string, string][] = [
+    ['supplier', 'vendor'],
+    ['client', 'customer'],
+    ['item', 'released product'],
+    ['customer invoice', 'customer invoice'],
+    ['supplier bill', 'vendor invoice'],
+    ['pending supplier bill', 'pending vendor invoice'],
+    ['invoice without sales order', 'free text invoice'],
+    ['purchase receipt', 'product receipt'],
+    ['delivery note', 'packing slip'],
+    ['stock balance', 'on-hand'],
+    ['stock movement', 'inventory transaction'],
+    ['accounting entry', 'general ledger entry'],
+    ['cost centre', 'financial dimension'],
+    ['department', 'financial dimension'],
+    ['permissions', 'security role'],
+    ['import template', 'data management project'],
+  ];
+
+  it.each(CASES)('%s means %s', (input, term) => {
+    expect(matchGlossary(input)[0]?.entry.term).toBe(term);
+  });
+});

@@ -1986,11 +1986,12 @@
   },
   {
     "name": "analyze_sod_conflicts",
-    "description": "Check indexed roles against segregation-of-duties rules (pairs of duties that must not be held together). Each role is flattened through sub-roles and extensions. Checks all indexed roles unless roles is given. Static analysis of the AOT only: it does not see user-role assignments in an environment. To compare two roles use diff_roles.",
+    "description": "Check indexed roles against segregation-of-duties rules (duty pairs that must not be held together): your own rules, built-in presets (vendor master vs payment, PO create vs approve, GL journal create vs post...), or both. Roles are flattened through sub-roles and extensions; all roles unless roles is given. AOT only, no user assignments. To compare two roles use diff_roles.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "rules": {
+          "description": "Your own rules: pairs of duty names.",
           "minItems": 1,
           "maxItems": 200,
           "type": "array",
@@ -2014,6 +2015,28 @@
             ]
           }
         },
+        "presets": {
+          "description": "Built-in presets, or \"all\": vendor-master-vs-payment (Vendor master or bank data vs vendor payment); po-create-vs-approve (Create purchase orders vs approve them); goods-receipt-vs-payment (Receive goods vs pay vendors); vendor-invoice-create-vs-approve (Enter vendor invoices vs approve them); payment-prepare-vs-release (Prepare payments vs release them); customer-master-vs-refund (Customer master or bank data vs customer refunds); credit-note-create-vs-post (Create credit notes vs approve or post them); gl-journal-create-vs-post (Enter general journals vs post them); bank-setup-vs-payment-release (Bank and payment setup vs payment release); role-assignment-vs-approval (Assign security roles vs approve transactions). Each side is matched to indexed duties by name and label; the result lists the duties each side resolved to, and a side no indexed duty matches is reported, not guessed.",
+          "minItems": 1,
+          "maxItems": 11,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "all",
+              "vendor-master-vs-payment",
+              "po-create-vs-approve",
+              "goods-receipt-vs-payment",
+              "vendor-invoice-create-vs-approve",
+              "payment-prepare-vs-release",
+              "customer-master-vs-refund",
+              "credit-note-create-vs-post",
+              "gl-journal-create-vs-post",
+              "bank-setup-vs-payment-release",
+              "role-assignment-vs-approval"
+            ]
+          }
+        },
         "roles": {
           "maxItems": 2000,
           "type": "array",
@@ -2028,9 +2051,6 @@
           "maximum": 2000
         }
       },
-      "required": [
-        "rules"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "annotations": {
