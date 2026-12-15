@@ -16,8 +16,9 @@
     "analyze_sod_conflicts": {
       "input": [
         "maxConflicts",
+        "presets",
         "roles",
-        "rules*"
+        "rules"
       ]
     },
     "apply_table_extension_change": {

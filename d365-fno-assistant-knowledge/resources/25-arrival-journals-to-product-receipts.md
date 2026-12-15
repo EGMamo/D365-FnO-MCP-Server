@@ -4,6 +4,16 @@ appliesTo:
 match:
   names: ['WMSJournal*', 'PurchFormLetter*', 'VendPackingSlip*', 'PurchParm*']
 note: "Post the arrival journal first (it registers the quantity), then post the product receipt per purchase order with PurchFormLetter for DocumentStatus::PackingSlip. Receiving 'registered' quantity takes every registration on the PO line, not just this journal's, so limit the parm lines to the journal when that matters."
+rank:
+  prefer:
+    - { field: name, pattern: 'PurchTable' }
+    - { field: name, pattern: 'PurchLine' }
+    - { field: name, pattern: 'WMSJournalTable' }
+    - { field: name, pattern: 'WMSJournalTrans' }
+    - { field: name, pattern: 'VendPackingSlipJour' }
+    - { field: name, pattern: 'VendPackingSlipTrans' }
+    - { field: name, pattern: 'InventTrans' }
+    - { field: name, pattern: 'InventSum' }
 ---
 # Arrival Journals to Product Receipts (Batch Posting)
 

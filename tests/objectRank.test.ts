@@ -75,7 +75,7 @@ describe('object ranks', () => {
     stageUsageSnapshot(db);
     stageUsageBatch(db, [1, 2].map((i) => ({
       sourceType: 'Class', sourceName: `Caller${i}`, sourceMethod: 'run', targetType: 'Table', targetName: table.name.toUpperCase(),
-      targetMethod: null, referenceKind: 'Read', sourceLine: i, sourceColumn: 1, occurrenceCount: 1, sourceTable: 'test', raw: {},
+      referenceKind: 'Read', sourceLine: i, sourceColumn: 1, occurrenceCount: 1, sourceTable: 'test', raw: {},
     })));
     publishUsageSnapshot(db, version, 'test', 2, { kind: 'test' });
     expect(objectRanks(db, [table.id]).get(String(table.id))!.why).toContain('2 compiled usages');
