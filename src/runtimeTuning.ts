@@ -68,6 +68,12 @@ export const runtimeTuningSchema = z.object({
     }),
   /** Label languages that get the trigram substring index (ax_labels_tri). Default en-US; `*` for every language. */
   D365_INDEX_SEARCH_LANGUAGES: languageList,
+  /**
+   * 1 leaves element XML of the types with code (Class, Table, Form, DataEntity, View, Map, Query) out of a hosted
+   * snapshot when the index has its method source rows. Smaller bundle; get_element_xml, and tools that read other
+   * parts of that XML, then answer "not stored" for those types. Default: keep it.
+   */
+  D365_SNAPSHOT_DROP_RAW_XML: flag,
   /** 1 pretty-prints JSON tool results (two-space indent). Default: compact JSON. */
   D365_PRETTY_JSON: flag,
   /** Largest tool result, in bytes of text, before it is cut with truncation metadata. Default 256 KiB. */

@@ -2,6 +2,7 @@ import type { Database } from './db.js';
 import { compareCollisionCandidates, scanPackagesDir, type ScanOptions, type ScannedFile } from './scanner.js';
 import * as dbUtils from './db.js';
 import * as trigram from './trigram.js';
+import * as methodSource from './methodSource.js';
 import { parseLabelFile, LABEL_REF_TYPES, type ParsedObject } from './parseFile.js';
 import { createParsePool, type ParseJob, type ParseOutcome } from './parsePool.js';
 import { runtimeTuning } from '../runtimeTuning.js';
@@ -193,6 +194,10 @@ export async function buildIndex(
   // And one that predates label references re-reads every object with methods, once.
   const builtLabelRefs = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.labelRefsVersion) ?? 0);
   const rereadLabelRefs = builtLabelRefs < dbUtils.LABEL_REFS_VERSION;
+  // And one without method source rows re-reads every element with code, once (src/indexer/methodSource.ts).
+  const methodSourceReady =
+    dbUtils.getMeta(db, dbUtils.META_KEYS.methodSourceVersion) === String(methodSource.METHOD_SOURCE_VERSION);
+  const rereadMethodSource = !methodSourceReady;
   const relabel = builtSchema < dbUtils.LABEL_IDS_SCHEMA_VERSION;
   const ftsPending = dbUtils.getMeta(db, dbUtils.META_KEYS.ftsPending) === '1';
   const hasLabels = db.prepare(`SELECT 1 FROM ax_labels LIMIT 1`).get() !== undefined;
@@ -216,6 +221,15 @@ export async function buildIndex(
   else trigram.createLabelTrigramTriggers(db, searchLanguages);
   if (rebuildNameTrigram) trigram.dropNameTrigramTriggers(db);
   else trigram.createNameTrigramTriggers(db);
+  // The method source trigram index follows the same rule; readers ignore the rows until the marker is back.
+  methodSource.createSourceTrigramTable(db);
+  const rebuildSourceTrigram = rebuildObjectFts || rereadMethodSource;
+  if (rebuildSourceTrigram) {
+    methodSource.clearMethodSourceReady(db);
+    methodSource.dropSourceTrigramTriggers(db);
+  } else {
+    methodSource.createSourceTrigramTriggers(db);
+  }
 
   // Older indexes keyed labels differently; drop them so every label file is read again.
   if (relabel) {
@@ -254,6 +268,7 @@ export async function buildIndex(
       if (parsed.securityGrants) writer.upsertSecurityGrants(objectId, parsed.securityGrants);
       if (parsed.extensionPoints) writer.upsertExtensionPoints(objectId, file.name, parsed.extensionPoints);
       if (parsed.labelRefs) writer.upsertLabelRefs(objectId, parsed.labelRefs);
+      if (parsed.methodSources) writer.upsertMethodSources(objectId, parsed.methodSources);
 
       writer.deleteXrefsFrom(file.type, file.name);
       writer.upsertXrefs(parsed.xrefs);
@@ -383,7 +398,8 @@ export async function buildIndex(
           const reread =
             (rereadRelations && RELATION_SOURCE_TYPES.has(file.type)) ||
             (rereadExtensions && file.type === 'Class') ||
-            (rereadLabelRefs && LABEL_REF_TYPES.has(file.type));
+            (rereadLabelRefs && LABEL_REF_TYPES.has(file.type)) ||
+            (rereadMethodSource && methodSource.isSourceType(file.type));
           if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime && sameSize(existing.file_size, file.size)) {
             stats.skipped++;
             continue;
@@ -478,6 +494,12 @@ export async function buildIndex(
       trigram.createNameTrigramTriggers(db);
     }
     trigram.markTrigramReady(db, searchLanguages);
+  }
+  if (rebuildSourceTrigram) {
+    logger.info('Rebuilding the method source index');
+    methodSource.rebuildSourceTrigram(db);
+    methodSource.createSourceTrigramTriggers(db);
+    methodSource.markMethodSourceReady(db);
   }
 
   stats.durationMs = Date.now() - startTime;

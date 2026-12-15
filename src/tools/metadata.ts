@@ -370,9 +370,11 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
           {
             type: 'text',
             // The path is only worth showing (and only safe to echo) for an index built on this machine.
-            text: sourceFileReadsAllowed()
-              ? `Raw XML for ${type} ${name} is not stored in the index and the source file could not be read at ${obj.file_path}.`
-              : `Raw XML for ${type} ${name} is not stored in the index and its source file is not available on this server.`,
+            text: rawXmlDropped(db, obj.type)
+              ? `This bundle was built without element XML for ${obj.type} objects (D365_SNAPSHOT_DROP_RAW_XML=1). For its code use get_method_source; for its fields, methods and properties the typed get_* tools.`
+              : sourceFileReadsAllowed()
+                ? `Raw XML for ${type} ${name} is not stored in the index and the source file could not be read at ${obj.file_path}.`
+                : `Raw XML for ${type} ${name} is not stored in the index and its source file is not available on this server.`,
           },
         ],
       };
@@ -461,6 +463,16 @@ const TABLE_SCHEMA_LISTS = ['fields', 'methods', 'xrefs', 'enumValues', 'dataSou
  * file timestamp or the index's own row ids, every list and the properties capped at `maxItems`.
  * The XML alone can be megabytes for a large table and is what get_element_xml is for.
  */
+/** Whether the bundle left out the element XML of `type` (META_KEYS.rawXmlDropped). */
+function rawXmlDropped(db: Database, type: string): boolean {
+  try {
+    const types = JSON.parse(dbUtils.getMeta(db, dbUtils.META_KEYS.rawXmlDropped) ?? '[]') as unknown;
+    return Array.isArray(types) && types.includes(type);
+  } catch {
+    return false;
+  }
+}
+
 export function tableSchemaView(obj: dbUtils.ObjectDetails, xrefs: dbUtils.Xref[], maxItems: number): Record<string, unknown> {
   const header: Record<string, unknown> = { ...obj };
   for (const key of ['id', 'raw_xml', 'file_mtime', 'file_size', 'properties', 'fields', 'methods']) delete header[key];

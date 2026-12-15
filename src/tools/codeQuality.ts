@@ -17,12 +17,14 @@ import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
 import { prepareCached } from '../indexer/db.js';
 import { jsonText } from './result.js';
+import { methodSourceCapability, objectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
 
 /** AOT element types that carry X++ method source, in the order a lookup without a type tries them. */
 export const CODE_TYPES = ['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map', 'Query'] as const;
 const MAX_INLINE_SOURCE = 500_000;
 
 interface CodeObject {
+  id: number | bigint;
   type: string;
   name: string;
   raw_xml: string | null;
@@ -125,7 +127,7 @@ async function whereNotIndexed(db: Database, methods: XppMethodSource[], notes: 
   return whereNotIndexedFindings(wheres, tables);
 }
 
-async function checkBestPractices(db: Database, args: BestPracticeArgs): Promise<ToolResult> {
+export async function checkBestPractices(db: Database, args: BestPracticeArgs): Promise<ToolResult> {
   const notes: string[] = [
     'Heuristic checks over comment/string-masked X++ source; they approximate, not replace, the compiler best-practice checks (xppbp).',
   ];
@@ -142,9 +144,14 @@ async function checkBestPractices(db: Database, args: BestPracticeArgs): Promise
   } else if (args.objectName) {
     const obj = findCodeObject(db, args.objectName, args.objectType);
     if (!obj) return fail(`${args.objectType ?? 'Object'} ${args.objectName} not found in the index (types with code: ${CODE_TYPES.join(', ')}).`);
-    const xml = await loadObjectXml(obj);
-    if (!xml) return fail(`Source of ${obj.type} ${obj.name} is unavailable: raw XML was not stored and ${obj.file_path} is not readable.`);
-    methods = extractMethodSources(xml);
+    const stored = storedPlainMethods(db, obj.id);
+    if (stored) {
+      methods = stored;
+    } else {
+      const xml = await loadObjectXml(obj);
+      if (!xml) return fail(`Source of ${obj.type} ${obj.name} is unavailable: raw XML was not stored and ${obj.file_path} is not readable.`);
+      methods = extractMethodSources(xml);
+    }
     target = { type: obj.type, name: obj.name, ...(obj.note ? { note: obj.note } : {}) };
   } else {
     return fail('Provide objectName (an indexed class, table, form, data entity, view, map or query) or source (X++ or AOT XML).');
@@ -211,7 +218,10 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const fieldIndexed = tableObj ? tableObj.fields.some((f: { name: string }) => f.name.toLowerCase() === args.field.toLowerCase()) : false;
   if (tableObj && !fieldIndexed) notes.push(`${args.field} is not a field of ${args.table} in the index (it may come from a table extension).`);
 
-  const hasRaw = prepareCached(db, 'SELECT 1 FROM ax_objects WHERE raw_xml IS NOT NULL LIMIT 1').get();
+  // With the method source index (src/indexer/methodSource.ts) the candidates are the objects whose method source
+  // mentions the field; without it (older bundles), the objects whose element XML does.
+  const fromRows = methodSourceCapability(db).rows;
+  const hasRaw = fromRows || prepareCached(db, 'SELECT 1 FROM ax_objects WHERE raw_xml IS NOT NULL LIMIT 1').get();
   if (!hasRaw) return fail('The index was built without raw XML (D365_INDEX_STORE_RAW_XML=false), so source cannot be searched. Rebuild with raw XML stored.');
 
   const maxObjects = args.maxObjects ?? 200;
@@ -219,9 +229,11 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const like = `%${args.field.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   // Names only: a short field name matches most of the index, and loading every
   // candidate's XML at once would hold gigabytes in memory before truncation.
-  let candidates = prepareCached(db, `SELECT type, name FROM ax_objects
+  let candidates = fromRows
+    ? objectsWithSource(db, args.field, types)
+    : (prepareCached(db, `SELECT type, name FROM ax_objects
       WHERE type IN (${types.map(() => '?').join(',')}) AND raw_xml LIKE ? ESCAPE '\\' ORDER BY name`)
-    .all(...types, like) as unknown as { type: string; name: string }[];
+      .all(...types, like) as unknown as { type: string; name: string }[]);
 
   let narrowed = false;
   const usageTable = prepareCached(db, `SELECT 1 FROM sqlite_master WHERE type='table' AND name='ax_usage_refs'`).get();
@@ -241,10 +253,12 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   }
 
   const accesses: (FieldAccess & { objectType: string; object: string })[] = [];
+  const objectId = prepareCached(db, 'SELECT id FROM ax_objects WHERE type = ? AND name = ?');
   const rawXml = prepareCached(db, 'SELECT raw_xml FROM ax_objects WHERE type = ? AND name = ?');
   for (const obj of candidates) {
-    const row = rawXml.get(obj.type, obj.name) as { raw_xml: string | null } | undefined;
-    const methods = extractMethodSources(row?.raw_xml ?? '');
+    const id = (objectId.get(obj.type, obj.name) as { id: number } | undefined)?.id;
+    const stored = id === undefined ? null : storedPlainMethods(db, id);
+    const methods = stored ?? extractMethodSources((rawXml.get(obj.type, obj.name) as { raw_xml: string | null } | undefined)?.raw_xml ?? '');
     const decl = methods.find((m) => m.name === 'classDeclaration');
     const ext = decl ? extensionTarget(decl.source) : null;
     const thisIsTable = (obj.type === 'Table' && obj.name.toLowerCase() === args.table.toLowerCase()) ||
@@ -332,15 +346,19 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
     return fail(dbUtils.notFoundMessage(db, args.objectType ?? 'Object', args.objectName, args.objectType ?? 'Class') +
       ` (types with code: ${CODE_TYPES.join(', ')}).`);
   }
-  const xml = await loadObjectXml(obj);
-  if (!xml) return fail(`Source of ${obj.type} ${obj.name} is unavailable: raw XML was not stored and ${obj.file_path} is not readable.`);
-
   const isForm = obj.type === 'Form';
-  const all: XppOwnedMethodSource[] = (
-    isForm
-      ? extractFormMethodSources(xml)
-      : extractMethodSources(xml).map((m) => ({ ...m, owner: { kind: 'form' as const }, qualifiedName: m.name }))
-  ).map((m) => ({ ...m, source: compactSource(m.source) }));
+  const asOwned = (methods: XppMethodSource[]): XppOwnedMethodSource[] =>
+    methods.map((m) => ({ ...m, owner: { kind: 'form' as const }, qualifiedName: m.name }));
+  let listed = isForm ? storedOwnedMethods(db, obj.id) : (() => {
+    const plain = storedPlainMethods(db, obj.id);
+    return plain && asOwned(plain);
+  })();
+  if (!listed) {
+    const xml = await loadObjectXml(obj);
+    if (!xml) return fail(`Source of ${obj.type} ${obj.name} is unavailable: raw XML was not stored and ${obj.file_path} is not readable.`);
+    listed = isForm ? extractFormMethodSources(xml) : asOwned(extractMethodSources(xml));
+  }
+  const all: XppOwnedMethodSource[] = listed.map((m) => ({ ...m, source: compactSource(m.source) }));
   const object = { type: obj.type, name: obj.name };
   const typeNote = obj.note ? { typeNote: obj.note } : {};
 

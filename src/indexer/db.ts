@@ -12,6 +12,7 @@ import { createBpSchema } from './bpFindings.js';
 import { searchGlossary } from './glossary.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
+import { createMethodSourceSchema, type MethodSourceRow } from './methodSource.js';
 
 export type Database = DatabaseSync;
 
@@ -361,6 +362,7 @@ export function openDb(dbPath: string): Database {
   createReleasePlanSchema(db);
   createDocsSchema(db);
   createBpSchema(db);
+  createMethodSourceSchema(db);
 
   return db;
   } catch (err) {
@@ -442,6 +444,10 @@ export const META_KEYS = {
   trigramVersion: 'trigram_version',
   /** The label languages ax_labels_tri holds, as JSON (D365_INDEX_SEARCH_LANGUAGES of the run that filled it). */
   trigramLanguages: 'trigram_languages',
+  /** METHOD_SOURCE_VERSION once every element with code has its ax_method_source rows (src/indexer/methodSource.ts). */
+  methodSourceVersion: 'method_source_version',
+  /** JSON list of the types whose element XML a snapshot left out (D365_SNAPSHOT_DROP_RAW_XML); absent when none. */
+  rawXmlDropped: 'raw_xml_dropped_types',
 } as const;
 
 /** What get_index_stats counts. */
@@ -978,6 +984,9 @@ export function createIndexWriter(db: Database) {
     }
   };
 
+  const deleteMethodSources = prepareCached(db, `DELETE FROM ax_method_source WHERE object_id = ?`);
+  const insertMethodSource = prepareCached(db, `INSERT INTO ax_method_source
+    (object_id, kind, ord, method_name, owner_kind, owner_name, owner_type, source, line_offset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const deleteLabelRefs = prepareCached(db, `DELETE FROM ax_label_refs WHERE object_id = ?`);
   const insertLabelRef = prepareCached(db, `INSERT INTO ax_label_refs (object_id, label_id, method, line) VALUES (?, ?, ?, ?)`);
   const insertLabelRefs = (objectId: number | bigint, refs: LabelRefInput[]) => {
@@ -1099,6 +1108,13 @@ export function createIndexWriter(db: Database) {
     },
     upsertLabelRefs(objectId: number | bigint, refs: LabelRefInput[]): void {
       insertLabelRefs(objectId, refs || []);
+    },
+    /** Replaces the object's ax_method_source rows. */
+    upsertMethodSources(objectId: number | bigint, rows: MethodSourceRow[]): void {
+      deleteMethodSources.run(objectId);
+      for (const r of rows) {
+        insertMethodSource.run(objectId, r.kind, r.ord, r.method, r.ownerKind, r.ownerName, r.ownerType, r.source, r.line);
+      }
     },
     upsertLabels(labels: LabelInput[], sourceFile: string): void {
       if (!labels || labels.length === 0) {
