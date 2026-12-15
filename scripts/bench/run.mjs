@@ -138,7 +138,13 @@ async function measureTools(dist, dbFile, corpus, opts) {
   const server = await connectToolServer(dist, dbFile, REPO);
   const out = [];
   try {
+    // An older build (a pull request's base) may lack a tool the harness now measures; it is skipped, not failed.
+    const listed = new Set((await server.client.listTools()).tools.map((t) => t.name));
     for (const { label, tool, args } of toolCalls(corpus.probe, corpus.units)) {
+      if (!listed.has(tool)) {
+        log(`${label.padEnd(30)} skipped: this build has no ${tool}`);
+        continue;
+      }
       const call = (i) => server.client.callTool({ name: tool, arguments: args(i) });
       for (let i = 0; i < opts.warmup; i++) await call(i);
       const times = [];
@@ -233,6 +239,14 @@ async function main() {
     const bundleBytes = fs.statSync(bundleFile).size;
     log(`bundle: ${(bundleBytes / 1024 / 1024).toFixed(1)} MiB snapshot (working index ${(dbBytes / 1024 / 1024).toFixed(1)} MiB), ${Math.round(bundleMs)} ms`);
 
+    // The same snapshot with the element XML of the types with code left out (D365_SNAPSHOT_DROP_RAW_XML), for its
+    // size only. A build without the option (before Wave 3) writes the same bundle again; the figure then matches.
+    const droppedFile = path.join(work, 'bundle-dropped-xml.db');
+    mod.snapshot.snapshotIndex(dbFile, droppedFile, { relativePathsRoot: root, dropRawXml: true });
+    const droppedBytes = fs.statSync(droppedFile).size;
+    fs.rmSync(droppedFile, { force: true });
+    log(`bundle: ${(droppedBytes / 1024 / 1024).toFixed(1)} MiB with code XML dropped (D365_SNAPSHOT_DROP_RAW_XML=1)`);
+
     const tools = await measureTools(opts.dist, bundleFile, corpus, opts);
 
     const stat = (runs) => ({ median_ms: Math.round(median(runs.map((r) => r.ms))), runs_ms: runs.map((r) => Math.round(r.ms)), stats: runs.at(-1).stats });
@@ -249,6 +263,7 @@ async function main() {
       'index.one_object_file': { value: indexing.oneObjectFileChanged.median_ms, unit: 'index_ms' },
       'bundle.bytes': { value: bundleBytes, unit: 'bytes' },
       'bundle.working_index_bytes': { value: dbBytes, unit: 'bytes' },
+      'bundle.bytes_code_xml_dropped': { value: droppedBytes, unit: 'bytes', gate: false },
       'bundle.snapshot': { value: Math.round(bundleMs), unit: 'index_ms' },
     };
     for (const row of tools) {
@@ -273,7 +288,7 @@ async function main() {
         labelFiles: corpus.labelFiles, labelRows: corpus.labelRows, generateMs: Math.round(generateMs), ...seeded,
       },
       indexing,
-      bundle: { bytes: bundleBytes, workingIndexBytes: dbBytes, snapshotMs: Math.round(bundleMs), stats: snap.stats },
+      bundle: { bytes: bundleBytes, bytesCodeXmlDropped: droppedBytes, workingIndexBytes: dbBytes, snapshotMs: Math.round(bundleMs), stats: snap.stats },
       tools,
       metrics,
     };
