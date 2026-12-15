@@ -86,6 +86,13 @@ their external dependencies.
   because label writes, not parsing, dominate it, so the full-corpus build barely moves. `scripts/bench/compare.mjs`
   now fails a full-size run over either ceiling. Incremental FTS (A4) stays out: the trigram rebuild after a full
   run is about 0.5 s.
+- Wave 3, `npm run bench` at 50,000 objects / 2,000,000 labels, master `e145326` against the Wave 3 branch on the
+  same machine (Apple, 12 cores, Node 26, 2026-12-15): `find_field_access` p50 26.5 ms to 17.6 ms (method source
+  index), `search_code` p50 6.9 ms (new), `search_labels` 0.29 ms (unchanged, under 100 ms), other tools within
+  noise. Bundle 354.8 to 363.1 MiB with `ax_method_source`, `ax_source_tri` and `ax_object_rank` (339.5 MiB with
+  `D365_SNAPSHOT_DROP_RAW_XML=1`), working index 1,095 to 1,108 MiB; both ceilings hold. Full build 12.3 s to
+  11.6 s, no-op 0.96 s to 0.91 s. The synthetic corpus has small methods: a real SDK's method source and its trigram
+  index are a larger share of the bundle; measure before turning the XML drop on or off for a hosted profile.
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 

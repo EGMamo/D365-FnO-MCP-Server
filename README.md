@@ -700,10 +700,10 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 66 | 4,778 | 7,705 | 12,483 |
-| `core` (server) | 30 | 2,314 | 3,578 | 5,892 |
-| `full` (gateway, adds `local_index_status`) | 67 | 4,832 | 7,726 | 12,558 |
-| `core` (gateway) | 31 | 2,367 | 3,600 | 5,967 |
+| `full` (server) | 66 | 4,797 | 8,066 | 12,862 |
+| `core` (server) | 30 | 2,314 | 3,606 | 5,920 |
+| `full` (gateway, adds `local_index_status`) | 67 | 4,851 | 8,087 | 12,937 |
+| `core` (gateway) | 31 | 2,367 | 3,628 | 5,995 |
 
 The 66 counts every tool the server can register (write tools and the knowledge filter on); a server with the
 default `D365_ENABLE_WRITE_TOOLS=0` lists 64. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
