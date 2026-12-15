@@ -715,7 +715,7 @@ function generateODataActionXpp(db: Database, spec: ODataActionSpec): ToolResult
 export function registerEntityTools(server: McpServer, db: Database) {
   server.tool(
     'check_entity_odata_readiness',
-    'Check whether a data entity can be called through OData (/data) by integrations, Power Platform or AI agents: public names, keys, read-only flag, unsupported field types, backing tables and which privileges/roles grant it. Optional sections: includeRelationships adds the direct neighbours (declared entity relations are the OData navigation properties), includeBusinessTerms the business terms it answers to',
+    'Check whether a data entity can be called through OData (/data) by integrations, Power Platform or AI agents: public names, keys, read-only flag, unsupported field types, backing tables and which privileges/roles grant it. Optional sections: includeRelationships adds the direct neighbours (declared entity relations are the OData navigation properties), includeBusinessTerms the business terms it answers to. For the full field list use get_data_entity_details.',
     {
       entityName: z.string(),
       includeRelationships: z

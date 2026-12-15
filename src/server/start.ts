@@ -41,6 +41,7 @@ import {
 import { KnowledgeSession, startKnowledgeFilter } from '../knowledge/filter.js';
 import { registerWithKnowledgeFilter } from '../knowledge/toolWrapper.js';
 import { registerWorkspaceTools } from '../tools/workspace.js';
+import { registerWithToolProfile } from '../tools/profiles.js';
 import { registerWithFileTargets } from '../workspace/fileTargets.js';
 
 /** How long a graceful shutdown may take before the process exits regardless. */
@@ -151,59 +152,62 @@ export async function startServer(): Promise<void> {
     );
     const knowledgeSession = new KnowledgeSession();
 
-    registerWithKnowledgeFilter(server, knowledgeFilter.current, () => {
-      registerMetadataTools(server, db, {
-        sourceFilesAvailable,
-        configuredApplicationVersion: config.appVersion,
-        artifact: servedArtifact,
-      });
-      registerLabelsTools(server, db);
-      registerSemanticTools(server, db);
-      registerQueryPatternTools(server, db, queryPatterns);
-      registerTraceTools(server, db);
-      registerTelemetryTools(server, db);
-      registerCodeQualityTools(server, db);
-      registerReleasePlanTools(server, db);
-      registerDocsTools(server, db);
-      // Generated files learn where they belong when a custom metadata folder is configured;
-      // a hosted server (artifact mode) never adds paths of its own machine.
-      registerWithFileTargets(server, {
-        customMetadataDir: config.artifactStorePath ? '' : config.customMetadataDir || config.projectDir,
-        targetModel: config.targetModel,
-        targetPackage: config.targetPackage,
-        writableModels: config.writableModels,
+    // D365_TOOL_PROFILE=core registers only the core read tools; full (the default) registers every one.
+    registerWithToolProfile(server, config.toolProfile, () => {
+      registerWithKnowledgeFilter(server, knowledgeFilter.current, () => {
+        registerMetadataTools(server, db, {
+          sourceFilesAvailable,
+          configuredApplicationVersion: config.appVersion,
+          artifact: servedArtifact,
+        });
+        registerLabelsTools(server, db);
+        registerSemanticTools(server, db);
+        registerQueryPatternTools(server, db, queryPatterns);
+        registerTraceTools(server, db);
+        registerTelemetryTools(server, db);
+        registerCodeQualityTools(server, db);
+        registerReleasePlanTools(server, db);
+        registerDocsTools(server, db);
+        // Generated files learn where they belong when a custom metadata folder is configured;
+        // a hosted server (artifact mode) never adds paths of its own machine.
+        registerWithFileTargets(server, {
+          customMetadataDir: config.artifactStorePath ? '' : config.customMetadataDir || config.projectDir,
+          targetModel: config.targetModel,
+          targetPackage: config.targetPackage,
+          writableModels: config.writableModels,
+          workspaceDir: config.visualStudioWorkspaceDir,
+          targetSolution: config.targetSolution,
+          targetProject: config.targetProject,
+        }, () => {
+          registerSecurityTools(server, db);
+          registerEntityTools(server, db);
+          registerGeneratorTools(server, db);
+        });
+      }, knowledgeSession);
+      if (config.knowledgeFilter) registerTaskGuidanceTool(server, knowledgeFilter.current, knowledgeSession);
+      registerWriterTools(server, db, {
+        enableWriteTools: config.enableWriteTools,
+        projectDir: config.projectDir,
         workspaceDir: config.visualStudioWorkspaceDir,
-        targetSolution: config.targetSolution,
-        targetProject: config.targetProject,
-      }, () => {
-        registerSecurityTools(server, db);
-        registerEntityTools(server, db);
-        registerGeneratorTools(server, db);
+        customMetadataDir: config.customMetadataDir,
+        defaultProject: config.targetProject,
+        defaultPackage: config.targetPackage,
+        defaultModel: config.targetModel,
+        defaultSolution: config.targetSolution,
+        writableModels: config.writableModels,
       });
-    }, knowledgeSession);
-    if (config.knowledgeFilter) registerTaskGuidanceTool(server, knowledgeFilter.current, knowledgeSession);
-    registerWriterTools(server, db, {
-      enableWriteTools: config.enableWriteTools,
-      projectDir: config.projectDir,
-      workspaceDir: config.visualStudioWorkspaceDir,
-      customMetadataDir: config.customMetadataDir,
-      defaultProject: config.targetProject,
-      defaultPackage: config.targetPackage,
-      defaultModel: config.targetModel,
-      defaultSolution: config.targetSolution,
-      writableModels: config.writableModels,
-    });
-    registerWorkspaceTools(server, {
-      workspaceDir: config.visualStudioWorkspaceDir,
-      customMetadataDir: config.customMetadataDir,
-      targetProject: config.targetProject,
-      targetPackage: config.targetPackage,
-      targetModel: config.targetModel,
-      targetSolution: config.targetSolution,
-      writableModels: config.writableModels,
-      projectDir: config.projectDir,
-      customMetadataSource: config.customMetadataSource,
-      enableWriteTools: config.enableWriteTools,
+      registerWorkspaceTools(server, {
+        workspaceDir: config.visualStudioWorkspaceDir,
+        customMetadataDir: config.customMetadataDir,
+        targetProject: config.targetProject,
+        targetPackage: config.targetPackage,
+        targetModel: config.targetModel,
+        targetSolution: config.targetSolution,
+        writableModels: config.writableModels,
+        projectDir: config.projectDir,
+        customMetadataSource: config.customMetadataSource,
+        enableWriteTools: config.enableWriteTools,
+      });
     });
     registerKnowledgeResources(server, knowledgeDir);
 

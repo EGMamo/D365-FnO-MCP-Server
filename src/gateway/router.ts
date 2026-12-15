@@ -18,6 +18,7 @@ import {
 import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
+import { KNOWN_HOSTED_TOOL_NAMES } from './surface.js';
 import type { LocalTools, MergeFn, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
 
 /** How the gateway answers a tool call: from the local index only, by whoever owns the named object, by merging both sides, or by the hosted server alone. */
@@ -173,6 +174,8 @@ export function computeSkewedTools(
 
 const HOSTED_UNAVAILABLE = 'hosted unavailable';
 const HOSTED_SKIPPED = 'hosted lookup skipped';
+const UNKNOWN_TOOL_WARNING = 'surface skew';
+const KNOWN_HOSTED_TOOLS = new Set(KNOWN_HOSTED_TOOL_NAMES);
 
 const PRIVATE_NAME_WARNING = `${HOSTED_SKIPPED}: the arguments contain a name with a private prefix (D365_GATEWAY_PRIVATE_PREFIXES), so nothing was sent to the hosted server; these are local results only`;
 const PRIVATE_NAME_ERROR =
@@ -550,6 +553,15 @@ async function runSkewed(name: string, args: Record<string, unknown>, ctx: Route
   ]);
 }
 
+/** A hosted tool this gateway does not know: forwarded under the usual privacy checks, with a warning that nothing local was merged. */
+async function runUnknown(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
+  const result = await forwardOnly(name, args, ctx, payloadVerdict(name, args));
+  if (result.isError) return result;
+  return withWarnings(result, [
+    `${UNKNOWN_TOOL_WARNING}: ${name} is not a tool this gateway knows (the hosted server may be newer, or a tool was renamed), so it was forwarded unchanged and the custom models on this machine are not included`,
+  ]);
+}
+
 /**
  * Runs one tools/call and always resolves: a failure becomes a short isError result without secrets or
  * absolute paths. Local-only tools never reach the hosted server; owner-routed tools go there only when
@@ -579,6 +591,7 @@ export async function executeToolCall(
         if (ctx.layered?.has(name) && !HOSTED_INDEX_TOOLS.has(name) && !ctx.skewedTools.has(name)) {
           return await runLayered(name, args, ctx.layered, ctx);
         }
+        if (!KNOWN_HOSTED_TOOLS.has(name)) return await runUnknown(name, args, ctx);
         return await forwardOnly(name, args, ctx, payloadVerdict(name, args));
     }
   } catch (error) {
