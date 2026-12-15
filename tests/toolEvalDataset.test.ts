@@ -36,7 +36,7 @@ interface Case {
 const readSplit = (split: string): Case[] =>
   fs
     .readFileSync(path.join(EVALS, `${split}.jsonl`), 'utf8')
-    .split('\n')
+    .split(/\r?\n/)
     .filter((line) => line.trim() !== '')
     .map((line) => JSON.parse(line) as Case);
 
@@ -45,7 +45,9 @@ function generated(file: string, content: unknown): void {
   const target = path.join(EVALS, file);
   const text = `${JSON.stringify(content, null, 2)}\n`;
   if (UPDATE) fs.writeFileSync(target, text);
-  expect(fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '', `${file} is stale; run npm run test:surface:update`).toBe(text);
+  // A Windows checkout may have turned LF into CRLF; the content is what must match.
+  const committed = fs.existsSync(target) ? fs.readFileSync(target, 'utf8').replace(/\r\n/g, '\n') : '';
+  expect(committed, `${file} is stale; run npm run test:surface:update`).toBe(text);
 }
 
 const asOpenAiTools = (tools: Tool[]) =>
