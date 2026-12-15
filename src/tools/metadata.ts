@@ -12,6 +12,7 @@ import type { ArtifactDescription } from '../server/serverStatus.js';
 import { analyzeImpact, explainSearchHits } from './impact.js';
 import { findExtensions } from '../indexer/extensionPoints.js';
 import { jsonText } from './result.js';
+import { objectRanks } from '../indexer/objectRank.js';
 
 /** Every object type the indexer stores, for tools that accept any indexed type. */
 const INDEXED_OBJECT_TYPES = [
@@ -97,7 +98,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
       explain: z
         .boolean()
         .default(false)
-        .describe('When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does.'),
+        .describe('When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does, plus an advisory score and why (declared references, compiled usages, core package); the order does not change.'),
     },
     READ_ONLY_TOOL,
     async ({ query, type, limit, explain }) => {
@@ -106,7 +107,13 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
         const explained = explainSearchHits(query, results as { name: string; type: string; package: string; id: number; member?: string; memberType?: string; memberMatch?: string; glossaryTerm?: string }[]).map(
           ({ hit, match, explanation }) => ({ ...hit, match, explanation })
         );
-        return { content: [{ type: 'text', text: jsonText(explained) }] };
+        // Advisory: how referenced each object is (src/indexer/objectRank.ts). The order above is unchanged.
+        const ranks = objectRanks(db, explained.map((row) => row.id));
+        const scored = explained.map((row) => {
+          const rank = ranks.get(String(row.id));
+          return rank ? { ...row, score: rank.score, why: rank.why } : row;
+        });
+        return { content: [{ type: 'text', text: jsonText(scored) }] };
       }
       return { content: [{ type: 'text', text: jsonText(results) }] };
     }
@@ -370,9 +377,11 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
           {
             type: 'text',
             // The path is only worth showing (and only safe to echo) for an index built on this machine.
-            text: sourceFileReadsAllowed()
-              ? `Raw XML for ${type} ${name} is not stored in the index and the source file could not be read at ${obj.file_path}.`
-              : `Raw XML for ${type} ${name} is not stored in the index and its source file is not available on this server.`,
+            text: rawXmlDropped(db, obj.type)
+              ? `This bundle was built without element XML for ${obj.type} objects (D365_SNAPSHOT_DROP_RAW_XML=1). For its code use get_method_source; for its fields, methods and properties the typed get_* tools.`
+              : sourceFileReadsAllowed()
+                ? `Raw XML for ${type} ${name} is not stored in the index and the source file could not be read at ${obj.file_path}.`
+                : `Raw XML for ${type} ${name} is not stored in the index and its source file is not available on this server.`,
           },
         ],
       };
@@ -461,9 +470,19 @@ const TABLE_SCHEMA_LISTS = ['fields', 'methods', 'xrefs', 'enumValues', 'dataSou
  * file timestamp or the index's own row ids, every list and the properties capped at `maxItems`.
  * The XML alone can be megabytes for a large table and is what get_element_xml is for.
  */
+/** Whether the bundle left out the element XML of `type` (META_KEYS.rawXmlDropped). */
+function rawXmlDropped(db: Database, type: string): boolean {
+  try {
+    const types = JSON.parse(dbUtils.getMeta(db, dbUtils.META_KEYS.rawXmlDropped) ?? '[]') as unknown;
+    return Array.isArray(types) && types.includes(type);
+  } catch {
+    return false;
+  }
+}
+
 export function tableSchemaView(obj: dbUtils.ObjectDetails, xrefs: dbUtils.Xref[], maxItems: number): Record<string, unknown> {
   const header: Record<string, unknown> = { ...obj };
-  for (const key of ['id', 'raw_xml', 'file_mtime', 'file_size', 'properties', 'fields', 'methods']) delete header[key];
+  for (const key of ['id', 'raw_xml', 'file_mtime', 'file_size', 'extends_object', 'properties', 'fields', 'methods']) delete header[key];
   const withoutRowIds = (rows: object[]) =>
     rows.map((row) => {
       const copy: Record<string, unknown> = { ...row };

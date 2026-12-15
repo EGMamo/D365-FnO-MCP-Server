@@ -9,6 +9,7 @@ describe('runtime tuning', () => {
       D365_SQLITE_MMAP_MB: 256,
       D365_INDEX_WORKERS: null,
       D365_INDEX_SEARCH_LANGUAGES: ['en-US'],
+      D365_SNAPSHOT_DROP_RAW_XML: false,
       D365_PRETTY_JSON: false,
       D365_MAX_RESULT_BYTES: 256 * 1024,
     });

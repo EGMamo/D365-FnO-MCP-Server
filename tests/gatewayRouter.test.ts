@@ -31,6 +31,7 @@ const strategies = vi.hoisted(() => ({
   find_message_source: vi.fn(),
   analyze_impact: vi.fn(),
   find_usages: vi.fn(),
+  search_code: vi.fn(),
 }));
 
 vi.mock('../src/gateway/strategies/search.js', () => ({
@@ -43,6 +44,7 @@ vi.mock('../src/gateway/strategies/search.js', () => ({
     search_labels_fts: strategies.search_labels_fts,
     resolve_label: strategies.resolve_label,
     resolve_label_by_language: strategies.resolve_label_by_language,
+    search_code: strategies.search_code,
   },
 }));
 vi.mock('../src/gateway/strategies/objects.js', () => ({
@@ -191,6 +193,7 @@ describe('route table', () => {
         'search_labels',
         'search_labels_fts',
         'search_symbols',
+        'search_code',
       ].sort()
     );
     expect([...OWNER_ROUTED_TOOL_NAMES].sort()).toEqual(
@@ -494,6 +497,7 @@ describe('merge tools', () => {
     find_message_source: { text: 'Customer 1 is blocked' },
     analyze_impact: { name: 'CustTable', type: 'Table' },
     find_usages: { name: 'CustTable' },
+    search_code: { query: 'CustTable::find(' },
   };
 
   it.each(MERGE_TOOL_NAMES.map((name) => [name]))('%s is dispatched to its strategy', async (name) => {
@@ -671,6 +675,19 @@ describe('merge tools', () => {
       expect(upstream.callTool).toHaveBeenCalledWith('find_references', { name: 'CustTable' });
       expect(JSON.parse(textOf(result))).toEqual({ hosted: { hosted: true } });
       expect(warningsOf(result)).toEqual([expect.stringContaining('private prefix')]);
+    });
+
+    it('never sends a search_code query naming a private prefix or carrying pasted X++', async () => {
+      for (const query of ['ContosoHelper::run(', 'ttsbegin;\n    custTable.update();']) {
+        const { ctx, upstream } = setup({ privatePrefixes: ['Contoso'] });
+        strategies.search_code.mockImplementation(async (_args, strategyCtx, raw) => {
+          expect(strategyCtx.upstream.isAvailable()).toBe(false);
+          await expect(strategyCtx.upstream.callTool('search_code', raw)).rejects.toThrow();
+          return jsonResult({ matches: [], truncated: false, notes: [] });
+        });
+        await executeToolCall('search_code', { query }, ctx);
+        expect(upstream.callTool, query).not.toHaveBeenCalled();
+      }
     });
 
     it('does not warn when no hosted call was withheld', async () => {

@@ -105,7 +105,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   },
   {
     term: 'on-hand',
-    synonyms: ['on hand', 'onhand', 'on-hand inventory', 'stock', 'inventory on hand', 'available stock'],
+    synonyms: ['on hand', 'onhand', 'on-hand inventory', 'stock', 'inventory on hand', 'available stock', 'stock balance', 'stock level'],
     description: 'Inventory quantities summed per item and inventory dimension combination.',
     tables: ['InventSum', 'InventDim'],
     fields: [
@@ -125,7 +125,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   },
   {
     term: 'inventory transaction',
-    synonyms: ['invent trans', 'inventory movement'],
+    synonyms: ['invent trans', 'inventory movement', 'stock movement', 'stock transaction'],
     description: 'Item quantity movements, issue and receipt, with their status.',
     tables: ['InventTrans', 'InventTransOrigin'],
   },
@@ -173,27 +173,39 @@ export const GLOSSARY: GlossaryEntry[] = [
   },
   {
     term: 'customer invoice',
-    synonyms: ['sales invoice', 'AR invoice'],
-    description: 'Posted customer invoice journal header and lines.',
+    synonyms: ['sales invoice', 'AR invoice', 'client invoice'],
+    description: 'Posted customer invoice journal header and lines, for sales orders and free text invoices alike. Before posting, a free text invoice is CustInvoiceTable/CustInvoiceLine (see free text invoice).',
     tables: ['CustInvoiceJour', 'CustInvoiceTrans'],
   },
   {
     term: 'vendor invoice',
-    synonyms: ['purchase invoice', 'AP invoice', 'supplier invoice'],
-    description: 'Posted vendor invoice journal header and lines.',
+    synonyms: ['purchase invoice', 'AP invoice', 'supplier invoice', 'supplier bill', 'vendor bill'],
+    description: 'Posted vendor invoice journal header and lines. An invoice not yet posted is a pending vendor invoice (VendInvoiceInfoTable).',
     tables: ['VendInvoiceJour', 'VendInvoiceTrans'],
   },
   {
     term: 'packing slip',
-    synonyms: ['delivery note', 'shipment'],
+    synonyms: ['delivery note', 'shipment', 'dispatch note', 'sales delivery'],
     description: 'Posted sales packing slip journal header and lines.',
     tables: ['CustPackingSlipJour', 'CustPackingSlipTrans'],
   },
   {
     term: 'product receipt',
-    synonyms: ['goods receipt', 'GRN', 'receipt'],
+    synonyms: ['goods receipt', 'GRN', 'receipt', 'purchase receipt', 'goods received note'],
     description: 'Posted purchase product receipt (vendor packing slip) journal header and lines.',
     tables: ['VendPackingSlipJour', 'VendPackingSlipTrans'],
+  },
+  {
+    term: 'pending vendor invoice',
+    synonyms: ['unposted vendor invoice', 'pending supplier bill', 'unposted supplier invoice', 'vendor invoice in progress'],
+    description: 'A vendor invoice being entered, matched or approved, before it is posted (then it is a vendor invoice).',
+    tables: ['VendInvoiceInfoTable', 'VendInvoiceInfoLine'],
+  },
+  {
+    term: 'free text invoice',
+    synonyms: ['FTI', 'free-text invoice', 'invoice without sales order'],
+    description: 'A customer invoice without a sales order, before posting; posting writes a customer invoice journal.',
+    tables: ['CustInvoiceTable', 'CustInvoiceLine'],
   },
   {
     term: 'customer transaction',
@@ -235,16 +247,36 @@ export const GLOSSARY: GlossaryEntry[] = [
   },
   {
     term: 'general ledger entry',
-    synonyms: ['GL entry', 'ledger entry', 'voucher transaction'],
+    synonyms: ['GL entry', 'ledger entry', 'voucher transaction', 'accounting entry', 'journal entry posted'],
     description: 'Posted general ledger entries and the account entries under them.',
     tables: ['GeneralJournalEntry', 'GeneralJournalAccountEntry'],
   },
   {
     term: 'financial dimension',
-    synonyms: ['dimension', 'cost center', 'department'],
-    description: 'Financial dimension definitions and their values; combinations are stored as RecIds.',
+    synonyms: ['dimension', 'cost center', 'cost centre', 'department'],
+    description: 'Financial dimension definitions and their values; combinations are stored as RecIds. A department or cost center is usually a dimension; in the organization hierarchy a department is an operating unit.',
     tables: ['DimensionAttribute', 'DimensionAttributeValue', 'DimensionAttributeValueCombination'],
     note: 'Default dimensions and ledger dimensions are RecId references to combinations; build them with the dimension APIs, not by writing the tables.',
+  },
+  {
+    term: 'operating unit',
+    synonyms: ['department (organization)', 'business unit', 'organization unit'],
+    description: 'An internal organization unit (department, cost center, business unit, value stream) in the organization hierarchy.',
+    tables: ['OMOperatingUnit'],
+    note: 'A financial dimension can be backed by operating units; the dimension value then names the unit, not a free text value.',
+  },
+  {
+    term: 'security role',
+    synonyms: ['permissions', 'permission', 'access rights', 'user permissions', 'user roles'],
+    description: 'Access is granted by security roles, duties and privileges (AOT security objects: search_symbols type SecurityRole, get_security_object); which user has which role lives in the environment.',
+    tables: ['SecurityRole', 'SecurityUserRole'],
+    note: 'SecurityRole and SecurityUserRole are system tables and may be missing from an index built from PackagesLocalDirectory; look up the roles themselves as SecurityRole objects.',
+  },
+  {
+    term: 'data management project',
+    synonyms: ['import template', 'export template', 'data template', 'DMF project', 'import project', 'data import'],
+    description: 'A data management import or export project (definition group) and the entities it moves; consultants often call it an import template.',
+    tables: ['DMFDefinitionGroup', 'DMFDefinitionGroupEntity', 'DMFEntity'],
   },
   {
     term: 'legal entity',

@@ -50,25 +50,26 @@ The tier-1 `toolright lint` (no model, no key) can also be run by hand:
 npx toolright@0.0.3 lint --tools evals/tool-selection/tools.json
 ```
 
-It reports 0 errors, 37 warnings and 120 notes, with no too-short description (1 before Wave 1). 10 look-alike
-pairs have no cross-guidance (19 before Wave 1, 12 after it). In none of the 10 are both tools in the same
-family above:
+It reports 0 errors, 36 warnings and 129 notes (66 tools, with `search_code` from Wave 3), with no too-short
+description (1 before Wave 1). 10 look-alike pairs have no cross-guidance (19 before Wave 1, 12 after it). In none
+of the 10 are both tools in the same family above:
 
 | Pair | toolright similarity |
 |---|---:|
 | `find_extensions` / `create_event_handler` | 53% |
 | `list_objects` / `list_models` | 53% |
+| `find_extensions` / `get_method_source` | 51% |
 | `get_method_signature` / `get_form_datasources` | 50% |
 | `create_data_entity` / `create_readonly_role_for_entities` | 50% |
 | `find_extensions` / `create_class_extension` | 50% |
 | `find_extensions` / `create_form_event_handler` | 49% |
 | `get_class_hierarchy` / `create_coc_extension` | 49% |
 | `get_class_hierarchy` / `get_method_signature` | 49% |
-| `find_extensions` / `get_method_source` | 48% |
 | `create_data_entity` / `create_odata_action` | 47% |
 
-The other 27 warnings are undocumented parameters, plus the word "best" in `check_xpp_best_practices` and
-`get_bp_findings` (from "best practice", which `tests/toolEvalDataset.test.ts` allows).
+The other 26 warnings are 24 undocumented parameters, plus the word "best" in `check_xpp_best_practices` and
+`get_bp_findings` (from "best practice", which `tests/toolEvalDataset.test.ts` allows). The 135 eval cases predate
+`search_code` and do not test it.
 
 ## Running with a model (needs approval)
 

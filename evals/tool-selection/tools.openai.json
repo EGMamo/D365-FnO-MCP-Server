@@ -79,7 +79,7 @@
           },
           "explain": {
             "default": false,
-            "description": "When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does.",
+            "description": "When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does, plus an advisory score and why (declared references, compiled usages, core package); the order does not change.",
             "type": "boolean"
           }
         },
@@ -734,7 +734,7 @@
     "type": "function",
     "function": {
       "name": "search_labels",
-      "description": "Substring search over label text (matches inside words), optionally in one language. Scans every label row, so it is slow on large label sets: prefer search_labels_fts for whole words and find_message_source for a pasted runtime message.",
+      "description": "Substring search in label text (inside words), optionally one language. Indexed for D365_INDEX_SEARCH_LANGUAGES (default en-US); other languages and older bundles scan all rows. Whole words: search_labels_fts; a runtime message: find_message_source.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1227,7 +1227,7 @@
     "type": "function",
     "function": {
       "name": "check_xpp_best_practices",
-      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): BalancedTtsStatement, Breakpoint, CallsNext, DirectSQL, InsertInLoop, UpdateInLoop, QueryInLoop, ForUpdateOutsideTts, NestedSearch, DeleteFromNotUsed, SelectForUpdateAbsent, CatchAllWithEmptyHandlers, SelectUsingFirstOnly, BooleanExpressionWithLiteral, TODOComments, MissingMethodDocumentation, WhereNotIndexed. WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.",
+      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. 17 rules adapted from Microsoft Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops, select forupdate and firstonly, empty catch-all, TODOs and more (see rules). Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1254,7 +1254,7 @@
             "type": "string"
           },
           "rules": {
-            "description": "Only these rule monikers.",
+            "description": "Only these rule monikers: BalancedTtsStatement, Breakpoint, CallsNext, DirectSQL, InsertInLoop, UpdateInLoop, QueryInLoop, ForUpdateOutsideTts, NestedSearch, DeleteFromNotUsed, SelectForUpdateAbsent, CatchAllWithEmptyHandlers, SelectUsingFirstOnly, BooleanExpressionWithLiteral, TODOComments, MissingMethodDocumentation, WhereNotIndexed. WhereNotIndexed runs only when named here (it reads table indexes and is noisier).",
             "maxItems": 20,
             "type": "array",
             "items": {
@@ -1287,7 +1287,7 @@
     "type": "function",
     "function": {
       "name": "get_method_source",
-      "description": "Return the X++ source of one method (or \"classDeclaration\") of an indexed class, table, form, data entity, view, map or query, read from the stored element XML. Omit methodName to list the element's methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); name one with \"<owner>.<method>\", e.g. \"CustTable.init\" or \"Grid.selectionChanged\", or pass owner. Names match case-insensitively. Output is capped by maxChars (default 60000) and reports truncation. Field reads and writes: find_field_access.",
+      "description": "Return the X++ source of one method (or \"classDeclaration\") of an indexed class, table, form, data entity, view, map or query. Omit methodName to list the element's methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); name one with \"<owner>.<method>\", e.g. \"CustTable.init\", or pass owner. Finding code by text: search_code; field reads and writes: find_field_access.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1319,7 +1319,7 @@
             "minLength": 1
           },
           "maxChars": {
-            "description": "Maximum source characters to return.",
+            "description": "Maximum source characters to return (default 60000); truncation is reported.",
             "type": "integer",
             "minimum": 500,
             "maximum": 500000
@@ -1379,6 +1379,58 @@
         "required": [
           "table",
           "field"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_code",
+      "description": "Search the X++ method source of indexed classes, tables, forms, data entities, views, maps and queries for a text (case-insensitive) or, with regex=true, a regular expression; returns object, type, method, line and the matching line. Reads or writes of one table field: find_field_access; one method in full: get_method_source; its signature: get_method_signature.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200,
+            "description": "Text, or a regex with regex=true, matched per line."
+          },
+          "regex": {
+            "default": false,
+            "description": "Treat query as a regular expression (it must contain 3+ literal characters).",
+            "type": "boolean"
+          },
+          "objectType": {
+            "description": "Only search this element type.",
+            "type": "string",
+            "enum": [
+              "Class",
+              "Table",
+              "Form",
+              "DataEntity",
+              "View",
+              "Map",
+              "Query"
+            ]
+          },
+          "objectName": {
+            "description": "Only search this element.",
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "default": 50,
+            "description": "Matching lines returned.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "query"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -1660,11 +1712,12 @@
     "type": "function",
     "function": {
       "name": "analyze_sod_conflicts",
-      "description": "Check indexed roles against segregation-of-duties rules (pairs of duties that must not be held together). Each role is flattened through sub-roles and extensions. Checks all indexed roles unless roles is given. Static analysis of the AOT only: it does not see user-role assignments in an environment. To compare two roles use diff_roles.",
+      "description": "Check indexed roles against segregation-of-duties rules (duty pairs that must not be held together): your own rules, built-in presets (vendor master vs payment, PO create vs approve, GL journal create vs post...), or both. Roles are flattened through sub-roles and extensions; all roles unless roles is given. AOT only, no user assignments. To compare two roles use diff_roles.",
       "parameters": {
         "type": "object",
         "properties": {
           "rules": {
+            "description": "Your own rules: pairs of duty names.",
             "minItems": 1,
             "maxItems": 200,
             "type": "array",
@@ -1688,6 +1741,28 @@
               ]
             }
           },
+          "presets": {
+            "description": "Built-in presets, or \"all\": vendor-master-vs-payment (Vendor master or bank data vs vendor payment); po-create-vs-approve (Create purchase orders vs approve them); goods-receipt-vs-payment (Receive goods vs pay vendors); vendor-invoice-create-vs-approve (Enter vendor invoices vs approve them); payment-prepare-vs-release (Prepare payments vs release them); customer-master-vs-refund (Customer master or bank data vs customer refunds); credit-note-create-vs-post (Create credit notes vs approve or post them); gl-journal-create-vs-post (Enter general journals vs post them); bank-setup-vs-payment-release (Bank and payment setup vs payment release); role-assignment-vs-approval (Assign security roles vs approve transactions). Each side is matched to indexed duties by name and label; the result lists the duties each side resolved to, and a side no indexed duty matches is reported, not guessed.",
+            "minItems": 1,
+            "maxItems": 11,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "all",
+                "vendor-master-vs-payment",
+                "po-create-vs-approve",
+                "goods-receipt-vs-payment",
+                "vendor-invoice-create-vs-approve",
+                "payment-prepare-vs-release",
+                "customer-master-vs-refund",
+                "credit-note-create-vs-post",
+                "gl-journal-create-vs-post",
+                "bank-setup-vs-payment-release",
+                "role-assignment-vs-approval"
+              ]
+            }
+          },
           "roles": {
             "maxItems": 2000,
             "type": "array",
@@ -1702,9 +1777,6 @@
             "maximum": 2000
           }
         },
-        "required": [
-          "rules"
-        ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     }

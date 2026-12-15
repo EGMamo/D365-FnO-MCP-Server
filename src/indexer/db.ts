@@ -12,6 +12,8 @@ import { createBpSchema } from './bpFindings.js';
 import { searchGlossary } from './glossary.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
+import { createMethodSourceSchema, type MethodSourceRow } from './methodSource.js';
+import { createObjectRankSchema } from './objectRank.js';
 
 export type Database = DatabaseSync;
 
@@ -317,6 +319,12 @@ export function openDb(dbPath: string): Database {
   if (!labelSourceCols.has('file_size')) db.exec(`ALTER TABLE ax_label_sources ADD COLUMN file_size INTEGER`);
   const objectCols = new Set((prepareCached(db, `PRAGMA table_info(ax_objects)`).all() as { name: string }[]).map((c) => c.name));
   if (!objectCols.has('file_size')) db.exec(`ALTER TABLE ax_objects ADD COLUMN file_size INTEGER`);
+  // The object an extension extends (B1); NULL for other objects. Filled once from the names of existing rows.
+  if (!objectCols.has('extends_object')) {
+    db.exec(`ALTER TABLE ax_objects ADD COLUMN extends_object TEXT`);
+    db.exec(`UPDATE ax_objects SET extends_object = substr(name, 1, instr(name, '.') - 1)
+      WHERE type LIKE '%Extension' AND instr(name, '.') > 1`);
+  }
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_ax_objects_name_nocase ON ax_objects(name COLLATE NOCASE, type, name);
@@ -361,6 +369,8 @@ export function openDb(dbPath: string): Database {
   createReleasePlanSchema(db);
   createDocsSchema(db);
   createBpSchema(db);
+  createMethodSourceSchema(db);
+  createObjectRankSchema(db);
 
   return db;
   } catch (err) {
@@ -442,6 +452,12 @@ export const META_KEYS = {
   trigramVersion: 'trigram_version',
   /** The label languages ax_labels_tri holds, as JSON (D365_INDEX_SEARCH_LANGUAGES of the run that filled it). */
   trigramLanguages: 'trigram_languages',
+  /** METHOD_SOURCE_VERSION once every element with code has its ax_method_source rows (src/indexer/methodSource.ts). */
+  methodSourceVersion: 'method_source_version',
+  /** JSON list of the types whose element XML a snapshot left out (D365_SNAPSHOT_DROP_RAW_XML); absent when none. */
+  rawXmlDropped: 'raw_xml_dropped_types',
+  /** OBJECT_RANK_VERSION once ax_object_rank is filled (src/indexer/objectRank.ts). */
+  objectRankVersion: 'object_rank_version',
 } as const;
 
 /** What get_index_stats counts. */
@@ -543,20 +559,31 @@ export interface XrefInput {
   xrefKind: string;
 }
 
+/**
+ * The object an extension extends: extension files are named `<Base>.<Suffix>` (CustTable.Contoso). Null for an
+ * object that is not an extension, or an extension named without a dot.
+ */
+export function extendsObjectOf(type: string, name: string): string | null {
+  if (!type.endsWith('Extension')) return null;
+  const dot = name.indexOf('.');
+  return dot > 0 ? name.slice(0, dot) : null;
+}
+
 export function upsertObject(db: Database, obj: ObjectInput): number | bigint {
   invalidateIndexCounts(db);
   const stmt = prepareCached(db, `
-    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime, extends_object)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(type, name) DO UPDATE SET
       package = excluded.package,
       model = excluded.model,
       file_path = excluded.file_path,
       raw_xml = excluded.raw_xml,
-      file_mtime = excluded.file_mtime
+      file_mtime = excluded.file_mtime,
+      extends_object = excluded.extends_object
     RETURNING id
   `);
-  const result = stmt.get(obj.type, obj.name, obj.package, obj.model || '', obj.file_path, obj.raw_xml, obj.file_mtime) as { id: number | bigint };
+  const result = stmt.get(obj.type, obj.name, obj.package, obj.model || '', obj.file_path, obj.raw_xml, obj.file_mtime, extendsObjectOf(obj.type, obj.name)) as { id: number | bigint };
   return result.id;
 }
 
@@ -654,6 +681,8 @@ export interface DataSourceInput {
 export interface ControlInput {
   name: string;
   type?: string;
+  /** The control it sits under when that is not its list's parent (a form extension adds controls under base controls). */
+  parent?: string;
   children?: ControlInput[];
 }
 
@@ -826,14 +855,15 @@ export function createIndexWriter(db: Database) {
     `SELECT source_file, file_mtime, label_count, file_size FROM ax_label_sources WHERE source_file = ?`
   );
   const upsertObjectStmt = prepareCached(db, `
-    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime, extends_object)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(type, name) DO UPDATE SET
       package = excluded.package,
       model = excluded.model,
       file_path = excluded.file_path,
       raw_xml = excluded.raw_xml,
-      file_mtime = excluded.file_mtime
+      file_mtime = excluded.file_mtime,
+      extends_object = excluded.extends_object
     RETURNING id
   `);
   const updateObjectMtime = prepareCached(db, `UPDATE ax_objects SET file_mtime = ?, file_size = ? WHERE id = ?`);
@@ -895,7 +925,7 @@ export function createIndexWriter(db: Database) {
     deleteFormControls.run(objectId);
     const walk = (list: ControlInput[], parent: string) => {
       for (const c of list) {
-        insertFormControl.run(objectId, c.name, c.type || '', parent);
+        insertFormControl.run(objectId, c.name, c.type || '', c.parent ?? parent);
         if (c.children && c.children.length > 0) walk(c.children, c.name);
       }
     };
@@ -978,6 +1008,9 @@ export function createIndexWriter(db: Database) {
     }
   };
 
+  const deleteMethodSources = prepareCached(db, `DELETE FROM ax_method_source WHERE object_id = ?`);
+  const insertMethodSource = prepareCached(db, `INSERT INTO ax_method_source
+    (object_id, kind, ord, method_name, owner_kind, owner_name, owner_type, source, line_offset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const deleteLabelRefs = prepareCached(db, `DELETE FROM ax_label_refs WHERE object_id = ?`);
   const insertLabelRef = prepareCached(db, `INSERT INTO ax_label_refs (object_id, label_id, method, line) VALUES (?, ?, ?, ?)`);
   const insertLabelRefs = (objectId: number | bigint, refs: LabelRefInput[]) => {
@@ -1063,7 +1096,8 @@ export function createIndexWriter(db: Database) {
         obj.model || '',
         obj.file_path,
         obj.raw_xml,
-        obj.file_mtime
+        obj.file_mtime,
+        extendsObjectOf(obj.type, obj.name)
       ) as { id: number | bigint };
       return result.id;
     },
@@ -1099,6 +1133,13 @@ export function createIndexWriter(db: Database) {
     },
     upsertLabelRefs(objectId: number | bigint, refs: LabelRefInput[]): void {
       insertLabelRefs(objectId, refs || []);
+    },
+    /** Replaces the object's ax_method_source rows. */
+    upsertMethodSources(objectId: number | bigint, rows: MethodSourceRow[]): void {
+      deleteMethodSources.run(objectId);
+      for (const r of rows) {
+        insertMethodSource.run(objectId, r.kind, r.ord, r.method, r.ownerKind, r.ownerName, r.ownerType, r.source, r.line);
+      }
     },
     upsertLabels(labels: LabelInput[], sourceFile: string): void {
       if (!labels || labels.length === 0) {

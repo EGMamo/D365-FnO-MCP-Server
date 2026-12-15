@@ -86,6 +86,13 @@ their external dependencies.
   because label writes, not parsing, dominate it, so the full-corpus build barely moves. `scripts/bench/compare.mjs`
   now fails a full-size run over either ceiling. Incremental FTS (A4) stays out: the trigram rebuild after a full
   run is about 0.5 s.
+- Wave 3, `npm run bench` at 50,000 objects / 2,000,000 labels, master `e145326` against the Wave 3 branch on the
+  same machine (Apple, 12 cores, Node 26, 2026-12-15): `find_field_access` p50 26.5 ms to 17.6 ms (method source
+  index), `search_code` p50 6.9 ms (new), `search_labels` 0.29 ms (unchanged, under 100 ms), other tools within
+  noise. Bundle 354.8 to 363.1 MiB with `ax_method_source`, `ax_source_tri` and `ax_object_rank` (339.5 MiB with
+  `D365_SNAPSHOT_DROP_RAW_XML=1`), working index 1,095 to 1,108 MiB; both ceilings hold. Full build 12.3 s to
+  11.6 s, no-op 0.96 s to 0.91 s. The synthetic corpus has small methods: a real SDK's method source and its trigram
+  index are a larger share of the bundle; measure before turning the XML drop on or off for a hosted profile.
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 
@@ -123,7 +130,8 @@ their external dependencies.
 - `search_symbols` `explain` option (default off, output unchanged): each hit states whether it
   matched exactly, by name prefix, by name substring, or on another indexed token, and why that
   places it where it is. This restates the existing ordering (exact name, then full-text rank); it
-  adds no type weighting, popularity or package tiering, so the C-track ranking work remains.
+  adds no type weighting, popularity or package tiering of its own. Wave 3 (C2) adds an advisory `score` and `why`
+  per hit from `ax_object_rank` (declared references, compiled usages, core package); the order is unchanged.
 
 - Bench now includes labels. Synthetic, disk-backed, this machine: 20,000 objects / 100,000 label
   rows rebuild object FTS in 38 ms and label FTS in 97 ms; 100,000 objects / 500,000 label rows
@@ -174,7 +182,7 @@ it does not establish full-SDK, disk-backed, concurrent, or end-to-end tool late
 
 | Requirement | What remains |
 |---|---|
-| Dependency security | The 2026-10-30 lockfile refresh resolved the current transitive advisories: `@azure/identity` 4.14.1 / `@azure/msal-node` 7.1.2 (GHSA-xcx6-jx8p-x3h5), `body-parser` 2.4.0 (GHSA-27r3-jxmh-p828), `@hono/node-server` 2.1.5 (GHSA-rmxm-3fg6-px4f), `fast-uri` 3.1.9 (GHSA-w74x-v6f9-j3xg, GHSA-xhq7-xmqj-769h, GHSA-wjr9-j795-jxcr, GHSA-333x-w4r6-6crp), `ip-address` 10.7.5 (GHSA-rxp7-6hxx-x8q5), and `qs` 6.17.1 (GHSA-6pq8-jhm2-2vcw). On 2026-11-05, `glob` moved to 14.0.3 (GHSA-3g3m-2fjr-6pw4) and an npm override pins `minimatch` to 11.0.4 for `glob`, ESLint and typescript-eslint (GHSA-g3hv-75wg-m249). Both full and production-only npm audits report 0 vulnerabilities. The earlier `tedious` 20.3.7 fix for GHSA-hp3w-g68c-fv3c remains in place. CI keeps gating runtime dependencies on high/critical, and Dependabot covers new advisories. |
+| Dependency security | The 2026-10-30 lockfile refresh resolved the current transitive advisories: `@azure/identity` 4.14.1 / `@azure/msal-node` 7.1.2 (GHSA-xcx6-jx8p-x3h5), `body-parser` 2.4.0 (GHSA-27r3-jxmh-p828), `@hono/node-server` 2.1.5 (GHSA-rmxm-3fg6-px4f), `fast-uri` 3.1.9 (GHSA-w74x-v6f9-j3xg, GHSA-xhq7-xmqj-769h, GHSA-wjr9-j795-jxcr, GHSA-333x-w4r6-6crp), `ip-address` 10.7.5 (GHSA-rxp7-6hxx-x8q5), and `qs` 6.17.1 (GHSA-6pq8-jhm2-2vcw). On 2026-11-05, `glob` moved to 14.0.3 (GHSA-3g3m-2fjr-6pw4) and an npm override pins `minimatch` to 11.0.4 for `glob`, ESLint and typescript-eslint (GHSA-g3hv-75wg-m249). Both full and production-only npm audits report 0 vulnerabilities. `tedious` is at 20.4.4 (GHSA-2mw9-3rwf-qwcg, 2026-12-15), which also keeps the earlier GHSA-hp3w-g68c-fv3c fix. CI keeps gating runtime dependencies on high/critical, and Dependabot covers new advisories. |
 | Deployment | Run Linux/Windows Node 24 CI, container smoke tests, infrastructure checks, and staged hosted startup/rollback under the actual deployment identity. |
 | Live integrations | Run the opt-in read-only DynamicsXrefDB contract against an authorized development database; validate generated X++ through the Finance Operations compiler. |
 | Semantic guidance | Install the configured embedding model and run the three skipped semantic tests plus a representative relevance evaluation. Header validation alone is insufficient. |

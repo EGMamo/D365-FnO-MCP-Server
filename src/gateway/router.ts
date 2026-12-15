@@ -40,6 +40,7 @@ export const MERGE_TOOL_NAMES: readonly string[] = [
   'get_table_schema',
   'get_class_hierarchy',
   'find_field_access',
+  'search_code',
   'find_references',
   'find_extensions',
   'find_message_source',

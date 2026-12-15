@@ -4,6 +4,14 @@ appliesTo:
 match:
   names: ['SalesOrderHeader*Entity', 'SalesOrderLine*Entity', 'SalesTableType*', 'SalesLineType*', 'ExcelPackage', 'FileUpload*']
 note: "Check whether a Data management import project on the standard sales order header and line entities already covers the Excel file before writing code. In custom X++, create orders through SalesTable and SalesLine init methods and SalesLine.createLine, one order per transaction, and keep the uploaded file in storage the batch can read."
+rank:
+  prefer:
+    - { field: name, pattern: 'SalesTable' }
+    - { field: name, pattern: 'SalesLine' }
+    - { field: name, pattern: 'SalesOrderHeaderV2Entity' }
+    - { field: name, pattern: 'SalesOrderLineV2Entity' }
+    - { field: name, pattern: 'CustPackingSlipJour' }
+    - { field: name, pattern: 'CustInvoiceJour' }
 ---
 # Sales Orders from an Excel File
 

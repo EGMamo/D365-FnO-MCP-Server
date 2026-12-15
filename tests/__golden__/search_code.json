@@ -1,0 +1,229 @@
+[
+  {
+    "args": {
+      "query": "AccountNum"
+    },
+    "content": [
+      {
+        "query": "AccountNum",
+        "regex": false,
+        "matches": [
+          {
+            "object": "GoldCustEventHandlers",
+            "type": "Class",
+            "method": "GoldCustTable_Post_insert",
+            "line": 6,
+            "fileLine": 18,
+            "excerpt": "info(custTable.AccountNum);"
+          },
+          {
+            "object": "GoldCustEventHandlers",
+            "type": "Class",
+            "method": "GoldCustPosting_posted",
+            "line": 3,
+            "fileLine": 26,
+            "excerpt": "public static void GoldCustPosting_posted(GoldCustAccount _accountNum, EventHandlerResult _result)"
+          },
+          {
+            "object": "GoldCustPosting",
+            "type": "Class",
+            "method": "classDeclaration",
+            "line": 4,
+            "fileLine": 8,
+            "excerpt": "delegate void posted(GoldCustAccount _accountNum, EventHandlerResult _result)"
+          },
+          {
+            "object": "GoldCustPosting",
+            "type": "Class",
+            "method": "post",
+            "line": 5,
+            "fileLine": 29,
+            "excerpt": "GoldCustTable custTable = GoldCustTable::find(accountNum);"
+          },
+          {
+            "object": "GoldCustPosting",
+            "type": "Class",
+            "method": "post",
+            "line": 13,
+            "fileLine": 37,
+            "excerpt": "where custTrans.AccountNum == accountNum"
+          },
+          {
+            "object": "GoldCustPosting",
+            "type": "Class",
+            "method": "post",
+            "line": 18,
+            "fileLine": 42,
+            "excerpt": "where checkTable.AccountNum == custTrans.AccountNum;"
+          },
+          {
+            "object": "GoldCustPosting",
+            "type": "Class",
+            "method": "post",
+            "line": 24,
+            "fileLine": 48,
+            "excerpt": "this.posted(accountNum, new EventHandlerResult());"
+          },
+          {
+            "object": "GoldCustPosting",
+            "type": "Class",
+            "method": "copyTrans",
+            "line": 8,
+            "fileLine": 61,
+            "excerpt": "where source.AccountNum == _from"
+          },
+          {
+            "object": "GoldCustPosting",
+            "type": "Class",
+            "method": "copyTrans",
+            "line": 11,
+            "fileLine": 64,
+            "excerpt": "target.AccountNum = accountNum;"
+          },
+          {
+            "object": "GoldCustPostingBase",
+            "type": "Class",
+            "method": "classDeclaration",
+            "line": 4,
+            "fileLine": 8,
+            "excerpt": "GoldCustAccount accountNum;"
+          },
+          {
+            "object": "GoldCustPostingBase",
+            "type": "Class",
+            "method": "parmAccountNum",
+            "line": 2,
+            "fileLine": 15,
+            "excerpt": "public GoldCustAccount parmAccountNum(GoldCustAccount _accountNum = accountNum)"
+          },
+          {
+            "object": "GoldCustPostingBase",
+            "type": "Class",
+            "method": "parmAccountNum",
+            "line": 4,
+            "fileLine": 17,
+            "excerpt": "accountNum = _accountNum;"
+          },
+          {
+            "object": "GoldCustPostingBase",
+            "type": "Class",
+            "method": "parmAccountNum",
+            "line": 5,
+            "fileLine": 18,
+            "excerpt": "return accountNum;"
+          },
+          {
+            "object": "GoldCustPosting_GoldenExt_Extension",
+            "type": "Class",
+            "method": "post",
+            "line": 4,
+            "fileLine": 17,
+            "excerpt": "info(strFmt(\"@GoldLabels:CustBlocked\", this.parmAccountNum()));"
+          },
+          {
+            "object": "GoldCustTable",
+            "type": "Table",
+            "method": "find",
+            "line": 2,
+            "fileLine": 12,
+            "excerpt": "public static GoldCustTable find(GoldCustAccount _accountNum, boolean _forUpdate = false)"
+          },
+          {
+            "object": "GoldCustTable",
+            "type": "Table",
+            "method": "find",
+            "line": 6,
+            "fileLine": 16,
+            "excerpt": "if (_accountNum)"
+          },
+          {
+            "object": "GoldCustTable",
+            "type": "Table",
+            "method": "find",
+            "line": 10,
+            "fileLine": 20,
+            "excerpt": "where custTable.AccountNum == _accountNum;"
+          },
+          {
+            "object": "GoldCustTable",
+            "type": "Table",
+            "method": "validateWrite",
+            "line": 8,
+            "fileLine": 35,
+            "excerpt": "ret = checkFailed(strFmt(\"@GoldLabels:CustBlocked\", this.AccountNum));"
+          },
+          {
+            "object": "GoldCustTable",
+            "type": "Table",
+            "method": "insert",
+            "line": 6,
+            "fileLine": 48,
+            "excerpt": "this.Name = this.AccountNum;"
+          }
+        ],
+        "methodsMatched": 11,
+        "truncated": false,
+        "notes": []
+      }
+    ]
+  },
+  {
+    "args": {
+      "query": "select\\s+firstonly",
+      "regex": true,
+      "limit": 5
+    },
+    "content": [
+      {
+        "query": "select\\s+firstonly",
+        "regex": true,
+        "matches": [
+          {
+            "object": "GoldCustPosting",
+            "type": "Class",
+            "method": "post",
+            "line": 17,
+            "fileLine": 41,
+            "excerpt": "select firstonly checkTable"
+          },
+          {
+            "object": "GoldCustTable",
+            "type": "Table",
+            "method": "find",
+            "line": 9,
+            "fileLine": 19,
+            "excerpt": "select firstonly custTable"
+          }
+        ],
+        "methodsMatched": 2,
+        "truncated": false,
+        "notes": []
+      }
+    ]
+  },
+  {
+    "args": {
+      "query": "select|update",
+      "regex": true
+    },
+    "isError": true,
+    "content": [
+      "A regex needs 3 or more literal characters that every match contains (outside groups, classes and alternatives), e.g. \"CustTable::find\\(\", so the index can narrow the search. Split an alternation into separate searches."
+    ]
+  },
+  {
+    "args": {
+      "query": "no such text anywhere"
+    },
+    "content": [
+      {
+        "query": "no such text anywhere",
+        "regex": false,
+        "matches": [],
+        "methodsMatched": 0,
+        "truncated": false,
+        "notes": []
+      }
+    ]
+  }
+]

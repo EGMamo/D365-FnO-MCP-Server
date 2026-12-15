@@ -255,7 +255,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Owner-routed | `create_table_extension` | By `targetTable`. |
 | Owner-routed | `create_event_handler` | By `targetName` among the given `targetType` or Table and Class. |
 | Owner-routed | `create_form_event_handler` | By `formName`. |
-| Merged | `search_symbols` | Local and hosted hits in one list, one row per type and name with the local row winning, ordered exact name, prefix, substring, other (the classes `explain` reports), local first within a class, then cut to `limit`. With `explain`, local rows get `match` and `explanation` too. |
+| Merged | `search_symbols` | Local and hosted hits in one list, one row per type and name with the local row winning, ordered exact name, prefix, substring, other (the classes `explain` reports), local first within a class, then cut to `limit`. With `explain`, local rows get `match` and `explanation` too, and an advisory `score` and `why` from the custom index's own ranks; hosted rows keep the hosted ones. The two are counted in different indexes and are not comparable: the order above is canonical and the score never reorders. |
 | Merged | `list_objects` | One page from each side, sorted by type and name within the page. A `package` that the custom index holds is answered locally and not sent upstream. See [Known gaps](#known-gaps). |
 | Merged | `list_packages`, `list_models` | Union by name, sorted by name. A name on both sides gets the sum of the two `objectCount` values and `source: "both"`. |
 | Merged | `search_labels`, `search_labels_fts` | Local labels first, then hosted; one row per label id and language (language compared without regard to case) with the local row winning; cut to `limit`. |
@@ -263,6 +263,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Merged | `get_table_schema` | A table in the custom index is answered locally. For a standard table: the hosted schema, plus `localExtensions` (fields that custom table extensions add) and the custom objects that reference the table merged into `xrefs`. |
 | Merged | `get_class_hierarchy` | A class in the custom index is answered locally. For a standard class: the hosted answer plus custom subclasses merged into `children`. |
 | Merged | `find_field_access` | The hosted scan of standard X++ plus a local scan of custom X++, which is where code that reads or writes a standard field lives. One report; counts are added and every access row is tagged. |
+| Merged | `search_code` | Custom X++ is searched only in the local index and standard X++ by the hosted server. Local matches first, then hosted ones, cut to `limit`; a hosted match in an object the custom index also holds (an overlayered object) is dropped. Every match is tagged. The query goes upstream only when it passes the privacy checks: a private name or pasted X++ keeps the search local. |
 | Merged | `find_references` | Union of the hosted list and the custom objects that reference the same object, deduplicated, local first, cut to `limit`. |
 | Merged | `find_message_source` | Labels from both sides ranked by score (a custom label first on a tie, listed once per id and language), cut to `limit`. Each label also lists its usages in the local index ahead of the hosted ones, so custom code raising a standard label shows up. |
 | Merged | `find_extensions` | Custom extension classes and handlers from the local index first, then the hosted ones, deduplicated, cut to `limit`. The target counts as indexed when either side holds it. A hosted server without the tool leaves the local answer with a warning. |
@@ -364,8 +365,8 @@ Merged lists say which side each row came from.
 
 Local rows lose their numeric `id`: it is a row id of the local database and would collide with
 hosted ids. Rows inside merged whole-object answers are tagged too: `xrefs` and `localExtensions`
-of `get_table_schema`, `children` of `get_class_hierarchy`, the access rows of `find_field_access`
-and the dependents of `analyze_impact`. A table or class answered by the custom index alone is
+of `get_table_schema`, `children` of `get_class_hierarchy`, the access rows of `find_field_access`,
+the matches of `search_code` and the dependents of `analyze_impact`. A table or class answered by the custom index alone is
 that tool's own answer and carries no tags.
 
 Owner-routed and forwarded answers come from one side as that tool gives them, so they carry no
@@ -475,7 +476,7 @@ the hosted server for most tools, and those arguments can contain custom object 
 | `get_table_schema`, `get_class_hierarchy` | Only when the table or class is not in the custom index. |
 | `resolve_label`, `resolve_label_by_language` | Only when the label is not found locally. |
 | `list_objects` | Unless `package` names a package the custom index holds. |
-| `search_symbols`, `search_labels`, `search_labels_fts`, `find_references`, `find_usages`, `find_field_access`, `analyze_impact` | Always, even when the name is a custom object. |
+| `search_symbols`, `search_labels`, `search_labels_fts`, `find_references`, `find_usages`, `find_field_access`, `search_code`, `analyze_impact` | Always, even when the name is a custom object (a query with a private name or pasted X++ is not sent). |
 | `list_packages`, `list_models` | Always, with no arguments. |
 | `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source`, `convert_security_customizations`, any call with custom content | Never. |
 
