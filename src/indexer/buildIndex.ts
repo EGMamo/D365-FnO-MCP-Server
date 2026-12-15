@@ -2,6 +2,8 @@ import type { Database } from './db.js';
 import { compareCollisionCandidates, parseLabelFileName, scanPackagesDir, type ScanOptions, type ScannedFile } from './scanner.js';
 import * as dbUtils from './db.js';
 import * as parser from './parser.js';
+import * as trigram from './trigram.js';
+import { runtimeTuning } from '../runtimeTuning.js';
 import { getUsageSnapshotStatus } from './xrefUsage.js';
 import { extensionBaseName } from '../security/model.js';
 import fs from 'fs/promises';
@@ -256,6 +258,21 @@ export async function buildIndex(
   if (rebuildObjectFts || rebuildLabelFts) dbUtils.setMeta(db, dbUtils.META_KEYS.ftsPending, '1');
   if (rebuildObjectFts) dbUtils.dropObjectFtsTriggers(db);
   if (rebuildLabelFts) dbUtils.dropLabelFtsTriggers(db);
+
+  // Trigram substring indexes (src/indexer/trigram.ts) follow the FTS tables: rebuilt in full after a run that
+  // rewrites most rows (or changes D365_INDEX_SEARCH_LANGUAGES), kept current by triggers otherwise. Readers ignore
+  // them while the marker is cleared.
+  const searchLanguages = runtimeTuning().D365_INDEX_SEARCH_LANGUAGES;
+  trigram.createTrigramTables(db);
+  const trigramReady = dbUtils.getMeta(db, dbUtils.META_KEYS.trigramVersion) === String(trigram.TRIGRAM_VERSION);
+  const languagesChanged = JSON.stringify(trigram.recordedTrigramLanguages(db)) !== JSON.stringify(searchLanguages);
+  const rebuildLabelTrigram = rebuildLabelFts || !trigramReady || languagesChanged;
+  const rebuildNameTrigram = rebuildObjectFts || !trigramReady;
+  if (rebuildLabelTrigram || rebuildNameTrigram) trigram.clearTrigramReady(db);
+  if (rebuildLabelTrigram) trigram.dropLabelTrigramTriggers(db);
+  else trigram.createLabelTrigramTriggers(db, searchLanguages);
+  if (rebuildNameTrigram) trigram.dropNameTrigramTriggers(db);
+  else trigram.createNameTrigramTriggers(db);
 
   // Older indexes keyed labels differently; drop them so every label file is read again.
   if (relabel) {
@@ -754,6 +771,18 @@ export async function buildIndex(
     dbUtils.setMeta(db, dbUtils.META_KEYS.ftsPending, '0');
   } else {
     logger.info('Skipping FTS rebuild; changed rows were updated in place');
+  }
+  if (rebuildLabelTrigram || rebuildNameTrigram) {
+    logger.info('Rebuilding trigram indexes', { labels: rebuildLabelTrigram, names: rebuildNameTrigram, languages: searchLanguages });
+    if (rebuildLabelTrigram) {
+      trigram.rebuildLabelTrigram(db, searchLanguages);
+      trigram.createLabelTrigramTriggers(db, searchLanguages);
+    }
+    if (rebuildNameTrigram) {
+      trigram.rebuildNameTrigram(db);
+      trigram.createNameTrigramTriggers(db);
+    }
+    trigram.markTrigramReady(db, searchLanguages);
   }
 
   stats.durationMs = Date.now() - startTime;

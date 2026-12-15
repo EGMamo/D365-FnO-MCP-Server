@@ -11,6 +11,7 @@ import { createDocsSchema } from './docs.js';
 import { createBpSchema } from './bpFindings.js';
 import { searchGlossary } from './glossary.js';
 import { runtimeTuning } from '../runtimeTuning.js';
+import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
 
 export type Database = DatabaseSync;
 
@@ -431,6 +432,10 @@ export const META_KEYS = {
    * snapshot is normalized; removed by every write to objects or labels, so a missing key means "count live".
    */
   indexCounts: 'index_counts',
+  /** TRIGRAM_VERSION once ax_labels_tri and ax_names_tri are filled and kept current (src/indexer/trigram.ts). */
+  trigramVersion: 'trigram_version',
+  /** The label languages ax_labels_tri holds, as JSON (D365_INDEX_SEARCH_LANGUAGES of the run that filled it). */
+  trigramLanguages: 'trigram_languages',
 } as const;
 
 /** What get_index_stats counts. */
@@ -1260,17 +1265,7 @@ export function searchLabelsFts(
   language?: string,
   limit: number = 20
 ): LabelHit[] {
-  const likeSearch = (): LabelHit[] => {
-    let sql = `SELECT label_id, language, value FROM ax_labels WHERE value LIKE ? ESCAPE '\\'`;
-    const params: SQLInputValue[] = [likeContains(query)];
-    if (language) {
-      sql += ` AND language = ? COLLATE NOCASE`;
-      params.push(language);
-    }
-    sql += ` LIMIT ?`;
-    params.push(limit);
-    return prepareCached(db, sql).all(...params) as unknown as LabelHit[];
-  };
+  const likeSearch = (): LabelHit[] => searchLabelsSubstring(db, query, language, limit);
 
   // Any letter or digit, not only ASCII: LIKE ignores case for ASCII alone, so a Cyrillic or
   // Greek query has to reach FTS5 (whose tokenizer folds case in every script) to match.
@@ -1393,15 +1388,7 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
   }
   if (rows.length > 0) return rows;
 
-  let likeSql = `SELECT name, type, package, id FROM ax_objects WHERE name LIKE ? ESCAPE '\\'`;
-  const likeParams: SQLInputValue[] = [likeContains(query)];
-  if (type) {
-    likeSql += ` AND type = ?`;
-    likeParams.push(type);
-  }
-  likeSql += ` ORDER BY length(name), name LIMIT ?`;
-  likeParams.push(limit);
-  const named = prepareCached(db, likeSql).all(...likeParams);
+  const named = searchNamesSubstring(db, query, type, limit);
   if (named.length > 0) return named;
   const members = searchMembers(db, query, type, limit);
   if (members.length > 0) return members;
