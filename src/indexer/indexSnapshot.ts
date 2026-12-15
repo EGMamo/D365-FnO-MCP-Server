@@ -89,6 +89,12 @@ function verifySnapshot(dbFile: string, expectedObjects: number, integrityCheck:
   try {
     const verdict = Object.values(db.prepare(`PRAGMA ${pragma}`).get() as Record<string, string>)[0];
     if (verdict !== 'ok') throw new Error(`SQLite ${pragma} reported: ${verdict}`);
+    // A capability marker must match the data: a bundle that claims trigram indexes has both tables.
+    const marker = db.prepare(`SELECT value FROM ax_meta WHERE key = 'trigram_version'`).get() as { value: string } | undefined;
+    if (marker) {
+      const tables = db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('ax_labels_tri', 'ax_names_tri')`).get() as { n: number };
+      if (Number(tables.n) !== 2) throw new Error('The copied index records trigram_version but lacks its trigram tables.');
+    }
     const count = Number((db.prepare('SELECT COUNT(*) AS n FROM ax_objects').get() as { n: number | bigint }).n);
     if (count !== expectedObjects) {
       throw new Error(`The copied index has ${count} objects but the source reported ${expectedObjects}.`);
