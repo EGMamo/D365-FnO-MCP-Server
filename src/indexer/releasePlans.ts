@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Database } from './db.js';
+import { prepareCached } from './db.js';
 
 /**
  * Microsoft release plans (releaseplans.microsoft.com), stored locally so the
@@ -190,12 +191,12 @@ export function publishReleasePlans(db: Database, origin: string, plans: Release
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec('DELETE FROM ax_release_plans; DELETE FROM ax_release_plan_imports;');
-    const insert = db.prepare('INSERT INTO ax_release_plans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insert = prepareCached(db, 'INSERT INTO ax_release_plans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const p of unique) {
       insert.run(p.plan_id, p.product, p.feature_name, p.investment_area, p.business_value, p.feature_details,
         p.enabled_for, p.early_access_date, p.public_preview_date, p.ga_date, p.preview_wave, p.ga_wave, p.last_updated);
     }
-    db.prepare('INSERT INTO ax_release_plan_imports VALUES (1, ?, ?, ?, ?)').run(
+    prepareCached(db, 'INSERT INTO ax_release_plan_imports VALUES (1, ?, ?, ?, ?)').run(
       origin, new Date().toISOString(), unique.length, JSON.stringify(products)
     );
     db.exec('COMMIT');

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import fs from 'fs';
 import type { AxParam, AxRelationConstraint } from './parser.js';
 import type { ExtensionPoint } from '../xpp/extensionPoints.js';
@@ -10,23 +10,69 @@ import { createReleasePlanSchema } from './releasePlans.js';
 import { createDocsSchema } from './docs.js';
 import { createBpSchema } from './bpFindings.js';
 import { searchGlossary } from './glossary.js';
+import { runtimeTuning } from '../runtimeTuning.js';
 
 export type Database = DatabaseSync;
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync: NodeDatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 
-/** Opens a finalized deployment index without creating or migrating any schema. */
+/** Prepared statements kept per connection (prepareCached); the least recently used one is dropped beyond this. */
+export const STATEMENT_CACHE_SIZE = 256;
+
 /**
- * Connection-level read tuning: a 64 MB page cache, memory-mapped reads, in-memory temp tables
- * and a wait instead of an immediate SQLITE_BUSY. None of these change the file or its contents.
+ * Per-connection statement caches. A `node:sqlite` statement belongs to the connection that prepared it, and the
+ * hybrid gateway holds several connections at once (the custom index and the layered `:memory:` one), so the
+ * cache is keyed by connection and dies with it; never a module-wide map of SQL to statement.
+ */
+const statementCaches = new WeakMap<Database, Map<string, StatementSync>>();
+
+/**
+ * `prepareCached(db, sql)`, reusing the statement this connection prepared for the same SQL text. The cache is a bounded
+ * LRU (STATEMENT_CACHE_SIZE), so SQL built per call (an `IN (?, ?, ...)` list of varying length) cannot grow it.
+ *
+ * A cached statement is shared by every caller with the same SQL text. `.all()`, `.get()` and `.run()` finish before
+ * they return, so that is safe; `.iterate()` is not: a nested caller running the same SQL would reset the open
+ * iterator. Do not `.iterate()` a cached statement; use `db.prepare` for that.
+ */
+export function prepareCached(db: Database, sql: string): StatementSync {
+  let cache = statementCaches.get(db);
+  if (cache === undefined) {
+    cache = new Map();
+    statementCaches.set(db, cache);
+  }
+  const hit = cache.get(sql);
+  if (hit !== undefined) {
+    // Move to the most recently used end.
+    cache.delete(sql);
+    cache.set(sql, hit);
+    return hit;
+  }
+  const statement = db.prepare(sql);
+  cache.set(sql, statement);
+  if (cache.size > STATEMENT_CACHE_SIZE) cache.delete(cache.keys().next().value as string);
+  return statement;
+}
+
+/** Statements cached for `db` (tests). */
+export function cachedStatementCount(db: Database): number {
+  return statementCaches.get(db)?.size ?? 0;
+}
+
+/**
+ * Connection-level read tuning: a page cache (D365_SQLITE_CACHE_MB, default 64), memory-mapped reads
+ * (D365_SQLITE_MMAP_MB, default 256), in-memory temp tables and a wait instead of an immediate SQLITE_BUSY.
+ * None of these change the file or its contents.
  */
 function applyReadTuning(db: Database): void {
+  const { D365_SQLITE_CACHE_MB: cacheMb, D365_SQLITE_MMAP_MB: mmapMb } = runtimeTuning();
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA temp_store = MEMORY');
-  db.exec('PRAGMA cache_size = -65536');
-  db.exec('PRAGMA mmap_size = 268435456');
+  db.exec(`PRAGMA cache_size = ${-cacheMb * 1024}`);
+  db.exec(`PRAGMA mmap_size = ${mmapMb * 1024 * 1024}`);
 }
+
+/** Opens a finalized deployment index without creating or migrating any schema. */
 
 export function openDbReadOnly(dbPath: string): Database {
   const db = new NodeDatabaseSync(dbPath, { readOnly: true });
@@ -247,20 +293,20 @@ export function openDb(dbPath: string): Database {
 
   // Lightweight migrations for databases created by earlier versions.
   const fieldCols = new Set(
-    (db.prepare(`PRAGMA table_info(ax_fields)`).all() as { name: string }[]).map((c) => c.name)
+    (prepareCached(db, `PRAGMA table_info(ax_fields)`).all() as { name: string }[]).map((c) => c.name)
   );
   if (!fieldCols.has('data_source')) db.exec(`ALTER TABLE ax_fields ADD COLUMN data_source TEXT DEFAULT ''`);
   if (!fieldCols.has('data_field')) db.exec(`ALTER TABLE ax_fields ADD COLUMN data_field TEXT DEFAULT ''`);
 
   const labelCols = new Set(
-    (db.prepare(`PRAGMA table_info(ax_labels)`).all() as { name: string }[]).map((c) => c.name)
+    (prepareCached(db, `PRAGMA table_info(ax_labels)`).all() as { name: string }[]).map((c) => c.name)
   );
   if (!labelCols.has('source_file')) {
     db.exec(`ALTER TABLE ax_labels ADD COLUMN source_file TEXT NOT NULL DEFAULT ''`);
   }
 
   const labelSourceCols = new Set(
-    (db.prepare(`PRAGMA table_info(ax_label_sources)`).all() as { name: string }[]).map((c) => c.name)
+    (prepareCached(db, `PRAGMA table_info(ax_label_sources)`).all() as { name: string }[]).map((c) => c.name)
   );
   if (!labelSourceCols.has('label_count')) {
     db.exec(`ALTER TABLE ax_label_sources ADD COLUMN label_count INTEGER NOT NULL DEFAULT 0`);
@@ -383,14 +429,14 @@ export const META_KEYS = {
 } as const;
 
 export function setMeta(db: Database, key: string, value: string): void {
-  db.prepare(`
+  prepareCached(db, `
     INSERT INTO ax_meta (key, value, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
   `).run(key, value, new Date().toISOString());
 }
 
 export function getMeta(db: Database, key: string): string | null {
-  const row = db.prepare(`SELECT value FROM ax_meta WHERE key = ?`).get(key) as { value: string } | undefined;
+  const row = prepareCached(db, `SELECT value FROM ax_meta WHERE key = ?`).get(key) as { value: string } | undefined;
   return row?.value ?? null;
 }
 
@@ -429,7 +475,7 @@ export interface XrefInput {
 }
 
 export function upsertObject(db: Database, obj: ObjectInput): number | bigint {
-  const stmt = db.prepare(`
+  const stmt = prepareCached(db, `
     INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime)
     VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(type, name) DO UPDATE SET
@@ -468,12 +514,12 @@ export interface FieldInput {
 }
 
 export function upsertFields(db: Database, objectId: number | bigint, fields: FieldInput[]) {
-  const deleteStmt = db.prepare(`DELETE FROM ax_fields WHERE object_id = ?`);
+  const deleteStmt = prepareCached(db, `DELETE FROM ax_fields WHERE object_id = ?`);
   deleteStmt.run(objectId);
 
   if (!fields || fields.length === 0) return;
 
-  const insertStmt = db.prepare(`
+  const insertStmt = prepareCached(db, `
     INSERT INTO ax_fields (object_id, name, type, edt, label_id, mandatory, allow_edit, data_source, data_field)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
@@ -538,11 +584,11 @@ export interface ControlInput {
 }
 
 export function upsertProperties(db: Database, objectId: number | bigint, props: Record<string, unknown>) {
-  db.prepare(`DELETE FROM ax_properties WHERE object_id = ?`).run(objectId);
+  prepareCached(db, `DELETE FROM ax_properties WHERE object_id = ?`).run(objectId);
   const entries = Object.entries(props).filter(([, v]) => v !== undefined && v !== null && v !== '');
   if (entries.length === 0) return;
 
-  const stmt = db.prepare(
+  const stmt = prepareCached(db, 
     `INSERT INTO ax_properties (object_id, key, value) VALUES (?, ?, ?)
      ON CONFLICT(object_id, key) DO UPDATE SET value = excluded.value`
   );
@@ -555,12 +601,12 @@ export function upsertProperties(db: Database, objectId: number | bigint, props:
 }
 
 export function upsertMethods(db: Database, objectId: number | bigint, methods: MethodInput[]) {
-  const deleteStmt = db.prepare(`DELETE FROM ax_methods WHERE object_id = ?`);
+  const deleteStmt = prepareCached(db, `DELETE FROM ax_methods WHERE object_id = ?`);
   deleteStmt.run(objectId);
 
   if (!methods || methods.length === 0) return;
 
-  const insertStmt = db.prepare(`
+  const insertStmt = prepareCached(db, `
     INSERT INTO ax_methods (object_id, name, access_modifier, return_type, params, is_static, is_abstract)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
@@ -577,11 +623,11 @@ export function upsertMethods(db: Database, objectId: number | bigint, methods: 
 export function upsertLabels(db: Database, labels: LabelInput[], sourceFile: string = '') {
   if (sourceFile) {
     // Drop labels previously sourced from this file so removed entries don't linger.
-    db.prepare(`DELETE FROM ax_labels WHERE source_file = ?`).run(sourceFile);
+    prepareCached(db, `DELETE FROM ax_labels WHERE source_file = ?`).run(sourceFile);
   }
   if (!labels || labels.length === 0) return;
 
-  const insertStmt = db.prepare(`
+  const insertStmt = prepareCached(db, `
     INSERT INTO ax_labels (label_id, language, value, source_file)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(label_id, language) DO UPDATE SET
@@ -613,7 +659,7 @@ export function countObjectsWithPaths(existingPaths: Iterable<string>, scannedPa
 
 /** File paths of every currently indexed object, snapshotted before a scan. */
 export function listObjectPaths(db: Database): string[] {
-  return (db.prepare(`SELECT file_path FROM ax_objects`).all() as { file_path: string }[]).map(
+  return (prepareCached(db, `SELECT file_path FROM ax_objects`).all() as { file_path: string }[]).map(
     (row) => row.file_path
   );
 }
@@ -627,7 +673,7 @@ export interface PruneStats {
 /** Loads `paths` into a new temporary table, so a statement can compare indexed rows with them. */
 function createTempPathTable(db: Database, table: string, paths: Iterable<string>): void {
   db.exec(`DROP TABLE IF EXISTS temp.${table}; CREATE TEMP TABLE ${table} (path TEXT PRIMARY KEY) WITHOUT ROWID`);
-  const insert = db.prepare(`INSERT OR IGNORE INTO temp.${table} (path) VALUES (?)`);
+  const insert = prepareCached(db, `INSERT OR IGNORE INTO temp.${table} (path) VALUES (?)`);
   transaction(db, () => {
     for (const p of paths) insert.run(p);
   })();
@@ -646,7 +692,7 @@ export function prune(db: Database, seenObjectFiles: Set<string>, seenLabelFiles
   createTempPathTable(db, 'prune_seen_labels', seenLabelFiles);
   try {
     const objects = transaction(db, () => {
-      db.prepare(
+      prepareCached(db, 
         `DELETE FROM ax_xref WHERE EXISTS (
            SELECT 1 FROM ax_objects o
            WHERE o.type = ax_xref.from_type AND o.name = ax_xref.from_name
@@ -654,20 +700,19 @@ export function prune(db: Database, seenObjectFiles: Set<string>, seenLabelFiles
          )`
       ).run();
       return Number(
-        db.prepare(`DELETE FROM ax_objects WHERE file_path NOT IN (SELECT path FROM temp.prune_seen_objects)`).run()
+        prepareCached(db, `DELETE FROM ax_objects WHERE file_path NOT IN (SELECT path FROM temp.prune_seen_objects)`).run()
           .changes
       );
     })();
 
     // Labels with an empty source_file predate source tracking; leave them alone.
     const labels = transaction(db, () => {
-      const deleted = db
-        .prepare(
+      const deleted = prepareCached(db, 
           `DELETE FROM ax_labels
            WHERE source_file <> '' AND source_file NOT IN (SELECT path FROM temp.prune_seen_labels)`
         )
         .run();
-      db.prepare(
+      prepareCached(db, 
         `DELETE FROM ax_label_sources WHERE source_file NOT IN (SELECT path FROM temp.prune_seen_labels)`
       ).run();
       return Number(deleted.changes);
@@ -675,8 +720,7 @@ export function prune(db: Database, seenObjectFiles: Set<string>, seenLabelFiles
 
     // Xrefs pointing at objects that no longer exist stay valid as "unresolved"
     // references, but xrefs *from* deleted objects are meaningless.
-    const orphaned = db
-      .prepare(
+    const orphaned = prepareCached(db, 
         `DELETE FROM ax_xref WHERE NOT EXISTS (
            SELECT 1 FROM ax_objects o WHERE o.type = ax_xref.from_type AND o.name = ax_xref.from_name
          )`
@@ -697,13 +741,13 @@ export function prune(db: Database, seenObjectFiles: Set<string>, seenLabelFiles
  */
 export function createIndexWriter(db: Database) {
   // Without ANALYZE statistics SQLite picks the UNIQUE(type, name) index and reads the row.
-  const selectExistingObject = db.prepare(
+  const selectExistingObject = prepareCached(db, 
     `SELECT id, file_mtime, file_path FROM ax_objects INDEXED BY idx_ax_objects_change_check WHERE name = ? AND type = ?`
   );
-  const selectLabelSource = db.prepare(
+  const selectLabelSource = prepareCached(db, 
     `SELECT source_file, file_mtime, label_count FROM ax_label_sources WHERE source_file = ?`
   );
-  const upsertObjectStmt = db.prepare(`
+  const upsertObjectStmt = prepareCached(db, `
     INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime)
     VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(type, name) DO UPDATE SET
@@ -714,10 +758,10 @@ export function createIndexWriter(db: Database) {
       file_mtime = excluded.file_mtime
     RETURNING id
   `);
-  const updateObjectMtime = db.prepare(`UPDATE ax_objects SET file_mtime = ? WHERE id = ?`);
+  const updateObjectMtime = prepareCached(db, `UPDATE ax_objects SET file_mtime = ? WHERE id = ?`);
 
-  const deleteFields = db.prepare(`DELETE FROM ax_fields WHERE object_id = ?`);
-  const insertField = db.prepare(`
+  const deleteFields = prepareCached(db, `DELETE FROM ax_fields WHERE object_id = ?`);
+  const insertField = prepareCached(db, `
     INSERT INTO ax_fields (object_id, name, type, edt, label_id, mandatory, allow_edit, data_source, data_field)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
@@ -738,8 +782,8 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteEnumValues = db.prepare(`DELETE FROM ax_enum_values WHERE object_id = ?`);
-  const insertEnumValue = db.prepare(
+  const deleteEnumValues = prepareCached(db, `DELETE FROM ax_enum_values WHERE object_id = ?`);
+  const insertEnumValue = prepareCached(db, 
     `INSERT INTO ax_enum_values (object_id, name, value, label_id) VALUES (?, ?, ?, ?)`
   );
   const insertEnumValues = (objectId: number | bigint, values: EnumValueInput[]) => {
@@ -754,8 +798,8 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteDataSources = db.prepare(`DELETE FROM ax_datasources WHERE object_id = ?`);
-  const insertDataSource = db.prepare(
+  const deleteDataSources = prepareCached(db, `DELETE FROM ax_datasources WHERE object_id = ?`);
+  const insertDataSource = prepareCached(db, 
     `INSERT INTO ax_datasources (object_id, name, table_name) VALUES (?, ?, ?)`
   );
   const insertDataSources = (objectId: number | bigint, dataSources: DataSourceInput[]) => {
@@ -765,8 +809,8 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteFormControls = db.prepare(`DELETE FROM ax_form_controls WHERE object_id = ?`);
-  const insertFormControl = db.prepare(
+  const deleteFormControls = prepareCached(db, `DELETE FROM ax_form_controls WHERE object_id = ?`);
+  const insertFormControl = prepareCached(db, 
     `INSERT INTO ax_form_controls (object_id, name, type, parent_name) VALUES (?, ?, ?, ?)`
   );
   const insertFormControls = (objectId: number | bigint, controls: ControlInput[]) => {
@@ -780,8 +824,8 @@ export function createIndexWriter(db: Database) {
     walk(controls, '');
   };
 
-  const deleteProperties = db.prepare(`DELETE FROM ax_properties WHERE object_id = ?`);
-  const insertProperty = db.prepare(`
+  const deleteProperties = prepareCached(db, `DELETE FROM ax_properties WHERE object_id = ?`);
+  const insertProperty = prepareCached(db, `
     INSERT INTO ax_properties (object_id, key, value) VALUES (?, ?, ?)
     ON CONFLICT(object_id, key) DO UPDATE SET value = excluded.value
   `);
@@ -794,8 +838,8 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteSecurityGrants = db.prepare(`DELETE FROM ax_security_grants WHERE object_id = ?`);
-  const insertSecurityGrant = db.prepare(`
+  const deleteSecurityGrants = prepareCached(db, `DELETE FROM ax_security_grants WHERE object_id = ?`);
+  const insertSecurityGrant = prepareCached(db, `
     INSERT INTO ax_security_grants (object_id, kind, target_type, target_name, child_name, grants)
     VALUES (?, ?, ?, ?, ?, ?)
   `);
@@ -806,8 +850,8 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteRelations = db.prepare(`DELETE FROM ax_relations WHERE object_id = ?`);
-  const insertRelation = db.prepare(`
+  const deleteRelations = prepareCached(db, `DELETE FROM ax_relations WHERE object_id = ?`);
+  const insertRelation = prepareCached(db, `
     INSERT INTO ax_relations (object_id, kind, owner, name, related, cardinality, related_cardinality,
       relationship_type, role, related_role, constraints, extra)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -832,8 +876,8 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteExtensionPoints = db.prepare(`DELETE FROM ax_extension_points WHERE object_id = ?`);
-  const insertExtensionPoint = db.prepare(`
+  const deleteExtensionPoints = prepareCached(db, `DELETE FROM ax_extension_points WHERE object_id = ?`);
+  const insertExtensionPoint = prepareCached(db, `
     INSERT INTO ax_extension_points (object_id, kind, class_name, method, target_type, target_name,
       target_element, target_member, event, line)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -856,15 +900,15 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteLabelRefs = db.prepare(`DELETE FROM ax_label_refs WHERE object_id = ?`);
-  const insertLabelRef = db.prepare(`INSERT INTO ax_label_refs (object_id, label_id, method, line) VALUES (?, ?, ?, ?)`);
+  const deleteLabelRefs = prepareCached(db, `DELETE FROM ax_label_refs WHERE object_id = ?`);
+  const insertLabelRef = prepareCached(db, `INSERT INTO ax_label_refs (object_id, label_id, method, line) VALUES (?, ?, ?, ?)`);
   const insertLabelRefs = (objectId: number | bigint, refs: LabelRefInput[]) => {
     deleteLabelRefs.run(objectId);
     for (const r of refs) insertLabelRef.run(objectId, r.labelId, r.method, r.line);
   };
 
-  const deleteMethods = db.prepare(`DELETE FROM ax_methods WHERE object_id = ?`);
-  const insertMethod = db.prepare(`
+  const deleteMethods = prepareCached(db, `DELETE FROM ax_methods WHERE object_id = ?`);
+  const insertMethod = prepareCached(db, `
     INSERT INTO ax_methods (object_id, name, access_modifier, return_type, params, is_static, is_abstract)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
@@ -883,8 +927,8 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteLabelsBySource = db.prepare(`DELETE FROM ax_labels WHERE source_file = ?`);
-  const insertLabel = db.prepare(`
+  const deleteLabelsBySource = prepareCached(db, `DELETE FROM ax_labels WHERE source_file = ?`);
+  const insertLabel = prepareCached(db, `
     INSERT INTO ax_labels (label_id, language, value, source_file)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(label_id, language) DO UPDATE SET
@@ -897,22 +941,22 @@ export function createIndexWriter(db: Database) {
       insertLabel.run(item.labelId, item.language || 'en-US', item.value, item.sourceFile || sourceFile);
     }
   };
-  const insertMissingLabel = db.prepare(`
+  const insertMissingLabel = prepareCached(db, `
     INSERT INTO ax_labels (label_id, language, value, source_file)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(label_id, language) DO NOTHING
   `);
-  const upsertLabelSourceMtime = db.prepare(`
+  const upsertLabelSourceMtime = prepareCached(db, `
     INSERT INTO ax_label_sources (source_file, file_mtime, label_count)
     VALUES (?, ?, ?)
     ON CONFLICT(source_file) DO UPDATE SET
       file_mtime = excluded.file_mtime,
       label_count = excluded.label_count
   `);
-  const countLabelsBySource = db.prepare(`SELECT COUNT(*) as count FROM ax_labels WHERE source_file = ?`);
+  const countLabelsBySource = prepareCached(db, `SELECT COUNT(*) as count FROM ax_labels WHERE source_file = ?`);
 
-  const deleteXrefsByFrom = db.prepare(`DELETE FROM ax_xref WHERE from_type = ? AND from_name = ?`);
-  const insertXref = db.prepare(`
+  const deleteXrefsByFrom = prepareCached(db, `DELETE FROM ax_xref WHERE from_type = ? AND from_name = ?`);
+  const insertXref = prepareCached(db, `
     INSERT INTO ax_xref (from_type, from_name, to_type, to_name, xref_kind)
     VALUES (?, ?, ?, ?, ?)
   `);
@@ -1075,8 +1119,7 @@ export function rebuildLabelsFts(db: Database) {
 
 /** Distinct package names currently present in the index. */
 export function listPackages(db: Database): { package: string; objectCount: number }[] {
-  return db
-    .prepare(
+  return prepareCached(db, 
       `SELECT package AS "package", COUNT(*) AS objectCount
        FROM ax_objects
        WHERE package <> ''
@@ -1088,8 +1131,7 @@ export function listPackages(db: Database): { package: string; objectCount: numb
 
 /** Distinct model names currently present in the index. */
 export function listModels(db: Database): { model: string; objectCount: number }[] {
-  return db
-    .prepare(
+  return prepareCached(db, 
       `SELECT model AS "model", COUNT(*) AS objectCount
        FROM ax_objects
        WHERE model <> ''
@@ -1126,7 +1168,7 @@ export function resolveLabel(
     : `SELECT label_id, language, value FROM ax_labels WHERE label_id IN (?, ?)
        ORDER BY label_id = ? DESC, language = 'en-US' DESC LIMIT 1`;
   const params: SQLInputValue[] = language ? [first, second, language, first] : [first, second, first];
-  const row = db.prepare(sql).get(...params) as { label_id: string; language: string; value: string } | undefined;
+  const row = prepareCached(db, sql).get(...params) as { label_id: string; language: string; value: string } | undefined;
   return row ?? null;
 }
 
@@ -1164,7 +1206,7 @@ export function searchLabelsFts(
     }
     sql += ` LIMIT ?`;
     params.push(limit);
-    return db.prepare(sql).all(...params) as unknown as LabelHit[];
+    return prepareCached(db, sql).all(...params) as unknown as LabelHit[];
   };
 
   // Any letter or digit, not only ASCII: LIKE ignores case for ASCII alone, so a Cyrillic or
@@ -1186,7 +1228,7 @@ export function searchLabelsFts(
     }
     sql += ` ORDER BY rank LIMIT ?`;
     params.push(limit);
-    const rows = db.prepare(sql).all(...params) as unknown as LabelHit[];
+    const rows = prepareCached(db, sql).all(...params) as unknown as LabelHit[];
     return rows.length > 0 ? rows : likeSearch();
   } catch {
     return likeSearch();
@@ -1213,8 +1255,7 @@ export async function getIndexStaleness(
   limit: number = 100,
   maxScan: number = 1000
 ): Promise<StaleEntry[]> {
-  const rows = db
-    .prepare(`SELECT name, type, file_path, file_mtime FROM ax_objects ORDER BY name LIMIT ?`)
+  const rows = prepareCached(db, `SELECT name, type, file_path, file_mtime FROM ax_objects ORDER BY name LIMIT ?`)
     .all(maxScan) as { name: string; type: string; file_path: string; file_mtime: number }[];
 
   const stale: StaleEntry[] = [];
@@ -1282,7 +1323,7 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
   let rows: unknown[] = [];
   if (/[\p{L}\p{N}]/u.test(query)) {
     try {
-      rows = db.prepare(sql).all(...params);
+      rows = prepareCached(db, sql).all(...params);
     } catch {
       // FTS5 syntax the phrase quoting does not cover; the LIKE search below still runs.
     }
@@ -1297,7 +1338,7 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
   }
   likeSql += ` ORDER BY length(name), name LIMIT ?`;
   likeParams.push(limit);
-  const named = db.prepare(likeSql).all(...likeParams);
+  const named = prepareCached(db, likeSql).all(...likeParams);
   if (named.length > 0) return named;
   const members = searchMembers(db, query, type, limit);
   if (members.length > 0) return members;
@@ -1321,13 +1362,13 @@ export function parseDottedQuery(query: string): DottedQuery | null {
 }
 
 function hasExtensionPoints(db: Database): boolean {
-  return db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'ax_extension_points'`).get() !== undefined;
+  return prepareCached(db, `SELECT 1 FROM sqlite_master WHERE name = 'ax_extension_points'`).get() !== undefined;
 }
 
 function searchObjectsNamed(db: Database, name: string, type: string | undefined, limit: number) {
   if (limit <= 0) return [];
   const sql = `SELECT name, type, package, id FROM ax_objects WHERE name = ? COLLATE NOCASE${type ? ' AND type = ?' : ''} ORDER BY name LIMIT ?`;
-  return db.prepare(sql).all(...(type ? [name.trim(), type, limit] : [name.trim(), limit]));
+  return prepareCached(db, sql).all(...(type ? [name.trim(), type, limit] : [name.trim(), limit]));
 }
 
 /**
@@ -1368,7 +1409,7 @@ export function searchDotted(db: Database, query: DottedQuery, type?: string, li
     ORDER BY memberMatch = 'exact' DESC, type LIKE '%Extension' OR name LIKE '%\\_Extension' ESCAPE '\\', length(member), member, length(name), name LIMIT ?`;
   const branchParams = [query.member, ...objectParams, ...typeParams, memberPattern];
   const cocParams = withCoc ? [query.member, objectParams[0], memberPattern] : [];
-  return db.prepare(sql).all(...branchParams, ...branchParams, ...cocParams, limit);
+  return prepareCached(db, sql).all(...branchParams, ...branchParams, ...cocParams, limit);
 }
 
 /**
@@ -1391,7 +1432,7 @@ export function searchMembers(db: Database, query: string, type?: string, limit:
     ORDER BY member = ? COLLATE NOCASE DESC, length(member), member, name LIMIT ?`;
   const pattern = likeContains(query);
   const params: SQLInputValue[] = type ? [pattern, type, pattern, type, query, limit] : [pattern, pattern, query, limit];
-  return db.prepare(sql).all(...params);
+  return prepareCached(db, sql).all(...params);
 }
 
 export interface ObjectRow {
@@ -1441,8 +1482,7 @@ export interface ObjectDetails extends ObjectRow {
 /** Names of fields that indexed table extensions (`Table.Suffix`) add to `tableName`. */
 export function getTableExtensionFieldNames(db: Database, tableName: string): string[] {
   const escaped = tableName.replace(/[\\%_]/g, (c) => `\\${c}`);
-  const rows = db
-    .prepare(
+  const rows = prepareCached(db, 
       `SELECT DISTINCT f.name FROM ax_fields f JOIN ax_objects o ON o.id = f.object_id
        WHERE o.type = 'TableExtension' AND lower(o.name) LIKE ? ESCAPE '\\'`
     )
@@ -1461,13 +1501,12 @@ export interface TableExtensionDetails {
 /** Indexed table extensions (`Table.Suffix`) of `tableName`, ordered by name, each with the fields it adds. */
 export function getTableExtensions(db: Database, tableName: string): TableExtensionDetails[] {
   const escaped = tableName.replace(/[\\%_]/g, (c) => `\\${c}`);
-  const extensions = db
-    .prepare(
+  const extensions = prepareCached(db, 
       `SELECT id, name, package, model FROM ax_objects
        WHERE type = 'TableExtension' AND lower(name) LIKE ? ESCAPE '\\' ORDER BY name`
     )
     .all(`${escaped.toLowerCase()}.%`) as unknown as Pick<ObjectRow, 'id' | 'name' | 'package' | 'model'>[];
-  const fieldsOf = db.prepare(`SELECT * FROM ax_fields WHERE object_id = ? ORDER BY id`);
+  const fieldsOf = prepareCached(db, `SELECT * FROM ax_fields WHERE object_id = ? ORDER BY id`);
   return extensions.map(({ id, name, package: pkg, model }) => ({
     name,
     package: pkg,
@@ -1479,8 +1518,8 @@ export function getTableExtensions(db: Database, tableName: string): TableExtens
 /** Resolves the indexed object row without loading its fields, methods or other children. */
 export function getObjectHeader(db: Database, name: string, type: string): ObjectRow | null {
   // X++ names are case-insensitive: an exact match wins, otherwise any casing.
-  const obj = (db.prepare(`SELECT * FROM ax_objects WHERE name = ? AND type = ?`).get(name, type) ??
-    db.prepare(`SELECT * FROM ax_objects WHERE name = ? COLLATE NOCASE AND type = ? ORDER BY name LIMIT 1`).get(name, type)) as
+  const obj = (prepareCached(db, `SELECT * FROM ax_objects WHERE name = ? AND type = ?`).get(name, type) ??
+    prepareCached(db, `SELECT * FROM ax_objects WHERE name = ? COLLATE NOCASE AND type = ? ORDER BY name LIMIT 1`).get(name, type)) as
     ObjectRow | undefined;
   return obj ?? null;
 }
@@ -1512,8 +1551,7 @@ export function suggestObjectNames(db: Database, name: string, type: string, lim
   if (q.length < 2) return [];
   const esc = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`);
   const head = esc(q.slice(0, Math.min(3, q.length)));
-  const rows = db
-    .prepare(
+  const rows = prepareCached(db, 
       `SELECT DISTINCT name FROM ax_objects
        WHERE type = ? AND (name LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')
        LIMIT 200`
@@ -1544,21 +1582,18 @@ export function getObjectByName(db: Database, name: string, type: string): Objec
   const obj = getObjectHeader(db, name, type);
   if (!obj) return null;
 
-  const fields = db.prepare(`SELECT * FROM ax_fields WHERE object_id = ?`).all(obj.id) as unknown as FieldRow[];
-  const methods = db.prepare(`SELECT * FROM ax_methods WHERE object_id = ?`).all(obj.id) as unknown as (Omit<
+  const fields = prepareCached(db, `SELECT * FROM ax_fields WHERE object_id = ?`).all(obj.id) as unknown as FieldRow[];
+  const methods = prepareCached(db, `SELECT * FROM ax_methods WHERE object_id = ?`).all(obj.id) as unknown as (Omit<
     MethodRow,
     'params'
   > & { params: string | null })[];
-  const enumValues = db
-    .prepare(`SELECT name, value, label_id FROM ax_enum_values WHERE object_id = ?`)
+  const enumValues = prepareCached(db, `SELECT name, value, label_id FROM ax_enum_values WHERE object_id = ?`)
     .all(obj.id) as unknown as ObjectDetails['enumValues'];
-  const dataSources = db
-    .prepare(`SELECT name, table_name FROM ax_datasources WHERE object_id = ?`)
+  const dataSources = prepareCached(db, `SELECT name, table_name FROM ax_datasources WHERE object_id = ?`)
     .all(obj.id) as unknown as ObjectDetails['dataSources'];
-  const controls = db
-    .prepare(`SELECT name, type, parent_name FROM ax_form_controls WHERE object_id = ?`)
+  const controls = prepareCached(db, `SELECT name, type, parent_name FROM ax_form_controls WHERE object_id = ?`)
     .all(obj.id) as unknown as ObjectDetails['controls'];
-  const propRows = db.prepare(`SELECT key, value FROM ax_properties WHERE object_id = ?`).all(obj.id) as {
+  const propRows = prepareCached(db, `SELECT key, value FROM ax_properties WHERE object_id = ?`).all(obj.id) as {
     key: string;
     value: string;
   }[];
@@ -1596,8 +1631,7 @@ export interface SecurityGrantRow {
 export function getSecurityGrants(db: Database, privilegeName: string): SecurityGrantRow[] {
   const privilege = getObjectHeader(db, privilegeName, 'SecurityPrivilege');
   if (!privilege) return [];
-  return db
-    .prepare(
+  return prepareCached(db, 
       `SELECT kind, target_type, target_name, child_name, grants
          FROM ax_security_grants WHERE object_id = ? ORDER BY id`
     )
@@ -1612,7 +1646,7 @@ export function getXrefsFrom(db: Database, name: string, type: string, xrefKind?
     sql += ` AND xref_kind = ?`;
     params.push(xrefKind);
   }
-  return db.prepare(sql).all(...params) as unknown as Xref[];
+  return prepareCached(db, sql).all(...params) as unknown as Xref[];
 }
 
 export function getXrefsTo(
@@ -1632,7 +1666,7 @@ export function getXrefsTo(
     sql += ` LIMIT ?`;
     params.push(limit);
   }
-  return db.prepare(sql).all(...params) as unknown as Xref[];
+  return prepareCached(db, sql).all(...params) as unknown as Xref[];
 }
 
 export function getAllObjects(db: Database, type?: string, pkg?: string, offset: number = 0, limit: number = 50) {
@@ -1651,5 +1685,5 @@ export function getAllObjects(db: Database, type?: string, pkg?: string, offset:
   sql += ` ORDER BY type, name, id LIMIT ? OFFSET ?`;
   params.push(limit, offset);
 
-  return db.prepare(sql).all(...params);
+  return prepareCached(db, sql).all(...params);
 }

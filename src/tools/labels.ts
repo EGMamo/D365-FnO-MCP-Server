@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Database } from '../indexer/db.js';
 import { z } from 'zod';
-import { likeContains, resolveLabel, resolveLabelByLanguage, searchLabelsFts } from '../indexer/db.js';
+import { likeContains, resolveLabel, resolveLabelByLanguage, searchLabelsFts, prepareCached } from '../indexer/db.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { findMessageSource } from '../indexer/messageSource.js';
 
@@ -36,7 +36,7 @@ export function registerLabelsTools(server: McpServer, db: Database) {
       }
       sql += ` LIMIT ?`;
       params.push(limit);
-      const labels = db.prepare(sql).all(...params);
+      const labels = prepareCached(db, sql).all(...params);
       return { content: [{ type: 'text', text: JSON.stringify(labels) }] };
     }
   );

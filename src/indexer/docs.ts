@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import type { Database } from './db.js';
+import { prepareCached } from './db.js';
 
 /**
  * Documentation sites (development, integration, administration guides), stored locally so the
@@ -489,17 +490,17 @@ export function publishDocs(db: Database, source: string, origin: string, pages:
   let sections = 0;
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('DELETE FROM ax_doc_sections WHERE page_id IN (SELECT id FROM ax_doc_pages WHERE source = ?)').run(source);
-    db.prepare('DELETE FROM ax_doc_pages WHERE source = ?').run(source);
-    db.prepare('DELETE FROM ax_doc_sources WHERE source = ?').run(source);
-    const insertPage = db.prepare('INSERT INTO ax_doc_pages (source, url, title) VALUES (?, ?, ?)');
-    const insertSection = db.prepare('INSERT INTO ax_doc_sections (page_id, ordinal, title, heading, body) VALUES (?, ?, ?, ?, ?)');
+    prepareCached(db, 'DELETE FROM ax_doc_sections WHERE page_id IN (SELECT id FROM ax_doc_pages WHERE source = ?)').run(source);
+    prepareCached(db, 'DELETE FROM ax_doc_pages WHERE source = ?').run(source);
+    prepareCached(db, 'DELETE FROM ax_doc_sources WHERE source = ?').run(source);
+    const insertPage = prepareCached(db, 'INSERT INTO ax_doc_pages (source, url, title) VALUES (?, ?, ?)');
+    const insertSection = prepareCached(db, 'INSERT INTO ax_doc_sections (page_id, ordinal, title, heading, body) VALUES (?, ?, ?, ?, ?)');
     for (const page of unique) {
       const pageId = Number(insertPage.run(source, page.url, page.title).lastInsertRowid);
       page.sections.forEach((section, i) => insertSection.run(pageId, i, page.title, section.heading, section.body));
       sections += page.sections.length;
     }
-    db.prepare('INSERT INTO ax_doc_sources VALUES (?, ?, ?, ?, ?)').run(source, origin, new Date().toISOString(), unique.length, sections);
+    prepareCached(db, 'INSERT INTO ax_doc_sources VALUES (?, ?, ?, ?, ?)').run(source, origin, new Date().toISOString(), unique.length, sections);
     db.exec("INSERT INTO ax_doc_sections_fts(ax_doc_sections_fts) VALUES ('rebuild')");
     db.exec('COMMIT');
   } catch (err) {
