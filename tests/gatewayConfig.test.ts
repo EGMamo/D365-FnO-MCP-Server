@@ -732,3 +732,16 @@ describe('field checks', () => {
     expect(error.message).not.toContain('abc def-0123456789');
   });
 });
+
+describe('loadGatewayConfig tool profile', () => {
+  it('defaults to full and accepts core', () => {
+    expect(loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN })).toolProfile).toBe('full');
+    expect(loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_TOOL_PROFILE: 'core' })).toolProfile).toBe('core');
+  });
+
+  it('rejects an unknown profile', () => {
+    expect(problemsOf(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_TOOL_PROFILE: 'minimal' }))).toContainEqual(
+      expect.stringContaining('D365_TOOL_PROFILE')
+    );
+  });
+});

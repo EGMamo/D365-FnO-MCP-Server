@@ -3,6 +3,7 @@ import { safeSegment } from './workspace/safety.js';
 import { parseApiKeys, type ApiKeyEntry } from './server/apiKeys.js';
 import { parseRequiredCapabilities } from './indexer/capabilityCoverage.js';
 import { VERSION } from './version.js';
+import { TOOL_PROFILES } from './tools/profiles.js';
 
 /**
  * Pure configuration loading: parses an environment object and either returns
@@ -51,6 +52,8 @@ const configSchema = z.object({
   D365_ENABLE_WRITE_TOOLS: z.coerce.number().default(0),
   /** 1 (default) passes index tool results through the knowledge base filter; 0 returns raw results. */
   D365_KNOWLEDGE_FILTER: z.coerce.number().default(1),
+  /** full (default): every tool; core: only the high-frequency read tools (src/tools/profiles.ts). */
+  D365_TOOL_PROFILE: z.enum(TOOL_PROFILES).default('full'),
   D365_PROJECT_DIR: z.string().default(''),
   D365_VISUAL_STUDIO_WORKSPACE_DIR: z.string().default(''),
   D365_CUSTOM_METADATA_DIR: z.string().default(''),
@@ -208,6 +211,7 @@ function buildConfig(env: ParsedEnv) {
     artifactRequiredCapabilities: parseRequiredCapabilities(env.D365_ARTIFACT_REQUIRED_CAPABILITIES),
     enableWriteTools: env.D365_ENABLE_WRITE_TOOLS === 1,
     knowledgeFilter: env.D365_KNOWLEDGE_FILTER !== 0,
+    toolProfile: env.D365_TOOL_PROFILE,
     projectDir: env.D365_PROJECT_DIR,
     visualStudioWorkspaceDir: env.D365_VISUAL_STUDIO_WORKSPACE_DIR,
     customMetadataDir: env.D365_CUSTOM_METADATA_DIR || env.D365_PROJECT_DIR,

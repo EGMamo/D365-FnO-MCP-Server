@@ -409,7 +409,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     'Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. ' +
       `Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): ${BP_RULES.map((r) => r.moniker).join(', ')}. ` +
       'WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). ' +
-      'Reports rule, severity, method and line. Heuristic; complements compiler BP results (get_bp_findings).',
+      'Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.',
     {
       objectName: z.string().min(1).optional().describe('Indexed element name.'),
       objectType: z.enum(CODE_TYPES).optional().describe(`Element type (default: first match of ${CODE_TYPES.join(', ')}). A wrong type falls back to the type the element has.`),
@@ -427,7 +427,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form, data entity, view, map or query, read from the stored element XML. ' +
       'Omit methodName to list the element\'s methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); ' +
       'name one with "<owner>.<method>", e.g. "CustTable.init" or "Grid.selectionChanged", or pass owner. Names match case-insensitively. ' +
-      'Output is capped by maxChars (default 60000) and reports truncation.',
+      'Output is capped by maxChars (default 60000) and reports truncation. Field reads and writes: find_field_access.',
     {
       objectName: z.string().min(1),
       methodName: z.string().min(1).optional().describe('Method name; on forms "<owner>.<method>" also works. Omit to list the methods.'),
@@ -443,7 +443,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     'find_field_access',
     'Find where a table field is read vs written across indexed X++ (classes, tables, forms, data entities, views, maps, queries): assignments, +=/-=, ' +
       'setField(fieldNum()), update_recordset setting and insert_recordset targets are writes; everything else is a read. ' +
-      'Uses the TRUDUtilsD365 read/write heuristic (MIT); narrowed by the XRef snapshot when imported.',
+      'Uses the TRUDUtilsD365 read/write heuristic (MIT); narrowed by the XRef snapshot when imported. Callers of a method: find_usages; a method body: get_method_source.',
     {
       table: z.string().min(1),
       field: z.string().min(1),
@@ -457,8 +457,8 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
 
   server.tool(
     'get_bp_findings',
-    'Query compiler best-practice diagnostics imported with `index-bp` from xppbp XML logs (Visual Studio BP build or d365fo.tools Invoke-D365BestPractice). ' +
-      'Filter by element, type, rule moniker, severity or model; returns counts by severity, rule and element plus the findings.',
+    'Compiler best-practice findings imported with `index-bp` from xppbp XML logs (Visual Studio BP build or d365fo.tools Invoke-D365BestPractice); empty when none were imported. ' +
+      'Filter by element, type, rule moniker, severity or model; returns counts by severity, rule and element plus the findings. To check code now use check_xpp_best_practices.',
     {
       element: z.string().optional().describe('Element name, e.g. CustTable.'),
       elementType: z.string().optional().describe('Element type, e.g. Table, Class, Form.'),

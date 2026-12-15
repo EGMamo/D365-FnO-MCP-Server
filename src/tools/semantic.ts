@@ -13,7 +13,7 @@ const text = (value: unknown, isError = false) => ({
 export function registerSemanticTools(server: McpServer, db: Database): void {
   server.tool(
     'get_entity_relationships',
-    'Neighbours of a data entity, with the kind of link (header-lines, lines-header, lookup, extends...), cardinality and join fields. Combines relations declared on the entity (OData navigation), relations declared on its root table and table extensions (mapped to the entities over the related table), table inheritance, and how its own data sources join. Accepts the AOT, public entity or collection name',
+    'Neighbours of a data entity, with the kind of link (header-lines, lines-header, lookup, extends...), cardinality and join fields. Combines relations declared on the entity (OData navigation), relations declared on its root table and table extensions (mapped to the entities over the related table), table inheritance, and how its own data sources join. Accepts the AOT, public entity or collection name. For the entity fields use get_data_entity_details; for OData exposure check_entity_odata_readiness.',
     {
       entity: z.string().min(1).max(200),
       depth: z.number().int().min(1).max(3).default(1).describe('Hops to follow from the entity. Default 1.'),

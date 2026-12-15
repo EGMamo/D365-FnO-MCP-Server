@@ -1,0 +1,912 @@
+{
+  "version": 1,
+  "toolNames": [
+    "get_usage_snapshot_status",
+    "search_symbols",
+    "get_table_schema",
+    "get_class_hierarchy",
+    "get_method_signature",
+    "find_extensions",
+    "find_references",
+    "analyze_impact",
+    "find_usages",
+    "get_enum_values",
+    "get_edt_details",
+    "get_form_datasources",
+    "get_query_datasources",
+    "get_data_entity_details",
+    "get_element_xml",
+    "list_objects",
+    "list_packages",
+    "list_models",
+    "get_index_staleness",
+    "get_index_stats",
+    "resolve_label",
+    "search_labels",
+    "resolve_label_by_language",
+    "search_labels_fts",
+    "find_message_source",
+    "get_entity_relationships",
+    "resolve_business_term",
+    "get_query_patterns",
+    "list_trace_sessions",
+    "find_n_plus_one",
+    "find_slow_sql",
+    "get_top_methods",
+    "search_trace",
+    "generate_kql_query",
+    "analyze_batch_class",
+    "check_xpp_best_practices",
+    "get_method_source",
+    "find_field_access",
+    "get_bp_findings",
+    "search_release_plans",
+    "check_feature_impact",
+    "search_docs",
+    "get_doc_page",
+    "get_security_object",
+    "find_security_path",
+    "analyze_sod_conflicts",
+    "diff_roles",
+    "convert_security_customizations",
+    "check_entity_odata_readiness",
+    "create_data_entity",
+    "create_security_privilege",
+    "create_readonly_role_for_entities",
+    "create_odata_action",
+    "create_coc_extension",
+    "create_table_extension",
+    "create_event_handler",
+    "create_form_event_handler",
+    "create_class_extension",
+    "generate_xpp_class",
+    "create_runbase_batch",
+    "create_sys_operation",
+    "get_task_guidance",
+    "write_table_extension",
+    "apply_table_extension_change",
+    "get_visual_studio_workspace"
+  ],
+  "prompts": [
+    {
+      "id": "references-usages-impact-01",
+      "text": "Which tables, EDTs and extensions are declared as linked to CustTable?",
+      "expected": "find_references",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-02",
+      "text": "Who calls SalesFormLetter.run in the code base, according to the compiler cross-references?",
+      "expected": "find_usages",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-03",
+      "text": "If I change the CustAccount EDT, what else breaks, including things that depend on the dependents?",
+      "expected": "analyze_impact",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-06",
+      "text": "I'm about to rename a field on SalesLine. Show me the full dependency chain two levels deep.",
+      "expected": "analyze_impact",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-07",
+      "text": "Find the call sites of InventTable.itemName.",
+      "expected": "find_usages",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-08",
+      "text": "What relations and data sources point at VendTable? One level is enough.",
+      "expected": "find_references",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-11",
+      "text": "Show the declared dependents of the SalesTable form.",
+      "expected": "find_references",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-12",
+      "text": "What is the blast radius of modifying the InventDim table?",
+      "expected": "analyze_impact",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-13",
+      "text": "Which classes invoke the static method CustInvoiceJour::findRecId?",
+      "expected": "find_usages",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-01",
+      "text": "Find the table that stores customer master data, something like Cust...Table.",
+      "expected": "search_symbols",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-02",
+      "text": "List every TableExtension in the ApplicationSuite package.",
+      "expected": "list_objects",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-03",
+      "text": "Is there a class whose name starts with SalesFormLetter?",
+      "expected": "search_symbols",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-06",
+      "text": "Show me all forms, 50 at a time, starting from the first page.",
+      "expected": "list_objects",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-07",
+      "text": "I half remember an enum called something like SalesStat. Find it.",
+      "expected": "search_symbols",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-08",
+      "text": "Give me the second page of Query objects.",
+      "expected": "list_objects",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-11",
+      "text": "Find the field SalesId on SalesTable.",
+      "expected": "search_symbols",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-12",
+      "text": "List all table extensions, any package.",
+      "expected": "list_objects",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "discovery-search-vs-list-13",
+      "text": "Search for anything named VendInvoice.",
+      "expected": "search_symbols",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-01",
+      "text": "What fields and indexes does SalesLine have?",
+      "expected": "get_table_schema",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-02",
+      "text": "What are the values of the SalesStatus enum and their integers?",
+      "expected": "get_enum_values",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-03",
+      "text": "What base type and string size does the CustAccount EDT have?",
+      "expected": "get_edt_details",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-06",
+      "text": "Give me the full AxTable XML for InventTable, I need a property the schema tool doesn't show.",
+      "expected": "get_element_xml",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-07",
+      "text": "What fields does the CustCustomerV3Entity data entity expose?",
+      "expected": "get_data_entity_details",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-08",
+      "text": "Is the field CreditMax on CustTable mandatory?",
+      "expected": "get_table_schema",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-11",
+      "text": "Which EDT does ItemId extend?",
+      "expected": "get_edt_details",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-12",
+      "text": "Show the table properties of VendTable, like its table group and cache lookup.",
+      "expected": "get_table_schema",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-13",
+      "text": "What data sources does the CustTableListPage form use?",
+      "expected": "get_form_datasources",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-01",
+      "text": "Show me the X++ of CustTable.validateWrite.",
+      "expected": "get_method_source",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-02",
+      "text": "Where is SalesTable.SalesStatus written, as opposed to just read?",
+      "expected": "find_field_access",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-03",
+      "text": "Check this class for best-practice problems like inserts inside loops: ContosoPostingService.",
+      "expected": "check_xpp_best_practices",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-06",
+      "text": "Which code compares CustTable.Blocked to a value?",
+      "expected": "find_field_access",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-07",
+      "text": "Read the initValue method of SalesLine.",
+      "expected": "get_method_source",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-08",
+      "text": "Show the imported xppbp findings with severity Error for CustTable.",
+      "expected": "get_bp_findings",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-11",
+      "text": "Print the classDeclaration of SalesFormLetter.",
+      "expected": "get_method_source",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-12",
+      "text": "List the BPErrorLabelIsText findings from the imported best-practice log.",
+      "expected": "get_bp_findings",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "code-source-access-bp-13",
+      "text": "Who reads InventTable.ItemType?",
+      "expected": "find_field_access",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-01",
+      "text": "What text does @SYS12345 resolve to?",
+      "expected": "resolve_label",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-02",
+      "text": "What is label @SYS12345 in German (de)?",
+      "expected": "resolve_label_by_language",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-03",
+      "text": "Find labels containing the word 'customer account'.",
+      "expected": "search_labels_fts",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-06",
+      "text": "Resolve @AccountsReceivable:CustomerHold.",
+      "expected": "resolve_label",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-07",
+      "text": "What label ID has the caption 'Credit limit'?",
+      "expected": "search_labels_fts",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-08",
+      "text": "This infolog appeared: 'The quantity cannot be greater than 5'. Which code raises it?",
+      "expected": "find_message_source",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-11",
+      "text": "What does the label @SYS7149 say?",
+      "expected": "resolve_label",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-12",
+      "text": "Find labels that include 'posting profile' as a phrase.",
+      "expected": "search_labels_fts",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "labels-13",
+      "text": "Users see 'Journal batch number ABC-001 is in use'. Trace it to its label.",
+      "expected": "find_message_source",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "entities-01",
+      "text": "Which entities are related to SalesOrderHeaderV2Entity and how do they join?",
+      "expected": "get_entity_relationships",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "entities-02",
+      "text": "Can CustCustomerV3Entity be called over OData by Power Automate, and which roles grant it?",
+      "expected": "check_entity_odata_readiness",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "entities-03",
+      "text": "List the fields and data sources of the VendVendorV2Entity entity.",
+      "expected": "get_data_entity_details",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "entities-06",
+      "text": "What data sources make up CustCustomerV3Entity?",
+      "expected": "get_data_entity_details",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "entities-07",
+      "text": "Follow the lookups from SalesOrderHeaderV2Entity two hops out.",
+      "expected": "get_entity_relationships",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "entities-08",
+      "text": "Is the released products V2 entity read-only over OData, and does it have unsupported field types?",
+      "expected": "check_entity_odata_readiness",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "entities-11",
+      "text": "Check if VendVendorV2Entity is ready for an AI agent to read through /data.",
+      "expected": "check_entity_odata_readiness",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "entities-12",
+      "text": "What fields does the entity SalesOrderLineV2Entity carry?",
+      "expected": "get_data_entity_details",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "entities-13",
+      "text": "What is the OData navigation between sales order headers and lines?",
+      "expected": "get_entity_relationships",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-01",
+      "text": "What duties and privileges does the role LedgerAccountant contain?",
+      "expected": "get_security_object",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-02",
+      "text": "Which roles give access to the CustTable form?",
+      "expected": "find_security_path",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-03",
+      "text": "Check all roles for users who can both create vendors and approve vendor payments.",
+      "expected": "analyze_sod_conflicts",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-06",
+      "text": "Who can open the SalesTable form, through which duty and privilege?",
+      "expected": "find_security_path",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-07",
+      "text": "Do any indexed roles hold both duty A and duty B, which must be separated?",
+      "expected": "analyze_sod_conflicts",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-08",
+      "text": "What does role X have that role Y lacks?",
+      "expected": "diff_roles",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-11",
+      "text": "Run a segregation-of-duties check limited to the roles I list.",
+      "expected": "analyze_sod_conflicts",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-12",
+      "text": "Show the differences between my custom role and the standard one after flattening.",
+      "expected": "diff_roles",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "security-13",
+      "text": "Where is my duty ContosoInvoiceMaintain used?",
+      "expected": "get_security_object",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-01",
+      "text": "Generate a Chain of Command extension wrapping CustTable.validateWrite.",
+      "expected": "create_coc_extension",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-02",
+      "text": "Draft SysOperation classes for a nightly batch that recalculates credit limits.",
+      "expected": "create_sys_operation",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-03",
+      "text": "Add two new fields to SalesTable via a table extension, typed by existing EDTs.",
+      "expected": "create_table_extension",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-06",
+      "text": "Generate a new plain X++ class that extends RunBase and implements SysPackable.",
+      "expected": "generate_xpp_class",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-07",
+      "text": "We still use RunBaseBatch in this model. Create the boilerplate for a batch class.",
+      "expected": "create_runbase_batch",
+      "kind": "near-miss",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-08",
+      "text": "Find documentation about configuring batch job retries.",
+      "expected": "search_docs",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-11",
+      "text": "Create a form event handler for the Clicked event of a button on the CustTable form.",
+      "expected": "create_form_event_handler",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-12",
+      "text": "Wrap SalesLine.insert with next() in a CoC class.",
+      "expected": "create_coc_extension",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "generators-and-docs-13",
+      "text": "What do the docs say about extensible enums?",
+      "expected": "search_docs",
+      "kind": "direct",
+      "split": "train"
+    },
+    {
+      "id": "references-usages-impact-04",
+      "text": "List every method that calls CustTable.find.",
+      "expected": "find_usages",
+      "kind": "near-miss",
+      "split": "validate"
+    },
+    {
+      "id": "references-usages-impact-09",
+      "text": "Before deleting my custom class, what would be affected transitively?",
+      "expected": "analyze_impact",
+      "kind": "near-miss",
+      "split": "validate"
+    },
+    {
+      "id": "references-usages-impact-14",
+      "text": "Does anything extend or declare a relation to my table ContosoCustomerSetup?",
+      "expected": "find_references",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "discovery-search-vs-list-04",
+      "text": "Page through all data entities in the package ContosoExtensions.",
+      "expected": "list_objects",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "discovery-search-vs-list-09",
+      "text": "Which objects relate to 'open purchase order'?",
+      "expected": "search_symbols",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "discovery-search-vs-list-14",
+      "text": "Which packages are indexed and how many objects does each hold?",
+      "expected": "list_packages",
+      "kind": "near-miss",
+      "split": "validate"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-04",
+      "text": "Show me the raw XML of the CustTable table extension ContosoExt.",
+      "expected": "get_element_xml",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-09",
+      "text": "Dump the XML of the SalesTable form extension so I can see the control layout properties.",
+      "expected": "get_element_xml",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-14",
+      "text": "Read the raw XML of my query ContosoOpenInvoices.",
+      "expected": "get_element_xml",
+      "kind": "near-miss",
+      "split": "validate"
+    },
+    {
+      "id": "code-source-access-bp-04",
+      "text": "What BP warnings did the last compiler build report for my model?",
+      "expected": "get_bp_findings",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "code-source-access-bp-09",
+      "text": "Where does code assign VendTable.PaymMode?",
+      "expected": "find_field_access",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "code-source-access-bp-14",
+      "text": "Show the body of the clicked method on the OK button of my form.",
+      "expected": "get_method_source",
+      "kind": "near-miss",
+      "split": "validate"
+    },
+    {
+      "id": "labels-04",
+      "text": "A user got 'Customer 1001 is on hold for all transactions'. Where does that message come from?",
+      "expected": "find_message_source",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "labels-09",
+      "text": "Show the French (fr) text of label @SYS7149.",
+      "expected": "resolve_label_by_language",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "labels-14",
+      "text": "Find any label with 'Jour' anywhere in it, even mid-word.",
+      "expected": "search_labels",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "entities-04",
+      "text": "What are the header-lines links for SalesOrderLineV2Entity?",
+      "expected": "get_entity_relationships",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "entities-09",
+      "text": "Show me the mapped fields of my entity ContosoOnhandEntity.",
+      "expected": "get_data_entity_details",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "entities-14",
+      "text": "Which privileges give access to CustCustomerV3Entity and is it public?",
+      "expected": "check_entity_odata_readiness",
+      "kind": "near-miss",
+      "split": "validate"
+    },
+    {
+      "id": "security-04",
+      "text": "Compare the privileges of the two roles LedgerAccountant and my custom ContosoAccountant.",
+      "expected": "diff_roles",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "security-09",
+      "text": "Which entry points does my privilege ContosoCustomerMaintain grant?",
+      "expected": "get_security_object",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "security-14",
+      "text": "Which roles reach the data entity CustCustomerV3Entity?",
+      "expected": "find_security_path",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "generators-and-docs-04",
+      "text": "How does the Data management framework handle staging tables? I want the Microsoft docs.",
+      "expected": "search_docs",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "generators-and-docs-09",
+      "text": "Subscribe to the Inserted data event of CustTable.",
+      "expected": "create_event_handler",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "generators-and-docs-14",
+      "text": "Draft a data entity over my table ContosoRiskScore.",
+      "expected": "create_data_entity",
+      "kind": "direct",
+      "split": "validate"
+    },
+    {
+      "id": "references-usages-impact-05",
+      "text": "What metadata objects reference the SalesStatus enum directly?",
+      "expected": "find_references",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "references-usages-impact-10",
+      "text": "Where is LedgerJournalTrans used from X++ code, per the XRef snapshot?",
+      "expected": "find_usages",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "references-usages-impact-15",
+      "text": "Walk the dependents of NoYes up to three levels.",
+      "expected": "analyze_impact",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "discovery-search-vs-list-05",
+      "text": "What members does CustTable have that start with ins?",
+      "expected": "search_symbols",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "discovery-search-vs-list-10",
+      "text": "Enumerate the classes in package Foundation without filtering by name.",
+      "expected": "list_objects",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "discovery-search-vs-list-15",
+      "text": "Find a custom field I added named ContosoRiskScore, I don't know which table.",
+      "expected": "search_symbols",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-05",
+      "text": "Which data sources and controls are on the CustTable form?",
+      "expected": "get_form_datasources",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-10",
+      "text": "What does the NoYes enum contain?",
+      "expected": "get_enum_values",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "typed-details-vs-raw-xml-15",
+      "text": "List the fields of the SalesOrderHeaderV2Entity entity.",
+      "expected": "get_data_entity_details",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "code-source-access-bp-05",
+      "text": "Review this pasted X++ for missing ttscommit and select forupdate issues.",
+      "expected": "check_xpp_best_practices",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "code-source-access-bp-10",
+      "text": "Does my class ContosoBatchJob have a QueryInLoop problem?",
+      "expected": "check_xpp_best_practices",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "code-source-access-bp-15",
+      "text": "Run a static best-practice review of the SalesLine table methods.",
+      "expected": "check_xpp_best_practices",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "labels-05",
+      "text": "Find label text that contains the fragment 'ccount' inside words.",
+      "expected": "search_labels",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "labels-10",
+      "text": "Search label values for 'invoice' in en-US only.",
+      "expected": "search_labels_fts",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "labels-15",
+      "text": "Give me the Arabic (ar) translation of @SYS12345.",
+      "expected": "resolve_label_by_language",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "entities-05",
+      "text": "Does my entity ContosoRiskEntity have a public collection name and a key so integrations can use it?",
+      "expected": "check_entity_odata_readiness",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "entities-10",
+      "text": "Which entities point to CustCustomerV3Entity as a lookup target?",
+      "expected": "get_entity_relationships",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "entities-15",
+      "text": "Show the structure of the entity GeneralJournalAccountEntryEntity.",
+      "expected": "get_data_entity_details",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "security-05",
+      "text": "Expand the role SystemUser into its effective privileges.",
+      "expected": "get_security_object",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "security-10",
+      "text": "Which roles can run the menu item CustTable?",
+      "expected": "find_security_path",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "security-15",
+      "text": "Are the duties 'maintain vendor master' and 'approve vendor invoices' held together by any role?",
+      "expected": "analyze_sod_conflicts",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "generators-and-docs-05",
+      "text": "Create an empty [ExtensionOf] class for SalesFormLetter that I will fill in myself.",
+      "expected": "create_class_extension",
+      "kind": "direct",
+      "split": "test"
+    },
+    {
+      "id": "generators-and-docs-10",
+      "text": "Find the class named BatchHeader in the index.",
+      "expected": "search_symbols",
+      "kind": "near-miss",
+      "split": "test"
+    },
+    {
+      "id": "generators-and-docs-15",
+      "text": "Generate a batch job using the recommended framework for a new posting routine.",
+      "expected": "create_sys_operation",
+      "kind": "near-miss",
+      "split": "test"
+    }
+  ]
+}

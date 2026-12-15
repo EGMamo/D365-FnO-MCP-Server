@@ -55,7 +55,7 @@ const GATEWAY_ONLY_FILE = 'src/gateway/localTools.ts';
  * are the only places allowed to touch server.tool without calling it; the server below is built
  * through both, so a wrapper that dropped the annotations fails the runtime checks.
  */
-const TOOL_WRAPPERS = new Set(['src/knowledge/toolWrapper.ts', 'src/workspace/fileTargets.ts']);
+const TOOL_WRAPPERS = new Set(['src/knowledge/toolWrapper.ts', 'src/workspace/fileTargets.ts', 'src/tools/profiles.ts']);
 
 const HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const;
 

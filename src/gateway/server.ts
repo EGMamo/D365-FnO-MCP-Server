@@ -9,6 +9,7 @@ import {
   ListToolsRequestSchema,
   McpError,
   ReadResourceRequestSchema,
+  type CallToolResult,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import { ZodError } from 'zod';
@@ -31,6 +32,8 @@ import {
   layerableToolNames,
 } from './router.js';
 import { HOSTED_RETRY_MS, UpstreamSession, UpstreamUnavailableError, compareVersions } from './upstream.js';
+import { computeSurfaceSkew, describeSurfaceSkew, type SurfaceSkew } from './surface.js';
+import { inToolProfile, type ToolProfile } from '../tools/profiles.js';
 import { READ_ONLY_TOOL } from '../tools/annotations.js';
 import { TOOL_FIRST_GUIDANCE } from '../server/toolGuidance.js';
 import { addFileTargets } from '../workspace/fileTargets.js';
@@ -156,6 +159,8 @@ export class HostedCatalog {
   private list: readonly Tool[] = [];
   private byName: ReadonlyMap<string, Tool> = new Map();
   private skewed: ReadonlySet<string> = new Set();
+  private surface: SurfaceSkew = { missing: [], unknown: [] };
+  private unknownTools: ReadonlySet<string> = new Set();
   private loadedAt = 0;
   private failedAt = 0;
   private refreshing: Promise<void> | null = null;
@@ -189,6 +194,16 @@ export class HostedCatalog {
 
   get skewedTools(): ReadonlySet<string> {
     return this.skewed;
+  }
+
+  /** How the hosted tool names differ from the ones this gateway routes; both lists empty when they agree. */
+  get surfaceSkew(): SurfaceSkew {
+    return this.surface;
+  }
+
+  /** Hosted tools this gateway does not know: forwarded unchanged, never merged with the custom models. */
+  get unknownHostedTools(): ReadonlySet<string> {
+    return this.unknownTools;
   }
 
   get version(): string | null {
@@ -272,6 +287,14 @@ export class HostedCatalog {
         logger.warn('Hosted tool arguments differ from the gateway implementation; forwarding it unchanged', { tool: name });
       }
     }
+    // A renamed or removed merge tool would otherwise be forwarded under its new name without the custom models.
+    const surface = computeSurfaceSkew(byName.keys(), SURFACE_ROUTED, this.local.definitions().map((definition) => definition.name));
+    const note = describeSurfaceSkew(surface);
+    if (note !== null && note !== describeSurfaceSkew(this.surface)) {
+      logger.warn(note, { missing: surface.missing, unknown: surface.unknown });
+    }
+    this.surface = surface;
+    this.unknownTools = new Set(surface.unknown);
     const changed = !this.loaded || JSON.stringify(tools) !== JSON.stringify(this.list);
     this.list = tools;
     this.byName = byName;
@@ -282,6 +305,9 @@ export class HostedCatalog {
     if (changed) for (const listener of [...this.listeners]) listener();
   }
 }
+
+/** The tools whose absence from the hosted list the surface check reports: the ones the gateway merges or routes by owner. */
+const SURFACE_ROUTED: readonly string[] = [...MERGE_TOOL_NAMES, ...OWNER_ROUTED_TOOL_NAMES];
 
 /** The state every downstream session shares. */
 export interface GatewayRuntime {
@@ -336,6 +362,8 @@ export function createGatewayRuntime(
     hosted: localMode ? { configured: false } : { configured: true, ...hosted(), version: catalog.version, versionNote: catalog.versionNote },
     standardIndex: layered?.index.status() ?? null,
     skewedTools: [...catalog.skewedTools].sort(),
+    surfaceSkew: localMode ? null : { ...catalog.surfaceSkew, note: describeSurfaceSkew(catalog.surfaceSkew) },
+    toolProfile: profileOf(config),
   }));
 
   const releaseUpstream = (upstream: UpstreamSession): void => {
@@ -380,6 +408,24 @@ function instructionsFor(catalog: HostedCatalog): string {
   return [hosted, HYBRID_NOTE, ...guidance].join('\n\n');
 }
 
+/** The tool profile in effect; full when the setting is absent. */
+function profileOf(config: GatewayConfig): ToolProfile {
+  return config.toolProfile ?? 'full';
+}
+
+/** True when the profile offers `name`; the gateway's own local-only tools are always offered. */
+function offered(config: GatewayConfig, name: string): boolean {
+  return LOCAL_ONLY_TOOL_NAMES.includes(name) || inToolProfile(profileOf(config), name);
+}
+
+/** The error for a call to a tool the profile leaves out; nothing is sent anywhere. */
+function notInProfile(name: string): CallToolResult {
+  return {
+    content: [{ type: 'text', text: `${name} is not offered by this gateway: D365_TOOL_PROFILE is core. Set it to full to use this tool.` }],
+    isError: true,
+  };
+}
+
 /** A local definition as an MCP tool; `unavailable` flags the ones listed only because the hosted server cannot be reached. */
 function asTool(definition: LocalToolDefinition, unavailable: boolean): Tool {
   return {
@@ -395,7 +441,11 @@ function asTool(definition: LocalToolDefinition, unavailable: boolean): Tool {
  * The tools an agent sees: the hosted tools as received, plus the gateway-only ones the hosted list lacks. When
  * no hosted list was ever received, the tools the local index can answer on its own.
  */
-function listedTools({ catalog, local, layered }: GatewayRuntime): Tool[] {
+function listedTools(runtime: GatewayRuntime): Tool[] {
+  return allListedTools(runtime).filter((tool) => offered(runtime.config, tool.name));
+}
+
+function allListedTools({ catalog, local, layered }: GatewayRuntime): Tool[] {
   const definitions = new Map(local.definitions().map((definition) => [definition.name, definition]));
   if (!catalog.loaded) {
     const answerable = new Set([
@@ -420,6 +470,7 @@ function routeContext(runtime: GatewayRuntime, upstream: UpstreamPort): RouteCon
     privatePrefixes: runtime.config.privatePrefixes,
     standardNames: runtime.standardNames,
     skewedTools: runtime.catalog.skewedTools,
+    unknownHostedTools: runtime.catalog.unknownHostedTools,
     layered: runtime.layered,
   };
 }
@@ -498,6 +549,7 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     const session = upstream();
     // Keeps the hosted tool list, the skew check and the reported availability current for clients that rarely list tools.
     if (runtime.catalog.needsRefresh) void runtime.catalog.refresh(session);
+    if (!offered(runtime.config, request.params.name)) return notInProfile(request.params.name);
     const result = await executeToolCall(request.params.name, request.params.arguments, routeContext(runtime, session));
     // Local and hosted generator results alike learn where their files go on this machine.
     return addFileTargets(result, runtime.config.workspace);
@@ -543,7 +595,9 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
     { name: SERVER_NAME, version: VERSION },
     { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: LOCAL_MODE_INSTRUCTIONS }
   );
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: localModeTools(runtime) }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: localModeTools(runtime).filter((tool) => offered(runtime.config, tool.name)),
+  }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const context: RouteContext = {
       local: runtime.local,
@@ -555,6 +609,7 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
       skewedTools: new Set(),
       layered: runtime.layered,
     };
+    if (!offered(runtime.config, request.params.name)) return notInProfile(request.params.name);
     const result = await executeToolCall(request.params.name, request.params.arguments, context);
     return addFileTargets(result, runtime.config.workspace);
   });
