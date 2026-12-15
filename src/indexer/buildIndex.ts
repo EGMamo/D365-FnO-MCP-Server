@@ -758,6 +758,7 @@ export async function buildIndex(
 
   stats.durationMs = Date.now() - startTime;
   recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs);
+  dbUtils.recordIndexCounts(db);
   logger.info('Indexing complete', { ...stats });
 
   const summary = getIndexStats(db);
@@ -862,16 +863,17 @@ export function readIndexSchemaVersion(db: Database): number | null {
 export interface IndexStatsOptions {
   /** The server's own application version setting, used when the index records none. */
   configuredApplicationVersion?: string | null;
+  /** Count objects and labels now instead of reading the counts the last run recorded. */
+  live?: boolean;
 }
 
 export function getIndexStats(db: Database, options: IndexStatsOptions = {}): IndexStatsSummary {
-  const { objects: totalObjects, labels: totalLabels } = countIndexRows(db);
-
-  const typesRows = db.prepare(`SELECT type, COUNT(*) as count FROM ax_objects GROUP BY type`).all() as { type: string; count: number }[];
+  // Counts recorded by the last index run or snapshot; counted live when a write has invalidated them since,
+  // or the index predates them. `live` always counts (a snapshot verifies its copy against these numbers).
+  const counts = (options.live ? null : dbUtils.readIndexCounts(db)) ?? dbUtils.computeIndexCounts(db);
+  const { objects: totalObjects, labels: totalLabels } = counts;
   const byType: Record<string, number> = {};
-  for (const row of typesRows) {
-    byType[row.type] = row.count;
-  }
+  for (const type of Object.keys(counts.byType).sort()) byType[type] = counts.byType[type];
 
   const builtAt = dbUtils.getMeta(db, dbUtils.META_KEYS.builtAt);
   const storeRawXml = dbUtils.getMeta(db, dbUtils.META_KEYS.storeRawXml);

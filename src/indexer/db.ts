@@ -426,13 +426,71 @@ export const META_KEYS = {
   extensionsVersion: 'extensions_version',
   /** LABEL_REFS_VERSION of the run that last filled `ax_label_refs`; absent on older indexes. */
   labelRefsVersion: 'label_refs_version',
+  /**
+   * Object and label counts for get_index_stats (IndexCounts as JSON). Written at the end of an index run and when a
+   * snapshot is normalized; removed by every write to objects or labels, so a missing key means "count live".
+   */
+  indexCounts: 'index_counts',
 } as const;
 
-export function setMeta(db: Database, key: string, value: string): void {
+/** What get_index_stats counts. */
+export interface IndexCounts {
+  objects: number;
+  labels: number;
+  byType: Record<string, number>;
+}
+
+/** Counts objects (by type) and labels now: scans of covering indexes, a few milliseconds on a full SDK. */
+export function computeIndexCounts(db: Database): IndexCounts {
+  const rows = prepareCached(db, `SELECT type, COUNT(*) AS count FROM ax_objects GROUP BY type`).all() as { type: string; count: number }[];
+  const byType: Record<string, number> = {};
+  let objects = 0;
+  for (const row of rows) {
+    byType[row.type] = Number(row.count);
+    objects += Number(row.count);
+  }
+  const labels = Number((prepareCached(db, `SELECT COUNT(*) AS count FROM ax_labels`).get() as { count: number }).count);
+  return { objects, labels, byType };
+}
+
+/**
+ * Counts now and stores them under META_KEYS.indexCounts, stamped with the index build time so that snapshotting
+ * the same index twice gives byte-identical (content-addressed) bundles.
+ */
+export function recordIndexCounts(db: Database): IndexCounts {
+  const counts = computeIndexCounts(db);
+  setMeta(db, META_KEYS.indexCounts, JSON.stringify(counts), getMeta(db, META_KEYS.builtAt) ?? '');
+  return counts;
+}
+
+/** Drops the stored counts; every write to ax_objects or ax_labels calls this before it writes. */
+export function invalidateIndexCounts(db: Database): void {
+  prepareCached(db, `DELETE FROM ax_meta WHERE key = ?`).run(META_KEYS.indexCounts);
+}
+
+const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/** The stored counts, or null when they are missing or malformed (an older index or bundle): then count live. */
+export function readIndexCounts(db: Database): IndexCounts | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(getMeta(db, META_KEYS.indexCounts) ?? 'null');
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const { objects, labels, byType } = parsed as Partial<IndexCounts>;
+  if (!count(objects) || !count(labels) || typeof byType !== 'object' || byType === null) return null;
+  const types = Object.values(byType);
+  if (!types.every(count) || types.reduce((a, b) => a + b, 0) !== objects) return null;
+  return { objects, labels, byType: { ...byType } };
+}
+
+export function setMeta(db: Database, key: string, value: string, updatedAt: string = new Date().toISOString()): void {
   prepareCached(db, `
     INSERT INTO ax_meta (key, value, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-  `).run(key, value, new Date().toISOString());
+  `).run(key, value, updatedAt);
 }
 
 export function getMeta(db: Database, key: string): string | null {
@@ -475,6 +533,7 @@ export interface XrefInput {
 }
 
 export function upsertObject(db: Database, obj: ObjectInput): number | bigint {
+  invalidateIndexCounts(db);
   const stmt = prepareCached(db, `
     INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime)
     VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -621,6 +680,7 @@ export function upsertMethods(db: Database, objectId: number | bigint, methods: 
 }
 
 export function upsertLabels(db: Database, labels: LabelInput[], sourceFile: string = '') {
+  invalidateIndexCounts(db);
   if (sourceFile) {
     // Drop labels previously sourced from this file so removed entries don't linger.
     prepareCached(db, `DELETE FROM ax_labels WHERE source_file = ?`).run(sourceFile);
@@ -688,6 +748,7 @@ function createTempPathTable(db: Database, table: string, paths: Iterable<string
  * heap.
  */
 export function prune(db: Database, seenObjectFiles: Set<string>, seenLabelFiles: Set<string>): PruneStats {
+  invalidateIndexCounts(db);
   createTempPathTable(db, 'prune_seen_objects', seenObjectFiles);
   createTempPathTable(db, 'prune_seen_labels', seenLabelFiles);
   try {
@@ -740,6 +801,8 @@ export function prune(db: Database, seenObjectFiles: Set<string>, seenLabelFiles
  * native resource churn.
  */
 export function createIndexWriter(db: Database) {
+  // A writer is about to change objects or labels: stored counts are stale from here until the run records them.
+  invalidateIndexCounts(db);
   // Without ANALYZE statistics SQLite picks the UNIQUE(type, name) index and reads the row.
   const selectExistingObject = prepareCached(db, 
     `SELECT id, file_mtime, file_path FROM ax_objects INDEXED BY idx_ax_objects_change_check WHERE name = ? AND type = ?`

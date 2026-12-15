@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { getIndexStats } from './buildIndex.js';
-import { getMeta, META_KEYS, openDb } from './db.js';
+import { getMeta, META_KEYS, openDb, recordIndexCounts } from './db.js';
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
@@ -67,6 +67,8 @@ function normalizeSnapshot(scratchFile: string, destination: string, relativePat
     // take gigabytes of the bundle.
     db.exec(`DROP INDEX IF EXISTS idx_ax_labels_source_file; UPDATE ax_labels SET source_file = '' WHERE source_file <> ''`);
     if (relativePathsRoot) rewritePathsRelative(db, relativePathsRoot);
+    // Counted again on the copy that is served: whatever the source recorded may predate a later write.
+    recordIndexCounts(db);
     db.exec('COMMIT');
     db.exec(`VACUUM INTO '${escapeSqlString(destination)}'`);
   } finally {
@@ -126,7 +128,7 @@ export function snapshotIndex(dbPath: string, destination: string, options: Snap
         'The index was built with D365_INDEX_STORE_RAW_XML=0. A server without source files cannot serve get_element_xml; rebuild with raw XML stored or explicitly allow a snapshot without it.'
       );
     }
-    const stats = getIndexStats(source);
+    const stats = getIndexStats(source, { live: true });
     objects = stats.totalObjects;
     labels = stats.totalLabels;
     usageRows = Number((source.prepare('SELECT COUNT(*) AS n FROM ax_usage_refs').get() as { n: number | bigint }).n);
