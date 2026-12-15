@@ -41,6 +41,7 @@ tools:
   - 'd365-fno/find_field_access'
   - 'd365-fno/get_bp_findings'
   - 'd365-fno/get_method_source'
+  - 'd365-fno/search_code'
   - 'microsoft-learn/microsoft_docs_search'
   - 'microsoft-learn/microsoft_docs_fetch'
   - 'microsoft-learn/microsoft_code_sample_search'

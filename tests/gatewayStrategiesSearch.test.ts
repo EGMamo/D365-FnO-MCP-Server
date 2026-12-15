@@ -90,7 +90,7 @@ const namesOf = (result: CallToolResult): unknown[] => rowsOf(result).map((row) 
 const textOf = (result: CallToolResult): string => parsePayload(result).text;
 
 describe('searchStrategies', () => {
-  it('covers exactly the search, list and label tools', () => {
+  it('covers exactly the search, list, label and code search tools', () => {
     expect(Object.keys(searchStrategies).sort()).toEqual(
       [
         'list_models',
@@ -101,6 +101,7 @@ describe('searchStrategies', () => {
         'search_labels',
         'search_labels_fts',
         'search_symbols',
+        'search_code',
       ].sort()
     );
   });
@@ -609,3 +610,46 @@ describe('label resolution', () => {
     });
   });
 });
+
+describe('search_code merge', () => {
+  const classXml = (name: string, body: string) =>
+    `<AxClass><Name>${name}</Name><SourceCode><Methods><Method><Name>run</Name><Source><![CDATA[\n    void run()\n    {\n        ${body}\n    }\n]]></Source></Method></Methods></SourceCode></AxClass>`;
+  const hostedReport = (matches: Row[], extra: Row = {}) =>
+    json({ query: 'CustTable::find(', regex: false, matches, methodsMatched: matches.length, truncated: false, notes: [], ...extra }, KNOWLEDGE);
+
+  it('puts local matches first, tags each side and drops hosted matches in an overlayered object', async () => {
+    const { run, upstream } = setup(
+      [
+        { type: 'Class', name: 'ContosoPosting', raw_xml: classXml('ContosoPosting', 'CustTable c = CustTable::find(acc);') },
+        { type: 'Class', name: 'SalesFormLetter', raw_xml: classXml('SalesFormLetter', 'CustTable c = CustTable::find(custAcc);') },
+      ],
+      hostedReport([
+        { object: 'SalesFormLetter', type: 'Class', method: 'run', line: 3, excerpt: 'standard copy' },
+        { object: 'CustTable', type: 'Table', method: 'find', line: 9, excerpt: 'CustTable::find(_accountNum)' },
+      ])
+    );
+    const result = await run('search_code', { query: 'CustTable::find(' });
+    const report = parsePayload(result).json as { matches: Row[]; methodsMatched: number };
+    expect(report.matches.map((m) => [m.source, m.object])).toEqual([
+      ['local', 'ContosoPosting'],
+      ['local', 'SalesFormLetter'],
+      ['hosted', 'CustTable'],
+    ]);
+    expect(report.methodsMatched).toBe(4);
+    expect(upstream.callTool).toHaveBeenCalledWith('search_code', { query: 'CustTable::find(' });
+    expect(result.content).toContainEqual(KNOWLEDGE);
+  });
+
+  it('cuts the merged list to limit and keeps the local answer when the hosted server fails', async () => {
+    const { run } = setup(
+      [{ type: 'Class', name: 'ContosoPosting', raw_xml: classXml('ContosoPosting', 'CustTable::find(a); CustTable::find(b);') }],
+      new Error('connection reset')
+    );
+    const result = await run('search_code', { query: 'CustTable::find(', limit: 1 });
+    const report = parsePayload(result).json as { matches: Row[]; truncated: boolean };
+    expect(report.matches).toHaveLength(1);
+    expect(report.matches[0]).toMatchObject({ source: 'local', object: 'ContosoPosting' });
+    expect(warningsOf(result).join(' ')).toMatch(/hosted unavailable/);
+  });
+});
+

@@ -1435,7 +1435,7 @@
   },
   {
     "name": "check_xpp_best_practices",
-    "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): BalancedTtsStatement, Breakpoint, CallsNext, DirectSQL, InsertInLoop, UpdateInLoop, QueryInLoop, ForUpdateOutsideTts, NestedSearch, DeleteFromNotUsed, SelectForUpdateAbsent, CatchAllWithEmptyHandlers, SelectUsingFirstOnly, BooleanExpressionWithLiteral, TODOComments, MissingMethodDocumentation, WhereNotIndexed. WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.",
+    "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. 17 rules adapted from Microsoft Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops, select forupdate and firstonly, empty catch-all, TODOs and more (see rules). Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1462,7 +1462,7 @@
           "type": "string"
         },
         "rules": {
-          "description": "Only these rule monikers.",
+          "description": "Only these rule monikers: BalancedTtsStatement, Breakpoint, CallsNext, DirectSQL, InsertInLoop, UpdateInLoop, QueryInLoop, ForUpdateOutsideTts, NestedSearch, DeleteFromNotUsed, SelectForUpdateAbsent, CatchAllWithEmptyHandlers, SelectUsingFirstOnly, BooleanExpressionWithLiteral, TODOComments, MissingMethodDocumentation, WhereNotIndexed. WhereNotIndexed runs only when named here (it reads table indexes and is noisier).",
           "maxItems": 20,
           "type": "array",
           "items": {
@@ -1501,7 +1501,7 @@
   },
   {
     "name": "get_method_source",
-    "description": "Return the X++ source of one method (or \"classDeclaration\") of an indexed class, table, form, data entity, view, map or query, read from the stored element XML. Omit methodName to list the element's methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); name one with \"<owner>.<method>\", e.g. \"CustTable.init\" or \"Grid.selectionChanged\", or pass owner. Names match case-insensitively. Output is capped by maxChars (default 60000) and reports truncation. Field reads and writes: find_field_access.",
+    "description": "Return the X++ source of one method (or \"classDeclaration\") of an indexed class, table, form, data entity, view, map or query. Omit methodName to list the element's methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); name one with \"<owner>.<method>\", e.g. \"CustTable.init\", or pass owner. Finding code by text: search_code; field reads and writes: find_field_access.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1533,7 +1533,7 @@
           "minLength": 1
         },
         "maxChars": {
-          "description": "Maximum source characters to return.",
+          "description": "Maximum source characters to return (default 60000); truncation is reported.",
           "type": "integer",
           "minimum": 500,
           "maximum": 500000
@@ -1599,6 +1599,64 @@
       "required": [
         "table",
         "field"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "search_code",
+    "description": "Search the X++ method source of indexed classes, tables, forms, data entities, views, maps and queries for a text (case-insensitive) or, with regex=true, a regular expression; returns object, type, method, line and the matching line. Reads or writes of one table field: find_field_access; one method in full: get_method_source.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Text, or a regex with regex=true, matched per line."
+        },
+        "regex": {
+          "default": false,
+          "description": "Treat query as a regular expression (it must contain 3+ literal characters).",
+          "type": "boolean"
+        },
+        "objectType": {
+          "description": "Only search this element type.",
+          "type": "string",
+          "enum": [
+            "Class",
+            "Table",
+            "Form",
+            "DataEntity",
+            "View",
+            "Map",
+            "Query"
+          ]
+        },
+        "objectName": {
+          "description": "Only search this element.",
+          "type": "string",
+          "minLength": 1
+        },
+        "limit": {
+          "default": 50,
+          "description": "Matching lines returned.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "query"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
