@@ -1,5 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
-import { likeContains, type Database } from './db.js';
+import { likeContains, type Database, prepareCached } from './db.js';
 
 /**
  * Imported compiler best-practice diagnostics (xppbp.exe `-xmlLog` output, as produced by
@@ -130,14 +130,14 @@ export function publishBpFindings(db: Database, rows: BpDiagnostic[], files: str
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec('DELETE FROM ax_bp_findings');
-    const insert = db.prepare(`INSERT INTO ax_bp_findings
+    const insert = prepareCached(db, `INSERT INTO ax_bp_findings
       (model, severity, moniker, diagnostic_type, path, element_type, element_name, method, line, col, message, source_file)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
     for (const r of rows) {
       insert.run(r.model, r.severity, r.moniker, r.diagnosticType, r.path, r.elementType, r.elementName,
         r.method, r.line, r.column, r.message, r.sourceFile);
     }
-    db.prepare(`INSERT INTO ax_bp_snapshot VALUES (1, ?, ?, ?)
+    prepareCached(db, `INSERT INTO ax_bp_snapshot VALUES (1, ?, ?, ?)
       ON CONFLICT(singleton) DO UPDATE SET imported_at=excluded.imported_at, row_count=excluded.row_count, files_json=excluded.files_json`)
       .run(new Date().toISOString(), rows.length, JSON.stringify(files));
     db.exec('COMMIT');
@@ -156,9 +156,9 @@ export interface BpSnapshotStatus {
 }
 
 export function bpSnapshotStatus(db: Database): BpSnapshotStatus {
-  const exists = db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='ax_bp_snapshot'`).get();
+  const exists = prepareCached(db, `SELECT 1 FROM sqlite_master WHERE type='table' AND name='ax_bp_snapshot'`).get();
   const row = exists
-    ? db.prepare('SELECT imported_at, row_count, files_json FROM ax_bp_snapshot WHERE singleton = 1').get() as
+    ? prepareCached(db, 'SELECT imported_at, row_count, files_json FROM ax_bp_snapshot WHERE singleton = 1').get() as
       { imported_at: string; row_count: number; files_json: string } | undefined
     : undefined;
   if (!row) {
@@ -190,14 +190,14 @@ export function queryBpFindings(db: Database, q: BpQuery) {
   if (q.moniker) { where += " AND moniker LIKE ? ESCAPE '\\'"; params.push(likeContains(q.moniker)); }
   if (q.severity) { where += ' AND severity = ? COLLATE NOCASE'; params.push(q.severity); }
   if (q.model) { where += ' AND model = ? COLLATE NOCASE'; params.push(q.model); }
-  const total = (db.prepare(`SELECT COUNT(*) AS n FROM ax_bp_findings WHERE ${where}`).get(...params) as { n: number }).n;
-  const bySeverity = db.prepare(`SELECT severity, COUNT(*) AS count FROM ax_bp_findings WHERE ${where} GROUP BY severity ORDER BY count DESC`).all(...params);
-  const byMoniker = db.prepare(`SELECT moniker, severity, COUNT(*) AS count FROM ax_bp_findings WHERE ${where}
+  const total = (prepareCached(db, `SELECT COUNT(*) AS n FROM ax_bp_findings WHERE ${where}`).get(...params) as { n: number }).n;
+  const bySeverity = prepareCached(db, `SELECT severity, COUNT(*) AS count FROM ax_bp_findings WHERE ${where} GROUP BY severity ORDER BY count DESC`).all(...params);
+  const byMoniker = prepareCached(db, `SELECT moniker, severity, COUNT(*) AS count FROM ax_bp_findings WHERE ${where}
     GROUP BY moniker, severity ORDER BY count DESC LIMIT 20`).all(...params);
-  const byElement = db.prepare(`SELECT element_type AS elementType, element_name AS elementName, COUNT(*) AS count FROM ax_bp_findings
+  const byElement = prepareCached(db, `SELECT element_type AS elementType, element_name AS elementName, COUNT(*) AS count FROM ax_bp_findings
     WHERE ${where} GROUP BY element_type, element_name ORDER BY count DESC LIMIT 20`).all(...params);
   const limit = q.limit ?? (total <= 100 ? 100 : 20);
-  const findings = db.prepare(`SELECT model, severity, moniker, diagnostic_type AS diagnosticType, element_type AS elementType,
+  const findings = prepareCached(db, `SELECT model, severity, moniker, diagnostic_type AS diagnosticType, element_type AS elementType,
       element_name AS elementName, method, line, col AS column, message, path FROM ax_bp_findings WHERE ${where}
       ORDER BY CASE lower(severity) WHEN 'error' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, element_name, method, line LIMIT ?`)
     .all(...params, limit);

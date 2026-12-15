@@ -39,8 +39,11 @@ interface LayerSpec {
 const CHILD: LayerSpec = { ids: ['id', 'object_id'], hidden: shadowedObject('s') };
 
 /**
- * The tables the read-only tools join, and how the two layers combine in each. The full-text tables are not
- * layered: the tools that search them (search_symbols, search_labels_fts) are merge tools and read each layer apart.
+ * The tables the read-only tools join, and how the two layers combine in each. The full-text and trigram tables
+ * (ax_fts, ax_labels_fts, ax_labels_tri, ax_names_tri) are not layered: the tools that search them (search_symbols,
+ * search_labels, search_labels_fts) are merge tools and read each layer apart. Over this connection the trigram
+ * tables are never used (they are not in its main schema; src/indexer/trigram.ts), so a search falls back to LIKE
+ * over the layered views and cannot miss custom rows.
  */
 const LAYERS: Readonly<Record<string, LayerSpec>> = {
   ax_objects: {

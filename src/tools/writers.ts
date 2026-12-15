@@ -12,6 +12,7 @@ import { literalText, parseXml } from '../workspace/xml.js';
 import {
   applyOfflineChange, captureDirectories, changeLockPaths, offlineWriteLimitations, type OfflineChange,
 } from '../workspace/offlineWrite.js';
+import { jsonText } from './result.js';
 
 export interface WriterOptions {
   enableWriteTools: boolean;
@@ -53,7 +54,7 @@ const MAX_PENDING = 8;
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 
 function result(payload: object, isError = false) {
-  return { content: [{ type: 'text' as const, text: JSON.stringify(payload) }], ...(isError ? { isError: true } : {}) };
+  return { content: [{ type: 'text' as const, text: jsonText(payload) }], ...(isError ? { isError: true } : {}) };
 }
 
 /** Pending changes live only in this registered server session, never in a process-global cache. */

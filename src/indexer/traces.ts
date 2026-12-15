@@ -1,5 +1,6 @@
 import type { Database } from './db.js';
 import type { TraceSnapshot } from './traceSql.js';
+import { prepareCached } from './db.js';
 
 export function createTraceSchema(db: Database): void {
   db.exec(`
@@ -56,22 +57,22 @@ export function publishTraceSnapshot(
   }
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('DELETE FROM ax_trace_imports WHERE source = ?').run(source);
-    db.prepare('INSERT INTO ax_trace_imports VALUES (?, ?, ?, ?, ?, ?)').run(
+    prepareCached(db, 'DELETE FROM ax_trace_imports WHERE source = ?').run(source);
+    prepareCached(db, 'INSERT INTO ax_trace_imports VALUES (?, ?, ?, ?, ?, ?)').run(
       source, origin, new Date().toISOString(),
       snapshot.sessions.length, snapshot.methods.length, snapshot.statements.length
     );
-    const session = db.prepare('INSERT INTO ax_trace_sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const session = prepareCached(db, 'INSERT INTO ax_trace_sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const s of snapshot.sessions) {
       session.run(source, s.session_id, s.trace_name ?? null, s.session_name ?? null, s.user_name ?? null,
         s.started_at ?? null, s.ended_at ?? null, s.total_ms, s.db_ms, s.db_calls, s.rows_fetched);
     }
-    const method = db.prepare('INSERT INTO ax_trace_methods VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const method = prepareCached(db, 'INSERT INTO ax_trace_methods VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const m of snapshot.methods) {
       method.run(source, m.session_id, m.method_name, m.calls, m.inclusive_ms, m.exclusive_ms,
         m.db_ms, m.db_calls, m.rows_fetched, m.worst_line_db_calls, m.worst_line_db_ms);
     }
-    const statement = db.prepare('INSERT INTO ax_trace_sql VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const statement = prepareCached(db, 'INSERT INTO ax_trace_sql VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const q of snapshot.statements) {
       statement.run(source, q.session_id, q.statement, q.table_names ?? null, q.method_name ?? null,
         q.executions, q.total_ms, q.max_ms, q.rows_fetched);

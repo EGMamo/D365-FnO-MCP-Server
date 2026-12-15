@@ -15,6 +15,8 @@ import { READ_ONLY_TOOL } from './annotations.js';
 import { selectWheres, whereNotIndexedFindings, type TableIndexInfo } from '../xpp/whereNotIndexed.js';
 import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
+import { prepareCached } from '../indexer/db.js';
+import { jsonText } from './result.js';
 
 /** AOT element types that carry X++ method source, in the order a lookup without a type tries them. */
 export const CODE_TYPES = ['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map', 'Query'] as const;
@@ -189,7 +191,7 @@ async function checkBestPractices(db: Database, args: BestPracticeArgs): Promise
       result.compilerBestPractice = { importedFindings: n, importedAt: status.importedAt, hint: n ? 'Use get_bp_findings for the compiler diagnostics of this element.' : undefined };
     }
   }
-  return ok(JSON.stringify(result));
+  return ok(jsonText(result));
 }
 
 export interface FieldAccessArgs {
@@ -209,7 +211,7 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const fieldIndexed = tableObj ? tableObj.fields.some((f: { name: string }) => f.name.toLowerCase() === args.field.toLowerCase()) : false;
   if (tableObj && !fieldIndexed) notes.push(`${args.field} is not a field of ${args.table} in the index (it may come from a table extension).`);
 
-  const hasRaw = db.prepare('SELECT 1 FROM ax_objects WHERE raw_xml IS NOT NULL LIMIT 1').get();
+  const hasRaw = prepareCached(db, 'SELECT 1 FROM ax_objects WHERE raw_xml IS NOT NULL LIMIT 1').get();
   if (!hasRaw) return fail('The index was built without raw XML (D365_INDEX_STORE_RAW_XML=false), so source cannot be searched. Rebuild with raw XML stored.');
 
   const maxObjects = args.maxObjects ?? 200;
@@ -217,14 +219,14 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const like = `%${args.field.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   // Names only: a short field name matches most of the index, and loading every
   // candidate's XML at once would hold gigabytes in memory before truncation.
-  let candidates = db.prepare(`SELECT type, name FROM ax_objects
+  let candidates = prepareCached(db, `SELECT type, name FROM ax_objects
       WHERE type IN (${types.map(() => '?').join(',')}) AND raw_xml LIKE ? ESCAPE '\\' ORDER BY name`)
     .all(...types, like) as unknown as { type: string; name: string }[];
 
   let narrowed = false;
-  const usageTable = db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='ax_usage_refs'`).get();
+  const usageTable = prepareCached(db, `SELECT 1 FROM sqlite_master WHERE type='table' AND name='ax_usage_refs'`).get();
   if (usageTable) {
-    const sources = db.prepare('SELECT DISTINCT source_name FROM ax_usage_refs WHERE target_name = ? COLLATE NOCASE').all(args.table) as { source_name: string }[];
+    const sources = prepareCached(db, 'SELECT DISTINCT source_name FROM ax_usage_refs WHERE target_name = ? COLLATE NOCASE').all(args.table) as { source_name: string }[];
     if (sources.length) {
       const names = new Set(sources.map((s) => s.source_name.toLowerCase()));
       names.add(args.table.toLowerCase());
@@ -239,7 +241,7 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   }
 
   const accesses: (FieldAccess & { objectType: string; object: string })[] = [];
-  const rawXml = db.prepare('SELECT raw_xml FROM ax_objects WHERE type = ? AND name = ?');
+  const rawXml = prepareCached(db, 'SELECT raw_xml FROM ax_objects WHERE type = ? AND name = ?');
   for (const obj of candidates) {
     const row = rawXml.get(obj.type, obj.name) as { raw_xml: string | null } | undefined;
     const methods = extractMethodSources(row?.raw_xml ?? '');
@@ -268,7 +270,7 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const shown = accesses.length <= 100 ? accesses : [...writes.slice(0, 50), ...reads.slice(0, 20)];
   if (accesses.length > 100) notes.push(`Showing up to 50 writes and 20 reads of ${accesses.length} accesses; see byMethod for the full distribution.`);
 
-  return ok(JSON.stringify({
+  return ok(jsonText({
     table: args.table,
     field: args.field,
     fieldIndexed,
@@ -344,7 +346,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
 
   if (!args.methodName) {
     if (isForm) {
-      return ok(JSON.stringify({
+      return ok(jsonText({
         object,
         ...typeNote,
         methodCount: all.length,
@@ -354,7 +356,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
       }));
     }
     const names = all.map((m) => m.name);
-    return ok(JSON.stringify({ object, ...typeNote, methodCount: names.length, methods: names.slice(0, MAX_LISTED_METHODS), truncated: names.length > MAX_LISTED_METHODS }));
+    return ok(jsonText({ object, ...typeNote, methodCount: names.length, methods: names.slice(0, MAX_LISTED_METHODS), truncated: names.length > MAX_LISTED_METHODS }));
   }
 
   let methodName = args.methodName;
@@ -400,7 +402,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
   if (isForm && matches.length > 1) {
     result.note = `${matches.length} owners define ${methodName}: ${matches.map((m) => m.qualifiedName).join(', ')}. Use "<owner>.<method>" to fetch only one.`;
   }
-  return ok(JSON.stringify(result));
+  return ok(jsonText(result));
 }
 
 export function registerCodeQualityTools(server: McpServer, db: Database): void {
@@ -470,8 +472,8 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     READ_ONLY_TOOL,
     async (args) => {
       const status = bpSnapshotStatus(db);
-      if (status.status !== 'imported') return ok(JSON.stringify({ status }));
-      return ok(JSON.stringify({ status, ...queryBpFindings(db, args) }));
+      if (status.status !== 'imported') return ok(jsonText({ status }));
+      return ok(jsonText({ status, ...queryBpFindings(db, args) }));
     }
   );
 }

@@ -4,6 +4,7 @@ import {
   type CapabilityInventory,
 } from './artifactContract.js';
 import type { Database } from './db.js';
+import { prepareCached } from './db.js';
 
 /**
  * What the indexer covers for each artifact capability. Bundles declare their
@@ -163,13 +164,13 @@ export function computeCapabilityInventory(
   db: Database,
   errorsByType: Readonly<Record<string, number>> = {}
 ): CapabilityInventory {
-  const rows = db.prepare('SELECT type, COUNT(*) AS count FROM ax_objects GROUP BY type').all() as {
+  const rows = prepareCached(db, 'SELECT type, COUNT(*) AS count FROM ax_objects GROUP BY type').all() as {
     type: string;
     count: number | bigint;
   }[];
   const objectsByType = new Map(rows.map((row) => [row.type, Number(row.count)]));
   const labels = Number(
-    (db.prepare('SELECT COUNT(*) AS count FROM ax_labels').get() as { count: number | bigint }).count
+    (prepareCached(db, 'SELECT COUNT(*) AS count FROM ax_labels').get() as { count: number | bigint }).count
   );
 
   const countObjects = (types: readonly string[]) =>

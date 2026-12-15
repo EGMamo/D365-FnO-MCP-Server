@@ -4,6 +4,7 @@ import { parseApiKeys, type ApiKeyEntry } from './server/apiKeys.js';
 import { parseRequiredCapabilities } from './indexer/capabilityCoverage.js';
 import { VERSION } from './version.js';
 import { TOOL_PROFILES } from './tools/profiles.js';
+import { runtimeTuningSchema } from './runtimeTuning.js';
 
 /**
  * Pure configuration loading: parses an environment object and either returns
@@ -239,8 +240,11 @@ export type AppConfig = ReturnType<typeof buildConfig>;
 /** Parses `source` (defaults to `process.env`) or throws `ConfigError`. */
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = configSchemaWithGuards.safeParse(source);
-  if (!parsed.success) {
-    throw new ConfigError(parsed.error.issues.map((err) => `${err.path.join('.')}: ${err.message}`));
+  // The performance settings (src/runtimeTuning.ts) are read where they are used; a bad one fails here too.
+  const tuning = runtimeTuningSchema.safeParse(source);
+  const issues = [...(parsed.success ? [] : parsed.error.issues), ...(tuning.success ? [] : tuning.error.issues)];
+  if (!parsed.success || issues.length > 0) {
+    throw new ConfigError(issues.map((err) => `${err.path.join('.')}: ${err.message}`));
   }
   return buildConfig(parsed.data);
 }

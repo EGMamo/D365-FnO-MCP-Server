@@ -6,6 +6,7 @@ import * as dbUtils from '../indexer/db.js';
 import { parseAxClassSources, type AxClassSources } from '../indexer/parser.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { fail, ok, type ToolResult } from './generators.js';
+import { jsonText } from './result.js';
 
 /*
  * Query shapes and customDimensions field names follow Microsoft's
@@ -395,7 +396,7 @@ function generateKqlQuery(db: Database, opts: KqlOptions): ToolResult {
       );
     }
   }
-  return ok(JSON.stringify(result));
+  return ok(jsonText(result));
 }
 
 // ---------------------------------------------------------------------------
@@ -630,7 +631,7 @@ export function registerTelemetryTools(server: McpServer, db: Database) {
     async ({ className }) => {
       const analysis = await analyzeBatchClass(db, className);
       if (!analysis) return fail(`Class ${className} not found in the index.`);
-      return ok(JSON.stringify(analysis));
+      return ok(jsonText(analysis));
     }
   );
 }

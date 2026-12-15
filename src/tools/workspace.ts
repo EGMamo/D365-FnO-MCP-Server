@@ -5,6 +5,7 @@ import { resolveModelTarget } from '../workspace/models.js';
 import { metadataProvenance, workspaceCapabilities } from '../workspace/capabilities.js';
 import { errorMessage } from '../workspace/safety.js';
 import { READ_ONLY_TOOL } from './annotations.js';
+import { jsonText } from './result.js';
 
 export interface WorkspaceToolOptions {
   workspaceDir: string;
@@ -42,7 +43,7 @@ export function registerWorkspaceTools(server: McpServer, options: WorkspaceTool
       };
       const capabilities = workspaceCapabilities();
       const respond = (payload: object, isError = false) => ({
-        content: [{ type: 'text' as const, text: JSON.stringify({
+        content: [{ type: 'text' as const, text: jsonText({
           ...payload, provenance, capabilities, writeToolsEnabled: options.enableWriteTools === true,
         }) }],
         ...(isError ? { isError: true } : {}),

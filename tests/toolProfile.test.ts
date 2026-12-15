@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../src/configLoader.js';
 import { TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
-import { CORE_TOOL_NAMES, inToolProfile } from '../src/tools/profiles.js';
+import { CORE_DESCRIPTION_EDITS, CORE_TOOL_NAMES, describeForProfile, inToolProfile } from '../src/tools/profiles.js';
 import { listSurface } from './helpers/toolSurface.js';
 
 const names = (tools: { name: string }[]) => tools.map((tool) => tool.name).sort();
@@ -32,6 +32,30 @@ describe('tool profiles', () => {
   it('includes the usage and documentation workflow prerequisites', async () => {
     const core = names(await listSurface({ profile: 'core' }));
     expect(core).toEqual(expect.arrayContaining(['find_usages', 'get_usage_snapshot_status', 'search_docs', 'get_doc_page']));
+  });
+
+  it('directs a core caller to no tool that core leaves out', async () => {
+    const full = names(await listSurface({ profile: 'full' }));
+    const core = await listSurface({ profile: 'core' });
+    const unavailable = full.filter((name) => !inToolProfile('core', name));
+    const pointers = core.flatMap((tool) =>
+      unavailable.filter((name) => new RegExp(`\\b${name}\\b`).test(tool.description ?? '')).map((name) => `${tool.name} -> ${name}`)
+    );
+    expect(pointers).toEqual([]);
+  });
+
+  it('keeps every core description edit current and leaves full descriptions unchanged', async () => {
+    const full = new Map((await listSurface({ profile: 'full' })).map((tool) => [tool.name, tool.description ?? '']));
+    const core = new Map((await listSurface({ profile: 'core' })).map((tool) => [tool.name, tool.description ?? '']));
+    for (const [name, edits] of Object.entries(CORE_DESCRIPTION_EDITS)) {
+      expect(CORE_TOOL_NAMES, name).toContain(name);
+      for (const [from] of edits) expect(full.get(name), `${name}: "${from}"`).toContain(from);
+      expect(core.get(name), name).not.toBe(full.get(name));
+      expect(describeForProfile('full', name, full.get(name)!)).toBe(full.get(name));
+    }
+    for (const name of CORE_TOOL_NAMES.filter((n) => !(n in CORE_DESCRIPTION_EDITS) && core.has(n))) {
+      expect(core.get(name), name).toBe(full.get(name));
+    }
   });
 
   it('names no tool in the session guidance that core leaves out', async () => {

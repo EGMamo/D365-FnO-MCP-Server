@@ -21,6 +21,7 @@ import { withGeneratedFiles } from './generatedFiles.js';
 import {
   convertSecurityExport, SECURITY_CONVERTER_ATTRIBUTION, SECURITY_KIND_TO_AOT,
 } from '../security/converter.js';
+import { jsonText } from './result.js';
 
 export const SECURITY_TYPE_TO_AOT = { Role: 'SecurityRole', Duty: 'SecurityDuty', Privilege: 'SecurityPrivilege' } as const;
 
@@ -30,7 +31,7 @@ function capped<T>(items: T[], max: number): { total: number; truncated: boolean
 }
 
 function json(value: unknown) {
-  return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] };
+  return { content: [{ type: 'text' as const, text: jsonText(value) }] };
 }
 
 function error(text: string) {

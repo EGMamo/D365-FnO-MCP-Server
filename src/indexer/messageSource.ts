@@ -5,7 +5,7 @@
  */
 import type { SQLInputValue } from 'node:sqlite';
 import type { Database } from './db.js';
-import { getMeta, LABEL_REFS_VERSION, META_KEYS } from './db.js';
+import { getMeta, LABEL_REFS_VERSION, META_KEYS, prepareCached } from './db.js';
 
 export type MessageMatchKind = 'exact' | 'contained' | 'partial';
 
@@ -151,14 +151,14 @@ function candidates(db: Database, words: string[], language: string | undefined)
   sql += ` ORDER BY rank LIMIT ?`;
   params.push(CANDIDATES);
   try {
-    return db.prepare(sql).all(...params) as unknown as LabelRow[];
+    return prepareCached(db, sql).all(...params) as unknown as LabelRow[];
   } catch {
     return [];
   }
 }
 
 const hasTable = (db: Database, table: string) =>
-  db.prepare(`SELECT 1 FROM sqlite_master WHERE name = ?`).get(table) !== undefined;
+  prepareCached(db, `SELECT 1 FROM sqlite_master WHERE name = ?`).get(table) !== undefined;
 
 /** Code and element usages of one label id (as ax_labels stores it), code first. */
 export function findLabelUsages(db: Database, labelId: string, limit: number): { usages: LabelUsage[]; count: number } {
@@ -185,9 +185,8 @@ export function findLabelUsages(db: Database, labelId: string, limit: number): {
                WHERE p.key IN ('label', 'caption', 'title') AND p.value = ? COLLATE NOCASE`);
   params.push(reference);
   const union = parts.join(' UNION ALL ');
-  const count = (db.prepare(`SELECT COUNT(*) AS n FROM (${union})`).get(...params) as { n: number }).n;
-  const usages = db
-    .prepare(
+  const count = (prepareCached(db, `SELECT COUNT(*) AS n FROM (${union})`).get(...params) as { n: number }).n;
+  const usages = prepareCached(db, 
       `SELECT via, objectType, objectName, member, line, package, model FROM (${union})
         ORDER BY ord, objectType, objectName COLLATE NOCASE, member COLLATE NOCASE LIMIT ?`
     )

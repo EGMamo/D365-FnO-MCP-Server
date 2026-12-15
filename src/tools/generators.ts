@@ -14,6 +14,7 @@ import {
 import * as dbUtils from '../indexer/db.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { axClassFile, withGeneratedFiles, xppClassText, type XppClassParts } from './generatedFiles.js';
+import { jsonText } from './result.js';
 
 export type ToolResult = {
   content: { type: 'text'; text: string }[];
@@ -591,7 +592,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
 
   server.tool(
     'generate_xpp_class',
-    'Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation; extending a class: create_coc_extension.',
+    'Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation (legacy RunBase: create_runbase_batch); extending a class: create_coc_extension.',
     {
       className: z.string(),
       extends: z.string().optional(),
@@ -733,7 +734,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
         controller: xppClassText(classes.controller),
         uiBuilder: xppClassText(classes.uiBuilder),
       };
-      return withGeneratedFiles(ok(JSON.stringify(result)), Object.values(classes).map(axClassFile));
+      return withGeneratedFiles(ok(jsonText(result)), Object.values(classes).map(axClassFile));
     }
   );
 }
