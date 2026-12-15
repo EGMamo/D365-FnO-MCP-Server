@@ -11,7 +11,7 @@ model.** Running it calls a paid (or local) model API; get the cost estimate app
 | `train.jsonl`, `validation.jsonl`, `test.jsonl` | The cases, one promptfoo test per line: `vars.prompt`, `vars.expected_tool` (`null` = answer without a tool), `vars.acceptable_tools` (other correct picks), `metadata.family`, `metadata.kind` (`direct` or `near-miss`), `metadata.split`. |
 | `promptfooconfig.yaml`, `assert-tool.cjs` | promptfoo setup and the assertion (first tool call is the expected or an acceptable tool; no tool call for abstention cases). The provider is left commented out on purpose. |
 | `tools.json` | The full-profile `tools/list` (MCP format), for `toolright --tools`. |
-| `tools.openai.json`, `tools.core.openai.json` | The same tools as OpenAI function definitions, full and core profile, for a promptfoo provider's `tools`. |
+| `tools.openai.json`, `tools.core.openai.json` | The same tools as OpenAI function definitions, full and core profile. The supplied promptfoo cases require the full profile; core-specific expectations are not provided. |
 | `toolright-prompts.json` | The non-abstention cases in toolright's prompt format (`validation` is named `validate` there). toolright requires an expected tool, so the 15 abstention cases are promptfoo-only. |
 
 The generated files are rewritten by `npm run test:surface:update`; `tests/toolEvalDataset.test.ts` fails while

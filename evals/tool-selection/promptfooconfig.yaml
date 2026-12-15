@@ -13,8 +13,8 @@ prompts:
     Request: {{prompt}}
 
 providers:
-  # Pick one model (and only after the cost estimate is approved); tools.openai.json is the full profile,
-  # tools.core.openai.json the core profile. Example, commented out on purpose:
+  # Pick one model (and only after the cost estimate is approved). The test cases require the full profile;
+  # the core profile does not contain every expected tool. Example, commented out on purpose:
   # - id: openai:<model>
   #   config:
   #     tools: file://tools.openai.json

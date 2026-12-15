@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -125,6 +126,15 @@ function diffSurface(recorded: Snapshot, current: Snapshot): string[] {
   return problems;
 }
 
+function approvedSnapshot(snapshotPath: string, current: Snapshot, update: boolean): Snapshot {
+  if (update) {
+    fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
+    fs.writeFileSync(snapshotPath, `${JSON.stringify(current, null, 2)}\n`);
+  }
+  if (!fs.existsSync(snapshotPath)) throw new Error('approved tool surface snapshot is missing; run npm run test:surface:update if intended');
+  return JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as Snapshot;
+}
+
 const sizes: Record<string, SurfaceSize> = {};
 let full: Tool[];
 let core: Tool[];
@@ -156,12 +166,21 @@ describe('tool surface snapshot', () => {
       core: core.map((tool) => tool.name).sort(),
       gateway: gateway.map((tool) => tool.name).sort(),
     };
-    if (UPDATE || !fs.existsSync(SNAPSHOT)) {
-      fs.mkdirSync(path.dirname(SNAPSHOT), { recursive: true });
-      fs.writeFileSync(SNAPSHOT, `${JSON.stringify(current, null, 2)}\n`);
-    }
-    const recorded = JSON.parse(fs.readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
+    const recorded = approvedSnapshot(SNAPSHOT, current, UPDATE);
     expect(diffSurface(recorded, current), 'unapproved tool surface change; run npm run test:surface:update if it is intended').toEqual([]);
+  });
+
+  it('requires explicit update mode to create a missing snapshot', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tool-surface-'));
+    const snapshot = path.join(dir, 'snapshot.json');
+    const current: Snapshot = { server: {}, core: [], gateway: [] };
+    try {
+      expect(() => approvedSnapshot(snapshot, current, false)).toThrow('approved tool surface snapshot is missing');
+      expect(fs.existsSync(snapshot)).toBe(false);
+      expect(approvedSnapshot(snapshot, current, true)).toEqual(current);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('lists 65 tools on a full hosted server and 66 in the gateway (local_index_status added)', () => {

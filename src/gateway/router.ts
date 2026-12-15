@@ -18,6 +18,7 @@ import {
 import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
+import { KNOWN_HOSTED_TOOL_NAMES } from './surface.js';
 import type { LocalTools, MergeFn, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
 
 /** How the gateway answers a tool call: from the local index only, by whoever owns the named object, by merging both sides, or by the hosted server alone. */
@@ -174,6 +175,7 @@ export function computeSkewedTools(
 const HOSTED_UNAVAILABLE = 'hosted unavailable';
 const HOSTED_SKIPPED = 'hosted lookup skipped';
 const UNKNOWN_TOOL_WARNING = 'surface skew';
+const KNOWN_HOSTED_TOOLS = new Set(KNOWN_HOSTED_TOOL_NAMES);
 
 const PRIVATE_NAME_WARNING = `${HOSTED_SKIPPED}: the arguments contain a name with a private prefix (D365_GATEWAY_PRIVATE_PREFIXES), so nothing was sent to the hosted server; these are local results only`;
 const PRIVATE_NAME_ERROR =
@@ -589,7 +591,7 @@ export async function executeToolCall(
         if (ctx.layered?.has(name) && !HOSTED_INDEX_TOOLS.has(name) && !ctx.skewedTools.has(name)) {
           return await runLayered(name, args, ctx.layered, ctx);
         }
-        if (ctx.unknownHostedTools?.has(name)) return await runUnknown(name, args, ctx);
+        if (!KNOWN_HOSTED_TOOLS.has(name)) return await runUnknown(name, args, ctx);
         return await forwardOnly(name, args, ctx, payloadVerdict(name, args));
     }
   } catch (error) {

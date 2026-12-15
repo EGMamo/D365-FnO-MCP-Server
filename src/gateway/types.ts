@@ -170,11 +170,6 @@ export interface RouteContext {
   /** Merge tools whose hosted schema differs from the local one; they are forwarded instead of merged. */
   skewedTools: ReadonlySet<string>;
   /**
-   * Hosted tools this gateway does not know (a newer or renamed hosted tool). They are forwarded unchanged with a
-   * warning that the custom models are not included; absent means none.
-   */
-  unknownHostedTools?: ReadonlySet<string>;
-  /**
    * Tool handlers over the standard index with the custom index laid on top, or null without a standard index.
    * Tools that are otherwise forwarded run here instead, so nothing goes to the hosted server.
    */

@@ -160,7 +160,6 @@ export class HostedCatalog {
   private byName: ReadonlyMap<string, Tool> = new Map();
   private skewed: ReadonlySet<string> = new Set();
   private surface: SurfaceSkew = { missing: [], unknown: [] };
-  private unknownTools: ReadonlySet<string> = new Set();
   private loadedAt = 0;
   private failedAt = 0;
   private refreshing: Promise<void> | null = null;
@@ -199,11 +198,6 @@ export class HostedCatalog {
   /** How the hosted tool names differ from the ones this gateway routes; both lists empty when they agree. */
   get surfaceSkew(): SurfaceSkew {
     return this.surface;
-  }
-
-  /** Hosted tools this gateway does not know: forwarded unchanged, never merged with the custom models. */
-  get unknownHostedTools(): ReadonlySet<string> {
-    return this.unknownTools;
   }
 
   get version(): string | null {
@@ -294,7 +288,6 @@ export class HostedCatalog {
       logger.warn(note, { missing: surface.missing, unknown: surface.unknown });
     }
     this.surface = surface;
-    this.unknownTools = new Set(surface.unknown);
     const changed = !this.loaded || JSON.stringify(tools) !== JSON.stringify(this.list);
     this.list = tools;
     this.byName = byName;
@@ -470,7 +463,6 @@ function routeContext(runtime: GatewayRuntime, upstream: UpstreamPort): RouteCon
     privatePrefixes: runtime.config.privatePrefixes,
     standardNames: runtime.standardNames,
     skewedTools: runtime.catalog.skewedTools,
-    unknownHostedTools: runtime.catalog.unknownHostedTools,
     layered: runtime.layered,
   };
 }

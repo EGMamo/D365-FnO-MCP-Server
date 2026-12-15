@@ -9,12 +9,12 @@
     "totalTokens": 12186
   },
   "core": {
-    "tools": 28,
-    "descriptionChars": 9725,
-    "schemaChars": 13288,
-    "descriptionTokens": 2432,
-    "schemaTokens": 3322,
-    "totalTokens": 5754
+    "tools": 30,
+    "descriptionChars": 10012,
+    "schemaChars": 13877,
+    "descriptionTokens": 2503,
+    "schemaTokens": 3470,
+    "totalTokens": 5973
   },
   "gateway": {
     "tools": 66,
@@ -25,11 +25,11 @@
     "totalTokens": 12261
   },
   "gatewayCore": {
-    "tools": 29,
-    "descriptionChars": 9940,
-    "schemaChars": 13373,
-    "descriptionTokens": 2485,
-    "schemaTokens": 3344,
-    "totalTokens": 5829
+    "tools": 31,
+    "descriptionChars": 10227,
+    "schemaChars": 13962,
+    "descriptionTokens": 2557,
+    "schemaTokens": 3491,
+    "totalTokens": 6048
   }
 }

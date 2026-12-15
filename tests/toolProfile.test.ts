@@ -15,7 +15,7 @@ describe('tool profiles', () => {
     const core = await listSurface({ profile: 'core', writeTools: true });
     expect(names(core)).toEqual([...CORE_TOOL_NAMES].sort());
     expect(core.length).toBeGreaterThanOrEqual(22);
-    expect(core.length).toBeLessThanOrEqual(28);
+    expect(core.length).toBeLessThanOrEqual(30);
     expect(core.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
   });
 
@@ -27,6 +27,11 @@ describe('tool profiles', () => {
   it('lists only tools that exist in the full profile', async () => {
     const full = new Set(names(await listSurface({ profile: 'full' })));
     expect(CORE_TOOL_NAMES.filter((name) => !full.has(name))).toEqual([]);
+  });
+
+  it('includes the usage and documentation workflow prerequisites', async () => {
+    const core = names(await listSurface({ profile: 'core' }));
+    expect(core).toEqual(expect.arrayContaining(['find_usages', 'get_usage_snapshot_status', 'search_docs', 'get_doc_page']));
   });
 
   it('names no tool in the session guidance that core leaves out', async () => {
