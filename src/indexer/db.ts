@@ -13,6 +13,7 @@ import { searchGlossary } from './glossary.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
 import { createMethodSourceSchema, type MethodSourceRow } from './methodSource.js';
+import { createObjectRankSchema } from './objectRank.js';
 
 export type Database = DatabaseSync;
 
@@ -369,6 +370,7 @@ export function openDb(dbPath: string): Database {
   createDocsSchema(db);
   createBpSchema(db);
   createMethodSourceSchema(db);
+  createObjectRankSchema(db);
 
   return db;
   } catch (err) {
@@ -454,6 +456,8 @@ export const META_KEYS = {
   methodSourceVersion: 'method_source_version',
   /** JSON list of the types whose element XML a snapshot left out (D365_SNAPSHOT_DROP_RAW_XML); absent when none. */
   rawXmlDropped: 'raw_xml_dropped_types',
+  /** OBJECT_RANK_VERSION once ax_object_rank is filled (src/indexer/objectRank.ts). */
+  objectRankVersion: 'object_rank_version',
 } as const;
 
 /** What get_index_stats counts. */

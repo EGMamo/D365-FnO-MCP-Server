@@ -79,7 +79,7 @@
           },
           "explain": {
             "default": false,
-            "description": "When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does.",
+            "description": "When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does, plus an advisory score and why (declared references, compiled usages, core package); the order does not change.",
             "type": "boolean"
           }
         },

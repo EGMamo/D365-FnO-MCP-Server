@@ -5,6 +5,7 @@ import { parsePayload, warningsOf } from '../src/gateway/merge.js';
 import { searchStrategies } from '../src/gateway/strategies/search.js';
 import type { GatewayWorkspaceConfig, LocalIndex, RouteContext, UpstreamPort } from '../src/gateway/types.js';
 import { seedDb, type SeedObject } from './helpers/toolHarness.js';
+import { refreshObjectRank } from '../src/indexer/objectRank.js';
 
 const workspace: GatewayWorkspaceConfig = {
   workspaceDir: '',
@@ -78,7 +79,7 @@ function setup(
   };
   // The router parses the caller's args with the local zod shape and hands the originals on as `raw`.
   const run = (tool: string, raw: Record<string, unknown>) => searchStrategies[tool](local.parseArgs(tool, raw), ctx, raw);
-  return { run, upstream };
+  return { run, upstream, db };
 }
 
 const rowsOf = (result: CallToolResult): Row[] => {
@@ -650,6 +651,18 @@ describe('search_code merge', () => {
     expect(report.matches).toHaveLength(1);
     expect(report.matches[0]).toMatchObject({ source: 'local', object: 'ContosoPosting' });
     expect(warningsOf(result).join(' ')).toMatch(/hosted unavailable/);
+  });
+});
+
+describe('search_symbols advisory scores in the gateway', () => {
+  it('scores local rows from the custom index and leaves hosted rows as the hosted server sent them', async () => {
+    const hostedRow = { name: 'ContosoLoyaltyHelper', type: 'Class', package: 'ApplicationSuite', match: 'prefix', explanation: 'x', score: 9, why: 'hosted' };
+    const { run, db } = setup([{ type: 'Table', name: 'ContosoLoyaltyTable' }], json([hostedRow]));
+    refreshObjectRank(db);
+    const rows = rowsOf(await run('search_symbols', { query: 'ContosoLoyalty', explain: true }));
+    const local = rows.find((row) => row.source === 'local')!;
+    expect(local).toMatchObject({ name: 'ContosoLoyaltyTable', score: 0, why: '0 declared references, 0 compiled usages' });
+    expect(rows.find((row) => row.source === 'hosted')).toMatchObject({ score: 9, why: 'hosted' });
   });
 });
 

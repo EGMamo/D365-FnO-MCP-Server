@@ -12,6 +12,7 @@ import type { ArtifactDescription } from '../server/serverStatus.js';
 import { analyzeImpact, explainSearchHits } from './impact.js';
 import { findExtensions } from '../indexer/extensionPoints.js';
 import { jsonText } from './result.js';
+import { objectRanks } from '../indexer/objectRank.js';
 
 /** Every object type the indexer stores, for tools that accept any indexed type. */
 const INDEXED_OBJECT_TYPES = [
@@ -97,7 +98,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
       explain: z
         .boolean()
         .default(false)
-        .describe('When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does.'),
+        .describe('When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does, plus an advisory score and why (declared references, compiled usages, core package); the order does not change.'),
     },
     READ_ONLY_TOOL,
     async ({ query, type, limit, explain }) => {
@@ -106,7 +107,13 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
         const explained = explainSearchHits(query, results as { name: string; type: string; package: string; id: number; member?: string; memberType?: string; memberMatch?: string; glossaryTerm?: string }[]).map(
           ({ hit, match, explanation }) => ({ ...hit, match, explanation })
         );
-        return { content: [{ type: 'text', text: jsonText(explained) }] };
+        // Advisory: how referenced each object is (src/indexer/objectRank.ts). The order above is unchanged.
+        const ranks = objectRanks(db, explained.map((row) => row.id));
+        const scored = explained.map((row) => {
+          const rank = ranks.get(String(row.id));
+          return rank ? { ...row, score: rank.score, why: rank.why } : row;
+        });
+        return { content: [{ type: 'text', text: jsonText(scored) }] };
       }
       return { content: [{ type: 'text', text: jsonText(results) }] };
     }

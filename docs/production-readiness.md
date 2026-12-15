@@ -123,7 +123,8 @@ their external dependencies.
 - `search_symbols` `explain` option (default off, output unchanged): each hit states whether it
   matched exactly, by name prefix, by name substring, or on another indexed token, and why that
   places it where it is. This restates the existing ordering (exact name, then full-text rank); it
-  adds no type weighting, popularity or package tiering, so the C-track ranking work remains.
+  adds no type weighting, popularity or package tiering of its own. Wave 3 (C2) adds an advisory `score` and `why`
+  per hit from `ax_object_rank` (declared references, compiled usages, core package); the order is unchanged.
 
 - Bench now includes labels. Synthetic, disk-backed, this machine: 20,000 objects / 100,000 label
   rows rebuild object FTS in 38 ms and label FTS in 97 ms; 100,000 objects / 500,000 label rows
