@@ -26,7 +26,7 @@ export function registerLabelsTools(server: McpServer, db: Database) {
 
   server.tool(
     'search_labels',
-    'Substring search over label text (matches inside words), optionally in one language. Scans every label row, so it is slow on large label sets: prefer search_labels_fts for whole words and find_message_source for a pasted runtime message.',
+    'Substring search in label text (inside words), optionally one language. Indexed for D365_INDEX_SEARCH_LANGUAGES (default en-US); other languages and older bundles scan all rows. Whole words: search_labels_fts; a runtime message: find_message_source.',
     { query: z.string(), language: z.string().optional(), limit: z.number().int().min(1).max(500).default(20) },
     READ_ONLY_TOOL,
     async ({ query, language, limit }) => {
