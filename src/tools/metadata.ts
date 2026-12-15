@@ -114,7 +114,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   server.tool(
     'get_table_schema',
     'Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). ' +
-      'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue).',
+      'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.',
     { tableName: z.string(), xrefLimit: z.number().int().min(1).max(500).default(100), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') },
     READ_ONLY_TOOL,
     async ({ tableName, xrefLimit, maxItems = DEFAULT_MAX_ITEMS }) => {

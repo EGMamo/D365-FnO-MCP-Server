@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   security; generators and docs) to say what each returns, when to use it, which sibling to pick instead, and what
   to call first. No tool was renamed or removed and no input changed. The session guidance states the routing
   decision trees.
+- In `D365_TOOL_PROFILE=core` (server and gateway), the eight core tool descriptions that pointed at a tool core does
+  not offer (`get_query_datasources`, `list_packages`, `get_index_staleness`, `check_entity_odata_readiness`,
+  `resolve_label_by_language`, `get_bp_findings`, `diff_roles`) are listed without that pointer. `full` is unchanged
+  apart from new cross-guidance between `get_table_schema` and `get_enum_values`, and between `generate_xpp_class`
+  and `create_runbase_batch`.
 
 ### Fixed
 
