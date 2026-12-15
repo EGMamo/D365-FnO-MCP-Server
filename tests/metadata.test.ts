@@ -184,9 +184,8 @@ describe('get_index_stats', () => {
         registerMetadataTools(recorder, stamped, options);
         return calls.find((args) => args[0] === 'get_index_stats');
       };
-      const unchanged = ['get_index_stats', 'Index status', {}, READ_ONLY_TOOL];
-
-      expect(registration({})?.slice(0, 4)).toEqual(unchanged);
+      const unchanged = registration({})?.slice(0, 4);
+      expect(unchanged).toEqual(['get_index_stats', expect.stringMatching(/^Index health: /), {}, READ_ONLY_TOOL]);
       expect(registration({ artifact, configuredApplicationVersion: '10.0.2500.1' })?.slice(0, 4)).toEqual(unchanged);
     });
   });

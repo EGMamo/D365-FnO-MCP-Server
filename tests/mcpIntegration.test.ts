@@ -15,6 +15,7 @@ import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../sr
 import { INDEX_SCHEMA_VERSION, openDb, upsertObject, upsertMethods, rebuildFts, setMeta, META_KEYS } from '../src/indexer/db.js';
 import { descriptorXml, projectXml, treeSnapshot } from './workspaceFixtures.js';
 import { TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
+import { CORE_TOOL_NAMES } from '../src/tools/profiles.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entry = path.join(repoRoot, 'dist', 'src', 'index.js');
@@ -159,6 +160,14 @@ describe('compiled MCP server over http', () => {
     expect(await client.callTool({
       name: 'get_visual_studio_workspace', arguments: {},
     })).toMatchObject({ isError: true });
+  }, 30_000);
+
+  it('lists and answers only the core read tools with D365_TOOL_PROFILE=core', async () => {
+    const client = await connect('http', { ...environment, D365_TOOL_PROFILE: 'core' });
+    const tools = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(tools.sort()).toEqual([...CORE_TOOL_NAMES].sort());
+    expect(await search(client, 'AlreadyIndexed')).toHaveLength(1);
+    await expect(client.callTool({ name: 'generate_kql_query', arguments: { scenario: 'batch-failures' } })).resolves.toMatchObject({ isError: true });
   }, 30_000);
 
   it('passes index tool results through the knowledge filter', async () => {

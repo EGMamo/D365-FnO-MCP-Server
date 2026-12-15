@@ -53,7 +53,7 @@ function objectSummary(db: Database, type: string, name: string) {
 export function registerSecurityTools(server: McpServer, db: Database) {
   server.tool(
     'get_security_object',
-    'Describe an indexed security role, duty or privilege: its direct content (including role/duty extensions), where it is used, and for privileges the entry points and data entities it grants. flatten=true expands a role through sub-roles and duties into its effective privileges.',
+    'Describe an indexed security role, duty or privilege: its direct content (including role/duty extensions), where it is used, and for privileges the entry points and data entities it grants. flatten=true expands a role through sub-roles and duties into its effective privileges. To find which roles reach an object use find_security_path; to compare two roles diff_roles.',
     {
       type: z.enum(['Role', 'Duty', 'Privilege']),
       name: z.string(),
@@ -129,7 +129,7 @@ export function registerSecurityTools(server: McpServer, db: Database) {
 
   server.tool(
     'find_security_path',
-    'Answer "which roles give access to this?" for a form, class, report, menu item or data entity. Forms/classes/reports are resolved through the menu items that open them. Returns every Role -> Duty -> Privilege -> entry point path found in the index, including roles that inherit access via sub-roles.',
+    'Answer "which roles give access to this?" for a form, class, report, menu item or data entity. Forms/classes/reports are resolved through the menu items that open them. Returns every Role -> Duty -> Privilege -> entry point path found in the index, including roles that inherit access via sub-roles. For the content of one role, duty or privilege use get_security_object.',
     {
       objectType: z.enum(['Form', 'Class', 'SSRSReport', 'MenuItemDisplay', 'MenuItemAction', 'MenuItemOutput', 'DataEntity']),
       objectName: z.string(),
@@ -166,7 +166,7 @@ export function registerSecurityTools(server: McpServer, db: Database) {
 
   server.tool(
     'analyze_sod_conflicts',
-    'Check indexed roles against segregation-of-duties rules (pairs of duties that must not be held together). Each role is flattened through sub-roles and extensions. Checks all indexed roles unless roles is given. Static analysis of the AOT only: it does not see user-role assignments in an environment.',
+    'Check indexed roles against segregation-of-duties rules (pairs of duties that must not be held together). Each role is flattened through sub-roles and extensions. Checks all indexed roles unless roles is given. Static analysis of the AOT only: it does not see user-role assignments in an environment. To compare two roles use diff_roles.',
     {
       rules: z
         .array(z.object({ name: z.string(), dutyA: z.string(), dutyB: z.string() }))
@@ -197,7 +197,7 @@ export function registerSecurityTools(server: McpServer, db: Database) {
 
   server.tool(
     'diff_roles',
-    'Compare two security roles after flattening sub-roles, duties and extensions: duties and privileges only in A, only in B, and shared.',
+    'Compare two security roles after flattening sub-roles, duties and extensions: duties and privileges only in A, only in B, and shared. For one role use get_security_object; for SoD rules analyze_sod_conflicts.',
     {
       roleA: z.string(),
       roleB: z.string(),

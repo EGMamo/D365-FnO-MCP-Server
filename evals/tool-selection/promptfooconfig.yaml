@@ -1,0 +1,30 @@
+# Wave 1 tool-selection eval (prepared, not run). Running it calls a paid model API: get the cost estimate
+# approved first (see README.md). Nothing here runs in npm run check.
+#
+#   npx promptfoo@latest eval -c evals/tool-selection/promptfooconfig.yaml
+#
+description: D365 FnO MCP tool selection (Wave 1)
+
+prompts:
+  - |
+    You are a coding assistant for Dynamics 365 Finance and Operations with the tools below. Call the one tool that
+    best answers the request. If no tool fits, or the request needs a live environment, answer without a tool.
+
+    Request: {{prompt}}
+
+providers:
+  # Pick one model (and only after the cost estimate is approved). The test cases require the full profile;
+  # the core profile does not contain every expected tool. Example, commented out on purpose:
+  # - id: openai:<model>
+  #   config:
+  #     tools: file://tools.openai.json
+  #     tool_choice: auto
+  #     temperature: 0
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assert-tool.cjs
+
+# Tune on train, choose on validation, report on test only.
+tests: file://test.jsonl

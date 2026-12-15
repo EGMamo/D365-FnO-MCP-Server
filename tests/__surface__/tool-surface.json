@@ -1,0 +1,593 @@
+{
+  "server": {
+    "analyze_batch_class": {
+      "input": [
+        "className*"
+      ]
+    },
+    "analyze_impact": {
+      "input": [
+        "limit",
+        "maxDepth",
+        "name*",
+        "type*"
+      ]
+    },
+    "analyze_sod_conflicts": {
+      "input": [
+        "maxConflicts",
+        "roles",
+        "rules*"
+      ]
+    },
+    "apply_table_extension_change": {
+      "input": [
+        "acknowledgeOfflineProject*",
+        "changeId*"
+      ]
+    },
+    "check_entity_odata_readiness": {
+      "input": [
+        "entityName*",
+        "includeBusinessTerms",
+        "includeRelationships"
+      ]
+    },
+    "check_feature_impact": {
+      "input": [
+        "limit",
+        "packages",
+        "planId",
+        "terms",
+        "types"
+      ]
+    },
+    "check_xpp_best_practices": {
+      "input": [
+        "methods",
+        "minSeverity",
+        "objectName",
+        "objectType",
+        "rules",
+        "source"
+      ]
+    },
+    "convert_security_customizations": {
+      "input": [
+        "include",
+        "includeDependencies",
+        "maxFiles",
+        "prefix",
+        "renames",
+        "xml*"
+      ]
+    },
+    "create_class_extension": {
+      "input": [
+        "extensionName*",
+        "targetClass*"
+      ]
+    },
+    "create_coc_extension": {
+      "input": [
+        "extensionName*",
+        "methods*",
+        "targetClass*"
+      ]
+    },
+    "create_data_entity": {
+      "input": [
+        "entityCategory",
+        "entityName*",
+        "fields",
+        "keyFields",
+        "label",
+        "publicCollectionName",
+        "publicEntityName",
+        "readOnly",
+        "table*"
+      ]
+    },
+    "create_event_handler": {
+      "input": [
+        "event",
+        "handlerClass*",
+        "kind*",
+        "methodName",
+        "targetName*",
+        "targetType*"
+      ]
+    },
+    "create_form_event_handler": {
+      "input": [
+        "elementName",
+        "event*",
+        "formName*",
+        "handlerClass*",
+        "scope*"
+      ]
+    },
+    "create_odata_action": {
+      "input": [
+        "actionName*",
+        "description",
+        "entityName*",
+        "extensionName",
+        "instance",
+        "parameters",
+        "returnType"
+      ]
+    },
+    "create_readonly_role_for_entities": {
+      "input": [
+        "description",
+        "dutyName",
+        "entities*",
+        "label",
+        "privilegeName",
+        "roleName*"
+      ]
+    },
+    "create_runbase_batch": {
+      "input": [
+        "className*",
+        "description*",
+        "menuItemName"
+      ]
+    },
+    "create_security_privilege": {
+      "input": [
+        "label",
+        "name*",
+        "targets*"
+      ]
+    },
+    "create_sys_operation": {
+      "input": [
+        "baseName*",
+        "description*",
+        "menuItemName"
+      ]
+    },
+    "create_table_extension": {
+      "input": [
+        "extensionName*",
+        "fields",
+        "indexes",
+        "properties",
+        "targetTable*"
+      ]
+    },
+    "diff_roles": {
+      "input": [
+        "maxItems",
+        "roleA*",
+        "roleB*"
+      ]
+    },
+    "find_extensions": {
+      "input": [
+        "element",
+        "limit",
+        "member",
+        "name*",
+        "type"
+      ]
+    },
+    "find_field_access": {
+      "input": [
+        "access",
+        "field*",
+        "maxObjects",
+        "objectType",
+        "table*"
+      ]
+    },
+    "find_message_source": {
+      "input": [
+        "language",
+        "limit",
+        "text*",
+        "usageLimit"
+      ]
+    },
+    "find_n_plus_one": {
+      "input": [
+        "limit",
+        "maxAvgMs",
+        "minCalls",
+        "sessionId",
+        "source"
+      ]
+    },
+    "find_references": {
+      "input": [
+        "limit",
+        "name*",
+        "type"
+      ]
+    },
+    "find_security_path": {
+      "input": [
+        "maxPaths",
+        "objectName*",
+        "objectType*"
+      ]
+    },
+    "find_slow_sql": {
+      "input": [
+        "limit",
+        "metric",
+        "minMs",
+        "sessionId",
+        "source"
+      ]
+    },
+    "find_usages": {
+      "input": [
+        "limit",
+        "method",
+        "name*",
+        "type"
+      ]
+    },
+    "generate_kql_query": {
+      "input": [
+        "batchJobIds",
+        "className",
+        "computer",
+        "endTime",
+        "environmentId",
+        "scenario*",
+        "startTime",
+        "timespan"
+      ]
+    },
+    "generate_xpp_class": {
+      "input": [
+        "className*",
+        "description",
+        "extends",
+        "implements",
+        "isAbstract"
+      ]
+    },
+    "get_bp_findings": {
+      "input": [
+        "element",
+        "elementType",
+        "limit",
+        "model",
+        "moniker",
+        "severity"
+      ]
+    },
+    "get_class_hierarchy": {
+      "input": [
+        "childLimit",
+        "className*"
+      ]
+    },
+    "get_data_entity_details": {
+      "input": [
+        "entityName*",
+        "includeBusinessTerms",
+        "includeRelationships",
+        "maxItems"
+      ]
+    },
+    "get_doc_page": {
+      "input": [
+        "fromSection",
+        "maxChars",
+        "pageId",
+        "url"
+      ]
+    },
+    "get_edt_details": {
+      "input": [
+        "edtName*"
+      ]
+    },
+    "get_element_xml": {
+      "input": [
+        "maxChars",
+        "name*",
+        "type*"
+      ]
+    },
+    "get_entity_relationships": {
+      "input": [
+        "depth",
+        "entity*",
+        "includeIncoming",
+        "language",
+        "limit"
+      ]
+    },
+    "get_enum_values": {
+      "input": [
+        "enumName*",
+        "maxItems"
+      ]
+    },
+    "get_form_datasources": {
+      "input": [
+        "formName*",
+        "maxItems"
+      ]
+    },
+    "get_index_staleness": {
+      "input": [
+        "limit",
+        "maxScan"
+      ]
+    },
+    "get_index_stats": {
+      "input": []
+    },
+    "get_method_signature": {
+      "input": [
+        "className*",
+        "methodName*"
+      ]
+    },
+    "get_method_source": {
+      "input": [
+        "maxChars",
+        "methodName",
+        "objectName*",
+        "objectType",
+        "owner"
+      ]
+    },
+    "get_query_datasources": {
+      "input": [
+        "maxItems",
+        "queryName*"
+      ]
+    },
+    "get_query_patterns": {
+      "input": [
+        "entity",
+        "limit",
+        "slug",
+        "term"
+      ]
+    },
+    "get_security_object": {
+      "input": [
+        "flatten",
+        "maxItems",
+        "name*",
+        "type*"
+      ]
+    },
+    "get_table_schema": {
+      "input": [
+        "maxItems",
+        "tableName*",
+        "xrefLimit"
+      ]
+    },
+    "get_task_guidance": {
+      "input": [
+        "task*"
+      ]
+    },
+    "get_top_methods": {
+      "input": [
+        "limit",
+        "orderBy",
+        "sessionId",
+        "source"
+      ]
+    },
+    "get_usage_snapshot_status": {
+      "input": []
+    },
+    "get_visual_studio_workspace": {
+      "input": [
+        "projectName",
+        "solutionPath"
+      ]
+    },
+    "list_models": {
+      "input": []
+    },
+    "list_objects": {
+      "input": [
+        "limit",
+        "offset",
+        "package",
+        "type"
+      ]
+    },
+    "list_packages": {
+      "input": []
+    },
+    "list_trace_sessions": {
+      "input": [
+        "limit",
+        "source"
+      ]
+    },
+    "resolve_business_term": {
+      "input": [
+        "language",
+        "limit",
+        "term*"
+      ]
+    },
+    "resolve_label": {
+      "input": [
+        "labelId*"
+      ]
+    },
+    "resolve_label_by_language": {
+      "input": [
+        "labelId*",
+        "language"
+      ]
+    },
+    "search_docs": {
+      "input": [
+        "limit",
+        "query*",
+        "source"
+      ]
+    },
+    "search_labels": {
+      "input": [
+        "language",
+        "limit",
+        "query*"
+      ]
+    },
+    "search_labels_fts": {
+      "input": [
+        "language",
+        "limit",
+        "query*"
+      ]
+    },
+    "search_release_plans": {
+      "input": [
+        "limit",
+        "planId",
+        "product",
+        "query",
+        "status",
+        "wave"
+      ]
+    },
+    "search_symbols": {
+      "input": [
+        "explain",
+        "limit",
+        "query*",
+        "type"
+      ]
+    },
+    "search_trace": {
+      "input": [
+        "keyword*",
+        "limit",
+        "sessionId",
+        "source"
+      ]
+    },
+    "write_table_extension": {
+      "input": [
+        "extensionName*",
+        "fields*",
+        "modelName",
+        "packageName",
+        "projectName",
+        "properties",
+        "solutionPath",
+        "tableName*"
+      ]
+    }
+  },
+  "core": [
+    "analyze_impact",
+    "check_xpp_best_practices",
+    "find_extensions",
+    "find_field_access",
+    "find_message_source",
+    "find_references",
+    "find_security_path",
+    "find_usages",
+    "get_class_hierarchy",
+    "get_data_entity_details",
+    "get_doc_page",
+    "get_edt_details",
+    "get_element_xml",
+    "get_entity_relationships",
+    "get_enum_values",
+    "get_form_datasources",
+    "get_index_stats",
+    "get_method_signature",
+    "get_method_source",
+    "get_security_object",
+    "get_table_schema",
+    "get_task_guidance",
+    "get_usage_snapshot_status",
+    "get_visual_studio_workspace",
+    "list_objects",
+    "resolve_label",
+    "search_docs",
+    "search_labels",
+    "search_labels_fts",
+    "search_symbols"
+  ],
+  "gateway": [
+    "analyze_batch_class",
+    "analyze_impact",
+    "analyze_sod_conflicts",
+    "apply_table_extension_change",
+    "check_entity_odata_readiness",
+    "check_feature_impact",
+    "check_xpp_best_practices",
+    "convert_security_customizations",
+    "create_class_extension",
+    "create_coc_extension",
+    "create_data_entity",
+    "create_event_handler",
+    "create_form_event_handler",
+    "create_odata_action",
+    "create_readonly_role_for_entities",
+    "create_runbase_batch",
+    "create_security_privilege",
+    "create_sys_operation",
+    "create_table_extension",
+    "diff_roles",
+    "find_extensions",
+    "find_field_access",
+    "find_message_source",
+    "find_n_plus_one",
+    "find_references",
+    "find_security_path",
+    "find_slow_sql",
+    "find_usages",
+    "generate_kql_query",
+    "generate_xpp_class",
+    "get_bp_findings",
+    "get_class_hierarchy",
+    "get_data_entity_details",
+    "get_doc_page",
+    "get_edt_details",
+    "get_element_xml",
+    "get_entity_relationships",
+    "get_enum_values",
+    "get_form_datasources",
+    "get_index_staleness",
+    "get_index_stats",
+    "get_method_signature",
+    "get_method_source",
+    "get_query_datasources",
+    "get_query_patterns",
+    "get_security_object",
+    "get_table_schema",
+    "get_task_guidance",
+    "get_top_methods",
+    "get_usage_snapshot_status",
+    "get_visual_studio_workspace",
+    "list_models",
+    "list_objects",
+    "list_packages",
+    "list_trace_sessions",
+    "local_index_status",
+    "resolve_business_term",
+    "resolve_label",
+    "resolve_label_by_language",
+    "search_docs",
+    "search_labels",
+    "search_labels_fts",
+    "search_release_plans",
+    "search_symbols",
+    "search_trace",
+    "write_table_extension"
+  ]
+}

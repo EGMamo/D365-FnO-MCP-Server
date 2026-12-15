@@ -77,6 +77,7 @@ Set these in the environment or in a `.env` file in the folder you start the gat
 | `D365_APP_VERSION` | _(empty)_ | Four-part application version of your own `PackagesLocalDirectory`, e.g. `10.0.2645.136`. The gateway declares it to the hosted server in `X-D365-Client-Sdk-Version`, which tells the agent when its index describes a different application version (see [SDK version warnings](../README.md#sdk-version-warnings)). A version your agent's client declares itself takes precedence. A value that is not printable ASCII of 64 characters or fewer is not sent, with a warning. |
 | `D365_GATEWAY_PRIVATE_PREFIXES` | _(empty)_ | Comma-separated name prefixes (for example your customer prefix) that must never be sent to the hosted server. See [Privacy](#privacy). |
 | `D365_GATEWAY_FORWARD_POLICY` | `open` | `open` forwards names as before (the prefix checks still apply). `allowlist` forwards only names the standard index knows: an object, or a member it declares (`CustTable.find`). Anything else is treated like a private name, so without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` no call that names anything is forwarded. The standard index must be the hosted standard bundle, never an index that holds customer models. See [Privacy](#privacy). |
+| `D365_TOOL_PROFILE` | `full` | `core` offers agents only the core read tools (see [Tool profiles](../README.md#tool-profiles)) plus `local_index_status`, and refuses calls to the others without sending them anywhere. `full` lists every hosted tool. |
 | `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application: the `d365_index.db` of the validated bundle the hosted server serves (see [Standard index](#standard-index) for where it comes from and how to check it). The `index` command no longer builds one. The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
 | `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. SQL Server selects the rows: the gateway reads `dbo.Names` once, sends the IDs of the custom objects back as one JSON parameter and counts and streams only the `dbo.References` rows whose source or target is one of them (`OPENJSON`, so compatibility level 130 or later). When no `Names` row is a custom object, the import is a proven empty one. Older `SysXRef*` schemas, or a database without `OPENJSON`, fail instead of being read in full. Each SQL request times out after 2 minutes and the whole import after 3. A failure or timeout is logged, rolls the read back and keeps the previous import. The string is never logged. |
 | `D365_GATEWAY_UPSTREAM_TIMEOUT_MS` | `15000` | How long to wait for the hosted server before falling back to local results with a warning. 1000 to 120000. |
@@ -237,7 +238,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 
 | Route | Tool | What the gateway does |
 | --- | --- | --- |
-| Local-only | `local_index_status` | Gateway-only tool: custom index counts and state, hosted reachability and version, skewed tools. Shows the custom folder by name only. |
+| Local-only | `local_index_status` | Gateway-only tool: custom index counts and state, hosted reachability and version, skewed tools, tool surface skew, tool profile. Shows the custom folder by name only. |
 | Local-only | `get_visual_studio_workspace` | Reads this machine's workspace settings. Listed even when the hosted server lacks it. |
 | Owner-routed | `get_enum_values` | By `enumName` (Enum). |
 | Owner-routed | `get_edt_details` | By `edtName` (Edt). |
@@ -408,6 +409,12 @@ kept in place. When one side could not answer, a trailing item names the reason:
   allowed values (enum members, minimum and maximum) of each. When they differ, the tool is skewed: the call is forwarded without merging and answered with a warning
   that says so. `local_index_status` lists these under `skewedTools`. Update the gateway (or ask
   the operator to update the hosted server) to restore merging.
+- The gateway also compares the hosted tool names with the ones it routes. A merged or owner-routed tool the
+  hosted list lacks is reported as `missing`; a hosted tool the gateway does not know (a newer tool, or a renamed
+  one) as `unknown`. Both are logged once and shown under `surfaceSkew` in `local_index_status`. An unknown tool is
+  still forwarded, under the usual privacy checks, but its answer carries a `surface skew` warning saying the
+  custom models were not included, so a renamed merge tool is never answered silently without them. Tools a
+  `D365_TOOL_PROFILE=core` hosted server leaves out are not reported as missing.
 - `D365_APP_VERSION` is separate: it lets the hosted server tell the agent when its index describes
   another application version than yours. `doctor` makes the same comparison and shows the hosted
   index it compared with.
@@ -719,6 +726,7 @@ and `workspace_build_project` builds the project and returns the compiler's erro
 | Few tools, descriptions start with `[hosted unavailable]` | The gateway has not reached the hosted server since it started. Fix the connection; the full list follows, and the client may need to refresh its tools. |
 | A custom object is missing from results | Check `local_index_status`: `objects` and `lastError`. The folder must be laid out as `<Package>/<Model>/Ax<Type>/*.xml`. A change appears at the next local call after the one-second quiet period; `watcher: "error"` means only the periodic re-check applies. |
 | A tool is listed in `skewedTools` | The hosted server's version of that tool takes different arguments or allows other values. It is forwarded without merging until the gateway and the hosted server match. |
+| `surface skew` warning, or `surfaceSkew` in `local_index_status` | The hosted server lists a tool this gateway does not know, or lacks one it merges: they run different versions, or a tool was renamed. The tool is forwarded without the custom models. Update both to the same version. |
 | `hosted lookup skipped` warning | An argument contains a name that starts with one of the `D365_GATEWAY_PRIVATE_PREFIXES`, or (with `D365_GATEWAY_FORWARD_POLICY=allowlist`) a name the standard index does not know; nothing was sent upstream. |
 | Rows have no `source` | The tool is owner-routed or forwarded; its answer comes from one side untagged. |
 | Anything else | Run `npm run doctor`, call `local_index_status`, and start the gateway with `MCP_LOG_LEVEL=DEBUG`. |

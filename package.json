@@ -49,6 +49,7 @@
     "check": "npm run typecheck && npm run lint && npm run build && npm run knowledge-check && npm test",
     "test": "vitest run",
     "test:golden:update": "vitest run tests/goldenMaster.test.ts --update",
+    "test:surface:update": "node -e \"process.env.UPDATE_TOOL_SURFACE='1'; require('node:child_process').execSync('npx vitest run tests/toolSurfaceSnapshot.test.ts tests/toolEvalDataset.test.ts', {stdio: 'inherit', env: process.env})\"",
     "test:e2e": "npm run build && vitest run tests/mcpIntegration.test.ts",
     "test:watch": "vitest",
     "bench": "npm run build && node scripts/bench/run.mjs",

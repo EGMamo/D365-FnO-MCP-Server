@@ -7,3 +7,6 @@ scripts/*.mjs text eol=lf
 # Windows checkouts: method source and the JSON snapshots are compared byte-for-byte.
 tests/__golden__/** text eol=lf
 tests/fixtures/golden/** text eol=lf
+# The tool surface snapshot and the generated eval files are compared with what the source produces now.
+tests/__surface__/** text eol=lf
+evals/** text eol=lf
