@@ -64,6 +64,7 @@ export const KNOWN_HOSTED_TOOL_NAMES: readonly string[] = Object.freeze([
   'resolve_business_term',
   'resolve_label',
   'resolve_label_by_language',
+  'search_code',
   'search_docs',
   'search_labels',
   'search_labels_fts',

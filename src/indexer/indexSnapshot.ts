@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { getIndexStats } from './buildIndex.js';
-import { getMeta, META_KEYS, openDb, recordIndexCounts } from './db.js';
+import { getMeta, META_KEYS, openDb, recordIndexCounts, setMeta } from './db.js';
+import { METHOD_SOURCE_VERSION, SOURCE_TYPES } from './methodSource.js';
+import { runtimeTuning } from '../runtimeTuning.js';
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
@@ -19,6 +21,11 @@ export interface IndexSnapshot {
 
 export interface SnapshotOptions {
   allowNoRawXml?: boolean;
+  /**
+   * Leave the element XML of the types with code out of the snapshot when the index has method source rows
+   * (default D365_SNAPSHOT_DROP_RAW_XML). Ignored, with the XML kept, when the rows are missing.
+   */
+  dropRawXml?: boolean;
   integrityCheck?: boolean;
   relativePathsRoot?: string;
   /** Callers that run and record their own integrity check can skip the built-in one. */
@@ -53,7 +60,7 @@ function rewritePathsRelative(db: InstanceType<typeof DatabaseSync>, root: strin
  * The scratch file is thrown away whatever happens, so it runs without a journal, and VACUUM
  * INTO writes the compact copy directly instead of rebuilding the scratch file in place.
  */
-function normalizeSnapshot(scratchFile: string, destination: string, relativePathsRoot?: string): void {
+function normalizeSnapshot(scratchFile: string, destination: string, relativePathsRoot?: string, dropRawXml = false): void {
   const db = new DatabaseSync(scratchFile);
   try {
     db.exec('PRAGMA journal_mode = OFF');
@@ -67,6 +74,11 @@ function normalizeSnapshot(scratchFile: string, destination: string, relativePat
     // take gigabytes of the bundle.
     db.exec(`DROP INDEX IF EXISTS idx_ax_labels_source_file; UPDATE ax_labels SET source_file = '' WHERE source_file <> ''`);
     if (relativePathsRoot) rewritePathsRelative(db, relativePathsRoot);
+    // The method source rows hold the code of these types, so their XML can stay out of a hosted bundle on request.
+    if (dropRawXml && getMeta(db, META_KEYS.methodSourceVersion) === String(METHOD_SOURCE_VERSION)) {
+      db.prepare(`UPDATE ax_objects SET raw_xml = NULL WHERE type IN (${SOURCE_TYPES.map(() => '?').join(', ')}) AND raw_xml IS NOT NULL`).run(...SOURCE_TYPES);
+      setMeta(db, META_KEYS.rawXmlDropped, JSON.stringify(SOURCE_TYPES), getMeta(db, META_KEYS.builtAt) ?? '');
+    }
     // Counted again on the copy that is served: whatever the source recorded may predate a later write.
     recordIndexCounts(db);
     db.exec('COMMIT');
@@ -146,7 +158,7 @@ export function snapshotIndex(dbPath: string, destination: string, options: Snap
   }
 
   try {
-    normalizeSnapshot(scratch, destination, options.relativePathsRoot);
+    normalizeSnapshot(scratch, destination, options.relativePathsRoot, options.dropRawXml ?? runtimeTuning().D365_SNAPSHOT_DROP_RAW_XML);
   } catch (error) {
     fs.rmSync(destination, { force: true });
     throw error;

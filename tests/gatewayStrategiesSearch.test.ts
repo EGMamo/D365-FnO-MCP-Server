@@ -5,6 +5,7 @@ import { parsePayload, warningsOf } from '../src/gateway/merge.js';
 import { searchStrategies } from '../src/gateway/strategies/search.js';
 import type { GatewayWorkspaceConfig, LocalIndex, RouteContext, UpstreamPort } from '../src/gateway/types.js';
 import { seedDb, type SeedObject } from './helpers/toolHarness.js';
+import { refreshObjectRank } from '../src/indexer/objectRank.js';
 
 const workspace: GatewayWorkspaceConfig = {
   workspaceDir: '',
@@ -78,7 +79,7 @@ function setup(
   };
   // The router parses the caller's args with the local zod shape and hands the originals on as `raw`.
   const run = (tool: string, raw: Record<string, unknown>) => searchStrategies[tool](local.parseArgs(tool, raw), ctx, raw);
-  return { run, upstream };
+  return { run, upstream, db };
 }
 
 const rowsOf = (result: CallToolResult): Row[] => {
@@ -90,7 +91,7 @@ const namesOf = (result: CallToolResult): unknown[] => rowsOf(result).map((row) 
 const textOf = (result: CallToolResult): string => parsePayload(result).text;
 
 describe('searchStrategies', () => {
-  it('covers exactly the search, list and label tools', () => {
+  it('covers exactly the search, list, label and code search tools', () => {
     expect(Object.keys(searchStrategies).sort()).toEqual(
       [
         'list_models',
@@ -101,6 +102,7 @@ describe('searchStrategies', () => {
         'search_labels',
         'search_labels_fts',
         'search_symbols',
+        'search_code',
       ].sort()
     );
   });
@@ -609,3 +611,58 @@ describe('label resolution', () => {
     });
   });
 });
+
+describe('search_code merge', () => {
+  const classXml = (name: string, body: string) =>
+    `<AxClass><Name>${name}</Name><SourceCode><Methods><Method><Name>run</Name><Source><![CDATA[\n    void run()\n    {\n        ${body}\n    }\n]]></Source></Method></Methods></SourceCode></AxClass>`;
+  const hostedReport = (matches: Row[], extra: Row = {}) =>
+    json({ query: 'CustTable::find(', regex: false, matches, methodsMatched: matches.length, truncated: false, notes: [], ...extra }, KNOWLEDGE);
+
+  it('puts local matches first, tags each side and drops hosted matches in an overlayered object', async () => {
+    const { run, upstream } = setup(
+      [
+        { type: 'Class', name: 'ContosoPosting', raw_xml: classXml('ContosoPosting', 'CustTable c = CustTable::find(acc);') },
+        { type: 'Class', name: 'SalesFormLetter', raw_xml: classXml('SalesFormLetter', 'CustTable c = CustTable::find(custAcc);') },
+      ],
+      hostedReport([
+        { object: 'SalesFormLetter', type: 'Class', method: 'run', line: 3, excerpt: 'standard copy' },
+        { object: 'CustTable', type: 'Table', method: 'find', line: 9, excerpt: 'CustTable::find(_accountNum)' },
+      ])
+    );
+    const result = await run('search_code', { query: 'CustTable::find(' });
+    const report = parsePayload(result).json as { matches: Row[]; methodsMatched: number };
+    expect(report.matches.map((m) => [m.source, m.object])).toEqual([
+      ['local', 'ContosoPosting'],
+      ['local', 'SalesFormLetter'],
+      ['hosted', 'CustTable'],
+    ]);
+    expect(report.methodsMatched).toBe(4);
+    expect(upstream.callTool).toHaveBeenCalledWith('search_code', { query: 'CustTable::find(' });
+    expect(result.content).toContainEqual(KNOWLEDGE);
+  });
+
+  it('cuts the merged list to limit and keeps the local answer when the hosted server fails', async () => {
+    const { run } = setup(
+      [{ type: 'Class', name: 'ContosoPosting', raw_xml: classXml('ContosoPosting', 'CustTable::find(a); CustTable::find(b);') }],
+      new Error('connection reset')
+    );
+    const result = await run('search_code', { query: 'CustTable::find(', limit: 1 });
+    const report = parsePayload(result).json as { matches: Row[]; truncated: boolean };
+    expect(report.matches).toHaveLength(1);
+    expect(report.matches[0]).toMatchObject({ source: 'local', object: 'ContosoPosting' });
+    expect(warningsOf(result).join(' ')).toMatch(/hosted unavailable/);
+  });
+});
+
+describe('search_symbols advisory scores in the gateway', () => {
+  it('scores local rows from the custom index and leaves hosted rows as the hosted server sent them', async () => {
+    const hostedRow = { name: 'ContosoLoyaltyHelper', type: 'Class', package: 'ApplicationSuite', match: 'prefix', explanation: 'x', score: 9, why: 'hosted' };
+    const { run, db } = setup([{ type: 'Table', name: 'ContosoLoyaltyTable' }], json([hostedRow]));
+    refreshObjectRank(db);
+    const rows = rowsOf(await run('search_symbols', { query: 'ContosoLoyalty', explain: true }));
+    const local = rows.find((row) => row.source === 'local')!;
+    expect(local).toMatchObject({ name: 'ContosoLoyaltyTable', score: 0, why: '0 declared references, 0 compiled usages' });
+    expect(rows.find((row) => row.source === 'hosted')).toMatchObject({ score: 9, why: 'hosted' });
+  });
+});
+

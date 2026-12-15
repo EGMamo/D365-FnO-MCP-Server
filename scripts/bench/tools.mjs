@@ -13,7 +13,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 const load = (dist, rel) => import(pathToFileURL(path.join(dist, rel)).href);
 
 /**
- * The 12 most-called tools (docs/plan-performance-features-intelligence.md, A1) and the arguments
+ * The 12 most-called tools (docs/plan-performance-features-intelligence.md, A1), plus search_code, and the arguments
  * each is called with. `probe` comes from the corpus; `i` varies a call so repeated calls do not
  * all hit one cached page.
  */
@@ -35,6 +35,8 @@ export function toolCalls(probe, units) {
     ['get_task_guidance', () => ({ task: 'Add a batch job that posts vendor invoice journals and sends a workflow approval.' })],
     ['list_objects', (i) => ({ type: 'Table', package: `BenchPkg${i % Math.max(1, Math.ceil(units / 250))}`, offset: (i % 5) * 50 })],
     ['get_index_stats', () => ({})],
+    // Wave 3: a text every class mentions (the hot table field), first page of matches.
+    ['search_code', () => ({ query: 'hot.AccountNum' })],
   ].map(([label, args]) => ({ label, tool: label.split(' ')[0], args }));
 }
 

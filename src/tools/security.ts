@@ -17,6 +17,7 @@ import {
   rolesContainingPrivilegeDirectly,
 } from '../security/model.js';
 import { READ_ONLY_TOOL } from './annotations.js';
+import { expandPresets, SOD_PRESET_IDS, SOD_PRESETS } from '../security/sodPresets.js';
 import { withGeneratedFiles } from './generatedFiles.js';
 import {
   convertSecurityExport, SECURITY_CONVERTER_ATTRIBUTION, SECURITY_KIND_TO_AOT,
@@ -118,10 +119,13 @@ export function registerSecurityTools(server: McpServer, db: Database) {
         ...(g.child_name ? { childName: g.child_name } : {}),
         grants: g.grants ? g.grants.split(',') : [],
       }));
+      const tableGrants = grants.filter((g) => g.kind === 'table' || g.kind === 'field' || g.kind === 'dataentityfield');
       return json({
         ...summary,
         entryPoints: capped(grants.filter((g) => g.kind === 'entrypoint'), maxItems),
         dataEntityPermissions: capped(grants.filter((g) => g.kind === 'dataentity'), maxItems),
+        // Table, table field and entity field grants; listed only when the privilege has any (older indexes have none).
+        ...(tableGrants.length ? { tableAndFieldPermissions: capped(tableGrants, maxItems) } : {}),
         usedByDuties: capped(dutiesContainingPrivilege(db, name), maxItems),
         grantedDirectlyByRoles: capped(rolesContainingPrivilegeDirectly(db, name), maxItems),
       });
@@ -167,31 +171,50 @@ export function registerSecurityTools(server: McpServer, db: Database) {
 
   server.tool(
     'analyze_sod_conflicts',
-    'Check indexed roles against segregation-of-duties rules (pairs of duties that must not be held together). Each role is flattened through sub-roles and extensions. Checks all indexed roles unless roles is given. Static analysis of the AOT only: it does not see user-role assignments in an environment. To compare two roles use diff_roles.',
+    'Check indexed roles against segregation-of-duties rules (duty pairs that must not be held together): your own rules, built-in presets (vendor master vs payment, PO create vs approve, GL journal create vs post...), or both. ' +
+      'Roles are flattened through sub-roles and extensions; all roles unless roles is given. AOT only, no user assignments. To compare two roles use diff_roles.',
     {
       rules: z
         .array(z.object({ name: z.string(), dutyA: z.string(), dutyB: z.string() }))
         .min(1)
-        .max(200),
+        .max(200)
+        .optional()
+        .describe('Your own rules: pairs of duty names.'),
+      presets: z
+        .array(z.enum(['all', ...SOD_PRESET_IDS]))
+        .min(1)
+        .max(SOD_PRESET_IDS.length + 1)
+        .optional()
+        .describe(`Built-in presets, or "all": ${SOD_PRESETS.map((p) => `${p.id} (${p.title})`).join('; ')}. Each side is matched to indexed duties by name and label; the result lists the duties each side resolved to, and a side no indexed duty matches is reported, not guessed.`),
       roles: z.array(z.string()).max(2000).optional(),
       maxConflicts: z.number().int().min(1).max(2000).default(200),
     },
     READ_ONLY_TOOL,
-    async ({ rules, roles, maxConflicts }) => {
+    async ({ rules, presets, roles, maxConflicts }) => {
+      if (!rules?.length && !presets?.length) return error('Give rules (pairs of duty names), presets (built-in conflict pairs, or "all"), or both.');
+      const presetIds = presets?.includes('all') ? SOD_PRESET_IDS : (presets ?? []);
+      const expanded = presetIds.length ? expandPresets(db, presetIds) : { presets: [], rules: [] };
+      const allRules = [...(rules ?? []), ...expanded.rules];
       const roleNames = roles && roles.length > 0 ? roles : listRoleNames(db);
       const unknownRoles = roleNames.filter(
         (r) => !getObjectByName(db, r, 'SecurityRole') && getRoleDefinition(db, r).extensions.length === 0
       );
-      const unknownDuties = [...new Set(rules.flatMap((r) => [r.dutyA, r.dutyB]))].filter(
+      const unknownDuties = [...new Set((rules ?? []).flatMap((r) => [r.dutyA, r.dutyB]))].filter(
         (d) => !getObjectByName(db, d, 'SecurityDuty')
       );
-      const conflicts = analyzeSodConflicts(db, rules, roleNames);
+      const conflicts = allRules.length ? analyzeSodConflicts(db, allRules, roleNames) : [];
       return json({
         rolesChecked: roleNames.length,
-        rulesChecked: rules.length,
+        rulesChecked: allRules.length,
         conflicts: capped(conflicts, maxConflicts),
         unknownRoles,
         unknownDuties,
+        ...(presetIds.length
+          ? {
+              presets: expanded.presets,
+              presetNote: 'Preset sides are matched to indexed duties by name patterns and label words; review the duties listed per side before acting on a conflict.',
+            }
+          : {}),
       });
     }
   );

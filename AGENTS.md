@@ -117,9 +117,14 @@ Read path rules:
   default, read back by the knowledge filter without a parse). Every server tool is capped by
   `D365_MAX_RESULT_BYTES`.
 - New performance settings go in `src/runtimeTuning.ts` (zod), not `config.ts`, so the indexer and gateway read them.
-- Optional data (trigram tables, counts) is gated by an `ax_meta` marker plus a check of the connection's own
-  `main` schema, with the old query as the fallback. Do not bump `INDEX_SCHEMA_VERSION` or add artifact-contract
-  members for additive data.
+- Optional data (trigram tables, counts, method source, object ranks) is gated by an `ax_meta` marker plus a check
+  of the connection's own `main` schema, with the old query as the fallback. Do not bump `INDEX_SCHEMA_VERSION` or
+  add artifact-contract members for additive data. A new table a forward tool reads goes into `LAYERS`
+  (`src/gateway/layeredIndex.ts`) with `optional: true`, as a `CHILD` when it has an `object_id`.
+- Read X++ method source through `src/indexer/methodSource.ts` (`storedPlainMethods`, `storedOwnedMethods`,
+  `methodsWithSource`), not by parsing `raw_xml`: a hosted bundle may leave the XML out.
+- Never build a duty, role or object name into the code: resolve against the index (see the SoD presets in
+  `src/security/sodPresets.ts` and the glossary) and report what does not resolve.
 
 If you change agent definitions under `agents/source/`, regenerate them:
 

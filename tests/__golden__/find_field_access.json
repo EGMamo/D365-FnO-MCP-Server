@@ -9,7 +9,7 @@
         "table": "GoldCustTrans",
         "field": "Posted",
         "fieldIndexed": true,
-        "scannedObjects": 3,
+        "scannedObjects": 2,
         "narrowedByUsageSnapshot": false,
         "summary": {
           "writes": 1,
@@ -63,7 +63,7 @@
         "table": "GoldCustTable",
         "field": "AccountNum",
         "fieldIndexed": true,
-        "scannedObjects": 8,
+        "scannedObjects": 5,
         "narrowedByUsageSnapshot": false,
         "summary": {
           "writes": 0,

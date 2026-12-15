@@ -131,6 +131,7 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `D365_INDEX_STORE_RAW_XML` | `1` | Set to `0` to keep full AOT XML out of `ax_objects.raw_xml` and reduce DB size. `get_element_xml` then reads the source XML from `file_path` on demand, so source files must remain available. |
 | `D365_INDEX_WORKERS` | CPUs - 1, at most 8 | Worker threads that parse AOT XML during `index`. They start only once a run has more than 256 files to parse; the main thread stays the only database writer and writes in scan order, so the index does not depend on the number of workers. `0` parses on the main thread. |
 | `D365_INDEX_SEARCH_LANGUAGES` | `en-US` | Label languages that get the trigram substring index (`ax_labels_tri`) used by `search_labels`. Comma-separated codes, or `*` for all (a larger bundle). Other languages are still searched, through the word index or a scan. A change re-indexes the trigram table on the next `index` run. |
+| `D365_SNAPSHOT_DROP_RAW_XML` | `0` | `1` leaves the element XML of classes, tables, forms, data entities, views, maps and queries out of a hosted snapshot when the index has its method source rows: a smaller bundle, and `get_method_source`, `search_code`, `find_field_access` and `check_xpp_best_practices` still work from the rows. `get_element_xml` then answers that the XML was not stored for those types, and the entity, telemetry, trace and grounding tools that read other parts of that XML lose it. Off by default. |
 | `D365_SQLITE_CACHE_MB` | `64` | SQLite page cache per connection, in MiB. |
 | `D365_SQLITE_MMAP_MB` | `256` | SQLite memory-mapped read window per connection, in MiB (`0` turns it off). The defaults fit the 4 GB P0v3 hosted plan. |
 | `D365_PRETTY_JSON` | `0` | `1` indents JSON tool results. The default is compact JSON, which costs a client fewer tokens. |
@@ -699,13 +700,13 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 65 | 4,788 | 7,421 | 12,209 |
-| `core` (server) | 30 | 2,415 | 3,470 | 5,884 |
-| `full` (gateway, adds `local_index_status`) | 66 | 4,842 | 7,442 | 12,284 |
-| `core` (gateway) | 31 | 2,468 | 3,491 | 5,959 |
+| `full` (server) | 66 | 4,797 | 8,066 | 12,862 |
+| `core` (server) | 30 | 2,314 | 3,606 | 5,920 |
+| `full` (gateway, adds `local_index_status`) | 67 | 4,851 | 8,087 | 12,937 |
+| `core` (gateway) | 31 | 2,367 | 3,628 | 5,995 |
 
-The 65 counts every tool the server can register (write tools and the knowledge filter on); a server with the
-default `D365_ENABLE_WRITE_TOOLS=0` lists 63. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
+The 66 counts every tool the server can register (write tools and the knowledge filter on); a server with the
+default `D365_ENABLE_WRITE_TOOLS=0` lists 64. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
 input keys is removed, renamed or added without updating `tests/__surface__/tool-surface.json`, and when the
 full profile's descriptions grow past 4,800 tokens. The tool-selection benchmark that measures the descriptions
 lives in [`evals/tool-selection`](evals/tool-selection/README.md).
@@ -717,7 +718,7 @@ Labels:
 `resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`, `find_message_source`
 
 Security (roles, duties, privileges and menu items are indexed, including role/duty extensions):
-`get_security_object` (role/duty/privilege, optionally flattened with sub-roles and extensions), `find_security_path` (which roles, duties and privileges reach a form, class, report, menu item or data entity), `analyze_sod_conflicts` (report roles holding both duties of a user-supplied segregation-of-duties rule), `diff_roles` (compare two roles' effective duties and privileges)
+`get_security_object` (role/duty/privilege, optionally flattened with sub-roles and extensions), `find_security_path` (which roles, duties and privileges reach a form, class, report, menu item or data entity), `analyze_sod_conflicts` (report roles holding both duties of a segregation-of-duties rule: your own duty pairs, and/or 10 built-in Finance and Operations presets resolved against the indexed duties by name and label), `diff_roles` (compare two roles' effective duties and privileges)
 
 Data entities and agent exposure (previews only; table and entity keys are read from the stored XML):
 `check_entity_odata_readiness` (public names, key backed by a unique index, unsupported fields, OData URL, granting privileges/roles), `create_data_entity` (read-only entity for a table, keyed on its natural key), `create_security_privilege` (menu item and data entity grants with view/maintain presets), `create_readonly_role_for_entities` (privilege + duty + role granting Read on a list of entities, e.g. for an AI agent), `create_odata_action` (entity extension with a `[SysODataActionAttribute]` method)
@@ -738,7 +739,7 @@ Documentation (after `index-docs`; see below):
 `search_docs` (full-text search with stemming over imported documentation pages, best sections first), `get_doc_page` (one page as markdown, in parts for long pages)
 
 Code quality (heuristic checks modelled on AppChecker and TRUDUtils; not a replacement for the compiler):
-`get_method_source` (one method's X++ from stored XML, case-insensitive, size-capped; omit `methodName` to list methods, and on forms name data source or control methods as `Owner.method`), `check_xpp_best_practices` (tts balance, breakpoints, direct SQL, row-by-row DML in loops, nested `while select`, unused `forupdate`, CoC without `next`, empty `catch`, missing docs; on an indexed object or pasted source), `find_field_access` (read vs write uses of a table field across indexed code; needs raw XML), `get_bp_findings` (compiler best-practice results after `index-bp`)
+`get_method_source` (one method's X++ from the method source index, or stored XML on older indexes, case-insensitive, size-capped; omit `methodName` to list methods, and on forms name data source or control methods as `Owner.method`), `search_code` (a text or regex across indexed X++ method source, with object, method and line), `check_xpp_best_practices` (tts balance, breakpoints, direct SQL, row-by-row DML in loops, nested `while select`, unused `forupdate`, CoC without `next`, empty `catch`, missing docs; on an indexed object or pasted source), `find_field_access` (read vs write uses of a table field across indexed code; reads the method source index, or raw XML on older indexes), `get_bp_findings` (compiler best-practice results after `index-bp`)
 
 Security customizations:
 `convert_security_customizations` (turns a Security configuration export into AOT role, duty and privilege XML files, with an optional prefix or renames and checks against the index; returns files and writes nothing)

@@ -89,7 +89,9 @@ Lookups are exact. Some tools are heuristics, and their output says so:
 - `check_feature_impact` matches release-plan keywords against object names and packages. It finds
   places to review, not confirmed breakages.
 - `analyze_sod_conflicts` checks the duty pairs you give it against the security metadata. It does not
-  know which users hold which roles in an environment.
+  know which users hold which roles in an environment. Its presets match each side to indexed duties
+  by name patterns and label words: a heuristic, so review the duties it lists per side, and treat a
+  side reported as unresolved as not checked.
 - Trace analysis (`find_n_plus_one`, `find_slow_sql`) finds patterns in one capture. Always
   confirm with a new measurement.
 - Generated X++ follows the index's field and method names but hasn't been compiled. Build it and

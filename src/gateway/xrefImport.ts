@@ -73,6 +73,7 @@ export async function importCustomXrefs(
       filterCustomNames: names,
     });
     try {
+      // Publishing the snapshot also recounts the custom index's object ranks (publishUsageSnapshot).
       return await importXrefSnapshotInto(db, client, {
         keep: assertTouchesCustomObject(names), allowEmpty: true, storeRaw: false, signal,
       });
