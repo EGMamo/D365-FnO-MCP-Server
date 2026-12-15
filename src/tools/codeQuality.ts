@@ -16,6 +16,7 @@ import { selectWheres, whereNotIndexedFindings, type TableIndexInfo } from '../x
 import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
 import { prepareCached } from '../indexer/db.js';
+import { jsonText } from './result.js';
 
 /** AOT element types that carry X++ method source, in the order a lookup without a type tries them. */
 export const CODE_TYPES = ['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map', 'Query'] as const;
@@ -190,7 +191,7 @@ async function checkBestPractices(db: Database, args: BestPracticeArgs): Promise
       result.compilerBestPractice = { importedFindings: n, importedAt: status.importedAt, hint: n ? 'Use get_bp_findings for the compiler diagnostics of this element.' : undefined };
     }
   }
-  return ok(JSON.stringify(result));
+  return ok(jsonText(result));
 }
 
 export interface FieldAccessArgs {
@@ -269,7 +270,7 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const shown = accesses.length <= 100 ? accesses : [...writes.slice(0, 50), ...reads.slice(0, 20)];
   if (accesses.length > 100) notes.push(`Showing up to 50 writes and 20 reads of ${accesses.length} accesses; see byMethod for the full distribution.`);
 
-  return ok(JSON.stringify({
+  return ok(jsonText({
     table: args.table,
     field: args.field,
     fieldIndexed,
@@ -345,7 +346,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
 
   if (!args.methodName) {
     if (isForm) {
-      return ok(JSON.stringify({
+      return ok(jsonText({
         object,
         ...typeNote,
         methodCount: all.length,
@@ -355,7 +356,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
       }));
     }
     const names = all.map((m) => m.name);
-    return ok(JSON.stringify({ object, ...typeNote, methodCount: names.length, methods: names.slice(0, MAX_LISTED_METHODS), truncated: names.length > MAX_LISTED_METHODS }));
+    return ok(jsonText({ object, ...typeNote, methodCount: names.length, methods: names.slice(0, MAX_LISTED_METHODS), truncated: names.length > MAX_LISTED_METHODS }));
   }
 
   let methodName = args.methodName;
@@ -401,7 +402,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
   if (isForm && matches.length > 1) {
     result.note = `${matches.length} owners define ${methodName}: ${matches.map((m) => m.qualifiedName).join(', ')}. Use "<owner>.<method>" to fetch only one.`;
   }
-  return ok(JSON.stringify(result));
+  return ok(jsonText(result));
 }
 
 export function registerCodeQualityTools(server: McpServer, db: Database): void {
@@ -471,8 +472,8 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     READ_ONLY_TOOL,
     async (args) => {
       const status = bpSnapshotStatus(db);
-      if (status.status !== 'imported') return ok(JSON.stringify({ status }));
-      return ok(JSON.stringify({ status, ...queryBpFindings(db, args) }));
+      if (status.status !== 'imported') return ok(jsonText({ status }));
+      return ok(jsonText({ status, ...queryBpFindings(db, args) }));
     }
   );
 }

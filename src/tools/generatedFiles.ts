@@ -1,5 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { ToolResult } from './generators.js';
+import { jsonText } from './result.js';
 
 /**
  * Generated files travel as an extra JSON text item on a generator's result, after its usual text.
@@ -39,7 +40,7 @@ export function withGeneratedFiles(result: ToolResult, files: GeneratedFile[]): 
     if (!AOT_TYPE.test(file.aotType)) throw new Error(`Invalid AOT type for a generated file: ${file.aotType}`);
   }
   const payload: GeneratedFilesPayload = { [GENERATED_FILES_KEY]: files, save: SAVE_NOTE };
-  return { ...result, content: [...result.content, { type: 'text', text: JSON.stringify(payload) }] };
+  return { ...result, content: [...result.content, { type: 'text', text: jsonText(payload) }] };
 }
 
 /** Finds the files item in a result (a local one or one returned by the hosted server). */

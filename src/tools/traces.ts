@@ -7,6 +7,7 @@ import { parseTraceMethodName, parseTraceTableNames } from '../indexer/traces.js
 import { READ_ONLY_TOOL } from './annotations.js';
 import { fail, ok, type ToolResult } from './generators.js';
 import { prepareCached } from '../indexer/db.js';
+import { jsonText } from './result.js';
 
 /*
  * Default thresholds follow Microsoft's Dynamics 365 FastTrack Trace Parser
@@ -135,7 +136,7 @@ function listTraceSessions(db: Database, source?: string, limit = 50): ToolResul
   const where = scopeWhere({ source }, 's');
   const sessions = prepareCached(db, `SELECT * FROM ax_trace_sessions s WHERE ${where.sql} ORDER BY total_ms DESC LIMIT ?`)
     .all(...where.params, limit) as unknown as SessionRow[];
-  return ok(JSON.stringify({
+  return ok(jsonText({
     imports,
     sessions: sessions.map((s) => ({
       ...s,
@@ -177,7 +178,7 @@ function findNPlusOne(
     methodCalls: m.calls,
     totalDbCalls: m.db_calls,
   }));
-  return ok(JSON.stringify({
+  return ok(jsonText({
     thresholds: { minCalls, maxAvgMs },
     hint: 'Many cheap round-trips from one method call usually mean a select or find() inside a loop. ' +
       'Consider a join, exists join, set-based operation (insert_recordset/update_recordset/delete_from) or caching; ' +
@@ -219,7 +220,7 @@ async function findSlowSql(
       tables: await resolveTables(db, q.table_names, cache),
     });
   }
-  return ok(JSON.stringify({
+  return ok(jsonText({
     thresholds: { minMs, metric: scope.metric ?? 'max' },
     hint: 'Compare the WHERE/JOIN/ORDER BY columns with each table\'s indexes. Missing index coverage, ' +
       'a filter on a non-leading index field, or a large rowsFetched are the usual causes. Validate with the ' +
@@ -237,7 +238,7 @@ function getTopMethods(
   const where = scopeWhere(scope, 'm');
   const rows = prepareCached(db, `SELECT * FROM ax_trace_methods m WHERE ${where.sql} ORDER BY m.${column} DESC LIMIT ?`)
     .all(...where.params, scope.limit ?? 25) as unknown as MethodRow[];
-  return ok(JSON.stringify({
+  return ok(jsonText({
     orderBy: scope.orderBy ?? 'exclusive',
     note: 'inclusiveMs sums every call, so recursive methods are counted more than once.',
     methods: rows.map((m) => ({
@@ -270,7 +271,7 @@ function searchTrace(db: Database, scope: Scope & { keyword: string; limit?: num
     SELECT * FROM ax_trace_sql q
     WHERE ${qw.sql} AND (q.statement LIKE ? ESCAPE '\\' OR q.table_names LIKE ? ESCAPE '\\' OR q.method_name LIKE ? ESCAPE '\\')
     ORDER BY q.total_ms DESC LIMIT ?`).all(...qw.params, like, like, like, limit) as unknown as SqlRow[];
-  return ok(JSON.stringify({
+  return ok(jsonText({
     keyword,
     methods: methods.map((m) => ({
       source: m.source, sessionId: m.session_id, method: m.method_name, calls: m.calls,
