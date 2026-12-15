@@ -152,6 +152,32 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
           ...entityRelationRows(baseEntity, parser.parseAxDataEntityRelations(content)),
           ...entityJoinRows(baseEntity, parser.parseAxDataEntityJoins(content)),
         ];
+        const ext = parser.parseAxDataEntityExtension(content);
+        out.fields = ext.fields;
+        out.dataSources = ext.dataSources;
+        out.properties = { ...ext.propertyModifications };
+        for (const ds of ext.dataSources) {
+          if (ds.table) out.xrefs.push({ fromType: file.type, fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
+        }
+      }
+      if (file.type === 'FormExtension') {
+        const ext = parser.parseAxFormExtension(content);
+        out.formControls = ext.controls.map((c) => ({ name: c.name, type: c.type, parent: c.parent, children: c.children }));
+        out.dataSources = ext.dataSources;
+        out.properties = { ...ext.propertyModifications };
+        for (const ds of ext.dataSources) {
+          if (ds.table) out.xrefs.push({ fromType: file.type, fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
+        }
+      }
+      if (file.type === 'EdtExtension') out.properties = { ...parser.parseAxEdtExtension(content).propertyModifications };
+      if (file.type === 'QueryExtension') {
+        const ext = parser.parseAxQueryExtension(content);
+        out.dataSources = ext.dataSources;
+        out.fields = ext.fields.map((f) => ({ name: f.name, dataSource: f.dataSource, dataField: f.dataField }));
+        out.properties = { ...ext.propertyModifications, ...(ext.ranges ? { addedRanges: String(ext.ranges) } : {}) };
+        for (const ds of ext.dataSources) {
+          if (ds.table) out.xrefs.push({ fromType: file.type, fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
+        }
       }
       // Extensions are named Base.Suffix; link them to the object they extend.
       const baseType = file.type.slice(0, -'Extension'.length);
@@ -159,6 +185,25 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
       if (baseName && baseName !== file.name) {
         out.xrefs.push({ fromType: file.type, fromName: file.name, toType: baseType, toName: baseName, xrefKind: 'extends' });
       }
+      break;
+    }
+    case 'SecurityPolicy': {
+      const policy = parser.parseAxSecurityPolicy(content);
+      out.properties = {
+        label: policy.label,
+        primaryTable: policy.primaryTable,
+        query: policy.query,
+        contextType: policy.contextType,
+        contextString: policy.contextString,
+        operation: policy.operation,
+        enabled: policy.enabled,
+        constrainedTable: policy.constrainedTable,
+        constrainedTables: policy.constrained.map((c) => c.name).join(','),
+      };
+      const from = { fromType: 'SecurityPolicy', fromName: file.name };
+      if (policy.primaryTable) out.xrefs.push({ ...from, toType: 'Table', toName: policy.primaryTable, xrefKind: 'policy_primary_table' });
+      if (policy.query) out.xrefs.push({ ...from, toType: 'Query', toName: policy.query, xrefKind: 'policy_query' });
+      for (const c of policy.constrained) out.xrefs.push({ ...from, toType: 'Table', toName: c.name, xrefKind: 'policy_constrained_table' });
       break;
     }
     case 'Service': {
@@ -329,12 +374,14 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
       out.properties = { label: parsed.label, description: parsed.description };
       out.securityGrants = parsed.grants;
       for (const g of parsed.grants) {
+        // Field grants hang off their table or entity grant; only object grants become links.
+        if (g.kind === 'field' || g.kind === 'dataentityfield') continue;
         out.xrefs.push({
           fromType: 'SecurityPrivilege',
           fromName: file.name,
           toType: g.objectType,
           toName: g.objectName,
-          xrefKind: g.kind === 'dataentity' ? 'entity_permission' : 'entrypoint',
+          xrefKind: g.kind === 'dataentity' ? 'entity_permission' : g.kind === 'table' ? 'table_permission' : 'entrypoint',
         });
       }
       break;

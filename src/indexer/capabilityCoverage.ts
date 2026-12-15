@@ -90,10 +90,10 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
       'MenuItemOutputExtension',
     ],
     note:
-      'Security role, duty and table extensions (added fields and indexes) are indexed, as are form, EDT, enum ' +
-      '(with added values), data entity and query extensions (name and link only: added controls, data sources ' +
-      'and properties are not parsed). [ExtensionOf] classes, their next wrappers and event handlers are read ' +
-      'from class source for find_extensions. Menu and menu item extensions are indexed by name and link only.',
+      'Extensions record the object they extend. Parsed: table (fields, indexes), form (added controls with parent, ' +
+      'data sources, property changes), data entity (fields, data sources, relations), EDT (property changes), enum ' +
+      '(values), query (AxQuerySimpleExtension data sources, fields), role and duty. [ExtensionOf] classes and ' +
+      'handlers come from class source. Menu and menu item extensions: name and link only.',
   },
   reports: {
     completeness: 'partial',
@@ -110,6 +110,7 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
       'SecurityDuty',
       'SecurityDutyExtension',
       'SecurityPrivilege',
+      'SecurityPolicy',
       'MenuItemDisplay',
       'MenuItemAction',
       'MenuItemOutput',
@@ -117,10 +118,9 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
     // Menu items alone are not a security graph.
     presence: ['SecurityRole', 'SecurityDuty', 'SecurityPrivilege'],
     note:
-      'Security roles, duties, privileges and their role and duty extensions are indexed with sub-roles, entry ' +
-      'point and data entity grants, and the display, action and output menu items they reference. Table and ' +
-      'field grants (DirectAccessPermissions) and form control overrides on roles and privileges, code ' +
-      'permissions (AxSecurityCodePermission) and security policies (AxSecurityPolicy) are not.',
+      'Roles, duties, privileges and their extensions: sub-roles, entry point, data entity, table and field grants, ' +
+      'and the menu items they reference. XDS policies (AxSecurityPolicy): primary table, query, context, ' +
+      'constrained tables. Form control overrides and code permissions are not indexed.',
   },
 };
 

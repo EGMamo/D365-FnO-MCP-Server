@@ -318,6 +318,12 @@ export function openDb(dbPath: string): Database {
   if (!labelSourceCols.has('file_size')) db.exec(`ALTER TABLE ax_label_sources ADD COLUMN file_size INTEGER`);
   const objectCols = new Set((prepareCached(db, `PRAGMA table_info(ax_objects)`).all() as { name: string }[]).map((c) => c.name));
   if (!objectCols.has('file_size')) db.exec(`ALTER TABLE ax_objects ADD COLUMN file_size INTEGER`);
+  // The object an extension extends (B1); NULL for other objects. Filled once from the names of existing rows.
+  if (!objectCols.has('extends_object')) {
+    db.exec(`ALTER TABLE ax_objects ADD COLUMN extends_object TEXT`);
+    db.exec(`UPDATE ax_objects SET extends_object = substr(name, 1, instr(name, '.') - 1)
+      WHERE type LIKE '%Extension' AND instr(name, '.') > 1`);
+  }
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_ax_objects_name_nocase ON ax_objects(name COLLATE NOCASE, type, name);
@@ -549,20 +555,31 @@ export interface XrefInput {
   xrefKind: string;
 }
 
+/**
+ * The object an extension extends: extension files are named `<Base>.<Suffix>` (CustTable.Contoso). Null for an
+ * object that is not an extension, or an extension named without a dot.
+ */
+export function extendsObjectOf(type: string, name: string): string | null {
+  if (!type.endsWith('Extension')) return null;
+  const dot = name.indexOf('.');
+  return dot > 0 ? name.slice(0, dot) : null;
+}
+
 export function upsertObject(db: Database, obj: ObjectInput): number | bigint {
   invalidateIndexCounts(db);
   const stmt = prepareCached(db, `
-    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime, extends_object)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(type, name) DO UPDATE SET
       package = excluded.package,
       model = excluded.model,
       file_path = excluded.file_path,
       raw_xml = excluded.raw_xml,
-      file_mtime = excluded.file_mtime
+      file_mtime = excluded.file_mtime,
+      extends_object = excluded.extends_object
     RETURNING id
   `);
-  const result = stmt.get(obj.type, obj.name, obj.package, obj.model || '', obj.file_path, obj.raw_xml, obj.file_mtime) as { id: number | bigint };
+  const result = stmt.get(obj.type, obj.name, obj.package, obj.model || '', obj.file_path, obj.raw_xml, obj.file_mtime, extendsObjectOf(obj.type, obj.name)) as { id: number | bigint };
   return result.id;
 }
 
@@ -660,6 +677,8 @@ export interface DataSourceInput {
 export interface ControlInput {
   name: string;
   type?: string;
+  /** The control it sits under when that is not its list's parent (a form extension adds controls under base controls). */
+  parent?: string;
   children?: ControlInput[];
 }
 
@@ -832,14 +851,15 @@ export function createIndexWriter(db: Database) {
     `SELECT source_file, file_mtime, label_count, file_size FROM ax_label_sources WHERE source_file = ?`
   );
   const upsertObjectStmt = prepareCached(db, `
-    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime, extends_object)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(type, name) DO UPDATE SET
       package = excluded.package,
       model = excluded.model,
       file_path = excluded.file_path,
       raw_xml = excluded.raw_xml,
-      file_mtime = excluded.file_mtime
+      file_mtime = excluded.file_mtime,
+      extends_object = excluded.extends_object
     RETURNING id
   `);
   const updateObjectMtime = prepareCached(db, `UPDATE ax_objects SET file_mtime = ?, file_size = ? WHERE id = ?`);
@@ -901,7 +921,7 @@ export function createIndexWriter(db: Database) {
     deleteFormControls.run(objectId);
     const walk = (list: ControlInput[], parent: string) => {
       for (const c of list) {
-        insertFormControl.run(objectId, c.name, c.type || '', parent);
+        insertFormControl.run(objectId, c.name, c.type || '', c.parent ?? parent);
         if (c.children && c.children.length > 0) walk(c.children, c.name);
       }
     };
@@ -1072,7 +1092,8 @@ export function createIndexWriter(db: Database) {
         obj.model || '',
         obj.file_path,
         obj.raw_xml,
-        obj.file_mtime
+        obj.file_mtime,
+        extendsObjectOf(obj.type, obj.name)
       ) as { id: number | bigint };
       return result.id;
     },
