@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { parseApiKeys } from '../server/apiKeys.js';
 import { canonicalRoot, errorMessage, isMissing, safeSegment } from '../workspace/safety.js';
 import type { ForwardPolicy, GatewayConfig } from './types.js';
+import { TOOL_PROFILES, type ToolProfile } from '../tools/profiles.js';
 
 /**
  * Pure configuration loading for the hybrid gateway: parses an environment
@@ -69,6 +70,8 @@ const gatewayEnvSchema = z.object({
   D365_APP_VERSION: z.string().trim().default(''),
   D365_GATEWAY_PRIVATE_PREFIXES: z.string().default(''),
   D365_GATEWAY_FORWARD_POLICY: z.string().trim().default(''),
+  /** full (default) or core: the tools agents are offered (src/tools/profiles.ts). */
+  D365_TOOL_PROFILE: z.string().trim().default(''),
   D365_GATEWAY_UPSTREAM_TIMEOUT_MS: z.string().trim().default(''),
   D365_GATEWAY_REINDEX_TTL_MS: z.string().trim().default(''),
   D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS: z.string().trim().default(''),
@@ -324,6 +327,14 @@ function parseForwardPolicy(raw: string, issue: ReportIssue): ForwardPolicy {
   return 'open';
 }
 
+/** D365_TOOL_PROFILE: empty means full (the default); anything else must be a known profile. */
+function parseToolProfile(raw: string, issue: ReportIssue): ToolProfile {
+  if (!raw) return 'full';
+  if ((TOOL_PROFILES as readonly string[]).includes(raw)) return raw as ToolProfile;
+  issue('D365_TOOL_PROFILE', `must be one of: ${TOOL_PROFILES.join(', ')}`);
+  return 'full';
+}
+
 /** Comma-separated literal Package/Model pairs, validated as the server validates them. */
 function parseWritableModels(value: string, issue: ReportIssue): string[] {
   const entries = value.split(',').map((entry) => entry.trim()).filter(Boolean);
@@ -373,6 +384,7 @@ export const gatewayConfigSchema = gatewayEnvSchema.transform((env, ctx): Valida
     appVersion: env.D365_APP_VERSION,
     privatePrefixes: parsePrivatePrefixes(env.D365_GATEWAY_PRIVATE_PREFIXES, issue),
     forwardPolicy: parseForwardPolicy(env.D365_GATEWAY_FORWARD_POLICY, issue),
+    toolProfile: parseToolProfile(env.D365_TOOL_PROFILE, issue),
     upstreamTimeoutMs: parseIntegerSetting(
       env,
       'D365_GATEWAY_UPSTREAM_TIMEOUT_MS',

@@ -250,7 +250,7 @@ function lowerFirst(value: string): string {
 export function registerGeneratorTools(server: McpServer, db: Database) {
   server.tool(
     'create_coc_extension',
-    'Create an X++ Chain of Command extension class (grounded against the index)',
+    'Draft a Chain of Command [ExtensionOf] class wrapping existing methods of an indexed class, table or form with next() calls; each method must exist and not be private. Nothing is written. Check signatures (get_method_source) and existing wrappers (find_extensions) first. Empty extension: create_class_extension; events: create_event_handler.',
     {
       targetClass: z.string(),
       extensionName: z.string(),
@@ -390,7 +390,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
 
   server.tool(
     'create_table_extension',
-    'Create a table extension with real XML, grounded against the index',
+    'Draft AxTableExtension XML adding fields, indexes and properties to an indexed table; each field EDT must exist in the index. Nothing is written. Check the table (get_table_schema) and EDTs (get_edt_details) first. To save it use write_table_extension (write tools only); for methods create_coc_extension.',
     {
       targetTable: z.string(),
       extensionName: z.string(),
@@ -435,7 +435,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
 
   server.tool(
     'create_event_handler',
-    'Create an X++ event handler class, grounded against the index. kind "data" subscribes to a table data event (Inserting, Inserted, Updating, Updated, Deleting, Deleted); kind "pre" or "post" subscribes to an existing Class or Table method (the method must exist in the index).',
+    'Create an X++ event handler class, grounded against the index. kind "data" subscribes to a table data event (Inserting, Inserted, Updating, Updated, Deleting, Deleted); kind "pre" or "post" subscribes to an existing Class or Table method (the method must exist in the index). For form events use create_form_event_handler.',
     {
       handlerClass: z.string(),
       kind: z.enum(['data', 'pre', 'post']),
@@ -565,7 +565,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
 
   server.tool(
     'create_class_extension',
-    'Create X++ class extension boilerplate, grounded against the index',
+    'Draft an empty [ExtensionOf] class for an indexed class, table or form, to add your own methods to. Nothing is written. To wrap named methods with next() use create_coc_extension; to subscribe to events use create_event_handler or create_form_event_handler.',
     { targetClass: z.string(), extensionName: z.string() },
     READ_ONLY_TOOL,
     async ({ targetClass, extensionName }) => {
@@ -591,7 +591,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
 
   server.tool(
     'generate_xpp_class',
-    'Generate standard X++ class, grounded against the index',
+    'Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation; extending a class: create_coc_extension.',
     {
       className: z.string(),
       extends: z.string().optional(),
@@ -628,7 +628,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
 
   server.tool(
     'create_runbase_batch',
-    'Create RunBaseBatch framework class',
+    'Draft a legacy RunBaseBatch class (pack/unpack, run, main). Nothing is written and the name is not checked: run search_symbols first. Prefer create_sys_operation for new batch jobs; use this only where the code base requires RunBaseBatch.',
     { className: z.string(), description: z.string(), menuItemName: z.string().optional() },
     READ_ONLY_TOOL,
     async ({ className, description, menuItemName }) => {
@@ -683,7 +683,7 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
 
   server.tool(
     'create_sys_operation',
-    'Create SysOperation framework classes',
+    'Draft the SysOperation classes for a batch or service operation: <baseName>Contract, Service, Controller and UIBuilder. The recommended pattern for new batch jobs (create_runbase_batch is the legacy one). Nothing is written and names are not checked: run search_symbols on baseName first.',
     { baseName: z.string(), description: z.string(), menuItemName: z.string().optional() },
     READ_ONLY_TOOL,
     async ({ baseName, description, menuItemName }) => {

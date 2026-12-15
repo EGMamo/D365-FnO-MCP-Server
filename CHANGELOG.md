@@ -9,11 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Opt-in `D365_TOOL_PROFILE=core` on the server and the hybrid gateway: 28 high-frequency read tools instead of 65,
+  about 5,750 instead of 12,200 tokens of tool definitions. `full` stays the default and unchanged.
+- Tool surface snapshot (`tests/toolSurfaceSnapshot.test.ts`, `npm run test:surface:update`): fails on an
+  unapproved tool or input-key removal, rename or addition, and keeps the full profile's descriptions within
+  4,800 tokens.
+- The gateway checks the hosted tool names against the ones it routes: a missing merge tool or an unknown hosted
+  tool (for example a renamed one) is logged, shown under `surfaceSkew` in `local_index_status`, and a call to an
+  unknown tool carries a `surface skew` warning instead of silently leaving out the custom models.
+- Wave 1 tool-selection benchmark in `evals/tool-selection`: stratified train, validation and test splits over the
+  eight tool confusion families plus no-tool cases, ready for promptfoo and toolright (not run; needs an approved
+  model budget), and $0 description checks in `tests/toolEvalDataset.test.ts`.
 - `costProfile=minimal` for dev environments, about $120 a month instead of $290: no private networking or NAT
   gateway (the worker gets a public IP, inbound still denied), a Spot worker with a 256 GB data disk, and weekly
   acquisition runs without the freshness alert. New parameters `workerScheduleWeekDays`, `workerPriority` and
   `workerLicenseType` (Azure Hybrid Benefit) work in every profile. `azure-deploy.ps1 -CostProfile minimal` and the
   `deploy` walkthrough offer it; an existing environment moves to it through `azure-pause.ps1`.
+
+### Changed
+
+- Rewrote the 12 tool descriptions of 12 words or fewer and the eight confusion families (references, usages and
+  impact; search and list; typed details and raw XML; method source, field access and BP checks; labels; entities;
+  security; generators and docs) to say what each returns, when to use it, which sibling to pick instead, and what
+  to call first. No tool was renamed or removed and no input changed. The session guidance states the routing
+  decision trees.
 
 ### Fixed
 

@@ -155,8 +155,8 @@ export function registerDocsTools(server: McpServer, db: Database): void {
   server.tool(
     'search_docs',
     'Full-text search over documentation sites imported with `index-docs` (for example Dynamics 365 finance and ' +
-      'operations development, integration and administration guides). Returns matching pages with the best sections. ' +
-      'Documentation describes the product; resolve object names against the index before relying on them.',
+      'operations development, integration and administration guides). Returns matching pages with their matching sections. ' +
+      'Use it for how-to and concepts; documentation describes the product, so resolve object names with search_symbols before relying on them.',
     {
       query: z.string().min(1).describe('Words to find; pages containing every word rank first, with stemming (post/posting).'),
       source: z.string().optional().describe('Only this imported source (the label given to index-docs).'),

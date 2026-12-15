@@ -1,5 +1,6 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { Database } from '../indexer/db.js';
+import type { ToolProfile } from '../tools/profiles.js';
 
 /** Where a merged row came from. */
 export type ResultSource = 'local' | 'hosted';
@@ -69,6 +70,11 @@ export interface GatewayConfig {
    * standard index knows, and nothing at all without one.
    */
   forwardPolicy: ForwardPolicy;
+  /**
+   * D365_TOOL_PROFILE: 'full' (default; also when absent) lists every tool; 'core' lists only the core read tools
+   * (src/tools/profiles.ts) plus the gateway's own local_index_status, and refuses calls to the others.
+   */
+  toolProfile?: ToolProfile;
   upstreamTimeoutMs: number;
   reindexTtlMs: number;
   /** D365_GATEWAY_SESSION_IDLE_TIMEOUT_MS: an agent session unused this long is closed. Absent means 30 minutes. */
@@ -163,6 +169,11 @@ export interface RouteContext {
   standardNames?: StandardNameCheck | null;
   /** Merge tools whose hosted schema differs from the local one; they are forwarded instead of merged. */
   skewedTools: ReadonlySet<string>;
+  /**
+   * Hosted tools this gateway does not know (a newer or renamed hosted tool). They are forwarded unchanged with a
+   * warning that the custom models are not included; absent means none.
+   */
+  unknownHostedTools?: ReadonlySet<string>;
   /**
    * Tool handlers over the standard index with the custom index laid on top, or null without a standard index.
    * Tools that are otherwise forwarded run here instead, so nothing goes to the hosted server.

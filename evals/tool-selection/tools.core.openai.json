@@ -1,0 +1,1097 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "search_symbols",
+      "description": "Search indexed AOT metadata for an object name or term: start here when you know or half know a name. Prefix full-text over names, types and packages, exact names first, falling back to substring name matching; then objects with a field or method containing the term (rows name the member); then the business glossary (\"open PO\", \"supplier\"; rows name the glossaryTerm). A dotted query Object.member (CustTable.insert, SalesTable.SalesId) lists the fields and methods of that object and its extensions, member exact or by prefix; add * for a prefix on either part (Cust*.ins*, CustTable.*). type narrows results. Open a match with its typed get_* tool (raw XML only via get_element_xml); to page through one type or package use list_objects; for product documentation search_docs.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "A non-empty object name or search term, e.g. CustTable or SalesLine."
+          },
+          "type": {
+            "description": "Optional AOT object type filter, e.g. Table or Class.",
+            "type": "string",
+            "enum": [
+              "Table",
+              "TableExtension",
+              "View",
+              "Map",
+              "Service",
+              "ServiceGroup",
+              "Report",
+              "Menu",
+              "MenuExtension",
+              "MenuItemDisplayExtension",
+              "MenuItemActionExtension",
+              "MenuItemOutputExtension",
+              "WorkflowType",
+              "WorkflowApproval",
+              "WorkflowTask",
+              "WorkflowAutomatedTask",
+              "WorkflowCategory",
+              "AggregateMeasurement",
+              "AggregateDimension",
+              "KPI",
+              "FormExtension",
+              "EdtExtension",
+              "EnumExtension",
+              "DataEntityExtension",
+              "QueryExtension",
+              "Class",
+              "Enum",
+              "Form",
+              "Query",
+              "DataEntity",
+              "Edt",
+              "SecurityRole",
+              "SecurityRoleExtension",
+              "SecurityDuty",
+              "SecurityDutyExtension",
+              "SecurityPrivilege",
+              "MenuItemDisplay",
+              "MenuItemAction",
+              "MenuItemOutput"
+            ]
+          },
+          "limit": {
+            "default": 20,
+            "description": "Maximum matching objects to return (1-100; default 20).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "explain": {
+            "default": false,
+            "description": "When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_table_schema",
+      "description": "Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "tableName": {
+            "type": "string"
+          },
+          "xrefLimit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "maxItems": {
+            "default": 1000,
+            "description": "Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under \"truncated\".",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "tableName"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_class_hierarchy",
+      "description": "Class inheritance: the direct subclasses of an indexed class (classes that extend it). For its method bodies use get_method_source; for Chain of Command wrappers use find_extensions.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "className": {
+            "type": "string"
+          },
+          "childLimit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "className"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_method_signature",
+      "description": "Signature of one method of an indexed class: return type, parameters, static/abstract and access modifier. For the method body, or a table or form method, use get_method_source.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "className": {
+            "type": "string"
+          },
+          "methodName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "className",
+          "methodName"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_extensions",
+      "description": "Chain of Command classes, wrapper methods and event handlers for a class, table, form or entity, read from class source at index time (no compiler XRef needed). kind is coc (an [ExtensionOf] class; a row with targetMember is a method that calls next), pre, post, delegate ([SubscribesTo]), data (DataEventHandler) or form, formDataSource, formDataField, formControl. Use member for one method or delegate, element for a form data source or control.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The extended object: class, table, form, data entity, view or map."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "Class",
+              "Table",
+              "Form",
+              "DataEntity",
+              "View",
+              "Map"
+            ]
+          },
+          "member": {
+            "description": "Method or delegate that is wrapped or handled, e.g. insert or validateWrite.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "element": {
+            "description": "Form data source, DataSource.Field, or control name.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_references",
+      "description": "Declared metadata links of an AOT object, one level deep (relations, extends, EDT and data source use, extensions; capped at 500). Use it for what is linked to X. Not compiler call sites: use find_usages; for dependents walked transitively use analyze_impact.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "Table",
+              "Class",
+              "Enum",
+              "Form",
+              "Edt"
+            ]
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "analyze_impact",
+      "description": "What breaks if an AOT object changes: every declared dependent walked transitively (extensions, subclasses, data sources, EDT use, ...), grouped by depth with the linking relationship. Bounded by maxDepth and limit; truncated=true means more exist. For one level use find_references; for compiler call sites find_usages.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "Table",
+              "TableExtension",
+              "View",
+              "Map",
+              "Service",
+              "ServiceGroup",
+              "Report",
+              "Menu",
+              "MenuExtension",
+              "MenuItemDisplayExtension",
+              "MenuItemActionExtension",
+              "MenuItemOutputExtension",
+              "WorkflowType",
+              "WorkflowApproval",
+              "WorkflowTask",
+              "WorkflowAutomatedTask",
+              "WorkflowCategory",
+              "AggregateMeasurement",
+              "AggregateDimension",
+              "KPI",
+              "FormExtension",
+              "EdtExtension",
+              "EnumExtension",
+              "DataEntityExtension",
+              "QueryExtension",
+              "Class",
+              "Enum",
+              "Form",
+              "Query",
+              "DataEntity",
+              "Edt",
+              "SecurityRole",
+              "SecurityRoleExtension",
+              "SecurityDuty",
+              "SecurityDutyExtension",
+              "SecurityPrivilege",
+              "MenuItemDisplay",
+              "MenuItemAction",
+              "MenuItemOutput"
+            ]
+          },
+          "maxDepth": {
+            "default": 2,
+            "description": "How many dependency levels to follow (1-4; default 2).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "limit": {
+            "default": 200,
+            "description": "Maximum dependents to return (1-500; default 200).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_usages",
+      "description": "Compiler call sites of an object or one method, from the imported DynamicsXrefDB snapshot: who calls, reads or writes it. An empty result may mean no snapshot: check get_usage_snapshot_status. For declared metadata links use find_references; for transitive dependents analyze_impact; for reads vs writes of one field find_field_access.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "Table",
+              "Class",
+              "Enum",
+              "Form",
+              "Query",
+              "DataEntity",
+              "Edt"
+            ]
+          },
+          "method": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_enum_values",
+      "description": "Enum details: label, whether it is extensible, and each value with its name, integer value and label. Use it to check MyEnum::Value names before writing X++. To find code that reads or compares a field of this enum type, use find_field_access on the table field; for raw XML get_element_xml.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "enumName": {
+            "type": "string"
+          },
+          "maxItems": {
+            "default": 1000,
+            "description": "Maximum items returned per list; a clipped list is reported under \"truncated\".",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "enumName"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_edt_details",
+      "description": "Extended Data Type details: the type it extends, base type, label, help text and string size. For raw XML use get_element_xml.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "edtName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "edtName"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_form_datasources",
+      "description": "Data sources and controls of one indexed form. For a query use get_query_datasources; for form methods get_method_source; raw XML get_element_xml.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "formName": {
+            "type": "string"
+          },
+          "maxItems": {
+            "default": 1000,
+            "description": "Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under \"truncated\".",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "formName"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_data_entity_details",
+      "description": "Shape of one data entity: fields and data sources. Optional: includeRelationships adds direct neighbours, includeBusinessTerms its labels and glossary terms. To walk related entities use get_entity_relationships; for OData exposure, keys and granting roles use check_entity_odata_readiness.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "entityName": {
+            "type": "string"
+          },
+          "maxItems": {
+            "default": 1000,
+            "description": "Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under \"truncated\".",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "includeRelationships": {
+            "default": false,
+            "description": "Add a relationships section: direct neighbour entities with kind and join fields.",
+            "type": "boolean"
+          },
+          "includeBusinessTerms": {
+            "default": false,
+            "description": "Add a businessTerms section: entity and root table labels and the curated glossary terms that name it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entityName"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_element_xml",
+      "description": "Raw AOT XML of any indexed object, extensions included (TableExtension, FormExtension, ...), without reading PackagesLocalDirectory. XML is large: prefer the typed get_* tool (get_table_schema, get_method_source, ...) and come here only for what it lacks. Capped at maxChars (default 100000); truncation reports the full length.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "Table",
+              "TableExtension",
+              "View",
+              "Map",
+              "Service",
+              "ServiceGroup",
+              "Report",
+              "Menu",
+              "MenuExtension",
+              "MenuItemDisplayExtension",
+              "MenuItemActionExtension",
+              "MenuItemOutputExtension",
+              "WorkflowType",
+              "WorkflowApproval",
+              "WorkflowTask",
+              "WorkflowAutomatedTask",
+              "WorkflowCategory",
+              "AggregateMeasurement",
+              "AggregateDimension",
+              "KPI",
+              "FormExtension",
+              "EdtExtension",
+              "EnumExtension",
+              "DataEntityExtension",
+              "QueryExtension",
+              "Class",
+              "Enum",
+              "Form",
+              "Query",
+              "DataEntity",
+              "Edt",
+              "SecurityRole",
+              "SecurityRoleExtension",
+              "SecurityDuty",
+              "SecurityDutyExtension",
+              "SecurityPrivilege",
+              "MenuItemDisplay",
+              "MenuItemAction",
+              "MenuItemOutput"
+            ]
+          },
+          "maxChars": {
+            "default": 100000,
+            "description": "Maximum characters of XML to return.",
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 2000000
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "list_objects",
+      "description": "Page through indexed objects by type and/or package, with no name matching (e.g. every TableExtension in one package). To find objects by name use search_symbols; for the package names use list_packages.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "Table",
+              "TableExtension",
+              "View",
+              "Map",
+              "Service",
+              "ServiceGroup",
+              "Report",
+              "Menu",
+              "MenuExtension",
+              "MenuItemDisplayExtension",
+              "MenuItemActionExtension",
+              "MenuItemOutputExtension",
+              "WorkflowType",
+              "WorkflowApproval",
+              "WorkflowTask",
+              "WorkflowAutomatedTask",
+              "WorkflowCategory",
+              "AggregateMeasurement",
+              "AggregateDimension",
+              "KPI",
+              "FormExtension",
+              "EdtExtension",
+              "EnumExtension",
+              "DataEntityExtension",
+              "QueryExtension",
+              "Class",
+              "Enum",
+              "Form",
+              "Query",
+              "DataEntity",
+              "Edt",
+              "SecurityRole",
+              "SecurityRoleExtension",
+              "SecurityDuty",
+              "SecurityDutyExtension",
+              "SecurityPrivilege",
+              "MenuItemDisplay",
+              "MenuItemAction",
+              "MenuItemOutput"
+            ]
+          },
+          "package": {
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_index_stats",
+      "description": "Index health: object counts by type, labels, build time, versions, usage snapshot status (and the served bundle when hosted). Call it before concluding an object does not exist; for changed source files use get_index_staleness.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "resolve_label",
+      "description": "Text of one label ID (@SYS12345, @File:Id, with or without @), en-US preferred. Use it when you have the ID. For another language use resolve_label_by_language; to find an ID from text use search_labels_fts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "labelId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "labelId"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_labels",
+      "description": "Substring search over label text (matches inside words), optionally in one language. Scans every label row, so it is slow on large label sets: prefer search_labels_fts for whole words and find_message_source for a pasted runtime message.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_labels_fts",
+      "description": "Whole-word full-text search over label text, optionally in one language; returns label IDs with text. Use it to find the label of a caption or word. Inside words: search_labels; a pasted runtime message: find_message_source; a known ID: resolve_label.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_message_source",
+      "description": "Trace a runtime message (infolog line, error dialog text) to the labels that produce it and the code that uses them. Paste the message as shown, with its filled-in values: %1..%9 in a label match any text. Each match says how well it fits (exact, contained in a longer message, or partial word overlap), what each placeholder stood for, and where the label is used: methods that reference it (@File:Id or @SYS123) and fields, enum values or objects labelled with it. For a known label ID use resolve_label.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 2000,
+            "description": "The message text, as the user saw it."
+          },
+          "language": {
+            "description": "Label language to search, e.g. en-US or de. Default: all languages.",
+            "type": "string",
+            "maxLength": 20
+          },
+          "limit": {
+            "default": 5,
+            "description": "Labels to return.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "usageLimit": {
+            "default": 20,
+            "description": "Usages listed per label.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_entity_relationships",
+      "description": "Neighbours of a data entity, with the kind of link (header-lines, lines-header, lookup, extends...), cardinality and join fields. Combines relations declared on the entity (OData navigation), relations declared on its root table and table extensions (mapped to the entities over the related table), table inheritance, and how its own data sources join. Accepts the AOT, public entity or collection name. For the entity fields use get_data_entity_details; for OData exposure check_entity_odata_readiness.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "depth": {
+            "default": 1,
+            "description": "Hops to follow from the entity. Default 1.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "includeIncoming": {
+            "default": false,
+            "description": "Also list lookups from other tables to this one (can be many). Incoming compositions (lines) are always listed.",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "language": {
+            "default": "en-US",
+            "description": "Language of the label texts returned.",
+            "type": "string",
+            "maxLength": 20
+          }
+        },
+        "required": [
+          "entity"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "check_xpp_best_practices",
+      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. Rules (adapted from Microsoft Dynamics365FO-AppChecker, MIT): BalancedTtsStatement, Breakpoint, CallsNext, DirectSQL, InsertInLoop, UpdateInLoop, QueryInLoop, ForUpdateOutsideTts, NestedSearch, DeleteFromNotUsed, SelectForUpdateAbsent, CatchAllWithEmptyHandlers, SelectUsingFirstOnly, BooleanExpressionWithLiteral, TODOComments, MissingMethodDocumentation, WhereNotIndexed. WhereNotIndexed runs only when named in rules (it reads table indexes and is noisier). Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "objectName": {
+            "description": "Indexed element name.",
+            "type": "string",
+            "minLength": 1
+          },
+          "objectType": {
+            "description": "Element type (default: first match of Class, Table, Form, DataEntity, View, Map, Query). A wrong type falls back to the type the element has.",
+            "type": "string",
+            "enum": [
+              "Class",
+              "Table",
+              "Form",
+              "DataEntity",
+              "View",
+              "Map",
+              "Query"
+            ]
+          },
+          "source": {
+            "description": "Pasted X++ code or AOT element XML instead of an indexed object.",
+            "type": "string"
+          },
+          "rules": {
+            "description": "Only these rule monikers.",
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "minSeverity": {
+            "description": "Lowest severity to report (default Info).",
+            "type": "string",
+            "enum": [
+              "Error",
+              "Warning",
+              "Info"
+            ]
+          },
+          "methods": {
+            "description": "Only these methods.",
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_method_source",
+      "description": "Return the X++ source of one method (or \"classDeclaration\") of an indexed class, table, form, data entity, view, map or query, read from the stored element XML. Omit methodName to list the element's methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); name one with \"<owner>.<method>\", e.g. \"CustTable.init\" or \"Grid.selectionChanged\", or pass owner. Names match case-insensitively. Output is capped by maxChars (default 60000) and reports truncation. Field reads and writes: find_field_access.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "objectName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "methodName": {
+            "description": "Method name; on forms \"<owner>.<method>\" also works. Omit to list the methods.",
+            "type": "string",
+            "minLength": 1
+          },
+          "objectType": {
+            "description": "Element type to try first when names collide; a wrong type falls back to the type the element has.",
+            "type": "string",
+            "enum": [
+              "Class",
+              "Table",
+              "Form",
+              "DataEntity",
+              "View",
+              "Map",
+              "Query"
+            ]
+          },
+          "owner": {
+            "description": "Forms only: \"form\", or the data source, \"DataSource.Field\" or control that owns the method.",
+            "type": "string",
+            "minLength": 1
+          },
+          "maxChars": {
+            "description": "Maximum source characters to return.",
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 500000
+          }
+        },
+        "required": [
+          "objectName"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_field_access",
+      "description": "Find where a table field is read vs written across indexed X++ (classes, tables, forms, data entities, views, maps, queries): assignments, +=/-=, setField(fieldNum()), update_recordset setting and insert_recordset targets are writes; everything else is a read. Uses the TRUDUtilsD365 read/write heuristic (MIT); narrowed by the XRef snapshot when imported. Callers of a method: find_usages; a method body: get_method_source.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string",
+            "minLength": 1
+          },
+          "field": {
+            "type": "string",
+            "minLength": 1
+          },
+          "access": {
+            "description": "Only reads or only writes.",
+            "type": "string",
+            "enum": [
+              "Read",
+              "Write"
+            ]
+          },
+          "objectType": {
+            "description": "Only scan this element type.",
+            "type": "string",
+            "enum": [
+              "Class",
+              "Table",
+              "Form",
+              "DataEntity",
+              "View",
+              "Map",
+              "Query"
+            ]
+          },
+          "maxObjects": {
+            "description": "Cap on objects scanned (default 200).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000
+          }
+        },
+        "required": [
+          "table",
+          "field"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_docs",
+      "description": "Full-text search over documentation sites imported with `index-docs` (for example Dynamics 365 finance and operations development, integration and administration guides). Returns matching pages with their matching sections. Use it for how-to and concepts; documentation describes the product, so resolve object names with search_symbols before relying on them.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Words to find; pages containing every word rank first, with stemming (post/posting)."
+          },
+          "source": {
+            "description": "Only this imported source (the label given to index-docs).",
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_security_object",
+      "description": "Describe an indexed security role, duty or privilege: its direct content (including role/duty extensions), where it is used, and for privileges the entry points and data entities it grants. flatten=true expands a role through sub-roles and duties into its effective privileges. To find which roles reach an object use find_security_path; to compare two roles diff_roles.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "Role",
+              "Duty",
+              "Privilege"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "flatten": {
+            "default": false,
+            "type": "boolean"
+          },
+          "maxItems": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "type",
+          "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_security_path",
+      "description": "Answer \"which roles give access to this?\" for a form, class, report, menu item or data entity. Forms/classes/reports are resolved through the menu items that open them. Returns every Role -> Duty -> Privilege -> entry point path found in the index, including roles that inherit access via sub-roles. For the content of one role, duty or privilege use get_security_object.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "objectType": {
+            "type": "string",
+            "enum": [
+              "Form",
+              "Class",
+              "SSRSReport",
+              "MenuItemDisplay",
+              "MenuItemAction",
+              "MenuItemOutput",
+              "DataEntity"
+            ]
+          },
+          "objectName": {
+            "type": "string"
+          },
+          "maxPaths": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "objectType",
+          "objectName"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_task_guidance",
+      "description": "Match a whole D365 F&O development request against the knowledge base before planning it. For a multi-step request (a feature, batch job, integration or fix), call get_task_guidance with the user's request, in English, first: it returns the knowledge base topics that apply and the parts no topic covers, and later tool results in this session carry the matching topic notes. Read the returned topics with their d365kb:// URIs. For parts listed under \"uncovered\", rely on the index tools only and say the knowledge base has no guidance for them.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 4000,
+            "description": "The user's request in English, e.g. 'batch job that posts arrival journals and creates product receipts'. The knowledge base matches English text only, so translate a request written in another language first."
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_visual_studio_workspace",
+      "description": "Read-only server-configured .sln/.slnx project membership, literal model identity and capabilities. No live IDE/unsaved state, MSBuild evaluation or compiler execution.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string"
+          },
+          "solutionPath": {
+            "type": "string"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  }
+]

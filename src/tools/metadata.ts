@@ -74,7 +74,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   );
   server.tool(
     'search_symbols',
-    'Search indexed AOT metadata for an object name or term. Full-text prefix matching searches names, object types, and packages, prioritizes exact name matches, and falls back to substring name matching when full-text finds nothing. When no object name matches, it lists the objects with a field or method whose name contains the term (each row then names the member, e.g. a custom field on a table extension). When nothing matches at all, it falls back to the curated business glossary: a term such as "open PO" or "supplier" returns the objects it maps to, each row naming the glossaryTerm. A dotted query Object.member (CustTable.insert, SalesTable.SalesId) lists the fields and methods of that object and its extensions, member exact or by prefix; add * for a prefix on either part (Cust*.ins*, CustTable.*). Use a type filter to narrow results; inspect matches with the matching get_* tool or get_element_xml.',
+    'Search indexed AOT metadata for an object name or term: start here when you know or half know a name. Prefix full-text over names, types and packages, exact names first, falling back to substring name matching; then objects with a field or method containing the term (rows name the member); then the business glossary ("open PO", "supplier"; rows name the glossaryTerm). A dotted query Object.member (CustTable.insert, SalesTable.SalesId) lists the fields and methods of that object and its extensions, member exact or by prefix; add * for a prefix on either part (Cust*.ins*, CustTable.*). type narrows results. Open a match with its typed get_* tool (raw XML only via get_element_xml); to page through one type or package use list_objects; for product documentation search_docs.',
     {
       query: z
         .string()
@@ -114,7 +114,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   server.tool(
     'get_table_schema',
     'Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). ' +
-      'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). Each list is capped at maxItems (default 1000); clipped lists are reported under "truncated".',
+      'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue).',
     { tableName: z.string(), xrefLimit: z.number().int().min(1).max(500).default(100), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') },
     READ_ONLY_TOOL,
     async ({ tableName, xrefLimit, maxItems = DEFAULT_MAX_ITEMS }) => {
@@ -174,7 +174,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'find_references',
-    'Find structural/declared relationships of an AOT object, not compiler call sites (capped at 500 total). Use find_usages for the imported compiler snapshot.',
+    'Declared metadata links of an AOT object, one level deep (relations, extends, EDT and data source use, extensions; capped at 500). Use it for what is linked to X. Not compiler call sites: use find_usages; for dependents walked transitively use analyze_impact.',
     {
       name: z.string(),
       type: z.enum(['Table', 'Class', 'Enum', 'Form', 'Edt']).optional(),
@@ -199,7 +199,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'analyze_impact',
-    'Impact analysis: everything that structurally depends on an AOT object, walked transitively (extensions, subclasses, data sources, EDT use, ...), grouped by depth with the relationship that links each dependent. Bounded by maxDepth and limit; truncated=true means more exist. Declared references only, not compiler call sites: use find_usages for those.',
+    'What breaks if an AOT object changes: every declared dependent walked transitively (extensions, subclasses, data sources, EDT use, ...), grouped by depth with the linking relationship. Bounded by maxDepth and limit; truncated=true means more exist. For one level use find_references; for compiler call sites find_usages.',
     {
       name: z.string(),
       type: z.enum(INDEXED_OBJECT_TYPES),
@@ -216,7 +216,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'find_usages',
-    'Find compiler-derived usage/call-site references imported from DynamicsXrefDB. This is distinct from structural/declared references returned by find_references.',
+    'Compiler call sites of an object or one method, from the imported DynamicsXrefDB snapshot: who calls, reads or writes it. An empty result may mean no snapshot: check get_usage_snapshot_status. For declared metadata links use find_references; for transitive dependents analyze_impact; for reads vs writes of one field find_field_access.',
     {
       name: z.string(),
       type: z.enum(['Table', 'Class', 'Enum', 'Form', 'Query', 'DataEntity', 'Edt']).optional(),
@@ -233,7 +233,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   server.tool(
     'get_enum_values',
     'Enum details: label, whether it is extensible, and each value with its name, integer value and label. Use it to check MyEnum::Value names before writing X++. ' +
-      'To find code that reads or compares a field of this enum type, use find_field_access on the table field. The values list is capped at maxItems (default 1000); a clipped list is reported under "truncated".',
+      'To find code that reads or compares a field of this enum type, use find_field_access on the table field; for raw XML get_element_xml.',
     { enumName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list; a clipped list is reported under "truncated".') },
     READ_ONLY_TOOL,
     async ({ enumName, maxItems = DEFAULT_MAX_ITEMS }) => {
@@ -252,7 +252,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_edt_details',
-    'Extended Data Type details: the type it extends, base type, label, help text and string size.',
+    'Extended Data Type details: the type it extends, base type, label, help text and string size. For raw XML use get_element_xml.',
     { edtName: z.string() },
     READ_ONLY_TOOL,
     async ({ edtName }) => {
@@ -273,7 +273,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_form_datasources',
-    'Form datasource and control info. Each list is capped at maxItems (default 1000); clipped lists are reported under "truncated".',
+    'Data sources and controls of one indexed form. For a query use get_query_datasources; for form methods get_method_source; raw XML get_element_xml.',
     { formName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') },
     READ_ONLY_TOOL,
     async ({ formName, maxItems = DEFAULT_MAX_ITEMS }) => {
@@ -293,7 +293,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_query_datasources',
-    'Query datasource info. The list is capped at maxItems (default 1000); a clipped list is reported under "truncated".',
+    'Data sources of one indexed query. For a form use get_form_datasources; raw XML get_element_xml.',
     { queryName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list; a clipped list is reported under "truncated".') },
     READ_ONLY_TOOL,
     async ({ queryName, maxItems = DEFAULT_MAX_ITEMS }) => {
@@ -311,7 +311,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_data_entity_details',
-    'Data entity fields and datasources. Each list is capped at maxItems (default 1000); clipped lists are reported under "truncated". Optional sections: includeRelationships adds the direct neighbours (kind and join fields, as get_entity_relationships), includeBusinessTerms the business terms it answers to (labels and curated glossary).',
+    'Shape of one data entity: fields and data sources. Optional: includeRelationships adds direct neighbours, includeBusinessTerms its labels and glossary terms. To walk related entities use get_entity_relationships; for OData exposure, keys and granting roles use check_entity_odata_readiness.',
     {
       entityName: z.string(),
       maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".'),
@@ -342,7 +342,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_element_xml',
-    'Raw XML of any indexed AOT object, including extensions (type TableExtension, FormExtension, ...), without searching PackagesLocalDirectory. Output is capped at maxChars (default 100000); a truncated result says so and reports the full length so you can raise the cap or narrow with a get_* tool.',
+    'Raw AOT XML of any indexed object, extensions included (TableExtension, FormExtension, ...), without reading PackagesLocalDirectory. XML is large: prefer the typed get_* tool (get_table_schema, get_method_source, ...) and come here only for what it lacks. Capped at maxChars (default 100000); truncation reports the full length.',
     {
       name: z.string(),
       type: z.enum(INDEXED_OBJECT_TYPES),
@@ -380,7 +380,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'list_objects',
-    'List indexed AOT objects, paged, optionally filtered by type and package (for example every TableExtension in one package). To find objects by name, use search_symbols.',
+    'Page through indexed objects by type and/or package, with no name matching (e.g. every TableExtension in one package). To find objects by name use search_symbols; for the package names use list_packages.',
     {
       type: z.enum(INDEXED_OBJECT_TYPES).optional(),
       package: z.string().optional(),
@@ -396,7 +396,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'list_packages',
-    'List distinct packages present in the index',
+    'Every indexed package with its object count. Use it to check a package is indexed or to pick a list_objects filter. For models use list_models.',
     {},
     READ_ONLY_TOOL,
     async () => {
@@ -407,7 +407,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'list_models',
-    'List distinct models present in the index',
+    'Every indexed model with its object count. Use it to check a model is indexed. For packages use list_packages.',
     {},
     READ_ONLY_TOOL,
     async () => {
@@ -441,7 +441,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_index_stats',
-    'Index status',
+    'Index health: object counts by type, labels, build time, versions, usage snapshot status (and the served bundle when hosted). Call it before concluding an object does not exist; for changed source files use get_index_staleness.',
     {},
     READ_ONLY_TOOL,
     async () => {

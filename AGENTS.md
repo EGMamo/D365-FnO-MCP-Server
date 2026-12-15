@@ -102,6 +102,12 @@ npm test
 A change to any read-only tool's output fails `tests/goldenMaster.test.ts`. If the change is intended, run
 `npm run test:golden:update` and commit the rewritten `tests/__golden__/*.json` with it.
 
+A tool added, removed or renamed, or an input key changed, fails `tests/toolSurfaceSnapshot.test.ts` (and the
+gateway's `KNOWN_HOSTED_TOOL_NAMES` in `src/gateway/surface.ts` must list it). If the change is intended, run
+`npm run test:surface:update` and commit `tests/__surface__/*.json` and the regenerated `evals/tool-selection/*.json`
+with it. Tool descriptions say what the tool returns, when to use it, which sibling to pick instead and what to call
+first, and the full profile stays within 4,800 description tokens.
+
 If you change agent definitions under `agents/source/`, regenerate them:
 
 ```bash

@@ -1,0 +1,35 @@
+{
+  "estimate": "tokens = ceil(chars / 4)",
+  "full": {
+    "tools": 65,
+    "descriptionChars": 19060,
+    "schemaChars": 29681,
+    "descriptionTokens": 4765,
+    "schemaTokens": 7421,
+    "totalTokens": 12186
+  },
+  "core": {
+    "tools": 28,
+    "descriptionChars": 9725,
+    "schemaChars": 13288,
+    "descriptionTokens": 2432,
+    "schemaTokens": 3322,
+    "totalTokens": 5754
+  },
+  "gateway": {
+    "tools": 66,
+    "descriptionChars": 19275,
+    "schemaChars": 29766,
+    "descriptionTokens": 4819,
+    "schemaTokens": 7442,
+    "totalTokens": 12261
+  },
+  "gatewayCore": {
+    "tools": 29,
+    "descriptionChars": 9940,
+    "schemaChars": 13373,
+    "descriptionTokens": 2485,
+    "schemaTokens": 3344,
+    "totalTokens": 5829
+  }
+}
