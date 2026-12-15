@@ -37,6 +37,7 @@ export const CORE_TOOL_NAMES: readonly string[] = Object.freeze([
   // Dependencies
   'find_references',
   'find_usages',
+  'get_usage_snapshot_status',
   'analyze_impact',
   // Labels
   'resolve_label',
@@ -49,6 +50,7 @@ export const CORE_TOOL_NAMES: readonly string[] = Object.freeze([
   'find_security_path',
   // Docs, workspace and knowledge
   'search_docs',
+  'get_doc_page',
   'get_visual_studio_workspace',
   'get_task_guidance',
 ]);

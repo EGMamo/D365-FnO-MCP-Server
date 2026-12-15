@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Opt-in `D365_TOOL_PROFILE=core` on the server and the hybrid gateway: 28 high-frequency read tools instead of 65,
-  about 5,750 instead of 12,200 tokens of tool definitions. `full` stays the default and unchanged.
+- Opt-in `D365_TOOL_PROFILE=core` on the server and the hybrid gateway: 30 high-frequency read tools instead of 65,
+  about 6,000 instead of 12,200 tokens of tool definitions. `full` stays the default and unchanged.
 - Tool surface snapshot (`tests/toolSurfaceSnapshot.test.ts`, `npm run test:surface:update`): fails on an
   unapproved tool or input-key removal, rename or addition, and keeps the full profile's descriptions within
   4,800 tokens.

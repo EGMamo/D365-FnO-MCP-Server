@@ -60,7 +60,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function connect(hostedTools: Tool[], config: GatewayConfig = baseConfig) {
+async function connect(hostedTools: Tool[], config: GatewayConfig = baseConfig, list = true) {
   const db = seedDb([]);
   const localIndex = { db, customDir: workspace.customMetadataDir, status: () => ({}), ensureFresh: async () => undefined } as unknown as LocalIndex;
   const local = captureLocalTools(db, localIndex, workspace);
@@ -84,7 +84,7 @@ async function connect(hostedTools: Tool[], config: GatewayConfig = baseConfig) 
   await client.connect(clientSide);
   clients.push(client);
   // Loads the hosted tool list, which runs the surface check.
-  const listed = (await client.listTools()).tools;
+  const listed = list ? (await client.listTools()).tools : [];
   return { client, upstream, catalog, listed };
 }
 
@@ -146,6 +146,20 @@ describe('gateway in front of a hosted server with a renamed merge tool', () => 
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/^surface skew: search_symbols_v2 is not a tool this gateway knows/);
     expect(warnings[0]).toContain('custom models on this machine are not included');
+  });
+
+  it('warns for a cached unknown tool while the first catalog refresh is pending', async () => {
+    const { client, upstream, catalog } = await connect(renamedSurface(), baseConfig, false);
+    let finishRefresh!: (tools: Tool[]) => void;
+    upstream.listTools.mockImplementationOnce(() => new Promise<Tool[]>((resolve) => { finishRefresh = resolve; }));
+
+    const result = await call(client, 'search_symbols_v2', { query: 'CustTable' });
+    expect(catalog.loaded).toBe(false);
+    expect(upstream.callTool).toHaveBeenCalledWith('search_symbols_v2', { query: 'CustTable' });
+    expect(warningsOf(result)).toEqual([expect.stringContaining('custom models on this machine are not included')]);
+
+    finishRefresh(renamedSurface());
+    await catalog.refresh(upstream as unknown as UpstreamSession);
   });
 
   it('still keeps private names home on the unknown tool', async () => {
