@@ -463,7 +463,7 @@ const TABLE_SCHEMA_LISTS = ['fields', 'methods', 'xrefs', 'enumValues', 'dataSou
  */
 export function tableSchemaView(obj: dbUtils.ObjectDetails, xrefs: dbUtils.Xref[], maxItems: number): Record<string, unknown> {
   const header: Record<string, unknown> = { ...obj };
-  for (const key of ['id', 'raw_xml', 'file_mtime', 'properties', 'fields', 'methods']) delete header[key];
+  for (const key of ['id', 'raw_xml', 'file_mtime', 'file_size', 'properties', 'fields', 'methods']) delete header[key];
   const withoutRowIds = (rows: object[]) =>
     rows.map((row) => {
       const copy: Record<string, unknown> = { ...row };
