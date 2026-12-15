@@ -118,10 +118,13 @@ export function registerSecurityTools(server: McpServer, db: Database) {
         ...(g.child_name ? { childName: g.child_name } : {}),
         grants: g.grants ? g.grants.split(',') : [],
       }));
+      const tableGrants = grants.filter((g) => g.kind === 'table' || g.kind === 'field' || g.kind === 'dataentityfield');
       return json({
         ...summary,
         entryPoints: capped(grants.filter((g) => g.kind === 'entrypoint'), maxItems),
         dataEntityPermissions: capped(grants.filter((g) => g.kind === 'dataentity'), maxItems),
+        // Table, table field and entity field grants; listed only when the privilege has any (older indexes have none).
+        ...(tableGrants.length ? { tableAndFieldPermissions: capped(tableGrants, maxItems) } : {}),
         usedByDuties: capped(dutiesContainingPrivilege(db, name), maxItems),
         grantedDirectlyByRoles: capped(rolesContainingPrivilegeDirectly(db, name), maxItems),
       });

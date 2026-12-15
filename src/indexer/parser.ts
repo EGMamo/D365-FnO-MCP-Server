@@ -776,7 +776,8 @@ export function parseAxEdt(xml: string, _name?: string, _pkg?: string) {
 
 /** A permission granted by a privilege: an entry point (menu item, service op) or a data entity. */
 export interface AxSecurityGrant {
-  kind: 'entrypoint' | 'dataentity';
+  /** entrypoint and dataentity are object grants; table and field come from DirectAccessPermissions, dataentityfield from an entity permission's Fields. */
+  kind: 'entrypoint' | 'dataentity' | 'table' | 'field' | 'dataentityfield';
   objectType: string;
   objectName: string;
   /** Child object for entry points that target a form control or service operation. */
@@ -866,6 +867,28 @@ export function parseAxSecurityPrivilege(xml: string, _name?: string, _pkg?: str
         childName: '',
         grants: parseGrant(perm['Grant']),
       });
+    }
+  }
+
+  // Table and field grants. The child element names of DirectAccessPermissions and of an entity permission's Fields
+  // are not relied on: every child with a Name and a Grant counts (the names are read by structure, not by tag).
+  const named = (container: unknown): XmlNode[] =>
+    Object.values(node(container)).flatMap((value) => nodes(value)).filter((item) => text(item['Name']));
+  for (const perm of named(root['DirectAccessPermissions'])) {
+    const table = text(perm['Name']);
+    grants.push({ kind: 'table', objectType: 'Table', objectName: table, childName: '', grants: parseGrant(perm['Grant']) });
+    for (const field of named(perm['Fields'])) {
+      grants.push({ kind: 'field', objectType: 'Table', objectName: table, childName: text(field['Name']), grants: parseGrant(field['Grant']) });
+    }
+  }
+  for (const key of Object.keys(entityPermissions)) {
+    if (!key.startsWith('AxSecurityDataEntity')) continue;
+    for (const perm of nodes(entityPermissions[key])) {
+      const entity = text(perm['Name']);
+      if (!entity) continue;
+      for (const field of named(perm['Fields'])) {
+        grants.push({ kind: 'dataentityfield', objectType: 'DataEntity', objectName: entity, childName: text(field['Name']), grants: parseGrant(field['Grant']) });
+      }
     }
   }
 
@@ -1072,4 +1095,136 @@ function entityJoinsOf(root: XmlNode): AxDataSourceJoin[] {
   };
   for (const vm of nodes(root['ViewMetadata'])) walk(node(vm['DataSources']), null, 0);
   return joins;
+}
+
+// ---- Extensions and security policies (B1) -------------------------------------------------------------------
+// Element names below are the ones in AOT XML written by Visual Studio (checked against public extension files).
+
+/** `<PropertyModifications><AxPropertyModification><Name/><Value/>`: the base properties an extension changes. */
+function propertyModifications(root: XmlNode): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const mod of nodes(node(root['PropertyModifications'])['AxPropertyModification'])) {
+    const name = text(mod['Name']);
+    if (name) out[`modified.${name}`] = text(mod['Value']);
+  }
+  return out;
+}
+
+export interface AxExtensionControl {
+  name: string;
+  type: string;
+  /** The base form control the extension adds it under. */
+  parent: string;
+  children: AxControl[];
+}
+
+/** AxFormExtension: added controls (with the base control they go under), added data sources, changed properties. */
+export function parseAxFormExtension(xml: string) {
+  const root = node((parser.parse(xml) as XmlNode)['AxFormExtension']);
+  const controls: AxExtensionControl[] = [];
+  for (const added of nodes(node(root['Controls'])['AxFormExtensionControl'])) {
+    const ctrl = node(added['FormControl']);
+    const name = text(ctrl['Name']);
+    if (!name) continue;
+    controls.push({
+      name,
+      type: canonicalControlType(text(typeAttr(ctrl) ?? ctrl['Type'])),
+      parent: text(added['Parent']),
+      children: collectControls(ctrl['Controls'], 1),
+    });
+  }
+  const dataSources: AxDataSource[] = nodes(node(root['DataSources'])['AxFormDataSource'])
+    .map((ds) => ({ name: text(ds['Name']), table: text(ds['Table']) }))
+    .filter((ds) => ds.name);
+  return { controls, dataSources, propertyModifications: propertyModifications(root) };
+}
+
+/** AxDataEntityViewExtension: added fields (with their data source and field), added data sources, changed properties. */
+export function parseAxDataEntityExtension(xml: string) {
+  const root = node((parser.parse(xml) as XmlNode)['AxDataEntityViewExtension']);
+  const fields: AxDataEntityField[] = [];
+  const fieldsNode = node(root['Fields']);
+  for (const key of Object.keys(fieldsNode)) {
+    if (!key.startsWith('AxDataEntityViewField')) continue;
+    for (const f of nodes(fieldsNode[key])) {
+      const name = text(f['Name']);
+      if (!name) continue;
+      fields.push({
+        name,
+        dataSource: text(f['DataSource']),
+        dataField: text(f['DataField']),
+        labelId: text(f['Label']),
+        mandatory: isYes(f['Mandatory']),
+        allowEdit: !isNo(f['AllowEdit']),
+      });
+    }
+  }
+  const dataSources: AxDataSource[] = [];
+  const dsNode = node(root['DataSources']);
+  for (const key of Object.keys(dsNode)) {
+    for (const ds of nodes(dsNode[key])) {
+      const name = text(ds['Name']);
+      if (name) dataSources.push({ name, table: text(ds['Table']) });
+    }
+  }
+  return { fields, dataSources, propertyModifications: propertyModifications(root) };
+}
+
+/** AxEdtExtension: the properties it changes (StringSize, Label, ...). */
+export function parseAxEdtExtension(xml: string) {
+  const root = node((parser.parse(xml) as XmlNode)['AxEdtExtension']);
+  return { propertyModifications: propertyModifications(root) };
+}
+
+/** AxQuerySimpleExtension: added data sources, added data source fields (under their parent data source), ranges. */
+export function parseAxQueryExtension(xml: string) {
+  const parsed = parser.parse(xml) as XmlNode;
+  const root = node(parsed['AxQuerySimpleExtension'] ?? parsed['AxQueryExtension']);
+  const dataSources: AxDataSource[] = [];
+  const walk = (container: unknown, level: number) => {
+    const dsNode = node(container);
+    for (const key of Object.keys(dsNode)) {
+      if (!key.startsWith('AxQuery')) continue;
+      for (const ds of nodes(dsNode[key])) {
+        const inner = node(ds['QueryDataSource'] ?? ds);
+        const name = text(inner['Name']);
+        if (name) dataSources.push({ name, table: text(inner['Table']) });
+        if (level < 3) walk(inner['DataSources'], level + 1);
+      }
+    }
+  };
+  walk(root['DataSources'], 0);
+  const fields: { name: string; dataSource: string; dataField: string }[] = [];
+  for (const added of nodes(node(root['Fields'])['AxQueryExtensionQueryDataSourceField'])) {
+    const field = node(added['QueryDataSourceField']);
+    const dataField = text(field['Field']) || text(field['Name']);
+    if (dataField) fields.push({ name: text(field['Name']) || dataField, dataSource: text(added['Parent']), dataField });
+  }
+  const ranges = Object.values(node(root['Ranges'])).flatMap((value) => nodes(value)).length;
+  return { dataSources, fields, ranges, propertyModifications: propertyModifications(root) };
+}
+
+/** AxSecurityPolicy (extensible data security): the primary table, its query, the context, and the constrained tables. */
+export function parseAxSecurityPolicy(xml: string) {
+  const root = node((parser.parse(xml) as XmlNode)['AxSecurityPolicy']);
+  const constrained: { name: string; expression: string }[] = [];
+  const walk = (container: unknown, depth: number) => {
+    for (const entity of nodes(node(container)['AxSecurityPolicyConstrainedEntity'])) {
+      const name = text(entity['Name']);
+      if (name) constrained.push({ name, expression: text(entity['Value']) });
+      if (depth < 3) walk(entity['ConstrainedTables'], depth + 1);
+    }
+  };
+  walk(root['ConstrainedTables'], 0);
+  return {
+    label: text(root['Label']),
+    primaryTable: text(root['PrimaryTable']),
+    query: text(root['Query']),
+    contextType: text(root['ContextType']),
+    contextString: text(root['ContextString']),
+    operation: text(root['Operation']),
+    enabled: !isNo(root['Enabled']),
+    constrainedTable: isYes(root['ConstrainedTable']),
+    constrained,
+  };
 }
