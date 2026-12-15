@@ -106,7 +106,20 @@ A tool added, removed or renamed, or an input key changed, fails `tests/toolSurf
 gateway's `KNOWN_HOSTED_TOOL_NAMES` in `src/gateway/surface.ts` must list it). If the change is intended, run
 `npm run test:surface:update` and commit `tests/__surface__/*.json` and the regenerated `evals/tool-selection/*.json`
 with it. Tool descriptions say what the tool returns, when to use it, which sibling to pick instead and what to call
-first, and the full profile stays within 4,800 description tokens.
+first, and the full profile stays within 4,800 description tokens. A core tool whose description points at a tool
+`core` leaves out gets a core wording in `CORE_DESCRIPTION_EDITS` (`src/tools/profiles.ts`).
+
+Read path rules:
+
+- Prepare SQL with `prepareCached(db, sql)` from `src/indexer/db.ts` (a bounded per-connection cache; never a
+  module-wide statement map). Do not `.iterate()` a cached statement; use `db.prepare` for that.
+- Build JSON tool results with `jsonText` / `jsonResult` from `src/tools/result.ts` (one serialization, compact by
+  default, read back by the knowledge filter without a parse). Every server tool is capped by
+  `D365_MAX_RESULT_BYTES`.
+- New performance settings go in `src/runtimeTuning.ts` (zod), not `config.ts`, so the indexer and gateway read them.
+- Optional data (trigram tables, counts) is gated by an `ax_meta` marker plus a check of the connection's own
+  `main` schema, with the old query as the fallback. Do not bump `INDEX_SCHEMA_VERSION` or add artifact-contract
+  members for additive data.
 
 If you change agent definitions under `agents/source/`, regenerate them:
 

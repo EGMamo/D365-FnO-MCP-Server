@@ -26,8 +26,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `workerLicenseType` (Azure Hybrid Benefit) work in every profile. `azure-deploy.ps1 -CostProfile minimal` and the
   `deploy` walkthrough offer it; an existing environment moves to it through `azure-pause.ps1`.
 
+- Trigram substring search (Spike S3): `ax_labels_tri` for the label languages in `D365_INDEX_SEARCH_LANGUAGES`
+  (default `en-US`) and `ax_names_tri` for object names, behind a `trigram_version` marker in `ax_meta`.
+  `search_labels` p50 at 50,000 objects / 2,000,000 labels fell from 135 ms to 0.28 ms (same machine); the bundle grew
+  from 338 to 355 MiB. Answers are unchanged (every hit is re-checked with the old LIKE); schema-3 bundles without the
+  tables and the gateway's layered connection keep the LIKE scan. No schema version or artifact contract change.
+- Worker-thread XML parsing for `index` (`D365_INDEX_WORKERS`, default CPUs - 1 up to 8): an objects-only 50,000-file
+  build took 2.7 s instead of 3.7 s. The main thread stays the only writer, in scan order with a savepoint per file.
+  File sizes are tracked next to mtimes, so a change that keeps the mtime is re-read.
+- `D365_MAX_RESULT_BYTES` (default 256 KiB) caps every tool result, keeping JSON valid and adding a `truncated` item.
+  `D365_PRETTY_JSON=1` indents JSON results; the default stays compact.
+- `D365_SQLITE_CACHE_MB` (64) and `D365_SQLITE_MMAP_MB` (256) tune each SQLite connection.
+- `npm run bench` fails a 50,000 / 2,000,000 run whose bundle exceeds 700 MiB or working index 1.6 GiB, and reports
+  the working index size as a metric.
+
 ### Changed
 
+- `get_index_stats` reads object and label counts recorded in `ax_meta` by the last index run and recomputed when a
+  snapshot is normalized; every write drops them, and an older index counts live (p50 1.6 ms to 0.03 ms).
+- Prepared statements are cached per connection (bounded LRU, `prepareCached`); security role, duty and privilege
+  walks read a whole level per chunked `IN (...)` query. Answers are unchanged.
+- The knowledge filter no longer parses the JSON a tool has just serialized.
 - Rewrote the 12 tool descriptions of 12 words or fewer and the eight confusion families (references, usages and
   impact; search and list; typed details and raw XML; method source, field access and BP checks; labels; entities;
   security; generators and docs) to say what each returns, when to use it, which sibling to pick instead, and what

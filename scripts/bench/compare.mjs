@@ -6,13 +6,46 @@
  * Exits 1 when a metric is more than `threshold` worse than the baseline AND worse by more than the
  * metric's noise floor (FLOORS): a 0.05 ms lookup that becomes 0.07 ms is +40% but is timer noise on a
  * shared CI runner, not a regression. Metrics marked `gate: false` (tool p95) and metrics only one side
- * has are listed but never fail the run.
+ * has are listed but never fail the run. A run of the full 50k/2M corpus also exits 1 when it breaks a hard
+ * ceiling (CEILINGS), with or without a regression.
  */
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 /** Smallest absolute worsening, per unit, that can count as a regression. */
 export const FLOORS = { ms: 0.5, index_ms: 250, bytes: 256 * 1024 };
+
+/**
+ * Hard ceilings for the full-size corpus (50,000 objects / 2,000,000 labels), sized for the 4 GB P0v3 hosted profile.
+ * A run of that corpus fails on any of them whatever its baseline says: a slow creep of +20% a release would pass the
+ * regression gate forever. Other corpus sizes are not checked against them.
+ */
+export const CEILINGS = {
+  corpus: { objects: 50_000, labels: 2_000_000 },
+  metrics: {
+    'bundle.bytes': 700 * 1024 * 1024,
+    'bundle.working_index_bytes': 1.6 * 1024 * 1024 * 1024,
+  },
+};
+
+/** The ceilings `result` breaks, and whether they apply to its corpus at all. */
+export function checkCeilings(result) {
+  const requested = result.corpus?.requested ?? {};
+  const applied = requested.objects === CEILINGS.corpus.objects && requested.labels === CEILINGS.corpus.labels;
+  const rows = Object.entries(CEILINGS.metrics).map(([name, ceiling]) => {
+    const value = result.metrics?.[name]?.value ?? null;
+    return { name, value, ceiling, breached: applied && (value === null || value > ceiling) };
+  });
+  return { applied, rows, breaches: rows.filter((r) => r.breached) };
+}
+
+/** Markdown lines for checkCeilings. */
+export function ceilingsMarkdown(check) {
+  if (!check.applied) return 'Hard ceilings: not checked (they apply to the 50,000-object / 2,000,000-label corpus).\n';
+  const lines = check.rows.map((r) => `| ${r.breached ? `**${r.name}**` : r.name} | ${fmt(r.value, 'bytes')} | ${fmt(r.ceiling, 'bytes')} | ${r.breached ? '**over**' : 'ok'} |`);
+  const head = check.breaches.length ? `**${check.breaches.length} hard ceiling(s) exceeded.**` : 'Every hard ceiling holds.';
+  return `${head}\n\n| Metric | Current | Ceiling | |\n|---|---:|---:|---|\n${lines.join('\n')}\n`;
+}
 
 export function compareResults(baseline, current, threshold = 0.25) {
   const rows = [];
@@ -69,9 +102,11 @@ function main(argv) {
   }
   const [baseline, current] = files.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
   const result = compareResults(baseline, current, Number(opt('threshold') ?? 0.25));
-  const md = toMarkdown(result);
+  const ceilings = checkCeilings(current);
+  const md = `${toMarkdown(result)}\n${ceilingsMarkdown(ceilings)}`;
   if (opt('markdown')) fs.writeFileSync(opt('markdown'), md);
   console.log(md);
+  if (ceilings.breaches.length) process.exitCode = 1;
   if (!result.sameCorpus) {
     console.error('Corpus sizes differ; not failing on the comparison.');
     return;
