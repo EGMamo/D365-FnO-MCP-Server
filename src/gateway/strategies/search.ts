@@ -2,6 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as dbUtils from '../../indexer/db.js';
 import type { Database } from '../../indexer/db.js';
 import { explainSearchHits } from '../../tools/impact.js';
+import { objectRanks } from '../../indexer/objectRank.js';
 import {
   dedupeBy,
   jsonResult,
@@ -110,8 +111,26 @@ const searchSymbols: MergeFn = async (args, ctx, raw) => {
 
   const merged = dedupeBy([...tag(localHits, 'local'), ...tag(rows, 'hosted')], objectKey);
   const hits = rankSearchHits(query, merged).slice(0, limit);
-  return jsonResult(explain ? addExplanations(query, hits) : hits, extras, hosted.warnings);
+  return jsonResult(explain ? addLocalScores(ctx.localIndex.db, localHits, addExplanations(query, hits)) : hits, extras, hosted.warnings);
 };
+
+/**
+ * The advisory score and why of local rows, from the custom index's own ranks. Hosted rows bring theirs. The two are
+ * counted in different indexes and are not comparable; the gateway's merged order stays canonical.
+ */
+function addLocalScores(db: Database, localHits: readonly SymbolHit[], rows: TaggedRow[]): TaggedRow[] {
+  // Tagged local rows have lost their row id; the hits still carry it.
+  const ranks = objectRanks(db, localHits.map((hit) => hit.id));
+  const byObject = new Map<string, { score: number; why: string }>();
+  for (const hit of localHits) {
+    const rank = ranks.get(String(hit.id));
+    if (rank) byObject.set(`${hit.type}|${hit.name}`.toLowerCase(), rank);
+  }
+  return rows.map((row) => {
+    const rank = row.source === 'local' ? byObject.get(`${textOf(row.type)}|${textOf(row.name)}`.toLowerCase()) : undefined;
+    return rank ? { ...row, score: rank.score, why: rank.why } : row;
+  });
+}
 
 const compareObjects = (a: TaggedRow, b: TaggedRow): number =>
   compareText(textOf(a.type), textOf(b.type)) || compareText(textOf(a.name), textOf(b.name)) || sideOf(a) - sideOf(b);

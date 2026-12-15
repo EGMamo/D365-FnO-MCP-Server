@@ -255,7 +255,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Owner-routed | `create_table_extension` | By `targetTable`. |
 | Owner-routed | `create_event_handler` | By `targetName` among the given `targetType` or Table and Class. |
 | Owner-routed | `create_form_event_handler` | By `formName`. |
-| Merged | `search_symbols` | Local and hosted hits in one list, one row per type and name with the local row winning, ordered exact name, prefix, substring, other (the classes `explain` reports), local first within a class, then cut to `limit`. With `explain`, local rows get `match` and `explanation` too. |
+| Merged | `search_symbols` | Local and hosted hits in one list, one row per type and name with the local row winning, ordered exact name, prefix, substring, other (the classes `explain` reports), local first within a class, then cut to `limit`. With `explain`, local rows get `match` and `explanation` too, and an advisory `score` and `why` from the custom index's own ranks; hosted rows keep the hosted ones. The two are counted in different indexes and are not comparable: the order above is canonical and the score never reorders. |
 | Merged | `list_objects` | One page from each side, sorted by type and name within the page. A `package` that the custom index holds is answered locally and not sent upstream. See [Known gaps](#known-gaps). |
 | Merged | `list_packages`, `list_models` | Union by name, sorted by name. A name on both sides gets the sum of the two `objectCount` values and `source: "both"`. |
 | Merged | `search_labels`, `search_labels_fts` | Local labels first, then hosted; one row per label id and language (language compared without regard to case) with the local row winning; cut to `limit`. |

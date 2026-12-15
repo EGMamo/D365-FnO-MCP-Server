@@ -1,5 +1,6 @@
 import type { Database } from './db.js';
 import { prepareCached } from './db.js';
+import { refreshObjectRank } from './objectRank.js';
 
 export interface UsageRef {
   sourceType: string;
@@ -266,6 +267,8 @@ export function publishUsageSnapshot(
     db.exec('ROLLBACK');
     throw err;
   }
+  // Compiled usages feed the object ranks (index-xref, and the gateway's custom import via importXrefSnapshotInto).
+  refreshObjectRank(db);
 }
 
 export function findUsageRefs(

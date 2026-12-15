@@ -3,6 +3,7 @@ import { compareCollisionCandidates, scanPackagesDir, type ScanOptions, type Sca
 import * as dbUtils from './db.js';
 import * as trigram from './trigram.js';
 import * as methodSource from './methodSource.js';
+import * as objectRank from './objectRank.js';
 import { parseLabelFile, LABEL_REF_TYPES, type ParsedObject } from './parseFile.js';
 import { createParsePool, type ParseJob, type ParseOutcome } from './parsePool.js';
 import { runtimeTuning } from '../runtimeTuning.js';
@@ -174,6 +175,8 @@ export async function buildIndex(
   const seenKeys = new Map<string, { file: ScannedFile; queued: boolean }>();
   const storeRawXml = shouldStoreRawXml();
   let labelsChanged = false;
+  // Objects written by this run; the object ranks are recounted when any changed (src/indexer/objectRank.ts).
+  let objectsWritten = 0;
 
   // Captured before the scan so the prune magnitude guard compares against the
   // objects indexed by *previous* runs only. Counting after the loop would
@@ -306,6 +309,7 @@ export async function buildIndex(
         labelsChanged = true;
       } else {
         writeObject(file, existing, result.content, result.parsed!);
+        objectsWritten++;
         if (!existing) stats.added++;
         else stats.updated++;
       }
@@ -500,6 +504,10 @@ export async function buildIndex(
     methodSource.rebuildSourceTrigram(db);
     methodSource.createSourceTrigramTriggers(db);
     methodSource.markMethodSourceReady(db);
+  }
+
+  if (objectsWritten > 0 || stats.deleted > 0 || !objectRank.objectRankReady(db)) {
+    objectRank.refreshObjectRank(db);
   }
 
   stats.durationMs = Date.now() - startTime;
