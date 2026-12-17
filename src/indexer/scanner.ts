@@ -109,7 +109,8 @@ async function* scanAt(dir: string, prefix: string, realRoot: string | null): As
   // otherwise be read as a pattern and match nothing, with no error.
   const files = globIterate([
     `${prefix}${AOT_FOLDERS}/*.xml`,
-    `${prefix}AxLabelFile/LabelResources/*/*.label.txt`
+    // Some SDK label files end in .Label.txt (Leave, in 15 languages); glob is case-sensitive on Linux.
+    `${prefix}AxLabelFile/LabelResources/*/*.[Ll]abel.txt`
   ], { cwd: dir, windowsPathsNoEscape: true, stat: true, withFileTypes: true });
 
   for await (const file of files) {
@@ -139,13 +140,13 @@ async function* scanAt(dir: string, prefix: string, realRoot: string | null): As
 
       name = fileName.replace('.xml', '');
       type = FOLDER_TO_TYPE[typeDir] ?? typeDir.replace('Ax', '');
-    } else if (filePath.endsWith('.label.txt')) {
+    } else if (/\.label\.txt$/i.test(filePath)) {
       // Format: .../PackageName/ModelName/AxLabelFile/LabelResources/<language>/<LabelFileId>.<language>.label.txt
       const fileName = parts[parts.length - 1];
       model = parts[parts.length - 5];
       pkg = parts[parts.length - 6];
 
-      name = fileName.replace('.label.txt', '');
+      name = fileName.replace(/\.label\.txt$/i, '');
       type = 'Label';
     }
 
