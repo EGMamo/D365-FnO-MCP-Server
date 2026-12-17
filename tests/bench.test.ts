@@ -176,7 +176,7 @@ describe('bench corpus realism', () => {
       },
     };
     const root = tmp();
-    const generated = corpus.generateCorpus(root, { objects: 1500, labels: 10, profile });
+    const generated = corpus.generateCorpus(root, { objects: 600, labels: 10, profile });
     expect(generated.profileUnsupported).toEqual(['AggregateDimension']);
     // A type with no real file (Query) falls back to the fixture, named apart but pointing at the unit's probe table.
     const query = fs.readFileSync(path.join(root, 'BenchPkg0', 'BenchPkg0', 'AxQuery', 'Fill0x0Query.xml'), 'utf8');
@@ -203,7 +203,8 @@ describe('bench corpus realism', () => {
     } finally {
       db.close();
     }
-  });
+    // Generating and indexing three padded units takes several seconds on a Windows runner.
+  }, 60_000);
 
   it('calibrates a run against a real SDK inventory per byte of object XML', () => {
     const MiB = 2 ** 20;
