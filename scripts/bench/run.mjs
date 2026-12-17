@@ -303,10 +303,19 @@ async function measureConcurrency(dist, dbFile, corpus, opts) {
       const listed = new Set((await clients[0].listTools()).tools.map((t) => t.name));
       const usable = cheap.filter((p) => listed.has(p.tool));
       if (usable.length === 0) break;
-      const callOn = (client, probe, i) => client.callTool({ name: probe.tool, arguments: probe.args(i) });
+      // A failed call (isError) answers fast and would make a phase look healthy, so failures are counted per phase.
+      let failure = null;
+      const callOn = async (client, probe, i) => {
+        const result = await client.callTool({ name: probe.tool, arguments: probe.args(i) });
+        if (result.isError) failure ??= `${probe.label}: ${(result.content ?? []).map((c) => c.text ?? '').join('').slice(0, 200)}`;
+        return result;
+      };
       for (const [n, client] of clients.entries()) await callOn(client, usable[n % usable.length], n);
 
       const runOnce = async (withHeavy) => {
+        failure = null;
+        let cheapErrors = 0;
+        let heavyErrors = 0;
         const cheapTimes = [];
         const heavyTimes = [];
         let running = clients.length - (withHeavy ? 1 : 0);
@@ -315,20 +324,25 @@ async function measureConcurrency(dist, dbFile, corpus, opts) {
           if (withHeavy && n === 0) {
             for (let i = 0; running > 0; i++) {
               const t = performance.now();
-              await callOn(client, heavy, i);
+              if ((await callOn(client, heavy, i)).isError) heavyErrors++;
               heavyTimes.push(performance.now() - t);
             }
             return;
           }
           for (let k = 0; k < opts.concurrencyCalls; k++) {
             const t = performance.now();
-            await callOn(client, usable[(n + k) % usable.length], n * opts.concurrencyCalls + k);
+            if ((await callOn(client, usable[(n + k) % usable.length], n * opts.concurrencyCalls + k)).isError) cheapErrors++;
             cheapTimes.push(performance.now() - t);
           }
           running--;
         }));
         const seconds = (performance.now() - start) / 1000;
-        return { cheap: summary(cheapTimes), callsPerSecond: round(cheapTimes.length / seconds, 1), ...(withHeavy ? { heavy: summary(heavyTimes) } : {}) };
+        const errors = cheapErrors + heavyErrors;
+        return {
+          cheap: summary(cheapTimes), callsPerSecond: round(cheapTimes.length / seconds, 1),
+          ...(withHeavy ? { heavy: summary(heavyTimes) } : {}),
+          errors, ...(errors ? { first_error: failure } : {}),
+        };
       };
 
       const idle = await runOnce(false);
@@ -336,11 +350,14 @@ async function measureConcurrency(dist, dbFile, corpus, opts) {
       const row = {
         clients: level, callsPerClient: opts.concurrencyCalls, cheapTools: usable.map((p) => p.label),
         heavyTool: loaded ? heavy.label : null, idle, withHeavy: loaded,
-        p95Ratio: loaded && idle.cheap.p95_ms > 0 ? round(loaded.cheap.p95_ms / idle.cheap.p95_ms, 2) : null,
+        // A phase with failed calls timed errors, not work: no ratio from it (main() also fails the run).
+        p95Ratio: loaded && !idle.errors && !loaded.errors && idle.cheap.p95_ms > 0 ? round(loaded.cheap.p95_ms / idle.cheap.p95_ms, 2) : null,
+        errors: idle.errors + (loaded?.errors ?? 0),
       };
       out.push(row);
+      if (row.errors) log(`concurrency ${level} clients: ${row.errors} failed calls (${idle.first_error ?? loaded?.first_error})`);
       log(`concurrency ${String(level).padStart(3)} clients: cheap p95 ${idle.cheap.p95_ms.toFixed(2)} ms alone, ` +
-        (loaded ? `${loaded.cheap.p95_ms.toFixed(2)} ms with ${heavy.label} running (${row.p95Ratio}x), heavy p50 ${loaded.heavy.p50_ms.toFixed(1)} ms` : 'no heavy tool in this build'));
+        (loaded ? `${loaded.cheap.p95_ms.toFixed(2)} ms with ${heavy.label} running (${row.p95Ratio === null ? 'no ratio: failed calls' : `${row.p95Ratio}x`}), heavy p50 ${loaded.heavy.p50_ms.toFixed(1)} ms` : 'no heavy tool in this build'));
     } finally {
       await close();
     }
@@ -460,8 +477,9 @@ async function main() {
     // Concurrency is report-only: shared runners make parallel timings too noisy to gate on.
     for (const row of concurrency) {
       const key = `concurrency.c${row.clients}`;
-      metrics[`${key}.cheap_p95`] = { value: row.idle.cheap.p95_ms, unit: 'ms', gate: false };
-      if (row.withHeavy) {
+      // A phase with failed calls is left out: its timings are of error answers.
+      if (!row.idle.errors) metrics[`${key}.cheap_p95`] = { value: row.idle.cheap.p95_ms, unit: 'ms', gate: false };
+      if (row.withHeavy && !row.withHeavy.errors && row.p95Ratio !== null) {
         metrics[`${key}.cheap_p95_with_heavy`] = { value: row.withHeavy.cheap.p95_ms, unit: 'ms', gate: false };
         metrics[`${key}.p95_ratio`] = { value: row.p95Ratio, unit: 'ratio', gate: false };
       }
@@ -506,6 +524,11 @@ async function main() {
     const toolErrors = tools.filter((r) => r.errors > 0);
     if (toolErrors.length) {
       log(`tool errors: ${toolErrors.map((r) => `${r.label} (${r.first_error})`).join('; ')}`);
+      process.exitCode = 1;
+    }
+    const concurrencyErrors = concurrency.filter((r) => r.errors > 0);
+    if (concurrencyErrors.length) {
+      log(`concurrency errors: ${concurrencyErrors.map((r) => `${r.clients} clients (${r.errors})`).join('; ')}`);
       process.exitCode = 1;
     }
     const ceilings = checkCeilings(result);
