@@ -238,6 +238,32 @@ export function planUnit(real, profile, fixtures) {
   return { slots, targets, unsupported };
 }
 
+/** See `probe.real` in generateCorpus. Exported for tests. */
+export function realProbes(plan) {
+  const templates = plan.slots.filter((s) => s.template && s.copy === 0).map((s) => s.template);
+  const ofType = (type) => templates.filter((t) => t.type === type);
+  const out = {};
+  const table = ofType('Table')[0];
+  if (table) out.Table = table.name;
+  const menuItems = ofType('MenuItemDisplay');
+  const privileges = ofType('SecurityPrivilege');
+  // find_security_path only returns paths that end at a role, so the form needs the whole chain in the plan:
+  // menu item, privilege, then a role (or role extension) granting the privilege directly or through a duty.
+  const roles = [...ofType('SecurityRole'), ...ofType('SecurityRoleExtension')];
+  const duties = ofType('SecurityDuty');
+  const refers = (obj, name) => obj.xml.includes(`<Name>${name}</Name>`);
+  const granted = (priv) => roles.some((r) => refers(r, priv))
+    || duties.some((d) => refers(d, priv) && roles.some((r) => refers(r, d.name)));
+  const securedBy = (form) => menuItems.some((m) => m.xml.includes(`<Object>${form}</Object>`)
+    && privileges.some((p) => refers(p, m.name) && granted(p.name)));
+  const form = ofType('Form').find((f) => securedBy(f.name));
+  if (form) out.Form = form.name;
+  const classes = ofType('Class');
+  const base = classes.find((c) => classes.some((o) => o !== c && new RegExp(`\\bextends\\s+${c.name}\\b`).test(o.xml)));
+  if (base) out.Class = base.name;
+  return out;
+}
+
 /**
  * The real-shaped objects of one unit. `tally` holds the files and bytes the unit already has per folder (its probe
  * objects): a file is padded only by what brings the folder's running average up to the profile's, so large real
@@ -391,6 +417,15 @@ export function generateCorpus(root, { objects, labels, profile = null }) {
       role: `Bench${mid}ClerkRole`,
       package: packageOf(mid),
       hotTable: 'Bench0Table',
+      /**
+       * Real-shaped objects every unit holds (names without the `_B<unit>` suffix) that the hit-path probes query, each
+       * chosen so the probe has something to find in this corpus: a table, a form that a menu item and a privilege in
+       * the same unit secure, and a class another class in the unit extends. A type the plan cannot supply this way is
+       * missing, and its probe is left out.
+       */
+      real: realProbes(plan),
+      /** Tables in a full package, so list_objects pages stay inside it. */
+      tablesPerPackage: ((byType.Table?.files ?? 0) / units) * UNITS_PER_PACKAGE,
     },
     changeTargets: {
       label: labelPaths[Math.floor(labelPaths.length / 2)],

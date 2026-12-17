@@ -10,6 +10,8 @@ import * as corpusModule from '../scripts/bench/corpus.mjs';
 import * as compareModule from '../scripts/bench/compare.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import * as runModule from '../scripts/bench/run.mjs';
+// @ts-expect-error plain ESM script without type declarations
+import * as toolsModule from '../scripts/bench/tools.mjs';
 
 interface Corpus {
   units: number;
@@ -28,6 +30,11 @@ interface BenchResult { corpus: { requested: { objects: number; labels: number }
 interface Comparison { sameCorpus: boolean; regressions: { name: string }[]; rows: { name: string; regression: boolean }[] }
 
 interface Profile { byType: Record<string, { files: number; bytes: number }> }
+interface Probe { label: string; tool: string; expect: 'hit' | 'miss'; args(i: number): Record<string, unknown> }
+const tools = toolsModule as {
+  toolCalls(probe: Record<string, unknown>, units: number, packages?: number): Probe[];
+  isEmptyAnswer(text: string): boolean;
+};
 const run = runModule as {
   parseArgs(argv: string[]): { objects: number; labels: number; scale?: string; profile?: string; labelsGiven: boolean };
   readProfile(file: string): Profile & { objectFiles: number; objectBytes: number; labelBytes: number };
@@ -36,6 +43,7 @@ const corpus = corpusModule as {
   PROBE_OBJECTS_PER_UNIT: number;
   generateCorpus(root: string, options: { objects: number; labels: number; profile?: Profile | null }): Corpus;
   changeLabelFile(target: Corpus['changeTargets']['label'], revision: number): void;
+  realProbes(plan: { slots: { template: { type: string; name: string; xml: string }; copy: number }[] }): Record<string, string>;
 };
 const compare = compareModule as {
   compareResults(baseline: BenchResult, current: BenchResult, threshold?: number): Comparison;
@@ -274,6 +282,57 @@ describe('bench options', () => {
       expect(() => run.readProfile(file)).toThrow(/bench:sdk/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('bench probes', () => {
+  it('times hits on real-shaped objects as well as the miss path, and says which is which', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-bench-probes-'));
+    try {
+      const generated = corpus.generateCorpus(dir, { objects: 200, labels: 10 });
+      const probes = tools.toolCalls({ ...generated.probe, labelWords: ['customer'] }, generated.units, 1);
+      const labels = probes.map((p) => p.label);
+      expect(labels).toEqual(expect.arrayContaining([
+        'search_symbols hit', 'search_labels hit', 'get_table_schema real', 'find_security_path real', 'get_class_hierarchy real',
+      ]));
+      expect(probes.find((p) => p.label === 'search_labels')?.expect).toBe('miss');
+      expect(probes.find((p) => p.label === 'get_table_schema real')?.args(0)).toEqual({ tableName: expect.stringMatching(/_B\d+$/) });
+      // A corpus without real-shaped objects (an older harness's probe) leaves the real probes out instead of sending null.
+      const { real: _real, ...older } = generated.probe;
+      void _real;
+      expect(tools.toolCalls(older, generated.units, 1).some((p) => p.label.endsWith(' real'))).toBe(false);
+      // The probes pick objects that have something to find: a form secured in the same unit, a class with a subclass.
+      expect(generated.probe.real).toMatchObject({ Form: 'CET_MonitoringConfiguration', Class: 'CET_MonitoringBase' });
+      // Without a role that reaches the privilege, find_security_path has no path, so no form probe is picked.
+      const slots = (types: string[]) => ({
+        slots: [
+          { type: 'Form', name: 'F', xml: '<Name>F</Name>' },
+          { type: 'MenuItemDisplay', name: 'M', xml: '<Name>M</Name><Object>F</Object>' },
+          { type: 'SecurityPrivilege', name: 'P', xml: '<Name>P</Name><Name>M</Name>' },
+          { type: 'SecurityDuty', name: 'D', xml: '<Name>D</Name><Name>P</Name>' },
+          { type: 'SecurityRole', name: 'R', xml: '<Name>R</Name><Name>D</Name>' },
+        ].filter((t) => types.includes(t.type)).map((template) => ({ template, copy: 0 })),
+      });
+      const all = ['Form', 'MenuItemDisplay', 'SecurityPrivilege', 'SecurityDuty', 'SecurityRole'];
+      expect(corpus.realProbes(slots(all)).Form).toBe('F');
+      expect(corpus.realProbes(slots(all.filter((t) => t !== 'SecurityRole'))).Form).toBeUndefined();
+      expect(corpus.realProbes(slots(all.filter((t) => t !== 'SecurityDuty'))).Form).toBeUndefined();
+      // Without label words (no labels read yet) the label hit probe is left out rather than sent a null query.
+      expect(tools.toolCalls(generated.probe, generated.units, 1).some((p) => p.label === 'search_labels hit')).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('recognises an empty answer', () => {
+    const releasePlansNone = `0 release plan feature(s). ${'Imported from the release planner; this source is being retired. '.repeat(6)}`;
+    for (const text of ['', '[]', '{}', '{"query":"x","matches":[]}', '{"paths":{"total":0,"items":[]}}', 'Method x not found in Y.', 'No labels found',
+      '{"class":"A","children":[]}', '{"table":"T","accesses":[]}', releasePlansNone]) {
+      expect(tools.isEmptyAnswer(text), text).toBe(true);
+    }
+    for (const text of ['[{"name":"A"}]', '{"matches":[{"object":"A"}]}', '{"name":"CustTable","fields":[]}', '{"paths":{"total":1,"items":[{}]}}']) {
+      expect(tools.isEmptyAnswer(text), text).toBe(false);
     }
   });
 });
