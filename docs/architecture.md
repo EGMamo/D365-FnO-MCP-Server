@@ -1,8 +1,9 @@
 # Architecture, recommendations and cleanup plan
 
-State of `master` at `239ecca` (2026-11-10), after the two-package split, server-side keys and the deploy
-walkthrough. Numbers and findings below were measured on that commit: 107 source files (about 27,400 lines),
-79 test files (about 25,300 lines), 1,786 passing tests.
+Section 1 and the decisions in section 2 are current at `master` `dff8b4c` (2026-12-17): 142 source files (about
+36,600 lines), 110 test files (about 33,000 lines), 2,355 passing tests. The findings in section 2 and sections 3
+and 4 were measured at `239ecca` (2026-11-10), after the two-package split, server-side keys and the deploy
+walkthrough; their line counts are from then unless a newer one is given.
 
 ## 1. The architecture
 
@@ -16,8 +17,10 @@ walkthrough. Numbers and findings below were measured on that commit: 107 source
 
 Two rules shape everything else:
 
-1. **Local indexing only ever covers custom code.** The standard application is indexed only by the worker VM,
-   from Dataverse.
+1. **The local index (the developer's custom index) only ever covers custom code.** The standard application is indexed by the worker VM, from
+   Dataverse. An optional *standard local index* (decided 2026-12-17, not built yet) indexes the standard SDK that
+   UDE downloads to the developer machine into the same bundle format; it reads only the reference packages, never
+   the custom metadata folder, so custom code still never leaves the machine and never mixes into it.
 2. **Developers cannot create keys.** Keys are made on the server with the admin key.
 
 ### 1.2 Runtime picture
@@ -62,13 +65,13 @@ flowchart LR
 
 | Folder | Lines | Responsibility | In the developer package |
 | --- | ---: | --- | --- |
-| `src/indexer` | 8,253 | SQLite schema and queries, XML parser, scanner, index build, bundles, Azure Blob store, acquisition worker | Parser, scanner, build and DB only |
-| `src/tools` | 4,899 | The MCP tools (metadata, labels, security, entities, generators, code quality, traces, docs, telemetry, writers) | The ones the gateway answers locally |
-| `src/cli` | 3,944 | `setup`, `doctor`, `deploy`, `keys`, the worker and import commands, prompt and `.env` helpers | `setup`, `doctor`, checks, prompt |
-| `src/gateway` | 3,914 | Config, local and layered index, router, merge strategies, hosted connection | All of it |
-| `src/server` | 2,129 | HTTP transport, key registry and admin routes, status, start-up, artifact start-up | Transport, `apiKeys`, status only |
-| `src/knowledge` | 1,427 | Knowledge-base filter (embedding model), digest | No |
-| `src/workspace`, `src/xpp`, `src/security`, `src/validation`, `src/utils` | 2,516 | Visual Studio workspace discovery, X++ scanner and best practices, security model, grounding, logger | Yes |
+| `src/indexer` | 13,462 | SQLite schema and queries, XML parser, scanner, index build, bundles, Azure Blob store, acquisition worker | Parser, scanner, build and DB only |
+| `src/tools` | 5,887 | The MCP tools (metadata, labels, security, entities, generators, code quality, traces, docs, telemetry, writers) | The ones the gateway answers locally |
+| `src/cli` | 4,014 | `setup`, `doctor`, `deploy`, `keys`, the worker and import commands, prompt and `.env` helpers | `setup`, `doctor`, checks, prompt |
+| `src/gateway` | 5,066 | Config, local and layered index, router, merge strategies, hosted connection | All of it |
+| `src/server` | 2,380 | HTTP transport, key registry and admin routes, status, start-up, artifact start-up | Transport, `apiKeys`, status only |
+| `src/knowledge` | 1,523 | Knowledge-base filter (embedding model), digest | No |
+| `src/workspace`, `src/xpp`, `src/security`, `src/validation`, `src/utils` | 3,597 | Visual Studio workspace discovery, X++ scanner and best practices, security model, grounding, logger | Yes |
 
 Entry points: `src/index.ts` (operator, every command) and `src/clientIndex.ts` (developer, five commands).
 `tests/packageBoundary.test.ts` fails the build when the developer entry reaches server start-up, the key registry,
@@ -91,9 +94,10 @@ registry.
 | Custom index, gateway token | `./.d365/` on the developer machine, owner-only | The developer |
 | Developer key | `.env` (0600) or a key file | The developer |
 
-## 2. Findings that need a decision
+## 2. Findings and decisions
 
-These are gaps the last change opened, not style points.
+These are gaps the two-package change opened, not style points. Each has a written decision; 2.1 has a
+separate one for each of its five features; the work each decision implies is listed in section 4, step 4.
 
 ### 2.1 Five optional data features have no home any more (high)
 
@@ -113,9 +117,21 @@ Decide per feature, one of:
   `index-bp` (a developer's own compiler logs) and for traces.
 - **Remove it**.
 
-Recommendation: docs and release plans → worker; best-practice logs and traces → gateway (custom index); XRef →
-worker only if the SQL restore is acceptable there, otherwise remove `find_usages`'s compiler-data path and keep the
-metadata-based references.
+Recommendation at the time: docs and release plans → worker; best-practice logs and traces → gateway (custom
+index); XRef → worker only if the SQL restore is acceptable there, otherwise remove `find_usages`'s compiler-data
+path and keep the metadata-based references.
+
+**Decision (2026-12-17), per feature.** Each of the five has its own special case, so each was decided on its own.
+The team works in Visual Studio 2026, which supports skills, so features that move to skills leave no thin server
+tools behind. Until each change lands, the tools and commands stay as they are.
+
+| Feature | Decision |
+| --- | --- |
+| `index-xref` (`find_usages`) | **Keep (2026-12-17)**: `find_usages` depends on it. Standard references go into the hosted bundle: the worker restores the UDE `DYNAMICSXREFDB.bak` and imports it, and it holds standard code only, never custom code. Custom references stay on the developer machine: the gateway imports the custom slice of the developer's `DynamicsXrefDB` into the custom index (`src/gateway/xrefImport.ts`, exists). The worker step is new and changes the boundary in `docs/hosted-deployment.md` (no SQL Server on the worker today); the standard local index can run the same import later |
+| `index-trace` (trace tools) | **Ship as a skill (2026-12-17)**: the skill runs the existing trace SQL against the developer's own local `AxTrace` database; traces never leave the machine. The five trace tools and `index-trace` leave the server |
+| `index-bp` (`get_bp_findings`) | **Ship as a skill (2026-12-17)**: a script reads the compiler's `Dynamics.AX.<Model>.xppbp.xml` files from the developer's build output. `get_bp_findings` and `index-bp` leave the server |
+| `index-docs` (`search_docs`, `get_doc_page`) | **Remove (2026-12-17)**: Microsoft's public Learn MCP server replaces the crawler and the local copy. `index-docs`, `search_docs`, `get_doc_page` and their tables go |
+| `index-release-plans` (release-plan tools) | **Ship as a hybrid skill (2026-12-17)**: the skill reads the release plans on Learn and calls the server's search tools to map a feature to indexed objects and customizations. `index-release-plans`, `search_release_plans` and `check_feature_impact` leave the server |
 
 ### 2.2 `serve` still has a "local server" personality (medium)
 
@@ -126,6 +142,12 @@ bundle-only (fail without `D365_ARTIFACT_STORE_PATH` or `D365_ARTIFACT_SOURCE=az
 test-only escape), or state plainly that a self-hosted Docker server with a mounted bundle store is supported and
 trim the rest. The second is less work and keeps the Docker smoke test honest.
 
+**Decision (2026-12-17): `serve` runs from a bundle store only, and the direct database path is deleted.**
+Supported sources are Azure Blob and a mounted store folder (a self-hosted container, or the bundle the standard
+local index writes). Remove opening `D365_INDEX_DB_PATH` directly, `index-status`, the `packages-dir` and `db-*`
+checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` and `printServeClientEntry`. The Docker smoke test and
+the integration tests that use the direct path move to a small bundle store fixture in the same PR.
+
 ### 2.3 `D365_GATEWAY_STANDARD_INDEX_DB_PATH` contradicts rule 1 (medium)
 
 It lays a standard index file under the custom one on the developer machine. Nothing builds such a file for a
@@ -134,12 +156,20 @@ developer any more; the only source is a bundle's database copied by hand. Eithe
 make it a supported feature ("download the active bundle's database with your developer key"). Removing it is
 consistent with what was asked.
 
+**Decision (2026-12-17): keep it and make it supported.** It becomes the input for the optional standard local
+index, which builds the file on the developer machine from the UDE SDK; a copy of the hosted bundle's database
+still works. `src/gateway/layeredIndex.ts` (now 243 lines) and the layered paths stay. Rule 1 is amended above
+rather than reversed: the custom index and the standard index stay separate files.
+
 ### 2.4 The deploy walkthrough is unproven end to end (high, before anyone relies on it)
 
 Verified: the questions, the exact script arguments, failure handling, and the blob key registry against real
 Azure. Not verified: a full run, the App Service managed identity writing `d365-keys`, and the `-SmokeKeyOnly`
 change in `azure-post-deploy.ps1` (PowerShell was not available). Run it once on a throwaway environment before
 calling it done.
+
+**Decision (2026-12-17): unchanged, and blocked.** Azure hosting stays the primary path, so the full run is still
+required, but it waits for an active Azure subscription. Until then the walkthrough is documented as unproven.
 
 ## 3. Recommendations
 
@@ -174,7 +204,7 @@ calling it done.
 
 11. **Split the three largest files**: `indexer/db.ts` (1,453 lines: schema, upserts, queries, labels, xref),
     `gateway/server.ts` (766: catalog, runtime, two server factories, launch) and `cli/doctor.ts` (647: serve
-    checks and gateway checks). Split by responsibility, not by size.
+    checks and gateway checks). At `dff8b4c` they are 1,791, 887 and 679 lines. Split by responsibility, not by size.
 12. **One home for CLI messages that tests assert.** Exact sentences live in `setup.ts`, `router.ts`,
     `adminRoutes.ts`, `httpTransport.ts` and `index.ts`; a `messages.ts` per area keeps wording changes to one place.
 13. **Add `npm run build:client` to CI** as its own step. The boundary and pack tests cover it today, but a
@@ -189,7 +219,7 @@ calling it done.
 16. README still describes the removed model in places: the feature list names `index` and "the local index",
     the configuration table says `D365_PACKAGES_DIR` is "required by `index`", the optional-data sections show
     `--db-path ./d365_index.db`, and the troubleshooting table has an `index` row. `.env.example` still has
-    `D365_PACKAGES_DIR`. Rewrite these once section 2.1 is decided.
+    `D365_PACKAGES_DIR`. Rewrite these with the step 4 PRs for sections 2.1 and 2.2.
 17. Keep `docs/architecture.md` (this file) as the one place that states the two rules; link it from README and
     `AGENTS.md`.
 
@@ -231,15 +261,17 @@ importable function. A rescan after step 1 found no test that imports any of the
 - **Probably dead features**: `rollbackArtifactBundle` (`artifactPointers.ts:132`; check whether
   `artifact rollback` uses the Azure store's own rollback and this local one is a leftover), `readKnowledgeEntry`
   (`tools/knowledge.ts:65`), `isMiss` and `textResult` (`gateway/merge.ts`), `xrefPageQuery` (`xrefSql.ts:68`),
-  `LAYERED_TABLES` (goes with 2.3). Delete each with its test unless a caller turns up.
+  `LAYERED_TABLES` (no longer: 2.3 keeps the layered index, so check whether it should be used, not deleted). Delete each with its test unless a caller turns up.
 
-### Step 4: remove what the two rules made unnecessary (behaviour changes; needs the decisions in section 2)
+### Step 4: act on the section 2 decisions (behaviour changes)
 
-| If you decide | Remove |
+| Decision | Work |
 | --- | --- |
-| 2.1: a feature is dropped | Its `index-*` command, its `src/indexer` and `src/tools` files, its tables, tests and README section |
-| 2.2: no local `serve` | `index-status` (command, `indexStatus.ts`), the `packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` in `configLoader` and `.env.example`, `printServeClientEntry` |
-| 2.3: no standard index file | `gateway/layeredIndex.ts`, the `layered` paths in `router.ts`, `server.ts`, `localTools.ts`, the setting and its tests |
+| 2.1 XRef: keep, standard in the bundle, custom local | Worker: restore `DYNAMICSXREFDB.bak` and run the standard XRef import into the bundle; update `docs/hosted-deployment.md` and the README XRef section. Gateway import of custom references already exists |
+| 2.1 docs: remove | Remove `index-docs`, `search_docs`, `get_doc_page`, `src/tools/docs.ts`, `src/indexer/docs.ts`, their tables, tests and README section; point to the Learn MCP server |
+| 2.1 release plans, BP logs, traces: skills | Build each skill (release plans hybrid with the server's search tools; BP logs from `xppbp.xml`; traces against the local `AxTrace`), then remove its command, tools, tables, tests and README section in the same PR |
+| 2.2: `serve` from a bundle store only | Remove the direct `D365_INDEX_DB_PATH` mode of `serve`, `index-status` (command, `indexStatus.ts`), the `packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` in `configLoader` and `.env.example`, `printServeClientEntry`; move the Docker smoke and integration tests to a bundle store fixture |
+| 2.3: keep the standard index file | Nothing removed; the standard local index produces the file |
 | Always | The `index` entry in the help text and its refusal message after one release; the removed-flag refusals in `setup` after one release |
 
 ### Order and safety
@@ -247,5 +279,5 @@ importable function. A rescan after step 1 found no test that imports any of the
 1. Step 1 and step 2 in one PR: no behaviour change, the suite must stay green untouched except for the deleted
    tests.
 2. Step 3 in a second PR.
-3. Decide section 2, then step 4 as one PR per decision, each with its README rewrite.
+3. Step 4 lands as one PR per decision, each with its README rewrite.
 4. Add the unused-export check to CI last, so it guards the cleaned state.
