@@ -6,6 +6,7 @@
  *   npm run bench -- --baseline master.json         # also compare, exit 1 on a >25% regression
  *   npm run bench -- --scale sdk                    # about the size of the standard application (300,000 objects)
  *   npm run bench -- --profile sdk-cost.json        # match a real SDK's type mix, file sizes and label volume
+ *   npm run bench -- --concurrency 8,32             # parallel clients for the concurrency probe (0 turns it off)
  *
  * Generates a deterministic PackagesLocalDirectory (scripts/bench/corpus.mjs) from the parser fixtures and real
  * Microsoft metadata (tests/fixtures/real/fasttrack), then measures
@@ -13,7 +14,9 @@
  *   - indexing: full build, incremental no-op run, one label file changed, one object file changed;
  *   - bundle: the compact snapshot a hosted server is given (indexSnapshot.ts), its size and build time;
  *   - tools: p50/p95/p99 of the 12 most-called tools, called through an in-process MCP client over
- *     the snapshot, with response sizes.
+ *     the snapshot, with response sizes;
+ *   - concurrency (report-only): cheap tools called by 8 and 32 parallel clients, first alone, then with one client
+ *     running a heavy tool in a loop, so the p95 shows how much one heavy call stalls everybody else.
  * At the default (full) size it also exits 1 when the bundle or working index breaks a hard ceiling
  * (CEILINGS in scripts/bench/compare.mjs).
  * Prints a summary on stderr and the JSON result on stdout (or to --out). The corpus is real-shaped, not real: its
@@ -29,7 +32,7 @@ import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changeLabelFile, changeObjectFile, generateCorpus } from './corpus.mjs';
-import { connectToolServer, isEmptyAnswer, toolCalls } from './tools.mjs';
+import { connectToolServer, connectToolServers, isEmptyAnswer, toolCalls } from './tools.mjs';
 import { ceilingsMarkdown, checkCeilings, compareResults, toMarkdown } from './compare.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -68,7 +71,10 @@ export function readProfile(file) {
 }
 
 export function parseArgs(argv) {
-  const opts = { ...SCALES.full, calls: 200, warmup: 10, repeat: 3, threshold: 0.25, dist: path.join(REPO, 'dist') };
+  const opts = {
+    ...SCALES.full, calls: 200, warmup: 10, repeat: 3, threshold: 0.25, dist: path.join(REPO, 'dist'),
+    concurrency: [8, 32], concurrencyCalls: 50,
+  };
   const given = new Set();
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '');
@@ -96,6 +102,19 @@ export function parseArgs(argv) {
       }
       case 'profile':
         opts.profile = path.resolve(take());
+        break;
+      case 'concurrency': {
+        const levels = String(take()).split(',').map(Number);
+        // One client cannot be both the heavy caller and a cheap one; 0 turns the probe off.
+        if (levels.some((n) => !Number.isInteger(n) || n < 0 || n === 1)) {
+          throw new Error('--concurrency takes 0 (off) or whole numbers of 2 or more, for example 8,32.');
+        }
+        opts.concurrency = levels.filter((n) => n > 0);
+        break;
+      }
+      case 'concurrency-calls':
+        opts.concurrencyCalls = Number(take());
+        if (!Number.isInteger(opts.concurrencyCalls) || opts.concurrencyCalls < 1) throw new Error('--concurrency-calls needs a whole number.');
         break;
       default:
         throw new Error(`Unknown option ${argv[i]}. See the header of scripts/bench/run.mjs.`);
@@ -256,6 +275,101 @@ async function measureTools(dist, dbFile, corpus, opts) {
   return out;
 }
 
+/** The cheap probes the concurrency clients cycle through, and the heavy one a single client runs in a loop. */
+export const CONCURRENCY_CHEAP = ['get_table_schema', 'search_symbols', 'find_security_path', 'list_objects', 'get_table_schema real'];
+export const CONCURRENCY_HEAVY = 'find_field_access';
+
+/** p50 and p95 of a list of times, rounded. */
+function summary(times) {
+  const sorted = [...times].sort((a, b) => a - b);
+  return { calls: sorted.length, p50_ms: round(pct(sorted, 50)), p95_ms: round(pct(sorted, 95)), max_ms: round(sorted.at(-1) ?? 0) };
+}
+
+/**
+ * Concurrency probe (review QW2, report-only). For each level, `level` clients, each with its own McpServer over one
+ * shared read-only connection (how the hosted server runs sessions), call cheap tools `concurrencyCalls` times each.
+ * Run twice: alone, then with client 0 calling the heavy tool in a loop until the others finish. Everything runs on
+ * one thread, as in the server, so a heavy call holds up every cheap call queued behind it: the p95 ratio between the
+ * two runs is the stall a shared server shows (the plan's R3 target: within 2x).
+ */
+async function measureConcurrency(dist, dbFile, corpus, opts) {
+  const probes = toolCalls(corpus.probe, corpus.units, corpus.packages);
+  const cheap = probes.filter((p) => CONCURRENCY_CHEAP.includes(p.label));
+  const heavy = probes.find((p) => p.label === CONCURRENCY_HEAVY);
+  const out = [];
+  for (const level of opts.concurrency) {
+    const { clients, close } = await connectToolServers(dist, dbFile, REPO, level);
+    try {
+      const listed = new Set((await clients[0].listTools()).tools.map((t) => t.name));
+      const usable = cheap.filter((p) => listed.has(p.tool));
+      if (usable.length === 0) break;
+      // A failed call (isError) or an empty answer from a hit probe answers fast and would make a phase look healthy,
+      // so both count as failures per phase.
+      let failure = null;
+      const callOn = async (client, probe, i) => {
+        const result = await client.callTool({ name: probe.tool, arguments: probe.args(i) });
+        const empty = !result.isError && probe.expect === 'hit' && isEmptyAnswer(result.content?.[0]?.text ?? '');
+        if (result.isError || empty) {
+          failure ??= `${probe.label}: ${empty ? 'empty answer from a hit probe' : (result.content ?? []).map((c) => c.text ?? '').join('').slice(0, 200)}`;
+          return { ...result, isError: true };
+        }
+        return result;
+      };
+      for (const [n, client] of clients.entries()) await callOn(client, usable[n % usable.length], n);
+
+      const runOnce = async (withHeavy) => {
+        failure = null;
+        let cheapErrors = 0;
+        let heavyErrors = 0;
+        const cheapTimes = [];
+        const heavyTimes = [];
+        let running = clients.length - (withHeavy ? 1 : 0);
+        const start = performance.now();
+        await Promise.all(clients.map(async (client, n) => {
+          if (withHeavy && n === 0) {
+            for (let i = 0; running > 0; i++) {
+              const t = performance.now();
+              if ((await callOn(client, heavy, i)).isError) heavyErrors++;
+              heavyTimes.push(performance.now() - t);
+            }
+            return;
+          }
+          for (let k = 0; k < opts.concurrencyCalls; k++) {
+            const t = performance.now();
+            if ((await callOn(client, usable[(n + k) % usable.length], n * opts.concurrencyCalls + k)).isError) cheapErrors++;
+            cheapTimes.push(performance.now() - t);
+          }
+          running--;
+        }));
+        const seconds = (performance.now() - start) / 1000;
+        const errors = cheapErrors + heavyErrors;
+        return {
+          cheap: summary(cheapTimes), callsPerSecond: round(cheapTimes.length / seconds, 1),
+          ...(withHeavy ? { heavy: summary(heavyTimes) } : {}),
+          errors, ...(errors ? { first_error: failure } : {}),
+        };
+      };
+
+      const idle = await runOnce(false);
+      const loaded = heavy && listed.has(heavy.tool) ? await runOnce(true) : null;
+      const row = {
+        clients: level, callsPerClient: opts.concurrencyCalls, cheapTools: usable.map((p) => p.label),
+        heavyTool: loaded ? heavy.label : null, idle, withHeavy: loaded,
+        // A phase with failed calls timed errors, not work: no ratio from it (main() also fails the run).
+        p95Ratio: loaded && !idle.errors && !loaded.errors && idle.cheap.p95_ms > 0 ? round(loaded.cheap.p95_ms / idle.cheap.p95_ms, 2) : null,
+        errors: idle.errors + (loaded?.errors ?? 0),
+      };
+      out.push(row);
+      if (row.errors) log(`concurrency ${level} clients: ${row.errors} failed calls (${idle.first_error ?? loaded?.first_error})`);
+      log(`concurrency ${String(level).padStart(3)} clients: cheap p95 ${idle.cheap.p95_ms.toFixed(2)} ms alone, ` +
+        (loaded ? `${loaded.cheap.p95_ms.toFixed(2)} ms with ${heavy.label} running (${row.p95Ratio === null ? 'no ratio: failed calls' : `${row.p95Ratio}x`}), heavy p50 ${loaded.heavy.p50_ms.toFixed(1)} ms` : 'no heavy tool in this build'));
+    } finally {
+      await close();
+    }
+  }
+  return out;
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   process.env.MCP_LOG_LEVEL ??= 'WARN';
@@ -334,6 +448,7 @@ async function main() {
 
     corpus.probe.labelWords = labelWords(mod, bundleFile);
     const tools = await measureTools(opts.dist, bundleFile, corpus, opts);
+    const concurrency = opts.concurrency.length ? await measureConcurrency(opts.dist, bundleFile, corpus, opts) : [];
 
     const stat = (runs) => ({ median_ms: Math.round(median(runs.map((r) => r.ms))), runs_ms: runs.map((r) => Math.round(r.ms)), stats: runs.at(-1).stats });
     const indexing = {
@@ -364,6 +479,16 @@ async function main() {
       // Answer size is what a client pays in tokens; reported and compared, never gating.
       metrics[`tool.${row.label.replace(/ /g, '_')}.bytes_p50`] = { value: row.response_bytes_p50, unit: 'bytes', gate: false };
     }
+    // Concurrency is report-only: shared runners make parallel timings too noisy to gate on.
+    for (const row of concurrency) {
+      const key = `concurrency.c${row.clients}`;
+      // A phase with failed calls is left out: its timings are of error answers.
+      if (!row.idle.errors) metrics[`${key}.cheap_p95`] = { value: row.idle.cheap.p95_ms, unit: 'ms', gate: false };
+      if (row.withHeavy && !row.withHeavy.errors && row.p95Ratio !== null) {
+        metrics[`${key}.cheap_p95_with_heavy`] = { value: row.withHeavy.cheap.p95_ms, unit: 'ms', gate: false };
+        metrics[`${key}.p95_ratio`] = { value: row.p95Ratio, unit: 'ratio', gate: false };
+      }
+    }
 
     const result = {
       schema: 1,
@@ -387,6 +512,7 @@ async function main() {
       indexing,
       bundle: { bytes: bundleBytes, bytesCodeXmlDropped: droppedBytes, workingIndexBytes: dbBytes, snapshotMs: Math.round(bundleMs), stats: snap.stats },
       tools,
+      concurrency,
       metrics,
     };
 
@@ -403,6 +529,11 @@ async function main() {
     const toolErrors = tools.filter((r) => r.errors > 0);
     if (toolErrors.length) {
       log(`tool errors: ${toolErrors.map((r) => `${r.label} (${r.first_error})`).join('; ')}`);
+      process.exitCode = 1;
+    }
+    const concurrencyErrors = concurrency.filter((r) => r.errors > 0);
+    if (concurrencyErrors.length) {
+      log(`concurrency errors: ${concurrencyErrors.map((r) => `${r.clients} clients (${r.errors})`).join('; ')}`);
       process.exitCode = 1;
     }
     const ceilings = checkCeilings(result);

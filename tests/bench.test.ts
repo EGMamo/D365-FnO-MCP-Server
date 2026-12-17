@@ -36,7 +36,12 @@ const tools = toolsModule as {
   isEmptyAnswer(text: string): boolean;
 };
 const run = runModule as {
-  parseArgs(argv: string[]): { objects: number; labels: number; scale?: string; profile?: string; labelsGiven: boolean };
+  parseArgs(argv: string[]): {
+    objects: number; labels: number; scale?: string; profile?: string; labelsGiven: boolean;
+    concurrency: number[]; concurrencyCalls: number;
+  };
+  CONCURRENCY_CHEAP: string[];
+  CONCURRENCY_HEAVY: string;
   readProfile(file: string): Profile & { objectFiles: number; objectBytes: number; labelBytes: number };
 };
 const corpus = corpusModule as {
@@ -333,6 +338,28 @@ describe('bench probes', () => {
     }
     for (const text of ['[{"name":"A"}]', '{"matches":[{"object":"A"}]}', '{"name":"CustTable","fields":[]}', '{"paths":{"total":1,"items":[{}]}}']) {
       expect(tools.isEmptyAnswer(text), text).toBe(false);
+    }
+  });
+});
+
+describe('bench concurrency probe', () => {
+  it('runs 8 and 32 clients by default, takes other levels, and turns off with 0', () => {
+    expect(run.parseArgs([])).toMatchObject({ concurrency: [8, 32], concurrencyCalls: 50 });
+    expect(run.parseArgs(['--concurrency', '4,16', '--concurrency-calls', '10'])).toMatchObject({ concurrency: [4, 16], concurrencyCalls: 10 });
+    expect(run.parseArgs(['--concurrency', '0']).concurrency).toEqual([]);
+    expect(() => run.parseArgs(['--concurrency', 'many'])).toThrow(/--concurrency/);
+    expect(() => run.parseArgs(['--concurrency', '1'])).toThrow(/2 or more/);
+  });
+
+  it('mixes probes that exist, with one heavy tool', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-bench-conc-'));
+    try {
+      const generated = corpus.generateCorpus(dir, { objects: 200, labels: 10 });
+      const labels = tools.toolCalls(generated.probe, generated.units, 1).map((p) => p.label);
+      for (const name of [...run.CONCURRENCY_CHEAP, run.CONCURRENCY_HEAVY]) expect(labels).toContain(name);
+      expect(run.CONCURRENCY_CHEAP).not.toContain(run.CONCURRENCY_HEAVY);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
