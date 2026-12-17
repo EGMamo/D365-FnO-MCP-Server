@@ -7,6 +7,7 @@ import { canonicalRoot, contained, errorMessage } from '../workspace/safety.js';
 import { describeApiKeys, parseApiKeys } from '../server/apiKeys.js';
 import { z } from 'zod';
 import { gatewayConfigSchema } from '../gateway/config.js';
+import { inspectStandardIndex } from '../gateway/layeredIndex.js';
 import { classifySdkDrift } from '../indexer/appVersion.js';
 import { VERSION } from '../version.js';
 import { checkCustomMetadataDir, checkPackagesDir, type CheckResult } from './checks.js';
@@ -245,6 +246,37 @@ const CONNECTION_SETTINGS: Readonly<Record<string, string>> = {
   url: 'D365_HOSTED_MCP_URL',
   apiKey: 'D365_HOSTED_API_KEY',
 };
+
+/**
+ * The standard index file, when D365_GATEWAY_STANDARD_INDEX_DB_PATH is set: the gateway refuses to start on a file
+ * it cannot lay the custom index over, so doctor opens it the same way, read-only, before saying it serves anything.
+ */
+function checkStandardIndexFile(dbPath: string | null): CheckResult | null {
+  if (dbPath === null) return null;
+  const name = 'gateway-standard-index';
+  const shown = path.basename(dbPath);
+  try {
+    const facts = inspectStandardIndex(dbPath);
+    if (facts.objects === 0) {
+      return { name, status: 'warn', message: `Standard index ${shown} holds no objects; standard objects will not be found in it.` };
+    }
+    return {
+      name,
+      status: 'pass',
+      message: `Standard index ${shown}: ${facts.objects} objects, application version ${facts.appVersion ?? 'unknown'}`,
+    };
+  } catch (error) {
+    return {
+      name,
+      status: 'fail',
+      message:
+        `Standard index ${shown} cannot be used and the gateway will not start with it: ${errorMessage(error)}. ` +
+        'Replace it with the d365_index.db of a validated bundle, or unset D365_GATEWAY_STANDARD_INDEX_DB_PATH for custom models only.',
+    };
+  }
+}
+
+const standardIndexServes = (result: CheckResult | null): boolean => result !== null && result.status !== 'fail';
 
 function checkLocalIndexPath(dbPath: string): CheckResult {
   const name = 'gateway-local-index';
@@ -544,15 +576,17 @@ export async function checkGateway(env: NodeJS.ProcessEnv): Promise<CheckResult[
   secrets.push(settings.hostedApiKey ?? '', settings.token ?? '');
   const tokenText = settings.token === null ? 'generated on first start and kept beside the local index' : 'from D365_GATEWAY_TOKEN';
   const { hostedUrl, hostedApiKey } = settings;
+  const standardIndex = checkStandardIndexFile(settings.standardIndexDbPath);
   if (hostedUrl === null || hostedApiKey === null) {
     return redacted([
       { name: 'gateway-config', status: 'pass', message: `Local mode (custom models only); port ${settings.port}; token ${tokenText}` },
       await checkCustomMetadataDir(settings.customMetadataDir),
       checkLocalIndexPath(settings.localIndexDbPath),
+      ...(standardIndex ? [standardIndex] : []),
       {
         name: 'gateway-hosted',
         status: 'pass',
-        message: settings.standardIndexDbPath
+        message: standardIndexServes(standardIndex)
           ? 'local mode, no hosted server configured: custom models, over the standard index file for the tools that layer it'
           : 'local mode, no hosted server configured: custom models only; standard objects need a hosted server or a standard index file (D365_GATEWAY_STANDARD_INDEX_DB_PATH)',
       },
@@ -569,6 +603,7 @@ export async function checkGateway(env: NodeJS.ProcessEnv): Promise<CheckResult[
     },
     await checkCustomMetadataDir(settings.customMetadataDir),
     checkLocalIndexPath(settings.localIndexDbPath),
+    ...(standardIndex ? [standardIndex] : []),
   ];
   const health = await checkHostedHealth(origin, settings.upstreamTimeoutMs);
   results.push(health.result);
@@ -655,7 +690,8 @@ export function nextStep(
   if (failed.includes('gateway-hosted-health') && failed.every((name) => hostedOnly.has(name)) && !keyAccepted) {
     // Not a dead end: the gateway degrades to the custom index when the hosted server is down. Only when no
     // authenticated call got through: a passing key check means /health alone is refused and the server works.
-    const standardFile = Boolean(env.D365_GATEWAY_STANDARD_INDEX_DB_PATH?.trim());
+    // Only a standard index file doctor could open; a broken one is a failure of its own and never reaches here.
+    const standardFile = results.some((r) => r.name === 'gateway-standard-index' && r.status !== 'fail');
     return (
       `Next: \`${bin} gateway\` still starts and answers your custom models` +
       (standardFile

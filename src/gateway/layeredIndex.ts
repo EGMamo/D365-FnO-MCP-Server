@@ -94,6 +94,41 @@ export interface LayeredIndex {
   close(): void;
 }
 
+/** What `doctor` reports about a standard index file. */
+export interface StandardIndexFacts {
+  objects: number;
+  appVersion: string | null;
+}
+
+/**
+ * Checks, read-only and without a custom index, that a file can serve as the standard index: a SQLite database
+ * with every table the layered views require. Throws with the reason when it cannot, as `openLayeredIndex` would.
+ */
+export function inspectStandardIndex(standardDbPath: string): StandardIndexFacts {
+  const file = path.resolve(standardDbPath);
+  if (!fs.statSync(file).isFile()) throw new Error('The standard index path is not a file');
+  const db = new SqliteDatabase(file, { readOnly: true });
+  try {
+    const tables = new Set(
+      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name)
+    );
+    for (const [table, spec] of Object.entries(LAYERS)) {
+      if (!spec.optional && !tables.has(table)) {
+        throw new Error(`The standard index has no ${table} table; it is not an index this version can read`);
+      }
+    }
+    const objects = (db.prepare('SELECT COUNT(*) AS count FROM ax_objects').get() as { count: number }).count;
+    let appVersion: string | null = null;
+    if (tables.has('ax_meta')) {
+      const row = db.prepare('SELECT value FROM ax_meta WHERE key = ?').get(META_KEYS.appVersion) as { value: string } | undefined;
+      appVersion = row?.value ?? null;
+    }
+    return { objects: Number(objects), appVersion };
+  } finally {
+    db.close();
+  }
+}
+
 /** A SQLite URI for a database file, opened read-only. */
 export function readOnlyFileUri(file: string): string {
   return `${pathToFileURL(path.resolve(file)).href}?mode=ro`;

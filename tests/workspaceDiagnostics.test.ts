@@ -268,7 +268,7 @@ describe('doctor next step', () => {
       'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
     ['the gateway when the hosted /health and the key check both fail', [check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'fail')], hosted,
       'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
-    ['the gateway, naming the standard index file, when the hosted server is down and one is set', [check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'warn')], { ...hosted, D365_GATEWAY_STANDARD_INDEX_DB_PATH: '/std/d365_index.db' },
+    ['the gateway, naming the standard index file, when the hosted server is down and the file opened', [check('gateway-config'), check('gateway-standard-index'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'warn')], hosted,
       'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models, and the tools that layer the standard index file answer standard objects too; the rest return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
     ['the plain failure when only /health is refused and the key works', [check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key')], hosted,
       'Next: fix the failed checks above (gateway-hosted-health), then run `d365-fno-mcp-server doctor` again.'],
@@ -360,17 +360,40 @@ describe('doctor next step', () => {
       expect(lines).not.toMatch(/\[[A-Z]+\] (gateway-hosted-(health|key|index)|packages-dir|api-keys):/);
     }, DOCTOR_TIMEOUT_MS);
 
-    it('says local mode answers standard objects from a standard index file when one is set', async () => {
-      const standardFile = path.join(fixture.root, 'standard-for-local-mode.db');
-      fs.writeFileSync(standardFile, '');
-      const checks = await checkGateway({
+    const localModeWith = (standardFile: string) =>
+      checkGateway({
         D365_CUSTOM_METADATA_DIR: fixture.metadataDir,
         D365_LOCAL_INDEX_DB_PATH: path.join(fixture.root, 'local-mode-standard', 'custom_index.db'),
         D365_GATEWAY_STANDARD_INDEX_DB_PATH: standardFile,
       });
+
+    it('opens a standard index file and says local mode answers standard objects from it', async () => {
+      const standardFile = path.join(fixture.root, 'standard-for-local-mode.db');
+      const seeded = seedDb([{ type: 'Table', name: 'CustTable' }]);
+      setMeta(seeded, META_KEYS.appVersion, '10.0.2428.63');
+      seeded.prepare('VACUUM INTO ?').run(standardFile);
+      seeded.close();
+      const checks = await localModeWith(standardFile);
+      expect(byName(checks, 'gateway-standard-index')).toMatchObject({
+        status: 'pass',
+        message: 'Standard index standard-for-local-mode.db: 1 objects, application version 10.0.2428.63',
+      });
       expect(byName(checks, 'gateway-hosted')?.message).toBe(
         'local mode, no hosted server configured: custom models, over the standard index file for the tools that layer it'
       );
+    }, DOCTOR_TIMEOUT_MS);
+
+    it('fails a standard index file the gateway cannot open, and claims no standard objects', async () => {
+      for (const [file, content] of [['empty-standard.db', ''], ['not-sqlite-standard.db', 'not a database']] as const) {
+        const standardFile = path.join(fixture.root, file);
+        fs.writeFileSync(standardFile, content);
+        const checks = await localModeWith(standardFile);
+        const row = byName(checks, 'gateway-standard-index');
+        expect(row).toMatchObject({ status: 'fail' });
+        expect(row?.message).toContain('unset D365_GATEWAY_STANDARD_INDEX_DB_PATH for custom models only');
+        expect(byName(checks, 'gateway-hosted')?.message).toContain('custom models only');
+        expect(nextStep(checks, { D365_CUSTOM_METADATA_DIR: '/c' })).toContain('fix the failed checks above (gateway-standard-index)');
+      }
     }, DOCTOR_TIMEOUT_MS);
 
     it('points a machine with nothing configured at setup', async () => {
