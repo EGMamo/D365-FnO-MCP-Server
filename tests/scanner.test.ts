@@ -84,10 +84,12 @@ describe('scanPackagesDir', () => {
       fs.writeFileSync(file, 'X');
       return file;
     };
-    const labels = (language: string) =>
-      put('Pkg', 'Model', 'AxLabelFile', 'LabelResources', language, `SYS.${language}.label.txt`);
+    const labels = (language: string, pkg = 'Pkg') =>
+      put(pkg, 'Model', 'AxLabelFile', 'LabelResources', language, `SYS.${language}.label.txt`);
     put('Pkg', 'Model', 'AxClass', 'Foo.xml');
-    for (const language of ['en-US', 'en-us', 'de', 'de-AT', 'fr', 'ar']) labels(language);
+    for (const language of ['en-US', 'de', 'de-AT', 'fr', 'ar']) labels(language);
+    // Another package: on a case-insensitive file system (Windows, macOS) en-us would share the en-US folder.
+    labels('en-us', 'Pkg2');
 
     const names = async (labelLanguages?: string[]) => {
       const found: string[] = [];
