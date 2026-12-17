@@ -12,8 +12,20 @@ type Ctor = typeof NodeSqlite.DatabaseSync;
 const fakeNew = class {} as unknown as Ctor;
 const fakeOld = class {} as unknown as Ctor;
 
+/**
+ * Source files under `dir`. Dot folders are skipped: other test files create and remove `.tmp-*` fixture folders
+ * under `tests/` while this runs. A folder that disappears between listing and reading is skipped, not an error.
+ */
 function sourceFiles(dir: string): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  return entries.flatMap((entry) => {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') return [];
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) return sourceFiles(full);
     return /\.(ts|mjs|js)$/.test(entry.name) ? [full] : [];
