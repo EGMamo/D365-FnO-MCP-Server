@@ -99,7 +99,10 @@ export function parseArgs(argv) {
         break;
       case 'concurrency': {
         const levels = String(take()).split(',').map(Number);
-        if (levels.some((n) => !Number.isInteger(n) || n < 0)) throw new Error('--concurrency takes whole numbers, for example 8,32.');
+        // One client cannot be both the heavy caller and a cheap one; 0 turns the probe off.
+        if (levels.some((n) => !Number.isInteger(n) || n < 0 || n === 1)) {
+          throw new Error('--concurrency takes 0 (off) or whole numbers of 2 or more, for example 8,32.');
+        }
         opts.concurrency = levels.filter((n) => n > 0);
         break;
       }
