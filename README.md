@@ -1026,8 +1026,8 @@ and use real SDK clients over HTTP. They cover tool discovery, resources/prompts
 writes and indexing, an offline project write, a prebuilt index served without a packages directory
 under named API keys, SDK version warnings, and nonzero startup failures when the port is occupied.
 `npm run check` and `npm run test:e2e` build first so these tests always use current code.
-`.worktrees` are excluded from discovery. CI runs `npm run check` on Node 24 on Linux and Windows
-and builds and smoke-tests the container image; these checks do not substitute for a live Finance
+`.worktrees` are excluded from discovery. CI runs `npm run check` on Node 26 on Linux and Windows and
+on Node 24 (the minimum) on Linux, each pinned to a minor that the Dockerfile shares, and builds and smoke-tests the container image; these checks do not substitute for a live Finance
 Operations compiler test.
 
 The golden-master test (`tests/goldenMaster.test.ts`) indexes the small fixture model in
