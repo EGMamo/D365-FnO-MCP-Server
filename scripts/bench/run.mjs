@@ -29,7 +29,7 @@ import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changeLabelFile, changeObjectFile, generateCorpus } from './corpus.mjs';
-import { connectToolServer, toolCalls } from './tools.mjs';
+import { connectToolServer, isEmptyAnswer, toolCalls } from './tools.mjs';
 import { ceilingsMarkdown, checkCeilings, compareResults, toMarkdown } from './compare.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -188,13 +188,30 @@ function seedImports(mod, dbFile, corpus) {
   }
 }
 
+/** Three words from en-US labels in the bundle, read after every change scenario, for the search_labels hit probe. */
+function labelWords(mod, bundleFile) {
+  const db = mod.db.openDbReadOnly(bundleFile);
+  try {
+    const rows = db.prepare(`SELECT value FROM ax_labels WHERE language = 'en-US' ORDER BY label_id LIMIT 50`).all();
+    const words = new Set();
+    for (const { value } of rows) {
+      const word = String(value).split(/\s+/).find((w) => /^[A-Za-z]{4,}$/.test(w));
+      if (word) words.add(word.toLowerCase());
+      if (words.size === 3) break;
+    }
+    return [...words];
+  } finally {
+    db.close();
+  }
+}
+
 async function measureTools(dist, dbFile, corpus, opts) {
   const server = await connectToolServer(dist, dbFile, REPO);
   const out = [];
   try {
     // An older build (a pull request's base) may lack a tool the harness now measures; it is skipped, not failed.
     const listed = new Set((await server.client.listTools()).tools.map((t) => t.name));
-    for (const { label, tool, args } of toolCalls(corpus.probe, corpus.units, corpus.packages)) {
+    for (const { label, tool, expect, args } of toolCalls(corpus.probe, corpus.units, corpus.packages)) {
       if (!listed.has(tool)) {
         log(`${label.padEnd(30)} skipped: this build has no ${tool}`);
         continue;
@@ -204,6 +221,7 @@ async function measureTools(dist, dbFile, corpus, opts) {
       const times = [];
       const sizes = [];
       let errors = 0;
+      let empty = 0;
       let firstError = null;
       for (let i = 0; i < opts.calls; i++) {
         const t = performance.now();
@@ -214,18 +232,23 @@ async function measureTools(dist, dbFile, corpus, opts) {
         if (result.isError) {
           errors++;
           firstError ??= text.slice(0, 200);
+        } else if (isEmptyAnswer(result.content?.[0]?.text ?? '')) {
+          // The first block is the tool's answer; the knowledge filter may append a second one.
+          empty++;
         }
       }
       times.sort((a, b) => a - b);
       sizes.sort((a, b) => a - b);
       const row = {
-        label, tool, calls: opts.calls,
+        label, tool, expect, calls: opts.calls,
         p50_ms: round(pct(times, 50)), p95_ms: round(pct(times, 95)), p99_ms: round(pct(times, 99)), max_ms: round(times.at(-1)),
-        response_bytes_p50: pct(sizes, 50), errors,
+        response_bytes_p50: pct(sizes, 50), response_bytes_p95: pct(sizes, 95), response_bytes_max: sizes.at(-1),
+        empty_answers: empty, errors,
         ...(firstError ? { first_error: firstError } : {}),
       };
       out.push(row);
-      log(`${label.padEnd(30)} p50 ${row.p50_ms.toFixed(3).padStart(9)} ms  p95 ${row.p95_ms.toFixed(3).padStart(9)} ms  ${String(row.response_bytes_p50).padStart(7)} B${errors ? `  ${errors} errors` : ''}`);
+      const emptyNote = expect === 'hit' && empty ? `  ${empty} empty` : expect === 'miss' ? '  (miss path)' : '';
+      log(`${label.padEnd(30)} p50 ${row.p50_ms.toFixed(3).padStart(9)} ms  p95 ${row.p95_ms.toFixed(3).padStart(9)} ms  ${String(row.response_bytes_p50).padStart(7)} B${emptyNote}${errors ? `  ${errors} errors` : ''}`);
     }
   } finally {
     await server.close();
@@ -309,6 +332,7 @@ async function main() {
     fs.rmSync(droppedFile, { force: true });
     log(`bundle: ${(droppedBytes / 1024 / 1024).toFixed(1)} MiB with code XML dropped (D365_SNAPSHOT_DROP_RAW_XML=1)`);
 
+    corpus.probe.labelWords = labelWords(mod, bundleFile);
     const tools = await measureTools(opts.dist, bundleFile, corpus, opts);
 
     const stat = (runs) => ({ median_ms: Math.round(median(runs.map((r) => r.ms))), runs_ms: runs.map((r) => Math.round(r.ms)), stats: runs.at(-1).stats });
@@ -337,6 +361,8 @@ async function main() {
       // p95 of a few hundred calls swings by a third between runs on a shared CI runner; it is
       // reported and compared, but only p50 can fail the run.
       metrics[`tool.${row.label.replace(/ /g, '_')}.p95`] = { value: row.p95_ms, unit: 'ms', gate: false };
+      // Answer size is what a client pays in tokens; reported and compared, never gating.
+      metrics[`tool.${row.label.replace(/ /g, '_')}.bytes_p50`] = { value: row.response_bytes_p50, unit: 'bytes', gate: false };
     }
 
     const result = {
@@ -368,6 +394,12 @@ async function main() {
     if (opts.out) fs.writeFileSync(opts.out, json);
     else process.stdout.write(json);
 
+    // A hit probe that came back empty measured a miss; that is a harness or corpus fault, so the run fails.
+    const emptyHits = tools.filter((r) => r.expect === 'hit' && r.empty_answers > 0);
+    if (emptyHits.length) {
+      log(`empty answers from hit probes: ${emptyHits.map((r) => `${r.label} (${r.empty_answers} of ${r.calls})`).join('; ')}`);
+      process.exitCode = 1;
+    }
     const toolErrors = tools.filter((r) => r.errors > 0);
     if (toolErrors.length) {
       log(`tool errors: ${toolErrors.map((r) => `${r.label} (${r.first_error})`).join('; ')}`);
