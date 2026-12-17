@@ -116,6 +116,10 @@ that does not end in `/mcp` is not asked, so the key never goes to a path you di
 or token. On a machine that sets the hosted URL but
 not `D365_PACKAGES_DIR`, the packages-folder, index and API-key checks of `serve` are skipped.
 
+With `D365_GATEWAY_STANDARD_INDEX_DB_PATH` set, `doctor` opens that file read-only the way the gateway
+does and reports its object count and application version, or fails with the reason the gateway would
+refuse to start on it.
+
 When the hosted server cannot be reached, `doctor` fails that check but says the gateway still starts
 and answers your custom models. A host that answers `/health` with a 403 page that is not this
 server's JSON is named as what Azure App Service sends when the app is stopped or its subscription

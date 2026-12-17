@@ -85,7 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `doctor` no longer leaves a developer at a dead end when the hosted server is down: if that is the only failure,
   the next step says `gateway` still answers custom models. A `/health` answered by a non-JSON 403 page (a stopped
   Azure App Service, or one whose subscription is disabled) is named as such; the key check still runs. Local mode says
-  standard objects need a hosted server or a standard index file, and says when one is set. Docs state what standard objects need (deployment guide, README, hybrid
+  standard objects need a hosted server or a standard index file, and says when one is set. A new
+  `gateway-standard-index` check opens that file read-only and fails, with the fix, on one the gateway cannot use. Docs state what standard objects need (deployment guide, README, hybrid
   gateway).
 
 ### Fixed
