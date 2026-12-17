@@ -109,7 +109,7 @@ their external dependencies.
 
   At 300,000 objects the slowest tools are `find_field_access` (p50 51 ms), `search_code` (20 ms) and
   `check_entity_odata_readiness` (11 ms); every other measured tool is under 3 ms p50. These probes still time
-  mostly misses; hit-path probes are a separate change. With `--profile` set to the 280,000-file real-shaped `bench:sdk`
+  mostly the probe objects (see the hit-path entry below). With `--profile` set to the 280,000-file real-shaped `bench:sdk`
   run (PR #133), a 50,000-object corpus lands within 2% of it on all three calibration figures. That reference is
   itself built from the FastTrack files, so the real check is still open: it needs `npm run bench:sdk -- --build`
   on a real UDE download.
@@ -118,6 +118,15 @@ their external dependencies.
   corpus) to 850 MiB and 1.5 GiB, about 15% above the new measurement. They guard against growth only. A full
   standard application makes a bundle of about 3 GB, more than the old 700 MiB figure assumed for the 4 GB P0v3
   hosted plan; whether that plan's disk and memory hold it is not measured here.
+- Hit-path probes and answer sizes (review QW2, 2026-12-17). Each probe now says whether it should find something
+  (`expect`), and the run counts calls whose answer came back empty; a `hit` probe with an empty answer fails the run.
+  Only `search_labels` (a text no label holds) is a deliberate miss: `search_symbols` (75 B) was a one-row hit all
+  along, not a miss as the review thought. Five probes on the real-shaped objects were added (`search_symbols hit`,
+  `search_labels hit` on vocabulary words, `get_table_schema real`, `find_security_path real`,
+  `get_class_hierarchy real`), and every row reports answer bytes at p50, p95 and max (`tool.<probe>.bytes_p50`,
+  information only). At 50,000 objects / 2M labels (same VM): every hit probe is under 0.6 ms p50 with answers of
+  0.1 to 2.8 KB; `search_labels` hit 0.59 ms against 1.0 ms for the miss. The largest answers are `find_usages`
+  (26 KB), `find_field_access` (13 KB) and `list_objects` (10 KB).
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 

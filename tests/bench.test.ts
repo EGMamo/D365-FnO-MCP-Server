@@ -10,6 +10,8 @@ import * as corpusModule from '../scripts/bench/corpus.mjs';
 import * as compareModule from '../scripts/bench/compare.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import * as runModule from '../scripts/bench/run.mjs';
+// @ts-expect-error plain ESM script without type declarations
+import * as toolsModule from '../scripts/bench/tools.mjs';
 
 interface Corpus {
   units: number;
@@ -28,6 +30,11 @@ interface BenchResult { corpus: { requested: { objects: number; labels: number }
 interface Comparison { sameCorpus: boolean; regressions: { name: string }[]; rows: { name: string; regression: boolean }[] }
 
 interface Profile { byType: Record<string, { files: number; bytes: number }> }
+interface Probe { label: string; tool: string; expect: 'hit' | 'miss'; args(i: number): Record<string, unknown> }
+const tools = toolsModule as {
+  toolCalls(probe: Record<string, unknown>, units: number, packages?: number): Probe[];
+  isEmptyAnswer(text: string): boolean;
+};
 const run = runModule as {
   parseArgs(argv: string[]): { objects: number; labels: number; scale?: string; profile?: string; labelsGiven: boolean };
   readProfile(file: string): Profile & { objectFiles: number; objectBytes: number; labelBytes: number };
@@ -241,6 +248,37 @@ describe('bench options', () => {
       expect(() => run.readProfile(file)).toThrow(/bench:sdk/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('bench probes', () => {
+  it('times hits on real-shaped objects as well as the miss path, and says which is which', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-bench-probes-'));
+    try {
+      const generated = corpus.generateCorpus(dir, { objects: 200, labels: 10 });
+      const probes = tools.toolCalls(generated.probe, generated.units, 1);
+      const labels = probes.map((p) => p.label);
+      expect(labels).toEqual(expect.arrayContaining([
+        'search_symbols hit', 'search_labels hit', 'get_table_schema real', 'find_security_path real', 'get_class_hierarchy real',
+      ]));
+      expect(probes.find((p) => p.label === 'search_labels')?.expect).toBe('miss');
+      expect(probes.find((p) => p.label === 'get_table_schema real')?.args(0)).toEqual({ tableName: expect.stringMatching(/_B\d+$/) });
+      // A corpus without real-shaped objects (an older harness's probe) leaves the real probes out instead of sending null.
+      const { real: _real, ...older } = generated.probe;
+      void _real;
+      expect(tools.toolCalls(older, generated.units, 1).some((p) => p.label.endsWith(' real'))).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('recognises an empty answer', () => {
+    for (const text of ['', '[]', '{}', '{"query":"x","matches":[]}', '{"paths":{"total":0,"items":[]}}', 'Method x not found in Y.', 'No labels found']) {
+      expect(tools.isEmptyAnswer(text), text).toBe(true);
+    }
+    for (const text of ['[{"name":"A"}]', '{"matches":[{"object":"A"}]}', '{"name":"CustTable","fields":[]}', '{"paths":{"total":1,"items":[{}]}}']) {
+      expect(tools.isEmptyAnswer(text), text).toBe(false);
     }
   });
 });

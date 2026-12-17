@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Benchmark hit-path probes: five probes on real-shaped objects, an `expect` (hit or miss) per probe with a count of
+  empty answers (an empty answer from a hit probe fails the run), and answer bytes at p50, p95 and max.
 - Real-shaped benchmark corpus: `npm run bench` builds each unit from the probe fixtures plus the real Microsoft
   metadata in `tests/fixtures/real/fasttrack` (about 4.1 KB a file instead of 0.6 KB). `--scale sdk` runs 300,000
   objects; `--profile <sdk-cost.json>` follows a real SDK's type mix, file size and label volume; and

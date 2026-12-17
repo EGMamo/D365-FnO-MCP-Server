@@ -356,6 +356,13 @@ export function generateCorpus(root, { objects, labels, profile = null }) {
       role: `Bench${mid}ClerkRole`,
       package: packageOf(mid),
       hotTable: 'Bench0Table',
+      /**
+       * A real-shaped object of each type in every unit (its name without the `_B<unit>` suffix): the first real file
+       * of that type, which every unit plan holds once. Hit-path probes query these.
+       */
+      real: Object.fromEntries(
+        plan.slots.filter((s) => s.template && s.copy === 0).map((s) => [s.template.type, s.template.name]).reverse()
+      ),
     },
     changeTargets: {
       label: labelPaths[Math.floor(labelPaths.length / 2)],
