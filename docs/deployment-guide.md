@@ -30,8 +30,10 @@ standard application is indexed only by the Azure worker. See [architecture.md](
 carries the standard application. The worker downloads the SDK for one application version from the Dev Tools
 service, so it needs a Power Platform environment linked to Finance and Operations and an Entra app registration;
 topology D also needs an active Azure subscription. Topologies B and C get their standard objects from such a bundle.
-Without one, use topology A: `gateway` answers your custom models and tells the agent that standard objects are not
-known, and `doctor` says the same. An optional *standard local index*, built on the developer machine from the SDK
+A developer with a copy of a bundle's database can set
+`D365_GATEWAY_STANDARD_INDEX_DB_PATH` to it ([standard index](hybrid-gateway.md#standard-index)) and get standard objects
+on the machine, in local mode too, with no hosted server running. Without any bundle, use topology A: `gateway`
+answers your custom models and tells the agent that standard objects are not known, and `doctor` says the same. An optional *standard local index*, built on the developer machine from the SDK
 that UDE already downloads there and never holding custom code, is planned.
 
 ## Prerequisites

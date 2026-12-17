@@ -268,6 +268,8 @@ describe('doctor next step', () => {
       'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
     ['the gateway when the hosted /health and the key check both fail', [check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'fail')], hosted,
       'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
+    ['the gateway, naming the standard index file, when the hosted server is down and one is set', [check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'warn')], { ...hosted, D365_GATEWAY_STANDARD_INDEX_DB_PATH: '/std/d365_index.db' },
+      'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models, and the tools that layer the standard index file answer standard objects too; the rest return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
     ['the plain failure when only /health is refused and the key works', [check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key')], hosted,
       'Next: fix the failed checks above (gateway-hosted-health), then run `d365-fno-mcp-server doctor` again.'],
     ['every failure when the hosted server is down along with something else', [check('gateway-config'), check('gateway-custom-dir', 'fail'), check('gateway-hosted-health', 'fail')], hosted,
@@ -353,9 +355,22 @@ describe('doctor next step', () => {
       };
       await doctorCommand(env, { envFileExists: true, bin: 'd365-fno-mcp', edition: 'developer' });
       const lines = printed(log).join('\n');
-      expect(lines).toContain('[PASS] gateway-hosted: local mode, no hosted server configured: custom models only; standard objects need a hosted server');
+      expect(lines).toContain('[PASS] gateway-hosted: local mode, no hosted server configured: custom models only; standard objects need a hosted server or a standard index file (D365_GATEWAY_STANDARD_INDEX_DB_PATH)');
       expect(lines).toContain('[PASS] serve-checks: Skipped the packages-dir, index and api-keys checks: this package runs the gateway only.');
       expect(lines).not.toMatch(/\[[A-Z]+\] (gateway-hosted-(health|key|index)|packages-dir|api-keys):/);
+    }, DOCTOR_TIMEOUT_MS);
+
+    it('says local mode answers standard objects from a standard index file when one is set', async () => {
+      const standardFile = path.join(fixture.root, 'standard-for-local-mode.db');
+      fs.writeFileSync(standardFile, '');
+      const checks = await checkGateway({
+        D365_CUSTOM_METADATA_DIR: fixture.metadataDir,
+        D365_LOCAL_INDEX_DB_PATH: path.join(fixture.root, 'local-mode-standard', 'custom_index.db'),
+        D365_GATEWAY_STANDARD_INDEX_DB_PATH: standardFile,
+      });
+      expect(byName(checks, 'gateway-hosted')?.message).toBe(
+        'local mode, no hosted server configured: custom models, over the standard index file for the tools that layer it'
+      );
     }, DOCTOR_TIMEOUT_MS);
 
     it('points a machine with nothing configured at setup', async () => {

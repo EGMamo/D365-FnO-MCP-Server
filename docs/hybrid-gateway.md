@@ -301,8 +301,10 @@ are not registered in the gateway, and a hosted server refuses them.
 
 ## Standard index
 
-This needs a bundle from a running hosted environment. Without one, leave the setting unset: the gateway
-then forwards these tools to the hosted server, and in local mode they are not offered.
+The file comes from a bundle the hosted worker built. Once copied, it does not need the hosted server: the
+tools below run on the machine in hosted and local mode alike, also while the hosted server is down. Without
+such a file, leave the setting unset: the gateway then forwards these tools to the hosted server, and in local
+mode they are not offered.
 
 Forwarded tools are answered by the hosted index alone, so they cannot see custom objects: a custom
 role is missing from `find_security_path`, and `create_data_entity` does not know a custom table.

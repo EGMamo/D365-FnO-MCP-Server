@@ -552,7 +552,9 @@ export async function checkGateway(env: NodeJS.ProcessEnv): Promise<CheckResult[
       {
         name: 'gateway-hosted',
         status: 'pass',
-        message: 'local mode, no hosted server configured: custom models only; standard objects need a hosted server',
+        message: settings.standardIndexDbPath
+          ? 'local mode, no hosted server configured: custom models, over the standard index file for the tools that layer it'
+          : 'local mode, no hosted server configured: custom models only; standard objects need a hosted server or a standard index file (D365_GATEWAY_STANDARD_INDEX_DB_PATH)',
       },
     ]);
   }
@@ -653,9 +655,13 @@ export function nextStep(
   if (failed.includes('gateway-hosted-health') && failed.every((name) => hostedOnly.has(name)) && !keyAccepted) {
     // Not a dead end: the gateway degrades to the custom index when the hosted server is down. Only when no
     // authenticated call got through: a passing key check means /health alone is refused and the server works.
+    const standardFile = Boolean(env.D365_GATEWAY_STANDARD_INDEX_DB_PATH?.trim());
     return (
-      `Next: \`${bin} gateway\` still starts and answers your custom models; standard objects return when the hosted ` +
-      'server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or ' +
+      `Next: \`${bin} gateway\` still starts and answers your custom models` +
+      (standardFile
+        ? ', and the tools that layer the standard index file answer standard objects too; the rest return when the hosted server is reachable.'
+        : '; standard objects return when the hosted server is reachable.') +
+      ' Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or ' +
       `remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) ` +
       `for local mode, then run \`${bin} doctor\` again.`
     );
