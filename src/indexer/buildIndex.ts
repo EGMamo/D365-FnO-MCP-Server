@@ -343,7 +343,7 @@ export async function buildIndex(
 
   notify(false);
   try {
-    for await (const file of scanPackagesDir(packagesDir, options)) {
+    for await (const file of scanPackagesDir(packagesDir, { ...options, labelLanguages: options.labelLanguages ?? runtimeTuning().D365_INDEX_LABEL_LANGUAGES })) {
       stats.total++;
       // Set for an object file that holds its type+name: whether it must overwrite a queued collision loser.
       let overwrites = false;

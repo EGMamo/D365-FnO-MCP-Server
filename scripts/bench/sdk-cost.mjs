@@ -201,7 +201,7 @@ async function main() {
 
   let build = null;
   if (opts.build) {
-    const mod = { db: await load('src/indexer/db.js'), buildIndex: await load('src/indexer/buildIndex.js'), snapshot: await load('src/indexer/indexSnapshot.js') };
+    const mod = { db: await load('src/indexer/db.js'), buildIndex: await load('src/indexer/buildIndex.js'), snapshot: await load('src/indexer/indexSnapshot.js'), runtimeTuning: await load('src/runtimeTuning.js') };
     // buildIndex indexes one packages root per database (a second root would look like deletions), so the build
     // covers the first reference folder: the downloaded PackagesLocalDirectory. Others are only inventoried.
     const root = roots[0];
@@ -252,6 +252,8 @@ async function main() {
         // Which inventory entry the build covers (0-based), and how many folders were found.
         folderIndex: 0,
         folders: roots.length,
+        // D365_INDEX_LABEL_LANGUAGES of the run (['*'] reads every language); the inventory always counts them all.
+        labelLanguages: mod.runtimeTuning.runtimeTuning().D365_INDEX_LABEL_LANGUAGES,
         peakRssMiB: buildPeakRssMiB,
         peakRssWithSnapshotMiB: peakRssMiB(),
         workingIndexBytes: dbBytes,

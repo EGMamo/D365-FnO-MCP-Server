@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { getIndexStats } from './buildIndex.js';
 import { getMeta, INDEX_SCHEMA_VERSION, META_KEYS, openDb } from './db.js';
 import { compareCollisionCandidates, scanPackagesDir, type CollisionCandidate } from './scanner.js';
+import { runtimeTuning } from '../runtimeTuning.js';
 
 /** Answers whether a local index is current for a packages folder without rebuilding it. */
 
@@ -110,7 +111,7 @@ export async function checkIndexStatus(options: IndexStatusOptions): Promise<Ind
 
   let scannedFiles = 0;
   const seen = new Set<string>();
-  for await (const file of scanPackagesDir(options.packagesDir)) {
+  for await (const file of scanPackagesDir(options.packagesDir, { labelLanguages: runtimeTuning().D365_INDEX_LABEL_LANGUAGES })) {
     scannedFiles++;
     seen.add(file.filePath);
     const mtime = recorded.mtimes.get(file.filePath);
