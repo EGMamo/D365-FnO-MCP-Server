@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import {
   createServer,
+  request as httpRequest,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type Server,
@@ -264,7 +265,7 @@ describe('doctor next step', () => {
       'Next: fix the failed checks above (visual-studio-workspace, api-keys), then run `d365-fno-mcp-server doctor` again.'],
     // (1a) only the hosted server is down: the gateway still runs, so say that rather than a bare "fix it".
     ['the gateway when only the hosted server cannot be reached', [check('serve-checks'), check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'warn')], hosted,
-      'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL for local mode, then run `d365-fno-mcp-server doctor` again.'],
+      'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
     ['every failure when the hosted server is down along with something else', [check('gateway-config'), check('gateway-custom-dir', 'fail'), check('gateway-hosted-health', 'fail')], hosted,
       'Next: fix the failed checks above (gateway-custom-dir, gateway-hosted-health), then run `d365-fno-mcp-server doctor` again.'],
     ['failures before a hosted server that is still starting', [check('gateway-config'), check('gateway-hosted-health', 'warn'), check('api-keys', 'fail')], { ...local, ...hosted },
@@ -618,6 +619,37 @@ describe('gateway doctor checks', () => {
       expect(byName(checks, 'gateway-hosted-key')?.message).toContain('Not checked');
     } finally {
       await new Promise<void>((resolve) => platform.close(() => resolve()));
+    }
+  }, DOCTOR_TIMEOUT_MS);
+
+  it('keeps the key check when a reverse proxy answers the origin /health with an HTML 404', async () => {
+    await hosted.stop();
+    // A proxy that mounts the server under /d365: the origin's /health is the proxy's own page, /d365/mcp works.
+    const backend = await startHostedStandIn('0.1.0', { mcpPath: '/d365/mcp' });
+    const backendUrl = new URL(backend.url);
+    const proxy = createServer((req, res) => {
+      if (!req.url?.startsWith('/d365/')) {
+        res.writeHead(404, { 'content-type': 'text/html' }).end('<html><body>Not Found</body></html>');
+        return;
+      }
+      const upstream = httpRequest(
+        { host: backendUrl.hostname, port: backendUrl.port, path: req.url, method: req.method, headers: { ...req.headers, host: backendUrl.host } },
+        (answer) => {
+          res.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(res);
+        },
+      );
+      req.pipe(upstream);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = proxy.address() as AddressInfo;
+      const checks = await checkGateway(gatewayEnv({ D365_HOSTED_MCP_URL: `http://127.0.0.1:${port}/d365/mcp` }));
+      expect(byName(checks, 'gateway-hosted-health')?.message).toBe(`Hosted server at http://127.0.0.1:${port} answered /health with HTTP 404.`);
+      expect(byName(checks, 'gateway-hosted-key')).toMatchObject({ status: 'pass' });
+    } finally {
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await backend.stop();
     }
   }, DOCTOR_TIMEOUT_MS);
 
