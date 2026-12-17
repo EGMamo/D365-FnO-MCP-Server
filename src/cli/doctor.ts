@@ -276,7 +276,8 @@ function checkStandardIndexFile(dbPath: string | null): CheckResult | null {
   }
 }
 
-const standardIndexServes = (result: CheckResult | null): boolean => result !== null && result.status !== 'fail';
+/** Only a file that opened and holds objects answers standard objects; an empty one warns and answers none. */
+const standardIndexServes = (result: CheckResult | null): boolean => result?.status === 'pass';
 
 function checkLocalIndexPath(dbPath: string): CheckResult {
   const name = 'gateway-local-index';
@@ -690,8 +691,8 @@ export function nextStep(
   if (failed.includes('gateway-hosted-health') && failed.every((name) => hostedOnly.has(name)) && !keyAccepted) {
     // Not a dead end: the gateway degrades to the custom index when the hosted server is down. Only when no
     // authenticated call got through: a passing key check means /health alone is refused and the server works.
-    // Only a standard index file doctor could open; a broken one is a failure of its own and never reaches here.
-    const standardFile = results.some((r) => r.name === 'gateway-standard-index' && r.status !== 'fail');
+    // Only a standard index file that opened and holds objects; a broken one fails on its own, an empty one warns.
+    const standardFile = results.some((r) => r.name === 'gateway-standard-index' && r.status === 'pass');
     return (
       `Next: \`${bin} gateway\` still starts and answers your custom models` +
       (standardFile

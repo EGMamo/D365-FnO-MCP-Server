@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { META_KEYS, type Database } from '../indexer/db.js';
+import { META_KEYS, openDb, type Database } from '../indexer/db.js';
 import type { StandardIndexStatus } from './types.js';
 import { SqliteDatabase } from '../indexer/sqlite.js';
 
@@ -101,31 +102,24 @@ export interface StandardIndexFacts {
 }
 
 /**
- * Checks, read-only and without a custom index, that a file can serve as the standard index: a SQLite database
- * with every table the layered views require. Throws with the reason when it cannot, as `openLayeredIndex` would.
+ * Checks that a file can serve as the standard index by opening it exactly as the gateway does, over an empty
+ * custom index in a scratch folder that is removed afterwards. The file is only read. Throws the gateway's own
+ * error when it cannot be used (not SQLite, a missing table or column, a query that does not prepare).
  */
 export function inspectStandardIndex(standardDbPath: string): StandardIndexFacts {
-  const file = path.resolve(standardDbPath);
-  if (!fs.statSync(file).isFile()) throw new Error('The standard index path is not a file');
-  const db = new SqliteDatabase(file, { readOnly: true });
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-standard-check-'));
   try {
-    const tables = new Set(
-      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name)
-    );
-    for (const [table, spec] of Object.entries(LAYERS)) {
-      if (!spec.optional && !tables.has(table)) {
-        throw new Error(`The standard index has no ${table} table; it is not an index this version can read`);
-      }
+    const customFile = path.join(scratch, 'custom_index.db');
+    openDb(customFile).close();
+    const layered = openLayeredIndex(standardDbPath, readOnlyFileUri(customFile));
+    try {
+      const { objects, appVersion } = layered.status();
+      return { objects, appVersion };
+    } finally {
+      layered.close();
     }
-    const objects = (db.prepare('SELECT COUNT(*) AS count FROM ax_objects').get() as { count: number }).count;
-    let appVersion: string | null = null;
-    if (tables.has('ax_meta')) {
-      const row = db.prepare('SELECT value FROM ax_meta WHERE key = ?').get(META_KEYS.appVersion) as { value: string } | undefined;
-      appVersion = row?.value ?? null;
-    }
-    return { objects: Number(objects), appVersion };
   } finally {
-    db.close();
+    fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
 

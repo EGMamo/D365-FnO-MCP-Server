@@ -17,6 +17,7 @@ import {
   checkGateway, checkVisualStudioIntegration, doctorCommand, nextStep, runChecks, type CheckResult,
 } from '../src/cli/doctor.js';
 import { META_KEYS, setMeta, type Database } from '../src/indexer/db.js';
+import { SqliteDatabase } from '../src/indexer/sqlite.js';
 import { createHttpApp } from '../src/server/httpTransport.js';
 import { createStatusProvider, describeArtifact } from '../src/server/serverStatus.js';
 import { registerWorkspaceTools, type WorkspaceToolOptions } from '../src/tools/workspace.js';
@@ -381,6 +382,33 @@ describe('doctor next step', () => {
       expect(byName(checks, 'gateway-hosted')?.message).toBe(
         'local mode, no hosted server configured: custom models, over the standard index file for the tools that layer it'
       );
+    }, DOCTOR_TIMEOUT_MS);
+
+    it('fails an index whose tables lack a column the gateway prepares queries on', async () => {
+      const standardFile = path.join(fixture.root, 'incompatible-standard.db');
+      const seeded = seedDb([{ type: 'Table', name: 'CustTable' }]);
+      seeded.prepare('VACUUM INTO ?').run(standardFile);
+      seeded.close();
+      const raw = new SqliteDatabase(standardFile);
+      raw.exec('DROP TABLE ax_methods; CREATE TABLE ax_methods (id INTEGER PRIMARY KEY, object_id INTEGER)');
+      raw.close();
+      const checks = await localModeWith(standardFile);
+      expect(byName(checks, 'gateway-standard-index')).toMatchObject({ status: 'fail' });
+      expect(byName(checks, 'gateway-hosted')?.message).toContain('custom models only');
+    }, DOCTOR_TIMEOUT_MS);
+
+    it('warns on an empty but valid index and claims no standard objects, also when the hosted server is down', async () => {
+      const standardFile = path.join(fixture.root, 'empty-valid-standard.db');
+      const seeded = seedDb([]);
+      seeded.prepare('VACUUM INTO ?').run(standardFile);
+      seeded.close();
+      const checks = await localModeWith(standardFile);
+      expect(byName(checks, 'gateway-standard-index')).toMatchObject({ status: 'warn' });
+      expect(byName(checks, 'gateway-hosted')?.message).toContain('custom models only');
+      const outage = [...checks.filter((c) => c.name === 'gateway-standard-index'), { name: 'gateway-hosted-health', status: 'fail' as const, message: '' }];
+      const next = nextStep(outage, { D365_HOSTED_MCP_URL: 'https://hosted.example.com/mcp' });
+      expect(next).toContain('standard objects return when the hosted server is reachable');
+      expect(next).not.toContain('layer the standard index file');
     }, DOCTOR_TIMEOUT_MS);
 
     it('fails a standard index file the gateway cannot open, and claims no standard objects', async () => {
