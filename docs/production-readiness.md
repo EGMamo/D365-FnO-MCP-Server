@@ -96,6 +96,15 @@ their external dependencies.
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 
+- Real-metadata conformance (`tests/realCorpus.test.ts`, 2026-12-17): 77 Microsoft-authored AOT XML files and two
+  label files from the MIT-licensed FastTrack Implementation Assets repository, copied unchanged into
+  `tests/fixtures/real/fasttrack/` (source commit and license in its `NOTICE.md`). All 70 files of indexed types
+  (14 types: classes, tables, forms, form and menu extensions, EDTs, enums, menu items, a data entity, privileges, a
+  duty, a role and a role extension) index with no error, every class keeps the methods its XML declares, all 144
+  labels load, and the read tools answer with what the files define (table fields, a form-to-role security path,
+  form data sources, enum values, EDT, entity staging table, class hierarchy, `search_code`, `find_field_access`).
+  It is three small models, not the standard application: views, maps, table extensions, queries and services
+  are not in it, and scale is still measured only by the benchmark.
 - B1 partial: `AxTableExtension` (added fields, indexes, `extends` xref to the base table),
   `AxView` (fields, query tables) and `AxMap` (fields, mapped tables) are scanned, parsed, stored
   and exposed to tools that accept an indexed type. `create_table_extension` now rejects fields
