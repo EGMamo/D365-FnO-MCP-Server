@@ -118,17 +118,25 @@ describe('real metadata corpus (FastTrack, MIT)', () => {
     ]);
   });
 
-  it('reads every label of both label files, byte order mark and comments included', () => {
+  it('reads every label of both label files with its exact text, byte order mark and comments included', () => {
+    // Expected rows straight from the files: <FileId>.<language>.label.txt holds `Id=Text` lines, comments start with a space.
     const expected = fs.readdirSync(ROOT, { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.label.txt'))
-      .map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/^\uFEFF/, ''))
-      .flatMap((text) => text.split(/\r?\n/).filter((line) => /^[A-Za-z0-9_]+=/.test(line)));
-    const rows = db.prepare('SELECT label_id, language, value FROM ax_labels').all() as { label_id: string; language: string; value: string }[];
-    expect(rows).toHaveLength(expected.length);
-    expect(new Set(rows.map((r) => r.language))).toEqual(new Set(['en-US']));
+      .flatMap((f) => {
+        const [fileId, language] = path.basename(f).split('.');
+        const text = fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/^\uFEFF/, '');
+        return text.split(/\r?\n/)
+          .map((line) => /^([A-Za-z0-9_]+)=(.*)$/.exec(line))
+          .filter((m): m is RegExpExecArray => m !== null)
+          .map((m) => ({ label_id: `${fileId}:${m[1]}`, language, value: m[2].trim() }));
+      });
+    const order = (a: { label_id: string }, b: { label_id: string }) => (a.label_id < b.label_id ? -1 : a.label_id > b.label_id ? 1 : 0);
+    const rows = (db.prepare('SELECT label_id, language, value FROM ax_labels').all() as { label_id: string; language: string; value: string }[])
+      .map((r) => ({ label_id: r.label_id, language: r.language, value: r.value }));
+    expect(expected).toHaveLength(144);
+    expect(rows.sort(order)).toEqual(expected.sort(order));
     // The first label of a file follows the byte order mark; it must not keep it in its id.
     expect(rows.some((r) => r.label_id === 'CETM:NewLabel0')).toBe(true);
-    expect(rows.some((r) => r.label_id.includes('\uFEFF'))).toBe(false);
   });
 
   it('keeps every class method the XML declares, with its source', () => {

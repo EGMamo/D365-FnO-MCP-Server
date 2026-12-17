@@ -152,12 +152,15 @@ export function loadRealTemplates(root = REAL) {
 
 /**
  * Renames every object of the real corpus inside `xml` by appending `suffix`, so copies in different units are distinct
- * objects that still reference each other. Label references (`@CETM:Name`) and member names are left alone: a name is
- * only replaced where it is not part of a longer identifier, a label id or a dotted member.
+ * objects that still reference each other, static calls (`Name::method`) included. Label references (`@CETM:Name`) and
+ * member names are left alone: a name is only replaced where it is not part of a longer identifier, a label id or a
+ * dotted member.
  */
 function renamer(names) {
   const sorted = [...new Set(names)].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
-  const pattern = new RegExp(`(?<![\\w@.])(${sorted.map(escapeRegExp).join('|')})(?![\\w:])`, 'g');
+  // Not after a word character, `@` (a label file id) or `.` (a member); not before a word character or a single `:`
+  // (a label id). `Name::member` (a static call or enum value) is renamed.
+  const pattern = new RegExp(`(?<![\\w@.])(${sorted.map(escapeRegExp).join('|')})(?!\\w)(?!:(?!:))`, 'g');
   return (xml, suffix) => xml.replace(pattern, `$1${suffix}`);
 }
 
@@ -227,9 +230,13 @@ function fillerFiles(plan, rename, pool, unit, tally) {
   return plan.slots.map(({ template, fixture, copy }) => {
     const suffix = `_B${unit}${copy ? `x${copy}` : ''}`;
     if (fixture) {
+      // References point at the unit's probe objects (Bench<unit>Table exists); only the object's own name is made
+      // unique, so the copy keeps a working relationship to a real table.
       const [, folder, xml] = fixture;
-      const content = xml.replace(/Sample(?=[A-Z])/g, `Fill${unit}x${copy}`);
-      return { folder, name: content.match(/<Name>([^<]+)<\/Name>/)[1], content };
+      const bench = xml.replace(/Sample(?=[A-Z])/g, `Bench${unit}`);
+      const own = bench.match(/<Name>([^<]+)<\/Name>/)[1];
+      const name = own.replace(`Bench${unit}`, `Fill${unit}x${copy}`);
+      return { folder, name, content: bench.replace(`<Name>${own}</Name>`, `<Name>${name}</Name>`) };
     }
     let content = rename(template.xml, suffix);
     const target = plan.targets[template.folder];
