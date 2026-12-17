@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changeLabelFile, changeObjectFile, generateCorpus } from './corpus.mjs';
@@ -47,7 +48,9 @@ export function readProfile(file) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (raw.harness !== 'sdk-cost' || !Array.isArray(raw.inventory)) throw new Error(`${file} is not an npm run bench:sdk result.`);
   const byType = {};
-  for (const folder of raw.inventory) {
+  // With a build, only the built folder (build.folderIndex) is the reference calibrate() compares with; use it alone.
+  const folders = raw.build ? [raw.inventory[raw.build.folderIndex ?? 0]].filter(Boolean) : raw.inventory;
+  for (const folder of folders) {
     for (const [type, v] of Object.entries(folder.byType ?? {})) {
       const t = (byType[type] ??= { files: 0, bytes: 0 });
       t.files += v.files;
@@ -58,7 +61,10 @@ export function readProfile(file) {
   delete byType.Label;
   const objectFiles = Object.values(byType).reduce((sum, v) => sum + v.files, 0);
   const objectBytes = Object.values(byType).reduce((sum, v) => sum + v.bytes, 0);
-  return { byType, objectFiles, objectBytes, labelBytes: labels.bytes, applicationVersion: raw.source?.applicationVersion ?? null };
+  // What identifies the profile for comparisons: its counts and sizes, not the file's name.
+  const canonical = JSON.stringify([Object.keys(byType).sort().map((t) => [t, byType[t].files, byType[t].bytes]), labels.bytes]);
+  const signature = createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+  return { byType, objectFiles, objectBytes, labelBytes: labels.bytes, signature, applicationVersion: raw.source?.applicationVersion ?? null };
 }
 
 export function parseArgs(argv) {
@@ -369,7 +375,9 @@ async function main() {
         cpu: os.cpus()[0]?.model ?? 'unknown', cpus: os.cpus().length, memoryGiB: round(os.totalmem() / 2 ** 30, 1),
       },
       corpus: {
-        requested: { objects: opts.objects, labels: opts.labels, ...(opts.profile ? { profile: path.basename(opts.profile) } : {}) },
+        // `requested` decides whether two runs are comparable, so the profile enters it by content, not by file name.
+        requested: { objects: opts.objects, labels: opts.labels, ...(profile ? { profile: profile.signature } : {}) },
+        ...(opts.profile ? { profileFile: path.basename(opts.profile) } : {}),
         kind: 'real-shaped',
         units: corpus.units, objectsPerUnit: corpus.objectsPerUnit, objectFiles: corpus.objectFiles, objectBytes: corpus.objectBytes,
         byType: corpus.byType, packages: corpus.packages,
