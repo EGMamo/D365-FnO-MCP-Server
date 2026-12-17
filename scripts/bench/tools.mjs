@@ -14,30 +14,73 @@ const load = (dist, rel) => import(pathToFileURL(path.join(dist, rel)).href);
 
 /**
  * The 12 most-called tools (docs/plan-performance-features-intelligence.md, A1), plus search_code, and the arguments
- * each is called with. `probe` comes from the corpus; `i` varies a call so repeated calls do not
- * all hit one cached page.
+ * each is called with, then the hit-path probes. `probe` comes from the corpus; `i` varies a call so repeated calls do
+ * not all hit one cached page.
+ *
+ * `expect` says whether a call should find something. Several of the original probes time the miss path on purpose (a
+ * label text nothing holds reads every candidate row), so their figures are the cost of "no result", not of a typical
+ * answer. The `hit` probes ask for objects and text that exist, on the real-shaped objects of the corpus, so the bench
+ * also reports what a found answer costs and how big it is. run.mjs counts the calls whose answer was empty.
  */
 export function toolCalls(probe, units, packages = Math.max(1, Math.ceil(units / 250))) {
   const unit = (i) => (probe.unit + i * 37) % units;
-  return [
-    ['search_symbols', (i) => ({ query: `Bench${unit(i)}Tab` })],
-    ['get_table_schema', (i) => ({ tableName: `Bench${unit(i)}Table` })],
+  const real = (type, i) => (probe.real?.[type] ? `${probe.real[type]}_B${unit(i)}` : null);
+  const calls = [
+    // A name prefix: one probe table matches.
+    ['search_symbols', 'hit', (i) => ({ query: `Bench${unit(i)}Tab` })],
+    ['get_table_schema', 'hit', (i) => ({ tableName: `Bench${unit(i)}Table` })],
     // A text no label holds: the substring scan reads every row. A text that matches stops at `limit`
     // after a share of the rows that depends on the order the scan inserted the label files in, which
     // varies between runs, so its timing would too.
-    ['search_labels', (i) => ({ query: 'Unmatched label text', ...(i % 2 ? { language: 'en-US' } : {}) })],
-    ['find_security_path', (i) => ({ objectType: 'Form', objectName: `Bench${unit(i)}Form` })],
-    ['get_security_object flatten', (i) => ({ type: 'Role', name: `Bench${unit(i)}ClerkRole`, flatten: true })],
-    ['check_entity_odata_readiness', (i) => ({ entityName: `Bench${unit(i)}Entity` })],
-    ['find_field_access', () => ({ table: probe.hotTable, field: 'AccountNum' })],
-    ['find_usages', (i) => ({ name: i % 2 ? probe.hotTable : `Bench${unit(i)}Table`, type: 'Table' })],
-    ['search_release_plans', (i) => ({ query: ['ledger', 'warehouse', 'approval workflow'][i % 3] })],
-    ['get_task_guidance', () => ({ task: 'Add a batch job that posts vendor invoice journals and sends a workflow approval.' })],
-    ['list_objects', (i) => ({ type: 'Table', package: `BenchPkg${i % packages}`, offset: (i % 5) * 50 })],
-    ['get_index_stats', () => ({})],
+    ['search_labels', 'miss', (i) => ({ query: 'Unmatched label text', ...(i % 2 ? { language: 'en-US' } : {}) })],
+    ['find_security_path', 'hit', (i) => ({ objectType: 'Form', objectName: `Bench${unit(i)}Form` })],
+    ['get_security_object flatten', 'hit', (i) => ({ type: 'Role', name: `Bench${unit(i)}ClerkRole`, flatten: true })],
+    ['check_entity_odata_readiness', 'hit', (i) => ({ entityName: `Bench${unit(i)}Entity` })],
+    ['find_field_access', 'hit', () => ({ table: probe.hotTable, field: 'AccountNum' })],
+    ['find_usages', 'hit', (i) => ({ name: i % 2 ? probe.hotTable : `Bench${unit(i)}Table`, type: 'Table' })],
+    ['search_release_plans', 'hit', (i) => ({ query: ['ledger', 'warehouse', 'approval workflow'][i % 3] })],
+    ['get_task_guidance', 'hit', () => ({ task: 'Add a batch job that posts vendor invoice journals and sends a workflow approval.' })],
+    // Full packages only (the last one may hold a single unit), and offsets a full package's tables always reach.
+    ['list_objects', 'hit', (i) => (packages > 1
+      ? { type: 'Table', package: `BenchPkg${i % (packages - 1)}`, offset: (i % 4) * 25 }
+      : { type: 'Table', package: 'BenchPkg0', offset: 0 })],
+    ['get_index_stats', 'hit', () => ({})],
     // Wave 3: a text every class mentions (the hot table field), first page of matches.
-    ['search_code', () => ({ query: 'hot.AccountNum' })],
-  ].map(([label, args]) => ({ label, tool: label.split(' ')[0], args }));
+    ['search_code', 'hit', () => ({ query: 'hot.AccountNum' })],
+    // Hit path on real-shaped objects (review QW2).
+    ['search_symbols hit', 'hit', (i) => ({ query: real('Table', i) })],
+    ['search_labels hit', 'hit', (i) => ({ query: ['invoice', 'posting', 'warehouse'][i % 3], language: 'en-US' })],
+    ['get_table_schema real', 'hit', (i) => ({ tableName: real('Table', i) })],
+    ['find_security_path real', 'hit', (i) => ({ objectType: 'Form', objectName: real('Form', i) })],
+    ['get_class_hierarchy real', 'hit', (i) => ({ className: real('Class', i) })],
+  ];
+  return calls
+    // A corpus without real-shaped objects of a type (an older corpus, or a profile without it) skips that probe.
+    .filter(([, , args]) => !Object.values(args(0)).includes(null))
+    .map(([label, expect, args]) => ({ label, tool: label.split(' ')[0], expect, args }));
+}
+
+/**
+ * True when a tool answer holds no result: an empty list, an object whose result list is empty, or a plain "not found"
+ * text. Used to count the calls of a `hit` probe that came back empty, which would make its timing a miss timing.
+ */
+export function isEmptyAnswer(text) {
+  const trimmed = text.trim();
+  if (trimmed === '' || trimmed === '[]' || trimmed === '{}') return true;
+  // A short plain-text refusal ("No labels found", "Method x not found in Y."); JSON answers are checked below.
+  if (!/^[[{]/.test(trimmed) && trimmed.length < 300 && /^no |\bnot found\b/i.test(trimmed)) return true;
+  try {
+    const json = JSON.parse(trimmed);
+    if (Array.isArray(json)) return json.length === 0;
+    for (const key of ['matches', 'items', 'results', 'paths', 'usages']) {
+      const v = json?.[key];
+      if (Array.isArray(v)) return v.length === 0;
+      if (Array.isArray(v?.items)) return v.items.length === 0;
+    }
+  } catch {
+    // Plain text with content.
+  }
+  return false;
 }
 
 /** Opens the index read-only, registers the read-only tools and returns a connected client. */
