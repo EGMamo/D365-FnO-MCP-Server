@@ -303,11 +303,16 @@ async function measureConcurrency(dist, dbFile, corpus, opts) {
       const listed = new Set((await clients[0].listTools()).tools.map((t) => t.name));
       const usable = cheap.filter((p) => listed.has(p.tool));
       if (usable.length === 0) break;
-      // A failed call (isError) answers fast and would make a phase look healthy, so failures are counted per phase.
+      // A failed call (isError) or an empty answer from a hit probe answers fast and would make a phase look healthy,
+      // so both count as failures per phase.
       let failure = null;
       const callOn = async (client, probe, i) => {
         const result = await client.callTool({ name: probe.tool, arguments: probe.args(i) });
-        if (result.isError) failure ??= `${probe.label}: ${(result.content ?? []).map((c) => c.text ?? '').join('').slice(0, 200)}`;
+        const empty = !result.isError && probe.expect === 'hit' && isEmptyAnswer(result.content?.[0]?.text ?? '');
+        if (result.isError || empty) {
+          failure ??= `${probe.label}: ${empty ? 'empty answer from a hit probe' : (result.content ?? []).map((c) => c.text ?? '').join('').slice(0, 200)}`;
+          return { ...result, isError: true };
+        }
         return result;
       };
       for (const [n, client] of clients.entries()) await callOn(client, usable[n % usable.length], n);
