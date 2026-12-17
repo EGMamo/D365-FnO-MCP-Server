@@ -114,9 +114,19 @@ export function resolveSdkRoots(opts, configDir = xppConfigDir(), exists = fs.ex
     throw new Error(`Several metadata configurations; pick one with --xppconfig <name>: ${files.map((f) => f.replace(/\.json$/i, '')).join(', ')}`);
   }
   const config = readXppConfig(path.join(configDir, chosen));
-  // Compared by real path, so a reference folder that is a link or junction to the custom folder is excluded too.
+  // Compared by real path, so a reference folder that is a link or junction to the custom folder is excluded too. A
+  // reference that is the custom folder or inside it is dropped; one that contains it would pull custom models into the
+  // scan, so the run stops and asks for --path instead.
   const custom = config.modelStore ? canonicalPath(config.modelStore) : null;
-  const roots = config.referencePaths.filter((p) => !(custom && canonicalPath(p) === custom));
+  const inside = (child, parent) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+  const roots = config.referencePaths.filter((p) => !(custom && inside(canonicalPath(p), custom)));
+  const containing = custom ? roots.filter((p) => inside(custom, canonicalPath(p))) : [];
+  if (containing.length) {
+    throw new Error(
+      `Reference folder ${containing.join(', ')} contains the custom metadata folder, so a scan would read custom models. ` +
+        'Pass the standard SDK folder with --path.',
+    );
+  }
   if (!roots.length) throw new Error(`Configuration ${config.name} lists no reference metadata folder. Pass --path.`);
   const missing = roots.filter((p) => !exists(p));
   if (missing.length) {
@@ -190,6 +200,7 @@ async function main() {
     // buildIndex indexes one packages root per database (a second root would look like deletions), so the build
     // covers the first reference folder: the downloaded PackagesLocalDirectory. Others are only inventoried.
     const root = roots[0];
+    if (roots.length > 1) log(`--build covers folder 1 of ${roots.length} only (build.folderIndex 0); the others are inventoried, not built`);
     // Always a new, empty folder (under --workdir when given), so a run never reuses or overwrites an earlier index.
     if (opts.workdir) fs.mkdirSync(opts.workdir, { recursive: true });
     const work = fs.mkdtempSync(path.join(opts.workdir ?? os.tmpdir(), 'd365-sdk-cost-'));
@@ -209,7 +220,9 @@ async function main() {
       const fullMs = performance.now() - t;
       const cpu = process.cpuUsage(cpu0);
       const dbBytes = ['', '-wal'].reduce((s, x) => s + (fs.existsSync(dbFile + x) ? fs.statSync(dbFile + x).size : 0), 0);
-      log(`full build ${round(fullMs / 1000)} s, CPU ${round((cpu.user + cpu.system) / 1e6)} s, peak RSS ${peakRssMiB()} MiB, index ${mib(dbBytes)} MiB, ${stats.errors} errors`);
+      // Read now: the process-wide peak would otherwise include the rerun and the snapshot.
+      const buildPeakRssMiB = peakRssMiB();
+      log(`full build ${round(fullMs / 1000)} s, CPU ${round((cpu.user + cpu.system) / 1e6)} s, peak RSS ${buildPeakRssMiB} MiB, index ${mib(dbBytes)} MiB, ${stats.errors} errors`);
 
       t = performance.now();
       const db2 = mod.db.openDb(dbFile);
@@ -231,7 +244,11 @@ async function main() {
       build = {
         fullMs: Math.round(fullMs),
         cpuMs: Math.round((cpu.user + cpu.system) / 1000),
-        peakRssMiB: peakRssMiB(),
+        // Which inventory entry the build covers (0-based), and how many folders were found.
+        folderIndex: 0,
+        folders: roots.length,
+        peakRssMiB: buildPeakRssMiB,
+        peakRssWithSnapshotMiB: peakRssMiB(),
         workingIndexBytes: dbBytes,
         noopMs: Math.round(noopMs),
         bundleBytes,
