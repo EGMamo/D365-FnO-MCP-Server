@@ -161,7 +161,24 @@ function renamer(names) {
   // Not after a word character, `@` (a label file id) or `.` (a member); not before a word character or a single `:`
   // (a label id). `Name::member` (a static call or enum value) is renamed.
   const pattern = new RegExp(`(?<![\\w@.])(${sorted.map(escapeRegExp).join('|')})(?!\\w)(?!:(?!:))`, 'g');
-  return (xml, suffix) => xml.replace(pattern, `$1${suffix}`);
+  // `suffix` is a string, or a function of the referenced name (so a reference can point at a copy that exists).
+  return (xml, suffix) => xml.replace(pattern, (_, name) => name + (typeof suffix === 'function' ? suffix(name) : suffix));
+}
+
+/** Copies per unit of each real name, the smallest over the types that share it (a form and its menu item may). */
+function copiesByName(plan) {
+  const perType = new Map();
+  for (const { template, copy } of plan.slots) {
+    if (!template) continue;
+    const key = `${template.type}\0${template.name}`;
+    perType.set(key, Math.max(perType.get(key) ?? 0, copy + 1));
+  }
+  const out = new Map();
+  for (const [key, count] of perType) {
+    const name = key.split('\0')[1];
+    out.set(name, Math.min(out.get(name) ?? Infinity, count));
+  }
+  return out;
 }
 
 /** Every `<Method>` block of the real classes, renamed by the caller; padding draws from them in order. */
@@ -238,7 +255,17 @@ function fillerFiles(plan, rename, pool, unit, tally) {
       const name = own.replace(`Bench${unit}`, `Fill${unit}x${copy}`);
       return { folder, name, content: bench.replace(`<Name>${own}</Name>`, `<Name>${name}</Name>`) };
     }
-    let content = rename(template.xml, suffix);
+    // A reference goes to the same copy of its target when the unit has that copy, else to copy 0, which always exists:
+    // a profile can plan four copies of a table but one of the EDT it uses. The object's own name keeps its own suffix.
+    const refSuffix = (name) => {
+      const k = copy < (plan.copies.get(name) ?? 1) ? copy : 0;
+      return `_B${unit}${k ? `x${k}` : ''}`;
+    };
+    let content = rename(template.xml, refSuffix);
+    const ownRef = template.name + refSuffix(template.name);
+    if (ownRef !== template.name + suffix) {
+      content = content.replace(`<Name>${ownRef}</Name>`, `<Name>${template.name}${suffix}</Name>`);
+    }
     const target = plan.targets[template.folder];
     const t = (tally[template.folder] ??= { files: 0, bytes: 0 });
     if (target && PADDABLE.has(template.folder)) {
@@ -285,6 +312,7 @@ export function generateCorpus(root, { objects, labels, profile = null }) {
   const templates = TEMPLATES.map(([file, folder]) => [file, folder, fs.readFileSync(path.join(FIXTURES, file), 'utf8')]);
   const real = loadRealTemplates();
   const plan = planUnit(real, profile, templates);
+  plan.copies = copiesByName(plan);
   const rename = renamer(real.map((t) => t.name));
   const pool = methodPool(real).map((m) => rename(m, '_Pad'));
   const perUnit = PROBE_OBJECTS_PER_UNIT + plan.slots.length;
