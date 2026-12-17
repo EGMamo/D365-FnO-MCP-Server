@@ -93,6 +93,31 @@ their external dependencies.
   `D365_SNAPSHOT_DROP_RAW_XML=1`), working index 1,095 to 1,108 MiB; both ceilings hold. Full build 12.3 s to
   11.6 s, no-op 0.96 s to 0.91 s. The synthetic corpus has small methods: a real SDK's method source and its trigram
   index are a larger share of the bundle; measure before turning the XML drop on or off for a hosted profile.
+- Real-shaped benchmark corpus (review QW2, 2026-12-17). The old corpus repeated the 0.6 KB parser fixtures, about
+  eight times smaller than real metadata, so every size figure above understates a real install. Each unit of
+  `scripts/bench/corpus.mjs` now holds the 12 probe objects plus the 70 real files of `tests/fixtures/real/fasttrack`,
+  renamed per unit: 4.1 KB a file on average, real method bodies and property sets. `--profile <sdk-cost.json>` makes
+  the corpus follow a real SDK's type mix, average file size (padding classes, tables and forms with real methods) and
+  label volume; `node scripts/bench/compare.mjs --calibrate <sdk-cost.json> <bench.json>` then checks the corpus is
+  within 25% of the SDK on average file size and on index and bundle bytes per byte of object XML. `--scale sdk` runs
+  300,000 objects. Measured on a 4-core cloud VM (Node 24, 2026-12-17; JSON in the project's `bench/` files):
+
+  | Corpus | Full build | No-op | One label file | One object file | Bundle (XML dropped) | Working index |
+  |---|---:|---:|---:|---:|---:|---:|
+  | 50,000 objects / 2M labels | 43.5 s | 2.7 s | 4.0 s | 2.7 s | 741 MiB (549 MiB) | 1,312 MiB |
+  | 300,000 objects / 2M labels | 191 s | 13.6 s | 16.7 s | 15.8 s | 3,131 MiB (1,976 MiB) | 3,804 MiB |
+
+  At 300,000 objects the slowest tools are `find_field_access` (p50 51 ms), `search_code` (20 ms) and
+  `check_entity_odata_readiness` (11 ms); every other measured tool is under 3 ms p50. These probes still time
+  mostly misses; hit-path probes are a separate change. With `--profile` set to the 280,000-file real-shaped `bench:sdk`
+  run (PR #133), a 50,000-object corpus lands within 2% of it on all three calibration figures. That reference is
+  itself built from the FastTrack files, so the real check is still open: it needs `npm run bench:sdk -- --build`
+  on a real UDE download.
+
+  The hard ceilings for the 50,000 / 2M run moved from 700 MiB bundle and 1.6 GiB working index (set on the small
+  corpus) to 850 MiB and 1.5 GiB, about 15% above the new measurement. They guard against growth only. A full
+  standard application makes a bundle of about 3 GB, more than the old 700 MiB figure assumed for the 4 GB P0v3
+  hosted plan; whether that plan's disk and memory hold it is not measured here.
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 

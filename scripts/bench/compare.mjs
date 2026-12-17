@@ -2,6 +2,7 @@
  * Compares two A1 benchmark results (scripts/bench/run.mjs output) and lists regressions.
  *
  *   node scripts/bench/compare.mjs <baseline.json> <current.json> [--threshold 0.25] [--markdown out.md]
+ *   node scripts/bench/compare.mjs --calibrate <sdk-cost.json> <bench.json>
  *
  * Exits 1 when a metric is more than `threshold` worse than the baseline AND worse by more than the
  * metric's noise floor (FLOORS): a 0.05 ms lookup that becomes 0.07 ms is +40% but is timer noise on a
@@ -16,15 +17,20 @@ import { pathToFileURL } from 'node:url';
 export const FLOORS = { ms: 0.5, index_ms: 250, bytes: 256 * 1024 };
 
 /**
- * Hard ceilings for the full-size corpus (50,000 objects / 2,000,000 labels), sized for the 4 GB P0v3 hosted profile.
- * A run of that corpus fails on any of them whatever its baseline says: a slow creep of +20% a release would pass the
- * regression gate forever. Other corpus sizes are not checked against them.
+ * Hard ceilings for the full-size corpus (50,000 objects / 2,000,000 labels). A run of that corpus fails on any of them
+ * whatever its baseline says: a slow creep of +20% a release would pass the regression gate forever. Other corpus sizes
+ * are not checked against them.
+ *
+ * Re-set on 2026-12-17 when the corpus became real-shaped (files the size of real metadata instead of 0.6 KB
+ * fixtures): that run measured a 741 MiB bundle and a 1,312 MiB working index, and the ceilings sit about 15% above.
+ * They guard against growth; they no longer claim that a full standard application fits a given hosted plan. A real
+ * SDK of about 280,000 files makes a bundle of about 3 GB (npm run bench:sdk), so hosted sizing is a separate question.
  */
 export const CEILINGS = {
   corpus: { objects: 50_000, labels: 2_000_000 },
   metrics: {
-    'bundle.bytes': 700 * 1024 * 1024,
-    'bundle.working_index_bytes': 1.6 * 1024 * 1024 * 1024,
+    'bundle.bytes': 850 * 1024 * 1024,
+    'bundle.working_index_bytes': 1.5 * 1024 * 1024 * 1024,
   },
 };
 
@@ -67,9 +73,53 @@ export function compareResults(baseline, current, threshold = 0.25) {
   return { threshold, sameCorpus, rows, regressions: rows.filter((r) => r.regression) };
 }
 
+/**
+ * How close a benchmark corpus is to a real SDK (review step 2: within 25% on file size, index size and bundle size).
+ * `sdkCost` is an `npm run bench:sdk -- --build` result, `bench` a run.mjs result, ideally made with
+ * `--profile <that sdk-cost.json>`. The SDK and the corpus differ in size, so index and bundle are compared per byte of
+ * object XML, which carries over between sizes; the average file size is compared directly.
+ */
+export function calibrate(sdkCost, bench, tolerance = 0.25) {
+  const objects = { files: 0, bytes: 0 };
+  for (const folder of sdkCost.inventory ?? []) {
+    for (const [type, v] of Object.entries(folder.byType ?? {})) {
+      if (type === 'Label') continue;
+      objects.files += v.files;
+      objects.bytes += v.bytes;
+    }
+  }
+  const build = sdkCost.build ?? null;
+  const corpus = bench.corpus ?? {};
+  const row = (name, sdk, current) => {
+    if (!sdk || !current) return { name, sdk: sdk ?? null, bench: current ?? null, change: null, within: false };
+    const change = (current - sdk) / sdk;
+    return { name, sdk, bench: current, change, within: Math.abs(change) <= tolerance };
+  };
+  const rows = [
+    row('average object file bytes', objects.files ? objects.bytes / objects.files : null,
+      corpus.objectFiles ? corpus.objectBytes / corpus.objectFiles : null),
+    row('working index bytes per object byte', build && objects.bytes ? build.workingIndexBytes / objects.bytes : null,
+      corpus.objectBytes ? bench.bundle?.workingIndexBytes / corpus.objectBytes : null),
+    row('bundle bytes per object byte', build && objects.bytes ? build.bundleBytes / objects.bytes : null,
+      corpus.objectBytes ? bench.bundle?.bytes / corpus.objectBytes : null),
+  ];
+  return { tolerance, rows, within: rows.every((r) => r.within) };
+}
+
+export function calibrationMarkdown(result) {
+  const num = (v) => (v === null ? '—' : v >= 100 ? Math.round(v).toLocaleString('en-US') : v.toFixed(2));
+  const lines = result.rows.map((r) =>
+    `| ${r.name} | ${num(r.sdk)} | ${num(r.bench)} | ${r.change === null ? '—' : `${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)}%`} | ${r.within ? 'ok' : '**off**'} |`);
+  const head = result.within
+    ? `The corpus is within ${result.tolerance * 100}% of the SDK on every figure.`
+    : `**The corpus is more than ${result.tolerance * 100}% off the SDK on at least one figure** (or the SDK run has no build).`;
+  return `${head}\n\n| Figure | SDK | Corpus | Difference | |\n|---|---:|---:|---:|---|\n${lines.join('\n')}\n`;
+}
+
 function fmt(value, unit) {
   if (value === null) return '—';
   if (unit === 'bytes') return `${(value / 1024 / 1024).toFixed(2)} MiB`;
+  if (unit === 'ratio') return `${value.toFixed(2)}x`;
   return unit === 'index_ms' ? `${Math.round(value)} ms` : `${value.toFixed(3)} ms`;
 }
 
@@ -91,6 +141,17 @@ export function toMarkdown(result) {
 }
 
 function main(argv) {
+  if (argv[0] === '--calibrate') {
+    if (argv.length !== 3) {
+      console.error('Usage: node scripts/bench/compare.mjs --calibrate <sdk-cost.json> <bench.json>');
+      process.exit(2);
+    }
+    const [sdkCost, bench] = argv.slice(1).map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
+    const result = calibrate(sdkCost, bench);
+    console.log(calibrationMarkdown(result));
+    if (!result.within) process.exitCode = 1;
+    return;
+  }
   const files = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
   const opt = (name) => {
     const i = argv.indexOf(`--${name}`);
