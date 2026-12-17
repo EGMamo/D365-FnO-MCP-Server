@@ -266,6 +266,10 @@ describe('doctor next step', () => {
     // (1a) only the hosted server is down: the gateway still runs, so say that rather than a bare "fix it".
     ['the gateway when only the hosted server cannot be reached', [check('serve-checks'), check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'warn')], hosted,
       'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
+    ['the gateway when the hosted /health and the key check both fail', [check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'fail')], hosted,
+      'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) for local mode, then run `d365-fno-mcp-server doctor` again.'],
+    ['the plain failure when only /health is refused and the key works', [check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key')], hosted,
+      'Next: fix the failed checks above (gateway-hosted-health), then run `d365-fno-mcp-server doctor` again.'],
     ['every failure when the hosted server is down along with something else', [check('gateway-config'), check('gateway-custom-dir', 'fail'), check('gateway-hosted-health', 'fail')], hosted,
       'Next: fix the failed checks above (gateway-custom-dir, gateway-hosted-health), then run `d365-fno-mcp-server doctor` again.'],
     ['failures before a hosted server that is still starting', [check('gateway-config'), check('gateway-hosted-health', 'warn'), check('api-keys', 'fail')], { ...local, ...hosted },
@@ -601,7 +605,7 @@ describe('gateway doctor checks', () => {
     expect(byName(checks, 'gateway-hosted-key')?.message).toContain('Not checked');
   }, DOCTOR_TIMEOUT_MS);
 
-  it('says the server is not running when the host answers /health with a platform page', async () => {
+  it('names a stopped App Service when the host answers /health with an HTML 403, and still checks the key', async () => {
     await hosted.stop();
     // What a stopped Azure App Service (or one whose subscription is disabled) sends: an HTML 403, not this server's JSON.
     const platform = createServer((_req, res) => {
@@ -615,8 +619,9 @@ describe('gateway doctor checks', () => {
       expect(health).toMatchObject({ status: 'fail' });
       expect(health?.message).toContain('HTTP 403 and a page that is not this server\'s');
       expect(health?.message).toContain('subscription is disabled');
-      expect(byName(checks, 'gateway-hosted-key')).toMatchObject({ status: 'warn' });
-      expect(byName(checks, 'gateway-hosted-key')?.message).toContain('Not checked');
+      // The key check still runs (a proxy might refuse only /health); against a stopped app it fails too.
+      expect(byName(checks, 'gateway-hosted-key')).toMatchObject({ status: 'fail' });
+      expect(nextStep(checks, gatewayEnv())).toContain('still starts and answers your custom models');
     } finally {
       await new Promise<void>((resolve) => platform.close(() => resolve()));
     }
