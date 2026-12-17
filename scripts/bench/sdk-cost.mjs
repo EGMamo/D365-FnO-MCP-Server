@@ -14,8 +14,8 @@
  *
  * It only reads the SDK folder. The custom metadata folder (ModelStoreFolder) is never scanned, and the scan is
  * confined: a package folder that is a link to somewhere else (how custom models get mapped in) is skipped. With
- * --build it writes a throwaway index and bundle into --workdir (default: a new temporary folder, deleted afterwards
- * unless --keep). The JSON holds counts, sizes and timings, and no paths or object names, so it can be shared.
+ * --build it writes a throwaway index and bundle into a new folder under --workdir (default: the temporary folder),
+ * deleted afterwards unless --keep. The JSON holds counts, sizes and timings, and no paths or object names, so it can be shared.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -53,6 +53,26 @@ export function xppConfigDir(env = process.env) {
   return env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Microsoft', 'Dynamics365', 'XPPConfig') : null;
 }
 
+/**
+ * The application version in a configuration file name: <name>__<version>, which Visual Studio can also write with
+ * three underscores. Null when the part after the last separator is not a dotted version (the VS extension's rule).
+ */
+export function configVersion(fileName) {
+  const m = /__+(\d+(?:\.\d+)+)$/.exec(fileName);
+  return m ? m[1] : null;
+}
+
+/** Real path when it resolves, else the absolute path; lower-cased on Windows and macOS, whose file systems ignore case. */
+export function canonicalPath(p, realpath = fs.realpathSync.native) {
+  let out;
+  try {
+    out = realpath(p);
+  } catch {
+    out = path.resolve(p);
+  }
+  return process.platform === 'win32' || process.platform === 'darwin' ? out.toLowerCase() : out;
+}
+
 /** Reads one configuration file into the fields this script needs. Tolerates a UTF-8 byte order mark. */
 export function readXppConfig(file) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -62,8 +82,7 @@ export function readXppConfig(file) {
   const name = path.basename(file, '.json');
   return {
     name,
-    // Configuration files are named <name>___<application version>.
-    applicationVersion: name.includes('___') ? name.split('___').pop() : null,
+    applicationVersion: configVersion(name),
     referencePaths: refs.length ? refs : framework ? [framework] : [],
     modelStore: text(raw.ModelStoreFolder) ?? text(raw.DebugSourceFolder),
   };
@@ -95,8 +114,9 @@ export function resolveSdkRoots(opts, configDir = xppConfigDir(), exists = fs.ex
     throw new Error(`Several metadata configurations; pick one with --xppconfig <name>: ${files.map((f) => f.replace(/\.json$/i, '')).join(', ')}`);
   }
   const config = readXppConfig(path.join(configDir, chosen));
-  const sameFolder = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
-  const roots = config.referencePaths.filter((p) => !(config.modelStore && sameFolder(p, config.modelStore)));
+  // Compared by real path, so a reference folder that is a link or junction to the custom folder is excluded too.
+  const custom = config.modelStore ? canonicalPath(config.modelStore) : null;
+  const roots = config.referencePaths.filter((p) => !(custom && canonicalPath(p) === custom));
   if (!roots.length) throw new Error(`Configuration ${config.name} lists no reference metadata folder. Pass --path.`);
   const missing = roots.filter((p) => !exists(p));
   if (missing.length) {
@@ -170,7 +190,9 @@ async function main() {
     // buildIndex indexes one packages root per database (a second root would look like deletions), so the build
     // covers the first reference folder: the downloaded PackagesLocalDirectory. Others are only inventoried.
     const root = roots[0];
-    const work = opts.workdir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'd365-sdk-cost-'));
+    // Always a new, empty folder (under --workdir when given), so a run never reuses or overwrites an earlier index.
+    if (opts.workdir) fs.mkdirSync(opts.workdir, { recursive: true });
+    const work = fs.mkdtempSync(path.join(opts.workdir ?? os.tmpdir(), 'd365-sdk-cost-'));
     const dbFile = path.join(work, 'index.db');
     const bundleFile = path.join(work, 'bundle.db');
     try {
@@ -218,7 +240,7 @@ async function main() {
         noopStats: { added: noopStats.added, updated: noopStats.updated, skipped: noopStats.skipped, deleted: noopStats.deleted },
       };
     } finally {
-      if (!opts.keep && !opts.workdir) fs.rmSync(work, { recursive: true, force: true });
+      if (!opts.keep) fs.rmSync(work, { recursive: true, force: true });
     }
   }
 
