@@ -8,10 +8,16 @@ import { openDb } from '../src/indexer/db.js';
 import * as corpusModule from '../scripts/bench/corpus.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import * as compareModule from '../scripts/bench/compare.mjs';
+// @ts-expect-error plain ESM script without type declarations
+import * as runModule from '../scripts/bench/run.mjs';
 
 interface Corpus {
   units: number;
+  objectsPerUnit: number;
   objectFiles: number;
+  objectBytes: number;
+  byType: Record<string, { files: number; bytes: number }>;
+  profileUnsupported: string[];
   labelFiles: number;
   labelRows: number;
   probe: Record<string, string | number>;
@@ -21,14 +27,20 @@ interface Metric { value: number; unit: string; gate?: boolean }
 interface BenchResult { corpus: { requested: { objects: number; labels: number } }; metrics: Record<string, Metric> }
 interface Comparison { sameCorpus: boolean; regressions: { name: string }[]; rows: { name: string; regression: boolean }[] }
 
+interface Profile { byType: Record<string, { files: number; bytes: number }> }
+const run = runModule as {
+  parseArgs(argv: string[]): { objects: number; labels: number; scale?: string; profile?: string; labelsGiven: boolean };
+  readProfile(file: string): Profile & { objectFiles: number; objectBytes: number; labelBytes: number };
+};
 const corpus = corpusModule as {
-  OBJECTS_PER_UNIT: number;
-  generateCorpus(root: string, options: { objects: number; labels: number }): Corpus;
+  PROBE_OBJECTS_PER_UNIT: number;
+  generateCorpus(root: string, options: { objects: number; labels: number; profile?: Profile | null }): Corpus;
   changeLabelFile(target: Corpus['changeTargets']['label'], revision: number): void;
 };
 const compare = compareModule as {
   compareResults(baseline: BenchResult, current: BenchResult, threshold?: number): Comparison;
   checkCeilings(result: BenchResult): { applied: boolean; breaches: { name: string }[] };
+  calibrate(sdkCost: unknown, bench: unknown, tolerance?: number): { within: boolean; rows: { name: string; change: number | null; within: boolean }[] };
   CEILINGS: { metrics: Record<string, number> };
 };
 
@@ -55,16 +67,16 @@ describe('bench compare', () => {
     expect(compare.compareResults(base, cur).regressions).toEqual([]);
   });
 
-  it('holds the full corpus to the hard ceilings: 700 MiB bundle, 1.6 GiB working index', () => {
+  it('holds the full corpus to the hard ceilings: 850 MiB bundle, 1.5 GiB working index', () => {
     const MiB = 1024 * 1024;
-    expect(compare.CEILINGS.metrics).toEqual({ 'bundle.bytes': 700 * MiB, 'bundle.working_index_bytes': 1.6 * 1024 * MiB });
+    expect(compare.CEILINGS.metrics).toEqual({ 'bundle.bytes': 850 * MiB, 'bundle.working_index_bytes': 1.5 * 1024 * MiB });
     const full = (bundle: number, working: number): BenchResult => ({
       corpus: { requested: { objects: 50_000, labels: 2_000_000 } },
       metrics: { 'bundle.bytes': { value: bundle, unit: 'bytes' }, 'bundle.working_index_bytes': { value: working, unit: 'bytes' } },
     });
-    expect(compare.checkCeilings(full(355 * MiB, 1100 * MiB))).toMatchObject({ applied: true, breaches: [] });
-    expect(compare.checkCeilings(full(701 * MiB, 1100 * MiB)).breaches.map((b) => b.name)).toEqual(['bundle.bytes']);
-    expect(compare.checkCeilings(full(355 * MiB, 1700 * MiB)).breaches.map((b) => b.name)).toEqual(['bundle.working_index_bytes']);
+    expect(compare.checkCeilings(full(741 * MiB, 1312 * MiB))).toMatchObject({ applied: true, breaches: [] });
+    expect(compare.checkCeilings(full(851 * MiB, 1312 * MiB)).breaches.map((b) => b.name)).toEqual(['bundle.bytes']);
+    expect(compare.checkCeilings(full(741 * MiB, 1600 * MiB)).breaches.map((b) => b.name)).toEqual(['bundle.working_index_bytes']);
     // A full run without the working-index figure cannot prove it holds.
     expect(compare.checkCeilings({ ...full(1, 1), metrics: { 'bundle.bytes': { value: 1, unit: 'bytes' } } }).breaches).toHaveLength(1);
     // Smaller corpora (CI) are not held to them.
@@ -98,15 +110,17 @@ describe('bench corpus', () => {
         .sort();
     const a = tmp();
     const b = tmp();
-    corpus.generateCorpus(a, { objects: 30, labels: 50 });
-    corpus.generateCorpus(b, { objects: 30, labels: 50 });
+    corpus.generateCorpus(a, { objects: 200, labels: 50 });
+    corpus.generateCorpus(b, { objects: 200, labels: 50 });
     expect(list(a)).toEqual(list(b));
   });
 
   it('indexes cleanly into the requested number of objects and labels, and a label file change is picked up', async () => {
     const root = tmp();
-    const generated = corpus.generateCorpus(root, { objects: 48, labels: 10_000 });
-    expect(generated.units).toBe(48 / corpus.OBJECTS_PER_UNIT);
+    const generated = corpus.generateCorpus(root, { objects: 160, labels: 10_000 });
+    // 12 probe objects and the 70 real-shaped files of tests/fixtures/real/fasttrack per unit.
+    expect(generated.objectsPerUnit).toBe(corpus.PROBE_OBJECTS_PER_UNIT + 70);
+    expect(generated.units).toBe(2);
     const db = openDb(':memory:');
     try {
       const stats = await buildIndex(db, root, true);
@@ -120,6 +134,146 @@ describe('bench corpus', () => {
       expect(countIndexRows(db).labels).toBe(generated.labelRows + 1);
     } finally {
       db.close();
+    }
+  });
+});
+
+describe('bench corpus realism', () => {
+  const dirs: string[] = [];
+  const tmp = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-bench-real-'));
+    dirs.push(dir);
+    return dir;
+  };
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('has the file size of real metadata, not of the small fixtures', () => {
+    const root = tmp();
+    const generated = corpus.generateCorpus(root, { objects: 500, labels: 10 });
+    const average = generated.objectBytes / generated.objectFiles;
+    // Renamed copies still call each other: static calls follow the rename, label ids and members do not.
+    const handlers = fs.readFileSync(path.join(root, 'BenchPkg0', 'BenchPkg0', 'AxClass', 'CET_MonitoringHandlers_B0.xml'), 'utf8');
+    expect(handlers).toContain('CET_MonitoringBase_B0::saveEventData(');
+    expect(handlers).not.toMatch(/CET_MonitoringBase::/);
+    expect(handlers).toContain('@CETM:MonitoringCallStack');
+    // Real FastTrack files average about 4.4 KB; the fixtures alone averaged 0.6 KB.
+    expect(average).toBeGreaterThan(3500);
+    expect(average).toBeLessThan(5500);
+    expect(generated.byType.Class.files).toBeGreaterThan(generated.byType.Table.files);
+  });
+
+  it('follows a profile: type mix and average file size within a few percent, padded with real methods', async () => {
+    const profile: Profile = {
+      byType: {
+        Class: { files: 600, bytes: 600 * 12_000 },
+        Table: { files: 300, bytes: 300 * 15_000 },
+        Edt: { files: 100, bytes: 100 * 300 },
+        Query: { files: 20, bytes: 20 * 500 },
+        AggregateDimension: { files: 5, bytes: 5 * 900 },
+        Label: { files: 9, bytes: 9_000 },
+      },
+    };
+    const root = tmp();
+    const generated = corpus.generateCorpus(root, { objects: 600, labels: 10, profile });
+    expect(generated.profileUnsupported).toEqual(['AggregateDimension']);
+    // Every reference to a numbered copy names a copy that was generated (a profile plans more copies of some types).
+    const files = (fs.readdirSync(root, { recursive: true, withFileTypes: true }) as fs.Dirent[]).filter((e) => e.isFile() && e.name.endsWith('.xml'));
+    const names = new Set(files.map((e) => e.name.slice(0, -4)));
+    const dangling = new Set<string>();
+    for (const e of files) {
+      for (const m of fs.readFileSync(path.join(e.parentPath, e.name), 'utf8').matchAll(/[A-Za-z_][\w.]*_B\d+x\d+\b/g)) {
+        if (!names.has(m[0])) dangling.add(m[0]);
+      }
+    }
+    expect([...dangling]).toEqual([]);
+    // A type with no real file (Query) falls back to the fixture, named apart but pointing at the unit's probe table.
+    const query = fs.readFileSync(path.join(root, 'BenchPkg0', 'BenchPkg0', 'AxQuery', 'Fill0x0Query.xml'), 'utf8');
+    expect(query).toContain('<Name>Fill0x0Query</Name>');
+    expect(query).toContain('<Table>Bench0Table</Table>');
+    const avg = (type: string) => generated.byType[type].bytes / generated.byType[type].files;
+    expect(avg('Class')).toBeGreaterThan(12_000 * 0.95);
+    expect(avg('Class')).toBeLessThan(12_000 * 1.1);
+    expect(avg('Table')).toBeGreaterThan(15_000 * 0.95);
+    // The profile's mix shows through the probe objects: about twice as many classes as tables.
+    const ratio = generated.byType.Class.files / generated.byType.Table.files;
+    expect(ratio).toBeGreaterThan(1.6);
+    expect(ratio).toBeLessThan(2.2);
+
+    const db = openDb(':memory:');
+    try {
+      const stats = await buildIndex(db, root, true);
+      expect(stats.errors).toBe(0);
+      expect(stats.collisions).toBe(0);
+      expect(countIndexRows(db).objects).toBe(generated.objectFiles);
+      // Padding adds methods the parser keeps, so the extra bytes are indexed like real code.
+      const padded = db.prepare(`SELECT COUNT(*) AS n FROM ax_methods WHERE name LIKE 'benchPad%'`).get() as { n: number };
+      expect(padded.n).toBeGreaterThan(0);
+    } finally {
+      db.close();
+    }
+    // Generating and indexing three padded units takes several seconds on a Windows runner.
+  }, 60_000);
+
+  it('calibrates a run against a real SDK inventory per byte of object XML', () => {
+    const MiB = 2 ** 20;
+    const sdkCost = {
+      inventory: [{ byType: { Class: { files: 1000, bytes: 5000 * 1000 }, Label: { files: 10, bytes: 99 * MiB } } }],
+      build: { workingIndexBytes: 12_500_000, bundleBytes: 12_000_000 },
+    };
+    const bench = (avg: number, working: number, bundle: number) => ({
+      corpus: { objectFiles: 100, objectBytes: avg * 100 },
+      bundle: { workingIndexBytes: working, bytes: bundle },
+    });
+    // 2.5 and 2.4 bytes per object byte, the same as the SDK.
+    expect(compare.calibrate(sdkCost, bench(5000, 1_250_000, 1_200_000)).within).toBe(true);
+    const off = compare.calibrate(sdkCost, bench(600, 150_000 * 3, 1_200_000 * 0.12));
+    expect(off.within).toBe(false);
+    expect(off.rows.find((r) => r.name === 'average object file bytes')?.within).toBe(false);
+    // --build indexes one folder; a second inventoried folder must not dilute the reference ratios.
+    const twoFolders = { ...sdkCost, inventory: [...sdkCost.inventory, sdkCost.inventory[0]], build: { ...sdkCost.build, folderIndex: 0 } };
+    expect(compare.calibrate(twoFolders, bench(5000, 1_250_000, 1_200_000)).within).toBe(true);
+    // An inventory without a build cannot confirm the index or bundle figures.
+    expect(compare.calibrate({ inventory: sdkCost.inventory }, bench(5000, 1, 1)).within).toBe(false);
+  });
+});
+
+describe('bench options', () => {
+  it('--scale sdk runs about the size of the standard application unless --objects says otherwise', () => {
+    expect(run.parseArgs(['--scale', 'sdk'])).toMatchObject({ objects: 300_000, labels: 2_000_000 });
+    expect(run.parseArgs(['--scale', 'sdk', '--objects', '1000'])).toMatchObject({ objects: 1000 });
+    expect(() => run.parseArgs(['--scale', 'huge'])).toThrow(/--scale/);
+  });
+
+  it('reads an npm run bench:sdk result as a profile, labels kept apart from objects', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-bench-profile-'));
+    try {
+      const file = path.join(dir, 'sdk-cost.json');
+      fs.writeFileSync(file, JSON.stringify({
+        harness: 'sdk-cost',
+        inventory: [
+          { byType: { Class: { files: 10, bytes: 1000 }, Label: { files: 2, bytes: 500 } } },
+          { byType: { Class: { files: 5, bytes: 500 }, Table: { files: 1, bytes: 300 } } },
+        ],
+      }));
+      expect(run.readProfile(file)).toMatchObject({
+        byType: { Class: { files: 15, bytes: 1500 }, Table: { files: 1, bytes: 300 } },
+        objectFiles: 16, objectBytes: 1800, labelBytes: 500,
+      });
+      const first = run.readProfile(file) as unknown as { signature: string };
+      // The same counts under another file name are the same profile; a build narrows it to the built folder.
+      const other = path.join(dir, 'renamed.json');
+      fs.copyFileSync(file, other);
+      expect((run.readProfile(other) as unknown as { signature: string }).signature).toBe(first.signature);
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...raw, build: { folderIndex: 1, workingIndexBytes: 1, bundleBytes: 1 } }));
+      expect(run.readProfile(file)).toMatchObject({ byType: { Class: { files: 5, bytes: 500 }, Table: { files: 1, bytes: 300 } }, objectFiles: 6, labelBytes: 0 });
+      expect((run.readProfile(file) as unknown as { signature: string }).signature).not.toBe(first.signature);
+      fs.writeFileSync(file, JSON.stringify({ harness: 'a1' }));
+      expect(() => run.readProfile(file)).toThrow(/bench:sdk/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
