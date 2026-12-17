@@ -79,10 +79,12 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         # 26 is what the Docker image runs; 24 is the minimum in package.json engines.
         # Windows is where the stdio server and the VS extension's gateway run.
-        node: ['26']
+        # Minors are pinned (node:sqlite still changes between minors) and must match
+        # every other workflow and the Dockerfile; tests/runtimePin.test.ts checks that.
+        node: ['26.15']
         include:
           - os: ubuntu-latest
-            node: '24'
+            node: '24.24'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -128,7 +130,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '26'
+          node-version: '26.15'
       # Gates on high and critical advisories in what ships (runtime deps); moderate
       # ones are left to Dependabot so an upstream advisory does not block every PR.
       - run: npm audit --omit=dev --audit-level=high
@@ -153,7 +155,7 @@ jobs:
       # the shipped node.exe and gateway exactly as the extension does.
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '24.24'
       - run: npm ci
       - run: node scripts/bundle-vs-node-gateway.mjs
       - run: dotnet test vs-extension/tests/D365FnoMcp.Core.Tests
@@ -287,7 +289,7 @@ jobs:
           path: base
       - uses: actions/setup-node@v7
         with:
-          node-version: '26'
+          node-version: '26.15'
       - run: npm ci && npm run build
       # The base is built from its own sources and lockfile, then measured with
       # this commit's harness and corpus. A base the harness cannot drive (an API

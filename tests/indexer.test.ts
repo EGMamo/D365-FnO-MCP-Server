@@ -3,9 +3,9 @@ import fs from 'fs';
 import fsp from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import type { Database } from '../src/indexer/db.js';
+import { SqliteDatabase } from '../src/indexer/sqlite.js';
 import { openDb, prune, getObjectByName, searchSymbols, resolveLabelByLanguage, setMeta, getMeta, META_KEYS, suggestObjectNames, type Xref } from '../src/indexer/db.js';
 import { buildIndex, getIndexStats, type IndexProgress } from '../src/indexer/buildIndex.js';
 import { setSourceFileReads } from '../src/indexer/sourceFiles.js';
@@ -15,8 +15,6 @@ import { validateCoCTarget } from '../src/validation/grounding.js';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const fixturesDir = path.join(testDir, 'fixtures');
-const require = createRequire(import.meta.url);
-const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 
 function xrefsFrom(db: Database, name: string, type: string): Xref[] {
   return db.prepare('SELECT * FROM ax_xref WHERE from_name = ? AND from_type = ?').all(name, type) as unknown as Xref[];
@@ -49,7 +47,7 @@ describe('Indexer DB Tests', () => {
   it('migrates older databases before creating indexes on new columns', () => {
     const tmpDir = fs.mkdtempSync(path.join(testDir, '.tmp-old-db-'));
     const dbPath = path.join(tmpDir, 'old.db');
-    const oldDb = new DatabaseSync(dbPath);
+    const oldDb = new SqliteDatabase(dbPath);
     oldDb.exec(`
       CREATE TABLE ax_objects (
         id INTEGER PRIMARY KEY,
@@ -759,7 +757,7 @@ describe('upgrade path from a pre-existing populated index', () => {
     await buildIndex(seedDb, root, true);
     seedDb.close();
 
-    const rawDb = new DatabaseSync(dbPath);
+    const rawDb = new SqliteDatabase(dbPath);
     rawDb.exec(`DROP TABLE IF EXISTS ax_label_sources`);
     rawDb.close();
   });
