@@ -74,7 +74,7 @@ their external dependencies.
   338 MiB (working index 900 MiB); tool p50 under 1.2 ms except `search_labels` 187 ms (substring
   scan over every label row, no match), `find_field_access` 43 ms, `check_entity_odata_readiness`
   9.4 ms, `search_release_plans` 3.9 ms and `get_index_stats` 2.7 ms. Still open: the full-SDK
-  nightly on the Azure acquisition runner and a concurrency measurement.
+  nightly on the Azure acquisition runner and a concurrency measurement (both since addressed; see the 2026-12-17 entries).
   The older SQL-level probe moved to `npm run bench:lookups` (`scripts/bench/lookups.mjs`).
 - Wave 2 read path and indexer, `npm run bench` at 50,000 objects / 2,000,000 labels, master `474e31f` against
   the Wave 2 branch on the same machine (Apple, 12 cores, 24 GB, Node 26, 2026-12-15): `search_labels` p50
@@ -93,9 +93,60 @@ their external dependencies.
   `D365_SNAPSHOT_DROP_RAW_XML=1`), working index 1,095 to 1,108 MiB; both ceilings hold. Full build 12.3 s to
   11.6 s, no-op 0.96 s to 0.91 s. The synthetic corpus has small methods: a real SDK's method source and its trigram
   index are a larger share of the bundle; measure before turning the XML drop on or off for a hosted profile.
+- Real-shaped benchmark corpus (review QW2, 2026-12-17). The old corpus repeated the 0.6 KB parser fixtures, about
+  eight times smaller than real metadata, so every size figure above understates a real install. Each unit of
+  `scripts/bench/corpus.mjs` now holds the 12 probe objects plus the 70 real files of `tests/fixtures/real/fasttrack`,
+  renamed per unit: 4.1 KB a file on average, real method bodies and property sets. `--profile <sdk-cost.json>` makes
+  the corpus follow a real SDK's type mix, average file size (padding classes, tables and forms with real methods) and
+  label volume; `node scripts/bench/compare.mjs --calibrate <sdk-cost.json> <bench.json>` then checks the corpus is
+  within 25% of the SDK on average file size and on index and bundle bytes per byte of object XML. `--scale sdk` runs
+  300,000 objects. Measured on a 4-core cloud VM (Node 24, 2026-12-17; JSON in the project's `bench/` files):
+
+  | Corpus | Full build | No-op | One label file | One object file | Bundle (XML dropped) | Working index |
+  |---|---:|---:|---:|---:|---:|---:|
+  | 50,000 objects / 2M labels | 43.5 s | 2.7 s | 4.0 s | 2.7 s | 741 MiB (549 MiB) | 1,312 MiB |
+  | 300,000 objects / 2M labels | 191 s | 13.6 s | 16.7 s | 15.8 s | 3,131 MiB (1,976 MiB) | 3,804 MiB |
+
+  At 300,000 objects the slowest tools are `find_field_access` (p50 51 ms), `search_code` (20 ms) and
+  `check_entity_odata_readiness` (11 ms); every other measured tool is under 3 ms p50. These probes still time
+  mostly the probe objects (see the hit-path entry below). With `--profile` set to the 280,000-file real-shaped `bench:sdk`
+  run (PR #133), a 50,000-object corpus lands within 2% of it on all three calibration figures. That reference is
+  itself built from the FastTrack files, so the real check is still open: it needs `npm run bench:sdk -- --build`
+  on a real UDE download.
+
+  The hard ceilings for the 50,000 / 2M run moved from 700 MiB bundle and 1.6 GiB working index (set on the small
+  corpus) to 850 MiB and 1.5 GiB, about 15% above the new measurement. They guard against growth only. A full
+  standard application makes a bundle of about 3 GB, more than the old 700 MiB figure assumed for the 4 GB P0v3
+  hosted plan; whether that plan's disk and memory hold it is not measured here.
+- Hit-path probes and answer sizes (review QW2, 2026-12-17). Each probe now says whether it should find something
+  (`expect`), and the run counts calls whose answer came back empty; a `hit` probe with an empty answer fails the run.
+  Only `search_labels` (a text no label holds) is a deliberate miss: `search_symbols` (75 B) was a one-row hit all
+  along, not a miss as the review thought. Five probes on the real-shaped objects were added (`search_symbols hit`,
+  `search_labels hit` on vocabulary words, `get_table_schema real`, `find_security_path real`,
+  `get_class_hierarchy real`), and every row reports answer bytes at p50, p95 and max (`tool.<probe>.bytes_p50`,
+  information only). At 50,000 objects / 2M labels (same VM): every hit probe is under 0.6 ms p50 with answers of
+  0.1 to 2.8 KB; `search_labels` hit 0.59 ms against 1.0 ms for the miss. The largest answers are `find_usages`
+  (26 KB), `find_field_access` (13 KB) and `list_objects` (10 KB).
+- Concurrency probe (review QW2, 2026-12-17, report-only). `npm run bench` now runs 8 and 32 in-process clients,
+  each with its own McpServer over one shared read-only connection as the hosted server runs sessions, calling cheap
+  tools (`get_table_schema`, `search_symbols`, `find_security_path`, `list_objects`) 50 times each: once alone, once
+  with one client calling `find_field_access` in a loop. At 50,000 objects / 2M labels (same VM): with 8 clients the
+  cheap p95 goes from 3.3 ms to 23 ms (6.9x) while the heavy tool runs; with 32 clients from 10.6 ms to 50 ms (4.7x).
+  This is the stall the A6 finding below predicted, now measured: one heavy call holds up every other session's call,
+  well over the 2x target set for moving heavy tools off the main thread (review R3). Metrics
+  `concurrency.c<n>.*` are information only and never fail a run.
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 
+- Real-metadata conformance (`tests/realCorpus.test.ts`, 2026-12-17): 77 Microsoft-authored AOT XML files and two
+  label files from the MIT-licensed FastTrack Implementation Assets repository, copied unchanged into
+  `tests/fixtures/real/fasttrack/` (source commit and license in its `NOTICE.md`). All 70 files of indexed types
+  (14 types: classes, tables, forms, form and menu extensions, EDTs, enums, menu items, a data entity, privileges, a
+  duty, a role and a role extension) index with no error, every class keeps the methods its XML declares, all 144
+  labels load, and the read tools answer with what the files define (table fields, a form-to-role security path,
+  form data sources, enum values, EDT, entity staging table, class hierarchy, `search_code`, `find_field_access`).
+  It is three small models, not the standard application: views, maps, table extensions, queries and services
+  are not in it, and scale is still measured only by the benchmark.
 - B1 partial: `AxTableExtension` (added fields, indexes, `extends` xref to the base table),
   `AxView` (fields, query tables) and `AxMap` (fields, mapped tables) are scanned, parsed, stored
   and exposed to tools that accept an indexed type. `create_table_extension` now rejects fields
@@ -186,7 +237,7 @@ it does not establish full-SDK, disk-backed, concurrent, or end-to-end tool late
 | Deployment | Run Linux/Windows Node 24 CI, container smoke tests, infrastructure checks, and staged hosted startup/rollback under the actual deployment identity. |
 | Live integrations | Run the opt-in read-only DynamicsXrefDB contract against an authorized development database; validate generated X++ through the Finance Operations compiler. |
 | Semantic guidance | Install the configured embedding model and run the three skipped semantic tests plus a representative relevance evaluation. Header validation alone is insufficient. |
-| Performance | A1 harness is in place (`npm run bench`, CI `bench` job). Remaining: run it nightly against the full SDK on the Azure acquisition runner and add a concurrency measurement; then meet the A2 p95 targets it now reports against. |
+| Performance | A1 harness is in place (`npm run bench`, CI `bench` job) with a real-shaped corpus, an SDK-scale run (`--scale sdk`), hit-path probes and a concurrency probe. Remaining: calibrate it against `npm run bench:sdk -- --build` on a real UDE download (`compare.mjs --calibrate`), then move heavy tools off the main thread (one heavy call raises other sessions' p95 4.7 to 6.9x today). |
 | Resource limits | Implement and verify A4/A5/A6/A7 incremental FTS, indexer throughput, query cancellation/workers, and bounded tool responses. |
 | Metadata and source coverage | Complete B1/B2 extension/view/map/security-policy coverage and method-source indexing, including deployment bundle/capability evidence. |
 | Features and intelligence | Complete the remaining generators, impact analysis/index diff, tool schemas/descriptions, explainable ranking, grounded hotspot fixes, privilege recommendations, and gated semantic object search in Tracks B/C. |

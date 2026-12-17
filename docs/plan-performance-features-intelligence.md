@@ -98,6 +98,12 @@ same runner. Tool p95 is reported but only p50, indexing and bundle size can fai
 few hundred calls is too noisy on shared runners). Not yet done: the full-SDK nightly on the Azure
 acquisition runner. Baseline figures are in `docs/production-readiness.md`.
 
+Update (2026-12-17, review QW2): the corpus is real-shaped (the FastTrack files of
+`tests/fixtures/real/fasttrack` renamed per unit), `--scale sdk` runs 300,000 objects, and `--profile` with
+`compare.mjs --calibrate` matches and checks the corpus against a real SDK's `npm run bench:sdk` inventory. With the
+Azure subscription off, the full-SDK figure comes from `npm run bench:sdk -- --build` on a UDE download instead of
+the acquisition runner.
+
 ### A2. Cheap wins on the read path
 
 1. Pragmas on open (both `openDb` and `openDbReadOnly`): `mmap_size=1GiB` (or file size), 

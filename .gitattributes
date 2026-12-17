@@ -10,3 +10,5 @@ tests/fixtures/golden/** text eol=lf
 # The tool surface snapshot and the generated eval files are compared with what the source produces now.
 tests/__surface__/** text eol=lf
 evals/** text eol=lf
+# Real Microsoft metadata used as a conformance corpus: keep the bytes exactly as published (BOMs, line endings).
+tests/fixtures/real/** -text
