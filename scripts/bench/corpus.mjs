@@ -238,8 +238,8 @@ export function planUnit(real, profile, fixtures) {
   return { slots, targets, unsupported };
 }
 
-/** See `probe.real` in generateCorpus. */
-function realProbes(plan) {
+/** See `probe.real` in generateCorpus. Exported for tests. */
+export function realProbes(plan) {
   const templates = plan.slots.filter((s) => s.template && s.copy === 0).map((s) => s.template);
   const ofType = (type) => templates.filter((t) => t.type === type);
   const out = {};
@@ -247,8 +247,15 @@ function realProbes(plan) {
   if (table) out.Table = table.name;
   const menuItems = ofType('MenuItemDisplay');
   const privileges = ofType('SecurityPrivilege');
+  // find_security_path only returns paths that end at a role, so the form needs the whole chain in the plan:
+  // menu item, privilege, then a role (or role extension) granting the privilege directly or through a duty.
+  const roles = [...ofType('SecurityRole'), ...ofType('SecurityRoleExtension')];
+  const duties = ofType('SecurityDuty');
+  const refers = (obj, name) => obj.xml.includes(`<Name>${name}</Name>`);
+  const granted = (priv) => roles.some((r) => refers(r, priv))
+    || duties.some((d) => refers(d, priv) && roles.some((r) => refers(r, d.name)));
   const securedBy = (form) => menuItems.some((m) => m.xml.includes(`<Object>${form}</Object>`)
-    && privileges.some((p) => p.xml.includes(`<Name>${m.name}</Name>`)));
+    && privileges.some((p) => refers(p, m.name) && granted(p.name)));
   const form = ofType('Form').find((f) => securedBy(f.name));
   if (form) out.Form = form.name;
   const classes = ofType('Class');
