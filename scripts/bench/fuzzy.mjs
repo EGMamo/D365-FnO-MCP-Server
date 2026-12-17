@@ -23,10 +23,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createRequire } from 'node:module';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const require = createRequire(import.meta.url);
 
 function parseArgs(argv) {
   const opts = { db: null, queries: 1000, sqliteQueries: 200, out: null, examples: false, seed: 7, dist: path.join(REPO, 'dist') };
@@ -224,10 +222,10 @@ function summarize(times, hits1, hits5, n) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const sqlite = require('node:sqlite');
-  const Database = sqlite.Database ?? sqlite.DatabaseSync;
-  const db = new Database(path.resolve(opts.db), { readOnly: true });
-  const { suggestObjectNames } = await import(pathToFileURL(path.join(opts.dist, 'src', 'indexer', 'db.js')).href);
+  const load = (rel) => import(pathToFileURL(path.join(opts.dist, rel)).href);
+  const { SqliteDatabase } = await load('src/indexer/sqlite.js');
+  const { suggestObjectNames } = await load('src/indexer/db.js');
+  const db = new SqliteDatabase(path.resolve(opts.db), { readOnly: true });
 
   const rows = db.prepare(`SELECT name, type FROM ax_objects`).all();
   const byType = {};
