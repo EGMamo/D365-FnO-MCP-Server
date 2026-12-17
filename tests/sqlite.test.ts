@@ -74,4 +74,23 @@ db.close();`;
       .map((file) => path.relative(root, file));
     expect(offenders).toEqual([]);
   });
+
+  it('stays out of what doctor loads at startup, so doctor can report a Node that is too old', () => {
+    // Follows value imports only. A dynamic import() inside a check is fine: it runs after the Node check.
+    const shim = path.join(root, 'src', 'indexer', 'sqlite.ts');
+    const seen = new Set<string>();
+    const pending = [path.join(root, 'src', 'cli', 'doctor.ts')];
+    while (pending.length > 0) {
+      const file = pending.pop() as string;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const text = fs.readFileSync(file, 'utf8');
+      for (const match of text.matchAll(/^(?:import|export)\s(?!type\s)[^;]*?from\s+['"](\.[^'"]+)['"]/gms)) {
+        const target = path.resolve(path.dirname(file), match[1].replace(/\.js$/, '.ts'));
+        if (fs.existsSync(target)) pending.push(target);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(1);
+    expect([...seen].filter((file) => file === shim || /layeredIndex\.ts$/.test(file)).map((file) => path.relative(root, file))).toEqual([]);
+  });
 });
