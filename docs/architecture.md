@@ -96,8 +96,8 @@ registry.
 
 ## 2. Findings and decisions
 
-These are gaps the two-package change opened, not style points. Each has a written decision except 2.1, which
-is decided per feature; the work each decision implies is listed in section 4, step 4.
+These are gaps the two-package change opened, not style points. Each has a written decision; 2.1 has a
+separate one for each of its five features; the work each decision implies is listed in section 4, step 4.
 
 ### 2.1 Five optional data features have no home any more (high)
 
