@@ -171,6 +171,11 @@ function peakRssMiB() {
   return round(process.resourceUsage().maxRSS / 1024);
 }
 
+/** Benchmark snapshots measure size/time only, so they explicitly allow indexes without stored raw XML. */
+export function snapshotForBenchmark(snapshotIndex, dbFile, bundleFile, root) {
+  snapshotIndex(dbFile, bundleFile, { relativePathsRoot: root, allowNoRawXml: true });
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   process.env.MCP_LOG_LEVEL ??= 'WARN';
@@ -236,7 +241,7 @@ async function main() {
       log(`no-op rerun ${round(noopMs / 1000)} s`);
 
       t = performance.now();
-      mod.snapshot.snapshotIndex(dbFile, bundleFile, { relativePathsRoot: root });
+      snapshotForBenchmark(mod.snapshot.snapshotIndex, dbFile, bundleFile, root);
       const bundleMs = performance.now() - t;
       const bundleBytes = fs.statSync(bundleFile).size;
       log(`bundle ${mib(bundleBytes)} MiB in ${round(bundleMs / 1000)} s`);
