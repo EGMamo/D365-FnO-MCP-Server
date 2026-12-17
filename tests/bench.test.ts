@@ -22,6 +22,7 @@ interface Corpus {
   profileUnsupported: string[];
   labelFiles: number;
   labelRows: number;
+  labelBytes: number;
   probe: Record<string, string | number>;
   changeTargets: { label: { file: string; fileIndex: number; count: number }; object: string };
 }
@@ -42,18 +43,19 @@ const run = runModule as {
   };
   CONCURRENCY_CHEAP: string[];
   CONCURRENCY_HEAVY: string;
-  readProfile(file: string): Profile & { objectFiles: number; objectBytes: number; labelBytes: number };
+  readProfile(file: string): Profile & { objectFiles: number; objectBytes: number; labelBytes: number; labelRows: number | null };
 };
 const corpus = corpusModule as {
   PROBE_OBJECTS_PER_UNIT: number;
-  generateCorpus(root: string, options: { objects: number; labels: number; profile?: Profile | null }): Corpus;
+  generateCorpus(root: string, options: { objects: number; labels?: number | null; profile?: Profile | null }): Corpus;
   changeLabelFile(target: Corpus['changeTargets']['label'], revision: number): void;
   realProbes(plan: { slots: { template: { type: string; name: string; xml: string }; copy: number }[] }): Record<string, string>;
 };
 const compare = compareModule as {
   compareResults(baseline: BenchResult, current: BenchResult, threshold?: number): Comparison;
   checkCeilings(result: BenchResult): { applied: boolean; breaches: { name: string }[] };
-  calibrate(sdkCost: unknown, bench: unknown, tolerance?: number): { within: boolean; rows: { name: string; change: number | null; within: boolean }[] };
+  calibrate(sdkCost: unknown, bench: unknown, tolerance?: number): { within: boolean; rows: { name: string; change: number | null; within: boolean }[]; excluded: { files: number; share: number; types: string[] } };
+  calibrationMarkdown(result: unknown): string;
   CEILINGS: { metrics: Record<string, number> };
 };
 
@@ -229,27 +231,64 @@ describe('bench corpus realism', () => {
     // Generating and indexing three padded units takes several seconds on a Windows runner.
   }, 60_000);
 
-  it('calibrates a run against a real SDK inventory per byte of object XML', () => {
-    const MiB = 2 ** 20;
+  it('calibrates a run against a real SDK per byte of source, over the types the corpus generates', () => {
     const sdkCost = {
-      inventory: [{ byType: { Class: { files: 1000, bytes: 5000 * 1000 }, Label: { files: 10, bytes: 99 * MiB } } }],
-      build: { workingIndexBytes: 12_500_000, bundleBytes: 12_000_000 },
+      inventory: [{ byType: {
+        Class: { files: 1000, bytes: 5_000_000 },
+        // Reports are big and indexed by name only; the corpus has no template, so they stay out of the ratios.
+        Report: { files: 10, bytes: 5_000_000 },
+        Label: { files: 10, bytes: 10_000_000, rows: 100_000 },
+      } }],
+      build: { workingIndexBytes: 45_000_000, bundleBytes: 30_000_000 },
     };
-    const bench = (avg: number, working: number, bundle: number) => ({
-      corpus: { objectFiles: 100, objectBytes: avg * 100 },
+    // A corpus at a tenth of the size with the same shape: 5,000 B files, 2 label bytes per object byte, 100 B rows,
+    // 3 index bytes and 2 bundle bytes per source byte.
+    const bench = (avg: number, labelBytes: number, rowBytes: number, working: number, bundle: number) => ({
+      corpus: { objectFiles: 100, objectBytes: avg * 100, labelBytes, labelRows: labelBytes / rowBytes, byType: { Class: { files: 100, bytes: avg * 100 } } },
       bundle: { workingIndexBytes: working, bytes: bundle },
     });
-    // 2.5 and 2.4 bytes per object byte, the same as the SDK.
-    expect(compare.calibrate(sdkCost, bench(5000, 1_250_000, 1_200_000)).within).toBe(true);
-    const off = compare.calibrate(sdkCost, bench(600, 150_000 * 3, 1_200_000 * 0.12));
+    const same = compare.calibrate(sdkCost, bench(5000, 1_000_000, 100, 4_500_000, 3_000_000));
+    expect(same.within).toBe(true);
+    expect(same.excluded).toMatchObject({ files: 10, types: ['Report'] });
+    expect(same.excluded.share).toBeCloseTo(0.5);
+    expect(compare.calibrationMarkdown(same)).toMatch(/Left out on the SDK side.*Report/s);
+    // Short label rows: the row figure is off even when the bytes match.
+    const shortRows = compare.calibrate(sdkCost, bench(5000, 1_000_000, 50, 4_500_000, 3_000_000));
+    expect(shortRows.rows.find((r) => r.name === 'average label row bytes')?.within).toBe(false);
+    const off = compare.calibrate(sdkCost, bench(600, 1_000_000, 100, 9_000_000, 3_000_000));
     expect(off.within).toBe(false);
     expect(off.rows.find((r) => r.name === 'average object file bytes')?.within).toBe(false);
     // --build indexes one folder; a second inventoried folder must not dilute the reference ratios.
     const twoFolders = { ...sdkCost, inventory: [...sdkCost.inventory, sdkCost.inventory[0]], build: { ...sdkCost.build, folderIndex: 0 } };
-    expect(compare.calibrate(twoFolders, bench(5000, 1_250_000, 1_200_000)).within).toBe(true);
+    expect(compare.calibrate(twoFolders, bench(5000, 1_000_000, 100, 4_500_000, 3_000_000)).within).toBe(true);
     // An inventory without a build cannot confirm the index or bundle figures.
-    expect(compare.calibrate({ inventory: sdkCost.inventory }, bench(5000, 1, 1)).within).toBe(false);
+    expect(compare.calibrate({ inventory: sdkCost.inventory }, bench(5000, 1_000_000, 100, 1, 1)).within).toBe(false);
+    // Without row counts (an older bench:sdk result) the row figure is reported, not checked.
+    const noRows = { ...sdkCost, inventory: [{ byType: { ...sdkCost.inventory[0].byType, Label: { files: 10, bytes: 10_000_000 } } }] };
+    expect(compare.calibrate(noRows, bench(5000, 1_000_000, 100, 4_500_000, 3_000_000)).within).toBe(true);
   });
+
+  it('sizes labels from a profile over the generated types, in rows of the profile\'s size', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-labels-'));
+    try {
+      const file = path.join(root, 'sdk-cost.json');
+      fs.writeFileSync(file, JSON.stringify({ harness: 'sdk-cost', inventory: [{ byType: {
+        Class: { files: 700, bytes: 700 * 8000 }, Table: { files: 300, bytes: 300 * 14_000 },
+        Report: { files: 10, bytes: 5_000_000 }, Label: { files: 76, bytes: 20_000_000, rows: 200_000 },
+      } }] }));
+      const real = run.readProfile(file);
+      expect(real.labelRows).toBe(200_000);
+      const generated = corpus.generateCorpus(path.join(root, 'PackagesLocalDirectory'), { objects: 200, profile: real });
+      // Label bytes per object byte of the generated types (Report left out): 20,000,000 / 9,800,000.
+      expect(generated.labelBytes / generated.objectBytes).toBeGreaterThan(2.04 * 0.9);
+      expect(generated.labelBytes / generated.objectBytes).toBeLessThan(2.04 * 1.1);
+      // 100 B rows, as in the profile.
+      expect(generated.labelBytes / generated.labelRows).toBeGreaterThan(95);
+      expect(generated.labelBytes / generated.labelRows).toBeLessThan(105);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe('bench options', () => {
