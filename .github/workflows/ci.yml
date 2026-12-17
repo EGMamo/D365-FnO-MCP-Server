@@ -311,7 +311,7 @@ jobs:
         run: |
           if [ -f bench-compare.md ]; then cat bench-compare.md >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f bench.json ]; then
-            { echo; echo '```json'; node -e "const r=require('./bench.json'); console.log(JSON.stringify({corpus:r.corpus, indexing:{full:r.indexing.full.ms, noop:r.indexing.noop.median_ms, oneLabelFile:r.indexing.oneLabelFileChanged.median_ms, oneObjectFile:r.indexing.oneObjectFileChanged.median_ms}, bundleBytes:r.bundle.bytes, tools:r.tools.map(t=>[t.label,t.p50_ms,t.p95_ms])}, null, 1))"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo; echo '```json'; node -e "const r=require('./bench.json'); console.log(JSON.stringify({corpus:r.corpus, indexing:{full:r.indexing.full.ms, noop:r.indexing.noop.median_ms, oneLabelFile:r.indexing.oneLabelFileChanged.median_ms, oneObjectFile:r.indexing.oneObjectFileChanged.median_ms}, bundleBytes:r.bundle.bytes, tools:r.tools.map(t=>[t.label,t.p50_ms,t.p95_ms,t.response_bytes_p50]), concurrency:(r.concurrency??[]).map(c=>[c.clients,c.idle.cheap.p95_ms,c.withHeavy?.cheap.p95_ms??null])}, null, 1))"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Keep the result
         if: always()

@@ -74,7 +74,7 @@ their external dependencies.
   338 MiB (working index 900 MiB); tool p50 under 1.2 ms except `search_labels` 187 ms (substring
   scan over every label row, no match), `find_field_access` 43 ms, `check_entity_odata_readiness`
   9.4 ms, `search_release_plans` 3.9 ms and `get_index_stats` 2.7 ms. Still open: the full-SDK
-  nightly on the Azure acquisition runner and a concurrency measurement.
+  nightly on the Azure acquisition runner and a concurrency measurement (both since addressed; see the 2026-12-17 entries).
   The older SQL-level probe moved to `npm run bench:lookups` (`scripts/bench/lookups.mjs`).
 - Wave 2 read path and indexer, `npm run bench` at 50,000 objects / 2,000,000 labels, master `474e31f` against
   the Wave 2 branch on the same machine (Apple, 12 cores, 24 GB, Node 26, 2026-12-15): `search_labels` p50
@@ -127,6 +127,14 @@ their external dependencies.
   information only). At 50,000 objects / 2M labels (same VM): every hit probe is under 0.6 ms p50 with answers of
   0.1 to 2.8 KB; `search_labels` hit 0.59 ms against 1.0 ms for the miss. The largest answers are `find_usages`
   (26 KB), `find_field_access` (13 KB) and `list_objects` (10 KB).
+- Concurrency probe (review QW2, 2026-12-17, report-only). `npm run bench` now runs 8 and 32 in-process clients,
+  each with its own McpServer over one shared read-only connection as the hosted server runs sessions, calling cheap
+  tools (`get_table_schema`, `search_symbols`, `find_security_path`, `list_objects`) 50 times each: once alone, once
+  with one client calling `find_field_access` in a loop. At 50,000 objects / 2M labels (same VM): with 8 clients the
+  cheap p95 goes from 3.3 ms to 23 ms (6.9x) while the heavy tool runs; with 32 clients from 10.6 ms to 50 ms (4.7x).
+  This is the stall the A6 finding below predicted, now measured: one heavy call holds up every other session's call,
+  well over the 2x target set for moving heavy tools off the main thread (review R3). Metrics
+  `concurrency.c<n>.*` are information only and never fail a run.
 - `ax_objects(package, type, name, id)` index: package-filtered `list_objects` paging p50 fell
   from 0.54 ms to 0.047 ms at 20,000 objects (synthetic corpus).
 
@@ -229,7 +237,7 @@ it does not establish full-SDK, disk-backed, concurrent, or end-to-end tool late
 | Deployment | Run Linux/Windows Node 24 CI, container smoke tests, infrastructure checks, and staged hosted startup/rollback under the actual deployment identity. |
 | Live integrations | Run the opt-in read-only DynamicsXrefDB contract against an authorized development database; validate generated X++ through the Finance Operations compiler. |
 | Semantic guidance | Install the configured embedding model and run the three skipped semantic tests plus a representative relevance evaluation. Header validation alone is insufficient. |
-| Performance | A1 harness is in place (`npm run bench`, CI `bench` job). Remaining: run it nightly against the full SDK on the Azure acquisition runner and add a concurrency measurement; then meet the A2 p95 targets it now reports against. |
+| Performance | A1 harness is in place (`npm run bench`, CI `bench` job) with a real-shaped corpus, an SDK-scale run (`--scale sdk`), hit-path probes and a concurrency probe. Remaining: calibrate it against `npm run bench:sdk -- --build` on a real UDE download (`compare.mjs --calibrate`), then move heavy tools off the main thread (one heavy call raises other sessions' p95 4.7 to 6.9x today). |
 | Resource limits | Implement and verify A4/A5/A6/A7 incremental FTS, indexer throughput, query cancellation/workers, and bounded tool responses. |
 | Metadata and source coverage | Complete B1/B2 extension/view/map/security-policy coverage and method-source indexing, including deployment bundle/capability evidence. |
 | Features and intelligence | Complete the remaining generators, impact analysis/index diff, tool schemas/descriptions, explainable ranking, grounded hotspot fixes, privilege recommendations, and gated semantic object search in Tracks B/C. |

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Benchmark concurrency probe (report-only): 8 and 32 parallel clients over one shared connection, cheap tools alone
+  and with one client running `find_field_access`; `--concurrency 8,32` and `--concurrency-calls` set it, `0` turns it off.
 - Benchmark hit-path probes: five probes on real-shaped objects, an `expect` (hit or miss) per probe with a count of
   empty answers (an empty answer from a hit probe fails the run), and answer bytes at p50, p95 and max.
 - Real-shaped benchmark corpus: `npm run bench` builds each unit from the probe fixtures plus the real Microsoft
