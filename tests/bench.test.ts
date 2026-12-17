@@ -314,6 +314,7 @@ describe('bench concurrency probe', () => {
     expect(run.parseArgs(['--concurrency', '4,16', '--concurrency-calls', '10'])).toMatchObject({ concurrency: [4, 16], concurrencyCalls: 10 });
     expect(run.parseArgs(['--concurrency', '0']).concurrency).toEqual([]);
     expect(() => run.parseArgs(['--concurrency', 'many'])).toThrow(/--concurrency/);
+    expect(() => run.parseArgs(['--concurrency', '1'])).toThrow(/2 or more/);
   });
 
   it('mixes probes that exist, with one heavy tool', () => {
