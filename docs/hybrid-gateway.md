@@ -117,9 +117,9 @@ or token. On a machine that sets the hosted URL but
 not `D365_PACKAGES_DIR`, the packages-folder, index and API-key checks of `serve` are skipped.
 
 When the hosted server cannot be reached, `doctor` fails that check but says the gateway still starts
-and answers your custom models. A host that answers `/health` with a page that is not this server's
-JSON (what Azure App Service sends when the app is stopped or its subscription is disabled) is
-reported as a host that is up with no server running on it.
+and answers your custom models. A host that answers `/health` with a 403 page that is not this
+server's JSON (what Azure App Service sends when the app is stopped or its subscription is disabled)
+is reported as a host that is up with no server running on it.
 
 ### 3. Start and find the token
 

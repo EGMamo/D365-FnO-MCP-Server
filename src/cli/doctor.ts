@@ -303,9 +303,11 @@ async function checkHostedHealth(origin: string, timeoutMs: number): Promise<{ r
       };
     }
     if (!response.ok) {
-      // This server answers every error as JSON. Anything else is the platform in front of it: Azure App Service
-      // serves an HTML page when the app is stopped or its subscription is disabled. No authenticated call can work.
-      if (!/json/i.test(response.headers.get('content-type') ?? '')) {
+      // This server answers every error as JSON. A 403 that is not JSON is the platform in front of it: Azure App
+      // Service serves an HTML 403 when the app is stopped or its subscription is disabled, and then no authenticated
+      // call can work. Other non-JSON answers stay ambiguous (a reverse proxy that mounts the server under a path can
+      // 404 the origin's /health while /mcp works), so they keep the key check.
+      if (response.status === 403 && !/json/i.test(response.headers.get('content-type') ?? '')) {
         await response.body?.cancel();
         return {
           result: {
@@ -650,7 +652,8 @@ export function nextStep(
     return (
       `Next: \`${bin} gateway\` still starts and answers your custom models; standard objects return when the hosted ` +
       'server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or ' +
-      `remove D365_HOSTED_MCP_URL for local mode, then run \`${bin} doctor\` again.`
+      `remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) ` +
+      `for local mode, then run \`${bin} doctor\` again.`
     );
   }
   if (failed.length > 0) {
