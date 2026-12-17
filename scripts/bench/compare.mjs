@@ -81,7 +81,10 @@ export function compareResults(baseline, current, threshold = 0.25) {
  */
 export function calibrate(sdkCost, bench, tolerance = 0.25) {
   const objects = { files: 0, bytes: 0 };
-  for (const folder of sdkCost.inventory ?? []) {
+  // `--build` indexes one folder only (build.folderIndex); the ratios must use that folder's bytes, not every folder's.
+  const inventory = sdkCost.inventory ?? [];
+  const built = sdkCost.build ? [inventory[sdkCost.build.folderIndex ?? 0]].filter(Boolean) : inventory;
+  for (const folder of built) {
     for (const [type, v] of Object.entries(folder.byType ?? {})) {
       if (type === 'Label') continue;
       objects.files += v.files;
