@@ -262,6 +262,11 @@ describe('doctor next step', () => {
       'Next: fix the failed checks above (packages-dir, metadata-files), then run `d365-fno-mcp-server doctor` again.'],
     ['a repeated failed check once', [check('visual-studio-workspace', 'warn'), check('visual-studio-workspace', 'fail'), check('api-keys', 'fail'), check('visual-studio-workspace', 'fail')], local,
       'Next: fix the failed checks above (visual-studio-workspace, api-keys), then run `d365-fno-mcp-server doctor` again.'],
+    // (1a) only the hosted server is down: the gateway still runs, so say that rather than a bare "fix it".
+    ['the gateway when only the hosted server cannot be reached', [check('serve-checks'), check('gateway-config'), check('gateway-hosted-health', 'fail'), check('gateway-hosted-key', 'warn')], hosted,
+      'Next: `d365-fno-mcp-server gateway` still starts and answers your custom models; standard objects return when the hosted server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or remove D365_HOSTED_MCP_URL for local mode, then run `d365-fno-mcp-server doctor` again.'],
+    ['every failure when the hosted server is down along with something else', [check('gateway-config'), check('gateway-custom-dir', 'fail'), check('gateway-hosted-health', 'fail')], hosted,
+      'Next: fix the failed checks above (gateway-custom-dir, gateway-hosted-health), then run `d365-fno-mcp-server doctor` again.'],
     ['failures before a hosted server that is still starting', [check('gateway-config'), check('gateway-hosted-health', 'warn'), check('api-keys', 'fail')], { ...local, ...hosted },
       'Next: fix the failed checks above (api-keys), then run `d365-fno-mcp-server doctor` again.'],
     // (2) hosted answered 503.
@@ -343,7 +348,7 @@ describe('doctor next step', () => {
       };
       await doctorCommand(env, { envFileExists: true, bin: 'd365-fno-mcp', edition: 'developer' });
       const lines = printed(log).join('\n');
-      expect(lines).toContain('[PASS] gateway-hosted: local mode, no hosted server configured');
+      expect(lines).toContain('[PASS] gateway-hosted: local mode, no hosted server configured: custom models only; standard objects need a hosted server');
       expect(lines).toContain('[PASS] serve-checks: Skipped the packages-dir, index and api-keys checks: this package runs the gateway only.');
       expect(lines).not.toMatch(/\[[A-Z]+\] (gateway-hosted-(health|key|index)|packages-dir|api-keys):/);
     }, DOCTOR_TIMEOUT_MS);
@@ -593,6 +598,42 @@ describe('gateway doctor checks', () => {
     expect(byName(checks, 'gateway-hosted-health')?.message).toContain('unreachable');
     expect(byName(checks, 'gateway-hosted-key')).toMatchObject({ status: 'warn' });
     expect(byName(checks, 'gateway-hosted-key')?.message).toContain('Not checked');
+  }, DOCTOR_TIMEOUT_MS);
+
+  it('says the server is not running when the host answers /health with a platform page', async () => {
+    await hosted.stop();
+    // What a stopped Azure App Service (or one whose subscription is disabled) sends: an HTML 403, not this server's JSON.
+    const platform = createServer((_req, res) => {
+      res.writeHead(403, { 'content-type': 'text/html' }).end('<html><body>Error 403 - This web app is stopped.</body></html>');
+    });
+    await new Promise<void>((resolve) => platform.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = platform.address() as AddressInfo;
+      const checks = await checkGateway(gatewayEnv({ D365_HOSTED_MCP_URL: `http://127.0.0.1:${port}/mcp` }));
+      const health = byName(checks, 'gateway-hosted-health');
+      expect(health).toMatchObject({ status: 'fail' });
+      expect(health?.message).toContain('HTTP 403 and a page that is not this server\'s');
+      expect(health?.message).toContain('subscription is disabled');
+      expect(byName(checks, 'gateway-hosted-key')).toMatchObject({ status: 'warn' });
+      expect(byName(checks, 'gateway-hosted-key')?.message).toContain('Not checked');
+    } finally {
+      await new Promise<void>((resolve) => platform.close(() => resolve()));
+    }
+  }, DOCTOR_TIMEOUT_MS);
+
+  it('keeps a JSON error from the server itself as a plain HTTP failure', async () => {
+    await hosted.stop();
+    const own = createServer((_req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":"boom"}');
+    });
+    await new Promise<void>((resolve) => own.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = own.address() as AddressInfo;
+      const checks = await checkGateway(gatewayEnv({ D365_HOSTED_MCP_URL: `http://127.0.0.1:${port}/mcp` }));
+      expect(byName(checks, 'gateway-hosted-health')?.message).toBe(`Hosted server at http://127.0.0.1:${port} answered /health with HTTP 500.`);
+    } finally {
+      await new Promise<void>((resolve) => own.close(() => resolve()));
+    }
   }, DOCTOR_TIMEOUT_MS);
 
   it('warns when the hosted server runs another major.minor version', async () => {

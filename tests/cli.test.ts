@@ -339,7 +339,7 @@ describe('CLI', () => {
     expect(res.stdout).toContain('[PASS] gateway-custom-dir');
     expect(res.stdout).toContain('[PASS] gateway-local-index');
     expect(res.stdout).toContain('[FAIL] gateway-hosted-health');
-    expect(res.stdout).toContain('Next: fix the failed checks above (gateway-hosted-health)');
+    expect(res.stdout).toContain('still starts and answers your custom models');
     expect(res.stdout + res.stderr).not.toContain(key);
   }, 120_000);
 

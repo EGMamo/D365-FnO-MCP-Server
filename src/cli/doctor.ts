@@ -303,6 +303,21 @@ async function checkHostedHealth(origin: string, timeoutMs: number): Promise<{ r
       };
     }
     if (!response.ok) {
+      // This server answers every error as JSON. Anything else is the platform in front of it: Azure App Service
+      // serves an HTML page when the app is stopped or its subscription is disabled. No authenticated call can work.
+      if (!/json/i.test(response.headers.get('content-type') ?? '')) {
+        await response.body?.cancel();
+        return {
+          result: {
+            name,
+            status: 'fail',
+            message:
+              `Hosted server at ${origin} answered /health with HTTP ${response.status} and a page that is not this server's; ` +
+              'the host is up but the server is not running there (an Azure App Service that is stopped, or whose subscription is disabled, answers this way).',
+          },
+          reachable: false,
+        };
+      }
       return { result: { name, status: 'fail', message: `Hosted server at ${origin} answered /health with HTTP ${response.status}.` }, reachable: true };
     }
     const body = (await response.json().catch(() => null)) as { version?: unknown } | null;
@@ -531,7 +546,11 @@ export async function checkGateway(env: NodeJS.ProcessEnv): Promise<CheckResult[
       { name: 'gateway-config', status: 'pass', message: `Local mode (custom models only); port ${settings.port}; token ${tokenText}` },
       await checkCustomMetadataDir(settings.customMetadataDir),
       checkLocalIndexPath(settings.localIndexDbPath),
-      { name: 'gateway-hosted', status: 'pass', message: 'local mode, no hosted server configured' },
+      {
+        name: 'gateway-hosted',
+        status: 'pass',
+        message: 'local mode, no hosted server configured: custom models only; standard objects need a hosted server',
+      },
     ]);
   }
   const hosted = { ...settings, hostedUrl, hostedApiKey };
@@ -626,6 +645,14 @@ export function nextStep(
       : `Next: run \`${bin} setup\`.`;
   }
   const failed = [...new Set(results.filter((r) => r.status === 'fail').map((r) => r.name))];
+  if (failed.length === 1 && failed[0] === 'gateway-hosted-health') {
+    // Not a dead end: the gateway degrades to the custom index when the hosted server is down.
+    return (
+      `Next: \`${bin} gateway\` still starts and answers your custom models; standard objects return when the hosted ` +
+      'server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or ' +
+      `remove D365_HOSTED_MCP_URL for local mode, then run \`${bin} doctor\` again.`
+    );
+  }
   if (failed.length > 0) {
     return `Next: fix the failed checks above (${failed.join(', ')}), then run \`${bin} doctor\` again.`;
   }
