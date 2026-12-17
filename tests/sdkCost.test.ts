@@ -8,6 +8,7 @@ import * as sdkCostModule from '../scripts/bench/sdk-cost.mjs';
 
 interface Resolved { roots: string[]; config: { name: string; applicationVersion: string | null } | null }
 const sdkCost = sdkCostModule as {
+  configVersion(fileName: string): string | null;
   parseArgs(argv: string[]): { paths: string[]; xppconfig: string | null; build: boolean };
   resolveSdkRoots(opts: { paths: string[]; xppconfig: string | null }, configDir: string | null, exists?: (p: string) => boolean): Resolved;
   inventory(scan: typeof scanPackagesDir, root: string): Promise<{ files: number; packages: number; byType: Record<string, { files: number }>; labelLanguages: Record<string, { files: number }> }>;
@@ -61,6 +62,24 @@ describe('sdk-cost: finding the SDK', () => {
     writeConfig(configs, 'B___2', { ReferencePackagesPaths: [b] });
     expect(() => sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs)).toThrow(/--xppconfig.*A___1, B___2/);
     expect(sdkCost.resolveSdkRoots({ paths: [], xppconfig: 'b___2' }, configs).roots).toEqual([b]);
+  });
+
+  it('reads the version after two or three underscores, as the VS extension does', () => {
+    expect(sdkCost.configVersion('contoso-dev__10.0.2790.105')).toBe('10.0.2790.105');
+    expect(sdkCost.configVersion('contoso-uat___10.0.2790.105')).toBe('10.0.2790.105');
+    expect(sdkCost.configVersion('my__config__10.0.1')).toBe('10.0.1');
+    expect(sdkCost.configVersion('noversion')).toBeNull();
+    expect(sdkCost.configVersion('name__notaversion')).toBeNull();
+  });
+
+  it('excludes a reference folder that is a link to the custom folder', () => {
+    const configs = tmp();
+    const sdk = tmp();
+    const custom = tmp();
+    const alias = path.join(tmp(), 'alias');
+    fs.symlinkSync(custom, alias, 'junction');
+    writeConfig(configs, 'Dev__10.0.1', { ReferencePackagesPaths: [sdk, alias], ModelStoreFolder: custom });
+    expect(sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs).roots).toEqual([sdk]);
   });
 
   it('says to pass --path when there is no configuration folder', () => {
