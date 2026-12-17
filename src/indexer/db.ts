@@ -9,6 +9,7 @@ import { createReleasePlanSchema } from './releasePlans.js';
 import { createDocsSchema } from './docs.js';
 import { createBpSchema } from './bpFindings.js';
 import { searchGlossary } from './glossary.js';
+import { fuzzyNameMatches } from './fuzzyNames.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
 import { createMethodSourceSchema, type MethodSourceRow } from './methodSource.js';
@@ -1397,7 +1398,8 @@ export function likeContains(value: string): string {
 /**
  * Objects whose name, type or package starts with `query` (a prefix phrase, so
  * `Cust` finds `CustTable`), exact names first. When that finds nothing, falls
- * back to a substring match on the name (`Table` finds `CustTable`).
+ * back to a substring match on the name (`Table` finds `CustTable`), then member names, the glossary and last
+ * near misses of the name (`CustTabel`, `InvTransOrig`; rows carry `fuzzy`).
  */
 export function searchSymbols(db: Database, query: string, type?: string, limit: number = 20) {
   const dotted = parseDottedQuery(query);
@@ -1443,7 +1445,24 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
   const members = searchMembers(db, query, type, limit);
   if (members.length > 0) return members;
   // A business term no name contains ('open PO', 'supplier'): the curated glossary's objects, each row naming the term.
-  return searchGlossary(db, query, type, limit);
+  const glossary = searchGlossary(db, query, type, limit);
+  if (glossary.length > 0) return glossary;
+  return searchFuzzy(db, query, type, limit);
+}
+
+/**
+ * Last resort for a name nothing else matched: near misses (`CustTabel`, `InvTransOrig`), each row saying how it
+ * matched (`fuzzy`: typo or abbreviation) and, for a typo, how many edits away (`distance`).
+ */
+function searchFuzzy(db: Database, query: string, type: string | undefined, limit: number) {
+  const matches = fuzzyNameMatches(db, query, { type, limit });
+  if (matches.length === 0) return [];
+  const rows = prepareCached(db, `SELECT name, type, package, id FROM ax_objects WHERE id = ?`);
+  return matches.flatMap((m) => {
+    const row = rows.get(m.id) as { name: string; type: string; package: string; id: number } | undefined;
+    if (!row) return [];
+    return [m.distance === undefined ? { ...row, fuzzy: m.kind } : { ...row, fuzzy: m.kind, distance: m.distance }];
+  });
 }
 
 /** `Object.member` with an optional trailing `*` on either part (`Cust*.ins*`, `CustTable.*`). */
@@ -1642,11 +1661,19 @@ function editDistance(a: string, b: string, max: number): number {
 }
 
 /**
- * "Did you mean" candidates for a name that did not resolve: indexed names of the same type that
- * share a prefix or substring with the input, or are within a small edit distance of it.
- * Bounded: at most 200 candidate rows are scored.
+ * "Did you mean" candidates for a name that did not resolve, all of the same type: near misses first (a typo or a
+ * CamelCase abbreviation, from the in-memory name index in fuzzyNames.ts), then names that contain the input or
+ * share its head or tail. Advisory only: no caller substitutes a suggestion for the name it was given.
  */
 export function suggestObjectNames(db: Database, name: string, type: string, limit = 5): string[] {
+  const near = fuzzyNameMatches(db, name, { type, limit }).map((m) => m.name);
+  if (near.length >= limit) return near;
+  const rest = containedObjectNames(db, name, type, limit).filter((n) => !near.includes(n));
+  return [...near, ...rest].slice(0, limit);
+}
+
+/** Names of `type` that contain the input or share its head or tail, scored by edit distance (at most 200 rows read). */
+function containedObjectNames(db: Database, name: string, type: string, limit: number): string[] {
   const q = name.trim().toLowerCase();
   if (q.length < 2) return [];
   const esc = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`);

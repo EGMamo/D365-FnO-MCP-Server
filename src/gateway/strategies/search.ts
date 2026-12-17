@@ -88,7 +88,7 @@ interface SymbolHit {
 function addExplanations(query: string, rows: TaggedRow[]): TaggedRow[] {
   const explained = explainSearchHits(
     query,
-    rows.map((row) => ({ name: textOf(row.name), type: textOf(row.type), package: textOf(row.package), member: row.member, memberType: row.memberType, memberMatch: row.memberMatch, glossaryTerm: row.glossaryTerm }))
+    rows.map((row) => ({ name: textOf(row.name), type: textOf(row.type), package: textOf(row.package), member: row.member, memberType: row.memberType, memberMatch: row.memberMatch, glossaryTerm: row.glossaryTerm, fuzzy: row.fuzzy, distance: row.distance }))
   );
   return rows.map((row, index) =>
     typeof row.match === 'string' && typeof row.explanation === 'string'

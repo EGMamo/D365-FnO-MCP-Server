@@ -67,7 +67,7 @@ export function analyzeImpact(db: Database, name: string, type: string, maxDepth
   return { root: { type, name: header.name }, maxDepth, levels, totals: { objects: total, byType }, truncated, caveat: CAVEAT };
 }
 
-export type MatchReason = 'exact' | 'prefix' | 'substring' | 'token' | 'member' | 'glossary';
+export type MatchReason = 'exact' | 'prefix' | 'substring' | 'token' | 'member' | 'glossary' | 'fuzzy';
 
 export interface ExplainedHit<T extends { name: string; type: string; package: string }> {
   hit: T;
@@ -86,7 +86,23 @@ export function explainSearchHits<T extends { name: string; type: string; packag
 ): ExplainedHit<T>[] {
   const q = query.trim().toLowerCase();
   return hits.map((hit) => {
-    const { member, memberType, glossaryTerm } = hit as { member?: unknown; memberType?: unknown; glossaryTerm?: unknown };
+    const { member, memberType, glossaryTerm, fuzzy, distance } = hit as {
+      member?: unknown;
+      memberType?: unknown;
+      glossaryTerm?: unknown;
+      fuzzy?: unknown;
+      distance?: unknown;
+    };
+    if (fuzzy === 'typo' || fuzzy === 'abbreviation') {
+      return {
+        hit,
+        match: 'fuzzy',
+        explanation:
+          fuzzy === 'typo'
+            ? `Nothing matched "${query}" exactly; ${hit.type} ${hit.name} is ${typeof distance === 'number' ? `${distance} edit${distance === 1 ? '' : 's'}` : 'a few edits'} away (a likely typo). Check it is the object you meant.`
+            : `Nothing matched "${query}" exactly; each CamelCase word of it starts a word of ${hit.type} ${hit.name} (an abbreviation). Check it is the object you meant.`,
+      };
+    }
     if (typeof glossaryTerm === 'string') {
       return {
         hit,
