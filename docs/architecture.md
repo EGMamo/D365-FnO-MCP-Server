@@ -17,7 +17,7 @@ walkthrough; their line counts are from then unless a newer one is given.
 
 Two rules shape everything else:
 
-1. **The local index only ever covers custom code.** The standard application is indexed by the worker VM, from
+1. **The local index (the developer's custom index) only ever covers custom code.** The standard application is indexed by the worker VM, from
    Dataverse. An optional *standard local index* (decided 2026-12-17, not built yet) indexes the standard SDK that
    UDE downloads to the developer machine into the same bundle format; it reads only the reference packages, never
    the custom metadata folder, so custom code still never leaves the machine and never mixes into it.
@@ -96,8 +96,8 @@ registry.
 
 ## 2. Findings and decisions
 
-These are gaps the two-package change opened, not style points. Each now has a written decision; the work it
-implies is listed in section 4, step 4.
+These are gaps the two-package change opened, not style points. Each has a written decision except 2.1, which
+is decided per feature; the work each decision implies is listed in section 4, step 4.
 
 ### 2.1 Five optional data features have no home any more (high)
 
@@ -121,15 +121,16 @@ Recommendation at the time: docs and release plans → worker; best-practice log
 index); XRef → worker only if the SQL restore is acceptable there, otherwise remove `find_usages`'s compiler-data
 path and keep the metadata-based references.
 
-**Decision (2026-12-17): public data goes into the standard index, personal data stays local; nothing is removed.**
+**Decision: open, per feature.** Each of the five has its own special case, so they are decided one at a time,
+not as a group. Until a feature has a decision here, its tools and command stay as they are.
 
-| Feature | Goes to | Why |
-| --- | --- | --- |
-| `index-docs`, `index-release-plans` | The standard index: imported by the worker into the bundle, and by the standard local index build | Public sources; no custom data |
-| `index-xref` | The standard index: the worker or the standard local index build restores `DYNAMICSXREFDB.bak` (the UDE download has it) into LocalDB and imports it | The standard application's cross-references; restore is Windows-only |
-| `index-bp`, `index-trace` | The developer's custom index, imported through the gateway | A developer's own compiler logs; traces hold user names and SQL text |
-
-The moves wait for the standard local index; until then these tools stay as they are.
+| Feature | Decision |
+| --- | --- |
+| `index-xref` (`find_usages`) | Open |
+| `index-trace` (trace tools) | Open |
+| `index-bp` (`get_bp_findings`) | Open |
+| `index-docs` (`search_docs`, `get_doc_page`) | Open |
+| `index-release-plans` (release-plan tools) | Open |
 
 ### 2.2 `serve` still has a "local server" personality (medium)
 
@@ -265,7 +266,7 @@ importable function. A rescan after step 1 found no test that imports any of the
 
 | Decision | Work |
 | --- | --- |
-| 2.1: public data to the standard index, personal data to the custom index | After the standard local index: `index-docs`, `index-release-plans` and `index-xref` run as build steps of the worker and of the standard local index; `index-bp` and `index-trace` write into the custom index through the gateway. Nothing removed |
+| 2.1: open, per feature | One PR per feature once it is decided |
 | 2.2: `serve` from a bundle store only | Remove `index-status` (command, `indexStatus.ts`), the `packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` in `configLoader` and `.env.example`, `printServeClientEntry`; document `D365_INDEX_DB_PATH` as test-only |
 | 2.3: keep the standard index file | Nothing removed; the standard local index produces the file |
 | Always | The `index` entry in the help text and its refusal message after one release; the removed-flag refusals in `setup` after one release |
@@ -275,5 +276,5 @@ importable function. A rescan after step 1 found no test that imports any of the
 1. Step 1 and step 2 in one PR: no behaviour change, the suite must stay green untouched except for the deleted
    tests.
 2. Step 3 in a second PR.
-3. Section 2 is decided; step 4 lands as one PR per decision, each with its README rewrite.
+3. Step 4 lands as one PR per decision, each with its README rewrite; 2.1 waits for its per-feature decisions.
 4. Add the unused-export check to CI last, so it guards the cleaned state.
