@@ -4,22 +4,28 @@
  *   npm run bench                                   # 50,000 objects / 2,000,000 labels
  *   npm run bench -- --objects 10000 --labels 200000 --out bench.json
  *   npm run bench -- --baseline master.json         # also compare, exit 1 on a >25% regression
+ *   npm run bench -- --scale sdk                    # about the size of the standard application (300,000 objects)
+ *   npm run bench -- --profile sdk-cost.json        # match a real SDK's type mix, file sizes and label volume
  *
- * Generates a deterministic synthetic PackagesLocalDirectory (scripts/bench/corpus.mjs), then measures
+ * Generates a deterministic PackagesLocalDirectory (scripts/bench/corpus.mjs) from the parser fixtures and real
+ * Microsoft metadata (tests/fixtures/real/fasttrack), then measures
  * with the built server (dist/, or --dist for another build):
  *   - indexing: full build, incremental no-op run, one label file changed, one object file changed;
  *   - bundle: the compact snapshot a hosted server is given (indexSnapshot.ts), its size and build time;
  *   - tools: p50/p95/p99 of the 12 most-called tools, called through an in-process MCP client over
  *     the snapshot, with response sizes.
  * At the default (full) size it also exits 1 when the bundle or working index breaks a hard ceiling
- * (CEILINGS in scripts/bench/compare.mjs: 700 MiB and 1.6 GiB).
- * Prints a summary on stderr and the JSON result on stdout (or to --out). The corpus is synthetic: the
- * figures show relative cost and regressions, not the latency of a real Finance and Operations install.
+ * (CEILINGS in scripts/bench/compare.mjs).
+ * Prints a summary on stderr and the JSON result on stdout (or to --out). The corpus is real-shaped, not real: its
+ * files have the size and structure of real metadata, but not the standard application's names, type mix or
+ * cross-references unless --profile gives the mix. The figures show cost and regressions, not the latency of a real
+ * Finance and Operations install.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changeLabelFile, changeObjectFile, generateCorpus } from './corpus.mjs';
@@ -28,13 +34,48 @@ import { ceilingsMarkdown, checkCeilings, compareResults, toMarkdown } from './c
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
-function parseArgs(argv) {
-  const opts = { objects: 50_000, labels: 2_000_000, calls: 200, warmup: 10, repeat: 3, threshold: 0.25, dist: path.join(REPO, 'dist') };
+/** --scale presets. `sdk` is about the size of the standard application: 280,000 object files in 10.0.4x. */
+export const SCALES = { full: { objects: 50_000, labels: 2_000_000 }, sdk: { objects: 300_000, labels: 2_000_000 } };
+
+/** Average bytes of one generated label row, label file comments included (labelFileContent in corpus.mjs). */
+const BYTES_PER_GENERATED_LABEL = 49;
+
+/**
+ * Reads an `npm run bench:sdk` result (sdk-cost.json) as a corpus profile: object files and bytes by type, summed over
+ * its folders, and the label file bytes.
+ */
+export function readProfile(file) {
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (raw.harness !== 'sdk-cost' || !Array.isArray(raw.inventory)) throw new Error(`${file} is not an npm run bench:sdk result.`);
+  const byType = {};
+  // With a build, only the built folder (build.folderIndex) is the reference calibrate() compares with; use it alone.
+  const folders = raw.build ? [raw.inventory[raw.build.folderIndex ?? 0]].filter(Boolean) : raw.inventory;
+  for (const folder of folders) {
+    for (const [type, v] of Object.entries(folder.byType ?? {})) {
+      const t = (byType[type] ??= { files: 0, bytes: 0 });
+      t.files += v.files;
+      t.bytes += v.bytes;
+    }
+  }
+  const labels = byType.Label ?? { files: 0, bytes: 0 };
+  delete byType.Label;
+  const objectFiles = Object.values(byType).reduce((sum, v) => sum + v.files, 0);
+  const objectBytes = Object.values(byType).reduce((sum, v) => sum + v.bytes, 0);
+  // What identifies the profile for comparisons: its counts and sizes, not the file's name.
+  const canonical = JSON.stringify([Object.keys(byType).sort().map((t) => [t, byType[t].files, byType[t].bytes]), labels.bytes]);
+  const signature = createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+  return { byType, objectFiles, objectBytes, labelBytes: labels.bytes, signature, applicationVersion: raw.source?.applicationVersion ?? null };
+}
+
+export function parseArgs(argv) {
+  const opts = { ...SCALES.full, calls: 200, warmup: 10, repeat: 3, threshold: 0.25, dist: path.join(REPO, 'dist') };
+  const given = new Set();
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '');
     const take = () => argv[++i];
     switch (key) {
       case 'objects': case 'labels': case 'calls': case 'warmup': case 'repeat': case 'threshold':
+        given.add(key);
         opts[key] = Number(take());
         if (!Number.isFinite(opts[key]) || opts[key] < 0) throw new Error(`--${key} needs a number.`);
         break;
@@ -47,10 +88,23 @@ function parseArgs(argv) {
       case 'keep':
         opts.keep = true;
         break;
+      case 'scale': {
+        const name = take();
+        if (!SCALES[name]) throw new Error(`--scale is one of ${Object.keys(SCALES).join(', ')}.`);
+        opts.scale = name;
+        break;
+      }
+      case 'profile':
+        opts.profile = path.resolve(take());
+        break;
       default:
         throw new Error(`Unknown option ${argv[i]}. See the header of scripts/bench/run.mjs.`);
     }
   }
+  if (opts.scale) {
+    for (const key of ['objects', 'labels']) if (!given.has(key)) opts[key] = SCALES[opts.scale][key];
+  }
+  opts.labelsGiven = given.has('labels');
   opts.objects = Math.max(12, Math.floor(opts.objects));
   opts.labels = Math.max(5, Math.floor(opts.labels));
   opts.calls = Math.max(1, Math.floor(opts.calls));
@@ -140,7 +194,7 @@ async function measureTools(dist, dbFile, corpus, opts) {
   try {
     // An older build (a pull request's base) may lack a tool the harness now measures; it is skipped, not failed.
     const listed = new Set((await server.client.listTools()).tools.map((t) => t.name));
-    for (const { label, tool, args } of toolCalls(corpus.probe, corpus.units)) {
+    for (const { label, tool, args } of toolCalls(corpus.probe, corpus.units, corpus.packages)) {
       if (!listed.has(tool)) {
         log(`${label.padEnd(30)} skipped: this build has no ${tool}`);
         continue;
@@ -199,11 +253,19 @@ async function main() {
   const dbFile = path.join(work, 'index.db');
   const bundleFile = path.join(work, 'bundle.db');
   try {
-    log(`corpus: ${opts.objects} objects, ${opts.labels} labels in ${work}`);
+    const profile = opts.profile ? readProfile(opts.profile) : null;
+    // With a profile and no --labels, the label volume follows the profile: the same label bytes per object byte.
+    if (profile && !opts.labelsGiven && profile.objectFiles > 0) {
+      const objectBytes = opts.objects * (profile.objectBytes / profile.objectFiles);
+      opts.labels = Math.max(5, Math.round((profile.labelBytes / profile.objectBytes) * objectBytes / BYTES_PER_GENERATED_LABEL));
+    }
+    log(`corpus: ${opts.objects} objects, ${opts.labels} labels${profile ? `, profile ${path.basename(opts.profile)}` : ''} in ${work}`);
     let t = performance.now();
-    const corpus = generateCorpus(root, { objects: opts.objects, labels: opts.labels });
+    const corpus = generateCorpus(root, { objects: opts.objects, labels: opts.labels, profile });
     const generateMs = performance.now() - t;
-    log(`corpus: ${corpus.objectFiles} object files, ${corpus.labelFiles} label files, ${corpus.labelRows} labels (${Math.round(generateMs)} ms)`);
+    log(`corpus: ${corpus.objectFiles} object files (${(corpus.objectBytes / 2 ** 20).toFixed(1)} MiB, ${Math.round(corpus.objectBytes / corpus.objectFiles)} B average), ` +
+      `${corpus.labelFiles} label files, ${corpus.labelRows} labels (${Math.round(generateMs)} ms)`);
+    if (corpus.profileUnsupported.length) log(`corpus: no template for ${corpus.profileUnsupported.join(', ')}; those types are left out`);
 
     const full = await timeIndexRun(mod, dbFile, root, true);
     assertClean('full build', full.stats);
@@ -265,6 +327,10 @@ async function main() {
       'bundle.working_index_bytes': { value: dbBytes, unit: 'bytes' },
       'bundle.bytes_code_xml_dropped': { value: droppedBytes, unit: 'bytes', gate: false },
       'bundle.snapshot': { value: Math.round(bundleMs), unit: 'index_ms' },
+      // How many bytes of bundle and working index each byte of object XML costs: the figure that carries over from a
+      // benchmark corpus to a real SDK of another size (scripts/bench/compare.mjs, calibrate).
+      'bundle.bytes_per_source_byte': { value: round(bundleBytes / corpus.objectBytes), unit: 'ratio', gate: false },
+      'bundle.working_index_bytes_per_source_byte': { value: round(dbBytes / corpus.objectBytes), unit: 'ratio', gate: false },
     };
     for (const row of tools) {
       metrics[`tool.${row.label.replace(/ /g, '_')}.p50`] = { value: row.p50_ms, unit: 'ms' };
@@ -283,8 +349,13 @@ async function main() {
         cpu: os.cpus()[0]?.model ?? 'unknown', cpus: os.cpus().length, memoryGiB: round(os.totalmem() / 2 ** 30, 1),
       },
       corpus: {
-        requested: { objects: opts.objects, labels: opts.labels },
-        units: corpus.units, objectFiles: corpus.objectFiles, packages: corpus.packages,
+        // `requested` decides whether two runs are comparable, so the profile enters it by content, not by file name.
+        requested: { objects: opts.objects, labels: opts.labels, ...(profile ? { profile: profile.signature } : {}) },
+        ...(opts.profile ? { profileFile: path.basename(opts.profile) } : {}),
+        kind: 'real-shaped',
+        units: corpus.units, objectsPerUnit: corpus.objectsPerUnit, objectFiles: corpus.objectFiles, objectBytes: corpus.objectBytes,
+        byType: corpus.byType, packages: corpus.packages,
+        ...(corpus.profileUnsupported.length ? { profileUnsupported: corpus.profileUnsupported } : {}),
         labelFiles: corpus.labelFiles, labelRows: corpus.labelRows, generateMs: Math.round(generateMs), ...seeded,
       },
       indexing,
@@ -320,7 +391,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.stack : error);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.stack : error);
+    process.exit(1);
+  });
+}
