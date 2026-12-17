@@ -48,6 +48,7 @@ const corpus = corpusModule as {
   PROBE_OBJECTS_PER_UNIT: number;
   generateCorpus(root: string, options: { objects: number; labels: number; profile?: Profile | null }): Corpus;
   changeLabelFile(target: Corpus['changeTargets']['label'], revision: number): void;
+  realProbes(plan: { slots: { template: { type: string; name: string; xml: string }; copy: number }[] }): Record<string, string>;
 };
 const compare = compareModule as {
   compareResults(baseline: BenchResult, current: BenchResult, threshold?: number): Comparison;
@@ -308,6 +309,20 @@ describe('bench probes', () => {
       expect(tools.toolCalls(older, generated.units, 1).some((p) => p.label.endsWith(' real'))).toBe(false);
       // The probes pick objects that have something to find: a form secured in the same unit, a class with a subclass.
       expect(generated.probe.real).toMatchObject({ Form: 'CET_MonitoringConfiguration', Class: 'CET_MonitoringBase' });
+      // Without a role that reaches the privilege, find_security_path has no path, so no form probe is picked.
+      const slots = (types: string[]) => ({
+        slots: [
+          { type: 'Form', name: 'F', xml: '<Name>F</Name>' },
+          { type: 'MenuItemDisplay', name: 'M', xml: '<Name>M</Name><Object>F</Object>' },
+          { type: 'SecurityPrivilege', name: 'P', xml: '<Name>P</Name><Name>M</Name>' },
+          { type: 'SecurityDuty', name: 'D', xml: '<Name>D</Name><Name>P</Name>' },
+          { type: 'SecurityRole', name: 'R', xml: '<Name>R</Name><Name>D</Name>' },
+        ].filter((t) => types.includes(t.type)).map((template) => ({ template, copy: 0 })),
+      });
+      const all = ['Form', 'MenuItemDisplay', 'SecurityPrivilege', 'SecurityDuty', 'SecurityRole'];
+      expect(corpus.realProbes(slots(all)).Form).toBe('F');
+      expect(corpus.realProbes(slots(all.filter((t) => t !== 'SecurityRole'))).Form).toBeUndefined();
+      expect(corpus.realProbes(slots(all.filter((t) => t !== 'SecurityDuty'))).Form).toBeUndefined();
       // Without label words (no labels read yet) the label hit probe is left out rather than sent a null query.
       expect(tools.toolCalls(generated.probe, generated.units, 1).some((p) => p.label === 'search_labels hit')).toBe(false);
     } finally {
