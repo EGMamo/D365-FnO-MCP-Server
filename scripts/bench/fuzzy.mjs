@@ -9,7 +9,10 @@
  * people look up: Table, Class, DataEntity, Form, Enum, Edt), makes one or two typos in each, and asks each approach
  * for five suggestions of the same type. A hit is the original name among the five.
  *
- *   current     today's suggestObjectNames from dist/ (LIKE on head, whole and tail, 200 rows, edit distance)
+ *   current     suggestObjectNames of the build in dist/ (on master before fuzzyNames.ts: LIKE on head, whole and tail,
+ *               200 rows, edit distance; with it: the shipped fuzzy index first)
+ *   shipped     fuzzyNameMatches from dist/ (src/indexer/fuzzyNames.ts), when the build has it, on typos and on
+ *               abbreviations (shippedAbbrev)
  *   sqliteTri   ax_names_tri MATCH an OR of the query's trigrams, ORDER BY rank, top 200 reranked (when the table
  *               exists; slow, so it gets at most --sqlite-queries queries)
  *   memory      an in-memory trigram index (packed Int32Array postings), candidates by shared-trigram count,
@@ -225,6 +228,7 @@ async function main() {
   const { SqliteDatabase } = await load('src/indexer/sqlite.js');
   const { suggestObjectNames, prepareCached } = await load('src/indexer/db.js');
   const { trigramCapability } = await load('src/indexer/trigram.js');
+  const fuzzyNames = await load('src/indexer/fuzzyNames.js').catch(() => null);
   const db = new SqliteDatabase(path.resolve(opts.db), { readOnly: true });
 
   const rows = db.prepare(`SELECT name, type FROM ax_objects`).all();
@@ -275,7 +279,17 @@ async function main() {
   };
 
   const results = {};
+  let shippedBuildMs = null;
+  if (fuzzyNames) {
+    const t0 = performance.now();
+    fuzzyNames.fuzzyNameMatches(db, 'warmup query', {}); // builds the shipped index once, outside the timings
+    shippedBuildMs = Math.round(performance.now() - t0);
+    log(`shipped index built in ${shippedBuildMs} ms`);
+  }
   results.current = run('current', (c) => suggestObjectNames(db, c.query, c.row.type), cases);
+  if (fuzzyNames) {
+    results.shipped = run('shipped', (c) => fuzzyNames.fuzzyNameMatches(db, c.query, { type: c.row.type }).map((m) => m.name), cases);
+  }
   results.memory = run('memory', (c) => mem.suggest(c.query, c.row.type).names, cases);
   results.memoryUntyped = run('memory*', (c) => mem.suggest(c.query, undefined).names, cases);
   if (hasTri) results.sqliteTri = run('sqliteTri', (c) => sqliteTri(db, prepareCached, c.query, c.row.type), cases.slice(0, opts.sqliteQueries));
@@ -311,6 +325,7 @@ async function main() {
       .slice(0, 5)
       .map((x) => x.name);
   }, abbrevCases);
+  if (fuzzyNames) results.shippedAbbrev = run('shipped~ab', (c) => fuzzyNames.fuzzyNameMatches(db, c.query, { type: c.row.type }).map((m) => m.name), abbrevCases);
   results.abbrevViaTypoIndex = run('abbrev~mem', (c) => mem.suggest(c.query, c.row.type).names, abbrevCases);
 
   const out = {
@@ -328,6 +343,7 @@ async function main() {
       rssDeltaMB: Number(((mem1.rss - mem0.rss) / 1e6).toFixed(1)),
       gcExposed: typeof globalThis.gc === 'function',
     },
+    shippedIndexBuildMs: shippedBuildMs,
     typoQueries: cases.length,
     results,
     memoryRecallByTypo: byKind,
