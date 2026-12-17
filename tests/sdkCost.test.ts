@@ -82,6 +82,20 @@ describe('sdk-cost: finding the SDK', () => {
     expect(sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs).roots).toEqual([sdk]);
   });
 
+  it('drops a reference inside the custom folder and refuses one that contains it', () => {
+    const configs = tmp();
+    const sdk = tmp();
+    const custom = tmp();
+    fs.mkdirSync(path.join(custom, 'Nested'));
+    writeConfig(configs, 'Dev__10.0.1', { ReferencePackagesPaths: [sdk, path.join(custom, 'Nested')], ModelStoreFolder: custom });
+    expect(sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs).roots).toEqual([sdk]);
+    const parent = tmp();
+    const inner = path.join(parent, 'Custom');
+    fs.mkdirSync(inner);
+    writeConfig(configs, 'Dev__10.0.1', { ReferencePackagesPaths: [parent], ModelStoreFolder: inner });
+    expect(() => sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs)).toThrow(/contains the custom metadata folder/);
+  });
+
   it('says to pass --path when there is no configuration folder', () => {
     expect(() => sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, null)).toThrow(/--path/);
   });
