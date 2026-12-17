@@ -385,6 +385,23 @@ describe('index lifecycle: pruning, renames and collisions', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('reads only the label languages asked for, and prunes the rows of languages dropped later', async () => {
+    const deDir = path.join(root, 'TestPackage', 'TestModel', 'AxLabelFile', 'LabelResources', 'de');
+    fs.mkdirSync(deDir, { recursive: true });
+    fs.writeFileSync(path.join(deDir, 'SampleLabels.de.label.txt'), '@SYS1=Konto\n');
+    await buildIndex(db, root, false);
+    const languages = () =>
+      (db.prepare('SELECT DISTINCT language FROM ax_labels ORDER BY language').all() as { language: string }[]).map((r) => r.language);
+    expect(languages()).toEqual(['de', 'en-US']);
+
+    await buildIndex(db, root, false, { labelLanguages: ['DE'] });
+    expect(languages()).toEqual(['de']);
+    expect(getObjectByName(db, 'SampleClass', 'Class')).not.toBeNull();
+
+    await buildIndex(db, root, false, { labelLanguages: ['*'] });
+    expect(languages()).toEqual(['de', 'en-US']);
+  });
+
   it('prunes objects whose file was removed from disk', async () => {
     fs.rmSync(path.join(root, 'TestPackage', 'TestModel', 'AxClass', 'SampleClass.xml'));
 

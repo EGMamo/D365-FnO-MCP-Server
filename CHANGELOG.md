@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `D365_INDEX_LABEL_LANGUAGES`: the label languages an index run reads (default `*`, every language). Other languages'
+  label files are skipped and their rows pruned on the next run; `index-status` applies the same filter. On the real
+  10.0.2790 SDK, labels are 64% of what an index reads (76 languages); `en-US,en-GB,de,nl,ar` keeps 6.6% of them.
 - Method source index (Spike S4 / B2): `ax_method_source` keeps the X++ of every method of classes, tables, forms,
   data entities, views, maps and queries, with a trigram index `ax_source_tri` (marker `method_source_version`, no
   schema or contract change, layered for the gateway). `find_field_access`, `check_xpp_best_practices` and
