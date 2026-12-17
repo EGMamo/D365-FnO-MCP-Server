@@ -32,6 +32,8 @@ updates:
       actions:
         patterns: ['*']
 
+  # Bumps the Dockerfile's node base image. The workflows pin the same Node minor;
+  # tests/runtimePin.test.ts fails such a PR until they are moved with it.
   - package-ecosystem: docker
     directory: /
     schedule:
