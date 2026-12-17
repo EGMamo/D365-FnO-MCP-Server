@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `D365_INDEX_LABEL_LANGUAGES`: the label languages an index run reads (default `*`, every language). Other languages'
   label files are skipped and their rows pruned on the next run; `index-status` applies the same filter. On the real
   10.0.2790 SDK, labels are 64% of what an index reads (76 languages); `en-US,en-GB,de,nl,ar` keeps 6.6% of them.
+- Benchmark concurrency probe (report-only): 8 and 32 parallel clients over one shared connection, cheap tools alone
+  and with one client running `find_field_access`; `--concurrency 8,32` and `--concurrency-calls` set it, `0` turns it off.
+- Benchmark hit-path probes: five probes on real-shaped objects, an `expect` (hit or miss) per probe with a count of
+  empty answers (an empty answer from a hit probe fails the run), and answer bytes at p50, p95 and max.
+- Real-shaped benchmark corpus: `npm run bench` builds each unit from the probe fixtures plus the real Microsoft
+  metadata in `tests/fixtures/real/fasttrack` (about 4.1 KB a file instead of 0.6 KB). `--scale sdk` runs 300,000
+  objects; `--profile <sdk-cost.json>` follows a real SDK's type mix, file size and label volume; and
+  `node scripts/bench/compare.mjs --calibrate <sdk-cost.json> <bench.json>` checks a run is within 25% of the SDK.
+  The 50,000 / 2,000,000 hard ceilings are now 850 MiB bundle and 1.5 GiB working index (measured 741 and 1,312 MiB).
+
 - Method source index (Spike S4 / B2): `ax_method_source` keeps the X++ of every method of classes, tables, forms,
   data entities, views, maps and queries, with a trigram index `ax_source_tri` (marker `method_source_version`, no
   schema or contract change, layered for the gateway). `find_field_access`, `check_xpp_best_practices` and
