@@ -142,11 +142,11 @@ bundle-only (fail without `D365_ARTIFACT_STORE_PATH` or `D365_ARTIFACT_SOURCE=az
 test-only escape), or state plainly that a self-hosted Docker server with a mounted bundle store is supported and
 trim the rest. The second is less work and keeps the Docker smoke test honest.
 
-**Decision (2026-12-17): `serve` runs from a bundle store only.** Supported sources are Azure Blob and a mounted
-store folder (a self-hosted container, or the bundle the standard local index writes). Remove `index-status`, the
-`packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` and
-`printServeClientEntry`. Opening `D365_INDEX_DB_PATH` directly stays as a documented test-only escape, because the
-Docker smoke test and the integration tests use it.
+**Decision (2026-12-17): `serve` runs from a bundle store only, and the direct database path is deleted.**
+Supported sources are Azure Blob and a mounted store folder (a self-hosted container, or the bundle the standard
+local index writes). Remove opening `D365_INDEX_DB_PATH` directly, `index-status`, the `packages-dir` and `db-*`
+checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` and `printServeClientEntry`. The Docker smoke test and
+the integration tests that use the direct path move to a small bundle store fixture in the same PR.
 
 ### 2.3 `D365_GATEWAY_STANDARD_INDEX_DB_PATH` contradicts rule 1 (medium)
 
@@ -270,7 +270,7 @@ importable function. A rescan after step 1 found no test that imports any of the
 | 2.1 XRef: keep, standard in the bundle, custom local | Worker: restore `DYNAMICSXREFDB.bak` and run the standard XRef import into the bundle; update `docs/hosted-deployment.md` and the README XRef section. Gateway import of custom references already exists |
 | 2.1 docs: remove | Remove `index-docs`, `search_docs`, `get_doc_page`, `src/tools/docs.ts`, `src/indexer/docs.ts`, their tables, tests and README section; point to the Learn MCP server |
 | 2.1 release plans, BP logs, traces: skills | Build each skill (release plans hybrid with the server's search tools; BP logs from `xppbp.xml`; traces against the local `AxTrace`), then remove its command, tools, tables, tests and README section in the same PR |
-| 2.2: `serve` from a bundle store only | Remove `index-status` (command, `indexStatus.ts`), the `packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` in `configLoader` and `.env.example`, `printServeClientEntry`; document `D365_INDEX_DB_PATH` as test-only |
+| 2.2: `serve` from a bundle store only | Remove the direct `D365_INDEX_DB_PATH` mode of `serve`, `index-status` (command, `indexStatus.ts`), the `packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` in `configLoader` and `.env.example`, `printServeClientEntry`; move the Docker smoke and integration tests to a bundle store fixture |
 | 2.3: keep the standard index file | Nothing removed; the standard local index produces the file |
 | Always | The `index` entry in the help text and its refusal message after one release; the removed-flag refusals in `setup` after one release |
 
