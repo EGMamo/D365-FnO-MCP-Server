@@ -31,12 +31,12 @@ const integer = (fallback: number, min: number, max: number) =>
     });
 
 /** Language codes as label files name them (en-US, de, zh-Hans). `*` alone means every language. */
-const languageList = z
+const languageList = (fallback: string[]) => z
   .string()
   .trim()
   .default('')
   .transform((value, ctx) => {
-    if (value === '') return ['en-US'];
+    if (value === '') return fallback;
     if (value === '*') return ['*'];
     const languages = [...new Set(value.split(/[,\s]+/).filter(Boolean))];
     const bad = languages.filter((language) => !/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(language));
@@ -67,7 +67,12 @@ export const runtimeTuningSchema = z.object({
       return parsed;
     }),
   /** Label languages that get the trigram substring index (ax_labels_tri). Default en-US; `*` for every language. */
-  D365_INDEX_SEARCH_LANGUAGES: languageList,
+  D365_INDEX_SEARCH_LANGUAGES: languageList(['en-US']),
+  /**
+   * Label languages an index run reads (default `*`, every language). Other languages' label files are skipped, and
+   * rows they left in an existing index are pruned on the next run. Codes match the label file name, ignoring case.
+   */
+  D365_INDEX_LABEL_LANGUAGES: languageList(['*']),
   /**
    * 1 leaves element XML of the types with code (Class, Table, Form, DataEntity, View, Map, Query) out of a hosted
    * snapshot when the index has its method source rows. Smaller bundle; get_element_xml, and tools that read other

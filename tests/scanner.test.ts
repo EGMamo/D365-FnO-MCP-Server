@@ -75,6 +75,38 @@ describe('scanPackagesDir', () => {
     ]));
   });
 
+  it('keeps only the label languages asked for, ignoring case, and never filters objects', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-scanner-'));
+    roots.push(root);
+    const put = (...parts: string[]) => {
+      const file = path.join(root, ...parts);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'X');
+      return file;
+    };
+    const labels = (language: string, pkg = 'Pkg') =>
+      put(pkg, 'Model', 'AxLabelFile', 'LabelResources', language, `SYS.${language}.label.txt`);
+    put('Pkg', 'Model', 'AxClass', 'Foo.xml');
+    for (const language of ['en-US', 'de', 'de-AT', 'fr', 'ar']) labels(language);
+    // Another package: on a case-insensitive file system (Windows, macOS) en-us would share the en-US folder.
+    labels('en-us', 'Pkg2');
+
+    const names = async (labelLanguages?: string[]) => {
+      const found: string[] = [];
+      for await (const file of scanPackagesDir(root, { labelLanguages })) found.push(`${file.type}:${file.name}`);
+      return found.sort();
+    };
+
+    expect(await names(['EN-us', 'de', 'ar'])).toEqual(['Class:Foo', 'Label:SYS.ar', 'Label:SYS.de', 'Label:SYS.en-US', 'Label:SYS.en-us']);
+    expect(await names(['*'])).toHaveLength(7);
+    expect(await names([])).toHaveLength(7);
+    expect(await names()).toHaveLength(7);
+    // The fallback depth (a single package folder) filters the same way.
+    const inner: string[] = [];
+    for await (const file of scanPackagesDir(path.join(root, 'Pkg'), { labelLanguages: ['fr'] })) inner.push(`${file.type}:${file.name}`);
+    expect(inner.sort()).toEqual(['Class:Foo', 'Label:SYS.fr']);
+  });
+
   it('reads only the package/model/type depth, skipping build output folders', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-scanner-'));
     roots.push(root);

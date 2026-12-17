@@ -48,6 +48,18 @@ export interface ScanOptions {
    * elsewhere on the machine read into the index.
    */
   confined?: boolean;
+  /**
+   * Label languages to yield, as label file names spell them (en-US, de); compared ignoring case. Label files in
+   * other languages are skipped. Unset, empty or `['*']` yields every language. Object files are never filtered.
+   */
+  labelLanguages?: readonly string[];
+}
+
+/** The language filter of `labelLanguages`, or null when every language is kept. */
+function labelLanguageFilter(languages: readonly string[] | undefined): ((filePath: string) => boolean) | null {
+  if (!languages || languages.length === 0 || languages.includes('*')) return null;
+  const wanted = new Set(languages.map((language) => language.toLowerCase()));
+  return (filePath) => wanted.has(parseLabelFileName(filePath).language.toLowerCase());
 }
 
 /**
@@ -69,13 +81,18 @@ export async function* scanPackagesDir(dir: string, options: ScanOptions = {}): 
       return;
     }
   }
+  const keepLabel = labelLanguageFilter(options.labelLanguages);
   let found = 0;
   for await (const file of scanAt(dir, '*/*/', realRoot)) {
     found++;
+    if (keepLabel && file.type === 'Label' && !keepLabel(file.filePath)) continue;
     yield file;
   }
   if (found > 0) return;
-  yield* scanAt(dir, '**/', realRoot);
+  for await (const file of scanAt(dir, '**/', realRoot)) {
+    if (keepLabel && file.type === 'Label' && !keepLabel(file.filePath)) continue;
+    yield file;
+  }
 }
 
 /** Whether the file's real path stays inside the real root; a link that cannot be resolved does not. */
