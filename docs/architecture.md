@@ -97,7 +97,7 @@ registry.
 ## 2. Findings and decisions
 
 These are gaps the two-package change opened, not style points. Each has a written decision except 2.1, which
-is decided per feature (XRef so far); the work each decision implies is listed in section 4, step 4.
+is decided per feature; the work each decision implies is listed in section 4, step 4.
 
 ### 2.1 Five optional data features have no home any more (high)
 
@@ -121,16 +121,17 @@ Recommendation at the time: docs and release plans → worker; best-practice log
 index); XRef → worker only if the SQL restore is acceptable there, otherwise remove `find_usages`'s compiler-data
 path and keep the metadata-based references.
 
-**Decision: open, per feature.** Each of the five has its own special case, so they are decided one at a time,
-not as a group. Until a feature has a decision here, its tools and command stay as they are.
+**Decision (2026-12-17), per feature.** Each of the five has its own special case, so each was decided on its own.
+The team works in Visual Studio 2026, which supports skills, so features that move to skills leave no thin server
+tools behind. Until each change lands, the tools and commands stay as they are.
 
 | Feature | Decision |
 | --- | --- |
 | `index-xref` (`find_usages`) | **Keep (2026-12-17)**: `find_usages` depends on it. Standard references go into the hosted bundle: the worker restores the UDE `DYNAMICSXREFDB.bak` and imports it, and it holds standard code only, never custom code. Custom references stay on the developer machine: the gateway imports the custom slice of the developer's `DynamicsXrefDB` into the custom index (`src/gateway/xrefImport.ts`, exists). The worker step is new and changes the boundary in `docs/hosted-deployment.md` (no SQL Server on the worker today); the standard local index can run the same import later |
-| `index-trace` (trace tools) | Open |
-| `index-bp` (`get_bp_findings`) | Open |
-| `index-docs` (`search_docs`, `get_doc_page`) | Open |
-| `index-release-plans` (release-plan tools) | Open |
+| `index-trace` (trace tools) | **Ship as a skill (2026-12-17)**: the skill runs the existing trace SQL against the developer's own local `AxTrace` database; traces never leave the machine. The five trace tools and `index-trace` leave the server |
+| `index-bp` (`get_bp_findings`) | **Ship as a skill (2026-12-17)**: a script reads the compiler's `Dynamics.AX.<Model>.xppbp.xml` files from the developer's build output. `get_bp_findings` and `index-bp` leave the server |
+| `index-docs` (`search_docs`, `get_doc_page`) | **Remove (2026-12-17)**: Microsoft's public Learn MCP server replaces the crawler and the local copy. `index-docs`, `search_docs`, `get_doc_page` and their tables go |
+| `index-release-plans` (release-plan tools) | **Ship as a hybrid skill (2026-12-17)**: the skill reads the release plans on Learn and calls the server's search tools to map a feature to indexed objects and customizations. `index-release-plans`, `search_release_plans` and `check_feature_impact` leave the server |
 
 ### 2.2 `serve` still has a "local server" personality (medium)
 
@@ -218,7 +219,7 @@ required, but it waits for an active Azure subscription. Until then the walkthro
 16. README still describes the removed model in places: the feature list names `index` and "the local index",
     the configuration table says `D365_PACKAGES_DIR` is "required by `index`", the optional-data sections show
     `--db-path ./d365_index.db`, and the troubleshooting table has an `index` row. `.env.example` still has
-    `D365_PACKAGES_DIR`. Rewrite these once section 2.1 is decided.
+    `D365_PACKAGES_DIR`. Rewrite these with the step 4 PRs for sections 2.1 and 2.2.
 17. Keep `docs/architecture.md` (this file) as the one place that states the two rules; link it from README and
     `AGENTS.md`.
 
@@ -267,7 +268,8 @@ importable function. A rescan after step 1 found no test that imports any of the
 | Decision | Work |
 | --- | --- |
 | 2.1 XRef: keep, standard in the bundle, custom local | Worker: restore `DYNAMICSXREFDB.bak` and run the standard XRef import into the bundle; update `docs/hosted-deployment.md` and the README XRef section. Gateway import of custom references already exists |
-| 2.1 other four: open | One PR per feature once it is decided |
+| 2.1 docs: remove | Remove `index-docs`, `search_docs`, `get_doc_page`, `src/tools/docs.ts`, `src/indexer/docs.ts`, their tables, tests and README section; point to the Learn MCP server |
+| 2.1 release plans, BP logs, traces: skills | Build each skill (release plans hybrid with the server's search tools; BP logs from `xppbp.xml`; traces against the local `AxTrace`), then remove its command, tools, tables, tests and README section in the same PR |
 | 2.2: `serve` from a bundle store only | Remove `index-status` (command, `indexStatus.ts`), the `packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` in `configLoader` and `.env.example`, `printServeClientEntry`; document `D365_INDEX_DB_PATH` as test-only |
 | 2.3: keep the standard index file | Nothing removed; the standard local index produces the file |
 | Always | The `index` entry in the help text and its refusal message after one release; the removed-flag refusals in `setup` after one release |
@@ -277,5 +279,5 @@ importable function. A rescan after step 1 found no test that imports any of the
 1. Step 1 and step 2 in one PR: no behaviour change, the suite must stay green untouched except for the deleted
    tests.
 2. Step 3 in a second PR.
-3. Step 4 lands as one PR per decision, each with its README rewrite; 2.1 waits for its per-feature decisions.
+3. Step 4 lands as one PR per decision, each with its README rewrite.
 4. Add the unused-export check to CI last, so it guards the cleaned state.
