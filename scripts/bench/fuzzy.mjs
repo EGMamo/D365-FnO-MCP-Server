@@ -154,18 +154,17 @@ class MemoryIndex {
   }
 }
 
-function sqliteTri(db, query, type, limit = 5) {
+function sqliteTri(db, prepareCached, query, type, limit = 5) {
   const q = query.trim().toLowerCase();
   const grams = [];
   for (let i = 0; i + 3 <= q.length; i++) grams.push(q.slice(i, i + 3));
   if (grams.length === 0) return [];
   const match = [...new Set(grams)].map((g) => `"${g.replace(/"/g, '""')}"`).join(' OR ');
-  const rows = db
-    .prepare(
-      `SELECT o.name FROM ax_names_tri f JOIN ax_objects o ON o.id = f.rowid
+  const rows = prepareCached(
+    db,
+    `SELECT o.name FROM ax_names_tri f JOIN ax_objects o ON o.id = f.rowid
        WHERE ax_names_tri MATCH ? AND o.type = ? ORDER BY rank LIMIT 200`
-    )
-    .all(match, type);
+  ).all(match, type);
   const max = maxEdits(q);
   return rows
     .map((r) => [osa(q, r.name.toLowerCase(), max), r.name.length, r.name])
@@ -224,14 +223,16 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const load = (rel) => import(pathToFileURL(path.join(opts.dist, rel)).href);
   const { SqliteDatabase } = await load('src/indexer/sqlite.js');
-  const { suggestObjectNames } = await load('src/indexer/db.js');
+  const { suggestObjectNames, prepareCached } = await load('src/indexer/db.js');
+  const { trigramCapability } = await load('src/indexer/trigram.js');
   const db = new SqliteDatabase(path.resolve(opts.db), { readOnly: true });
 
   const rows = db.prepare(`SELECT name, type FROM ax_objects`).all();
   const byType = {};
   for (const r of rows) byType[r.type] = (byType[r.type] ?? 0) + 1;
-  const hasTri = db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'ax_names_tri'`).get() !== undefined;
-  log(`${rows.length} objects, ${Object.keys(byType).length} types, ax_names_tri ${hasTri ? 'present' : 'absent'}`);
+  // Only a finished trigram build counts: a run that was interrupted can leave the table empty or stale.
+  const hasTri = trigramCapability(db).names;
+  log(`${rows.length} objects, ${Object.keys(byType).length} types, ax_names_tri ${hasTri ? 'ready' : 'absent or not ready'}`);
 
   globalThis.gc?.();
   const mem0 = process.memoryUsage();
@@ -277,7 +278,7 @@ async function main() {
   results.current = run('current', (c) => suggestObjectNames(db, c.query, c.row.type), cases);
   results.memory = run('memory', (c) => mem.suggest(c.query, c.row.type).names, cases);
   results.memoryUntyped = run('memory*', (c) => mem.suggest(c.query, undefined).names, cases);
-  if (hasTri) results.sqliteTri = run('sqliteTri', (c) => sqliteTri(db, c.query, c.row.type), cases.slice(0, opts.sqliteQueries));
+  if (hasTri) results.sqliteTri = run('sqliteTri', (c) => sqliteTri(db, prepareCached, c.query, c.row.type), cases.slice(0, opts.sqliteQueries));
 
   // By typo kind, for the memory index.
   const byKind = {};
