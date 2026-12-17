@@ -12,6 +12,12 @@ const sdkCost = sdkCostModule as {
   parseArgs(argv: string[]): { paths: string[]; xppconfig: string | null; build: boolean };
   resolveSdkRoots(opts: { paths: string[]; xppconfig: string | null }, configDir: string | null, exists?: (p: string) => boolean): Resolved;
   inventory(scan: typeof scanPackagesDir, root: string): Promise<{ files: number; packages: number; byType: Record<string, { files: number }>; labelLanguages: Record<string, { files: number }> }>;
+  snapshotForBenchmark(
+    snapshotIndex: (dbFile: string, bundleFile: string, options: { relativePathsRoot: string; allowNoRawXml: boolean }) => void,
+    dbFile: string,
+    bundleFile: string,
+    root: string
+  ): void;
 };
 
 const dirs: string[] = [];
@@ -128,5 +134,20 @@ describe('sdk-cost: inventory', () => {
   it('parses its options', () => {
     expect(sdkCost.parseArgs(['--path', 'a', '--path', 'b', '--build', '--xppconfig', 'X'])).toMatchObject({ paths: ['a', 'b'], build: true, xppconfig: 'X' });
     expect(() => sdkCost.parseArgs(['--nope'])).toThrow(/Unknown option/);
+  });
+
+  it('allows snapshots for benchmark output when raw XML storage is disabled', () => {
+    let captured:
+      | { dbFile: string; bundleFile: string; options: { relativePathsRoot: string; allowNoRawXml: boolean } }
+      | undefined;
+    const snapshotIndex = (dbFile: string, bundleFile: string, options: { relativePathsRoot: string; allowNoRawXml: boolean }) => {
+      captured = { dbFile, bundleFile, options };
+    };
+    sdkCost.snapshotForBenchmark(snapshotIndex, 'a.db', 'b.db', 'root');
+    expect(captured).toEqual({
+      dbFile: 'a.db',
+      bundleFile: 'b.db',
+      options: { relativePathsRoot: 'root', allowNoRawXml: true },
+    });
   });
 });
