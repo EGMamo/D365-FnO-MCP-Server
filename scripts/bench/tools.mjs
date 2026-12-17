@@ -17,7 +17,7 @@ const load = (dist, rel) => import(pathToFileURL(path.join(dist, rel)).href);
  * each is called with. `probe` comes from the corpus; `i` varies a call so repeated calls do not
  * all hit one cached page.
  */
-export function toolCalls(probe, units) {
+export function toolCalls(probe, units, packages = Math.max(1, Math.ceil(units / 250))) {
   const unit = (i) => (probe.unit + i * 37) % units;
   return [
     ['search_symbols', (i) => ({ query: `Bench${unit(i)}Tab` })],
@@ -33,7 +33,7 @@ export function toolCalls(probe, units) {
     ['find_usages', (i) => ({ name: i % 2 ? probe.hotTable : `Bench${unit(i)}Table`, type: 'Table' })],
     ['search_release_plans', (i) => ({ query: ['ledger', 'warehouse', 'approval workflow'][i % 3] })],
     ['get_task_guidance', () => ({ task: 'Add a batch job that posts vendor invoice journals and sends a workflow approval.' })],
-    ['list_objects', (i) => ({ type: 'Table', package: `BenchPkg${i % Math.max(1, Math.ceil(units / 250))}`, offset: (i % 5) * 50 })],
+    ['list_objects', (i) => ({ type: 'Table', package: `BenchPkg${i % packages}`, offset: (i % 5) * 50 })],
     ['get_index_stats', () => ({})],
     // Wave 3: a text every class mentions (the hot table field), first page of matches.
     ['search_code', () => ({ query: 'hot.AccountNum' })],
