@@ -88,6 +88,15 @@ export function isEmptyAnswer(text) {
 
 /** Opens the index read-only, registers the read-only tools and returns a connected client. */
 export async function connectToolServer(dist, dbFile, repoRoot) {
+  const { clients, close } = await connectToolServers(dist, dbFile, repoRoot, 1);
+  return { client: clients[0], close };
+}
+
+/**
+ * `count` connected clients, each with its own McpServer, over one read-only connection: how the hosted server runs,
+ * one McpServer per session sharing the index handle in one process. The concurrency probe uses it.
+ */
+export async function connectToolServers(dist, dbFile, repoRoot, count) {
   const [db, knowledge, filter, toolWrapper, fileTargets, codeQuality, docs, entities, generators, labels, metadata,
     releasePlans, security, semantic, queryPatterns, qp, telemetry, traces] = await Promise.all([
     load(dist, 'src/indexer/db.js'),
@@ -112,44 +121,55 @@ export async function connectToolServer(dist, dbFile, repoRoot) {
 
   // The result budget wrapper (src/tools/result.ts) exists from Wave 2 on; an older build is measured without it.
   const result = await load(dist, 'src/tools/result.js').catch(() => null);
-  const withBudget = (register) => (result ? result.registerWithResultBudget(server, register) : register());
 
   const handle = db.openDbReadOnly(dbFile);
   const knowledgeDir = knowledge.findKnowledgeDir(repoRoot);
   // Topic rules only: the embedding model is an optional download, and loading it would make the
   // get_task_guidance figure depend on whether this machine has it.
   const rules = await filter.KnowledgeFilter.create(knowledgeDir);
-  const session = new filter.KnowledgeSession();
-  const server = new McpServer({ name: 'd365-fno-bench', version: '0.0.0' });
-  withBudget(() => toolWrapper.registerWithKnowledgeFilter(server, () => rules, () => {
-    metadata.registerMetadataTools(server, handle, { sourceFilesAvailable: false });
-    labels.registerLabelsTools(server, handle);
-    semantic.registerSemanticTools(server, handle);
-    queryPatterns.registerQueryPatternTools(server, handle, qp.loadQueryPatterns(qp.findQueryPatternsDir(knowledgeDir)));
-    traces.registerTraceTools(server, handle);
-    telemetry.registerTelemetryTools(server, handle);
-    codeQuality.registerCodeQualityTools(server, handle);
-    releasePlans.registerReleasePlanTools(server, handle);
-    docs.registerDocsTools(server, handle);
-    fileTargets.registerWithFileTargets(server, {
-      customMetadataDir: '', targetModel: '', targetPackage: '', writableModels: [],
-      workspaceDir: '', targetSolution: '', targetProject: '',
-    }, () => {
-      security.registerSecurityTools(server, handle);
-      entities.registerEntityTools(server, handle);
-      generators.registerGeneratorTools(server, handle);
-    });
-  }, session));
-  withBudget(() => knowledge.registerTaskGuidanceTool(server, () => rules, session));
+  // One McpServer per session, as httpTransport.ts creates them; all share `handle`.
+  const build = () => {
+    const session = new filter.KnowledgeSession();
+    const server = new McpServer({ name: 'd365-fno-bench', version: '0.0.0' });
+    const withBudget = (register) => (result ? result.registerWithResultBudget(server, register) : register());
+    withBudget(() => toolWrapper.registerWithKnowledgeFilter(server, () => rules, () => {
+      metadata.registerMetadataTools(server, handle, { sourceFilesAvailable: false });
+      labels.registerLabelsTools(server, handle);
+      semantic.registerSemanticTools(server, handle);
+      queryPatterns.registerQueryPatternTools(server, handle, qp.loadQueryPatterns(qp.findQueryPatternsDir(knowledgeDir)));
+      traces.registerTraceTools(server, handle);
+      telemetry.registerTelemetryTools(server, handle);
+      codeQuality.registerCodeQualityTools(server, handle);
+      releasePlans.registerReleasePlanTools(server, handle);
+      docs.registerDocsTools(server, handle);
+      fileTargets.registerWithFileTargets(server, {
+        customMetadataDir: '', targetModel: '', targetPackage: '', writableModels: [],
+        workspaceDir: '', targetSolution: '', targetProject: '',
+      }, () => {
+        security.registerSecurityTools(server, handle);
+        entities.registerEntityTools(server, handle);
+        generators.registerGeneratorTools(server, handle);
+      });
+    }, session));
+    withBudget(() => knowledge.registerTaskGuidanceTool(server, () => rules, session));
+    return server;
+  };
 
-  const client = new Client({ name: 'd365-fno-bench-client', version: '0.0.0' });
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+  const servers = [];
+  const clients = [];
+  for (let n = 0; n < count; n++) {
+    const server = build();
+    const client = new Client({ name: `d365-fno-bench-client-${n}`, version: '0.0.0' });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    servers.push(server);
+    clients.push(client);
+  }
   return {
-    client,
+    clients,
     async close() {
-      await client.close();
-      await server.close();
+      for (const client of clients) await client.close();
+      for (const server of servers) await server.close();
       handle.close();
     },
   };
