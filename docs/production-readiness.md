@@ -98,8 +98,9 @@ their external dependencies.
   `scripts/bench/corpus.mjs` now holds the 12 probe objects plus the 70 real files of `tests/fixtures/real/fasttrack`,
   renamed per unit: 4.1 KB a file on average, real method bodies and property sets. `--profile <sdk-cost.json>` makes
   the corpus follow a real SDK's type mix, average file size (padding classes, tables and forms with real methods) and
-  label volume; `node scripts/bench/compare.mjs --calibrate <sdk-cost.json> <bench.json>` then checks the corpus is
-  within 25% of the SDK on average file size and on index and bundle bytes per byte of object XML. `--scale sdk` runs
+  label volume and label row size; `node scripts/bench/compare.mjs --calibrate <sdk-cost.json> <bench.json>` then
+  checks the corpus is within 25% of the SDK on average file size, label bytes per object byte, label row size, and
+  index and bundle bytes per byte of source (object XML plus labels). `--scale sdk` runs
   300,000 objects. Measured on a 4-core cloud VM (Node 24, 2026-12-17; JSON in the project's `bench/` files):
 
   | Corpus | Full build | No-op | One label file | One object file | Bundle (XML dropped) | Working index |
@@ -109,15 +110,40 @@ their external dependencies.
 
   At 300,000 objects the slowest tools are `find_field_access` (p50 51 ms), `search_code` (20 ms) and
   `check_entity_odata_readiness` (11 ms); every other measured tool is under 3 ms p50. These probes still time
-  mostly the probe objects (see the hit-path entry below). With `--profile` set to the 280,000-file real-shaped `bench:sdk`
-  run (PR #133), a 50,000-object corpus lands within 2% of it on all three calibration figures. That reference is
-  itself built from the FastTrack files, so the real check is still open: it needs `npm run bench:sdk -- --build`
-  on a real UDE download.
+  mostly the probe objects (see the hit-path entry below).
 
   The hard ceilings for the 50,000 / 2M run moved from 700 MiB bundle and 1.6 GiB working index (set on the small
   corpus) to 850 MiB and 1.5 GiB, about 15% above the new measurement. They guard against growth only. A full
   standard application makes a bundle of about 3 GB, more than the old 700 MiB figure assumed for the 4 GB P0v3
   hosted plan; whether that plan's disk and memory hold it is not measured here.
+- Calibration against a real SDK (review step 2, 2026-12-17). `npm run bench:sdk -- --build` on the real UDE
+  download 10.0.2790.105 (Mac mini M4 Pro, Node 26.13; `bench/sdk-cost-real-10.0.2790.105.json` and
+  `bench/sdk-index-breakdown-real-10.0.2790.105.json` in the project files): 251,135 files in 174 packages, 191,061
+  object files (1.9 GB) and 60,074 label files in 76 languages (3.15 GB, 26.5 million label rows, 119 B a row). Full
+  build 518 s at 3.5 GiB peak memory, no-op 75 s, working index 16.2 GiB, bundle 7.7 GiB (285 s). Labels are 79% of
+  the working index: about 275 B a row in `ax_labels` plus about 180 B in its `source_file` index.
+
+  The first calibration was off by 2x on index and bundle size. Two causes: the SDK side counted SSRS reports (1,058
+  files, 28% of the object XML, indexed by name only), and the corpus sized labels from those bytes in rows half the
+  real length, so it paid the per-row cost twice as often. Calibration now compares only the object types the corpus
+  generates (30% of the SDK's object XML is left out and listed), the corpus takes its label rows and row size from
+  the profile (`bench:sdk` now counts label rows), and index and bundle are compared per byte of source. A
+  20,000-object corpus with `--profile`, against that SDK with all 76 languages and against a second build that
+  indexed five (`D365_INDEX_LABEL_LANGUAGES=en-US,en-GB,de,nl,ar`: 83 s build, 4.5 GB working index, 3.8 GB bundle,
+  1.8 million label rows):
+
+  | Figure | SDK, 76 languages | Corpus | Difference | SDK, 5 languages | Corpus | Difference |
+  |---|---:|---:|---:|---:|---:|---:|
+  | Average object file bytes (generated types) | 7,313 | 6,856 | -6.2% | 7,313 | 6,856 | -6.2% |
+  | Label file bytes per object byte | 2.37 | 2.37 | 0.0% | 0.16 | 0.16 | 0.0% |
+  | Average label row bytes | 119 | 119 | 0.0% | 116 | 116 | 0.0% |
+  | Working index bytes per source byte | 3.89 | 3.77 | -3.0% | 2.92 | 2.79 | -4.6% |
+  | Bundle bytes per source byte | 1.85 | 2.20 | +18.8% | 2.49 | 2.44 | -2.1% |
+
+  The no-profile corpus that CI runs keeps its shorter label rows (51 B) so its ceilings stay comparable; use
+  `--profile` for any figure meant to stand for a real install. The real figures above, not the synthetic ones, are
+  what a hosted plan has to hold: a 7.7 GiB bundle is ten times the 700 MiB the P0v3 hosted plan was sized
+  for, and most of it is label rows in 76 languages.
 - Hit-path probes and answer sizes (review QW2, 2026-12-17). Each probe now says whether it should find something
   (`expect`), and the run counts calls whose answer came back empty; a `hit` probe with an empty answer fails the run.
   Only `search_labels` (a text no label holds) is a deliberate miss: `search_symbols` (75 B) was a one-row hit all
@@ -237,7 +263,7 @@ it does not establish full-SDK, disk-backed, concurrent, or end-to-end tool late
 | Deployment | Run Linux/Windows Node 24 CI, container smoke tests, infrastructure checks, and staged hosted startup/rollback under the actual deployment identity. |
 | Live integrations | Run the opt-in read-only DynamicsXrefDB contract against an authorized development database; validate generated X++ through the Finance Operations compiler. |
 | Semantic guidance | Install the configured embedding model and run the three skipped semantic tests plus a representative relevance evaluation. Header validation alone is insufficient. |
-| Performance | A1 harness is in place (`npm run bench`, CI `bench` job) with a real-shaped corpus, an SDK-scale run (`--scale sdk`), hit-path probes and a concurrency probe. Remaining: calibrate it against `npm run bench:sdk -- --build` on a real UDE download (`compare.mjs --calibrate`), then move heavy tools off the main thread (one heavy call raises other sessions' p95 4.7 to 6.9x today). |
+| Performance | A1 harness is in place (`npm run bench`, CI `bench` job) with a real-shaped corpus, an SDK-scale run (`--scale sdk`), hit-path probes and a concurrency probe. Calibrated against the real 10.0.2790.105 SDK: with `--profile` the corpus is within 25% on all five figures. Real full SDK: 518 s build, 16.2 GiB working index, 7.7 GiB bundle, 79% of it label rows. Remaining: move heavy tools off the main thread (one heavy call raises other sessions' p95 4.7 to 6.9x today). |
 | Resource limits | Implement and verify A4/A5/A6/A7 incremental FTS, indexer throughput, query cancellation/workers, and bounded tool responses. |
 | Metadata and source coverage | Complete B1/B2 extension/view/map/security-policy coverage and method-source indexing, including deployment bundle/capability evidence. |
 | Features and intelligence | Complete the remaining generators, impact analysis/index diff, tool schemas/descriptions, explainable ranking, grounded hotspot fixes, privilege recommendations, and gated semantic object search in Tracks B/C. |
