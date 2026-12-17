@@ -312,14 +312,28 @@ function labelValue(next, index) {
   return `${words.join(' ')} ${index}`;
 }
 
-/** The label file text for one (file, language); `revision` changes the values, for the one-file-change scenario. */
-export function labelFileContent(fileIndex, language, count, revision = 0) {
+/** Average bytes of one label row as labelFileContent writes it unpadded, its share of comment lines included. */
+export const GENERATED_LABEL_ROW_BYTES = 51;
+
+/**
+ * The label file text for one (file, language); `revision` changes the values, for the one-file-change scenario.
+ * `rowBytes`, when larger than the unpadded rows, lengthens each value with more words so the file averages about that
+ * many bytes per label (comment lines counted in), as real label files do: their translations run longer.
+ */
+export function labelFileContent(fileIndex, language, count, revision = 0, rowBytes = 0) {
   const next = rng(fileIndex * 7919 + LANGUAGES.indexOf(language) * 104729 + revision * 15485863 + 1);
   const lines = [];
+  let written = 0;
   for (let i = 0; i < count; i++) {
     const id = `BL${fileIndex}_${i}`;
-    lines.push(`${id}=${labelValue(next, i)}${revision ? ` r${revision}` : ''}`);
-    if (i % 4 === 0) lines.push(` ;Developer comment for ${id}`);
+    let value = `${labelValue(next, i)}${revision ? ` r${revision}` : ''}`;
+    const comment = i % 4 === 0 ? ` ;Developer comment for ${id}` : null;
+    const size = () => id.length + value.length + 2 + (comment ? comment.length + 1 : 0);
+    // Pad toward the running target so short and long rows even out to the average.
+    while (rowBytes && written + size() < rowBytes * (i + 1) - 4) value += ` ${WORDS[Math.floor(next() * WORDS.length)]}`;
+    written += size();
+    lines.push(`${id}=${value}`);
+    if (comment) lines.push(comment);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -332,7 +346,7 @@ function packageOf(unit) {
  * Generates the corpus into `root` (which must be empty or missing). Returns what the scenarios and
  * tool calls need: counts, a mid-corpus unit to query, and the file to change.
  */
-export function generateCorpus(root, { objects, labels, profile = null }) {
+export function generateCorpus(root, { objects, labels = null, profile = null }) {
   fs.mkdirSync(root, { recursive: true });
   if (fs.readdirSync(root).length > 0) throw new Error(`Corpus directory ${root} is not empty.`);
   const templates = TEMPLATES.map(([file, folder]) => [file, folder, fs.readFileSync(path.join(FIXTURES, file), 'utf8')]);
@@ -380,18 +394,31 @@ export function generateCorpus(root, { objects, labels, profile = null }) {
     }
   }
 
+  // With a profile and no label count, labels follow the profile: the same label bytes per byte of the object types
+  // generated here (types without a template, such as SSRS reports, are not counted), in rows of the profile's average
+  // size when it knows its row count.
+  const generatedBytes = profile ? Object.entries(profile.byType).filter(([t]) => byType[t]).reduce((sum, [, v]) => sum + v.bytes, 0) : 0;
+  const rowBytes = profile?.labelRows ? profile.labelBytes / profile.labelRows : 0;
+  if (labels === null || labels === undefined) {
+    if (!profile || !generatedBytes) throw new Error('generateCorpus needs a label count, or a profile to derive it from.');
+    const labelBytes = profile.labelBytes * (objectBytes / generatedBytes);
+    labels = Math.max(5, Math.round(labelBytes / (rowBytes || GENERATED_LABEL_ROW_BYTES)));
+  }
   const perLanguage = Math.max(1, Math.ceil(labels / LANGUAGES.length));
   const labelFiles = Math.max(1, Math.ceil(perLanguage / LABELS_PER_FILE));
   let labelRows = 0;
+  let labelBytes = 0;
   const labelPaths = [];
   for (let f = 0; f < labelFiles; f++) {
     const pkg = packageOf(f % units);
     const count = Math.min(LABELS_PER_FILE, perLanguage - f * LABELS_PER_FILE);
     for (const language of LANGUAGES) {
       const file = path.join(root, pkg, pkg, 'AxLabelFile', 'LabelResources', language, `BenchLabels${f}.${language}.label.txt`);
-      write(file, labelFileContent(f, language, count));
+      const content = labelFileContent(f, language, count, 0, rowBytes);
+      write(file, content);
       labelRows += count;
-      if (language === 'en-US') labelPaths.push({ file, fileIndex: f, count });
+      labelBytes += Buffer.byteLength(content);
+      if (language === 'en-US') labelPaths.push({ file, fileIndex: f, count, rowBytes });
     }
   }
 
@@ -402,6 +429,7 @@ export function generateCorpus(root, { objects, labels, profile = null }) {
     objectFiles,
     labelFiles: labelFiles * LANGUAGES.length,
     labelRows,
+    labelBytes,
     objectsPerUnit: perUnit,
     objectBytes,
     /** Files and bytes by indexed type, the shape `npm run bench:sdk` reports for a real SDK. */
@@ -435,8 +463,8 @@ export function generateCorpus(root, { objects, labels, profile = null }) {
 }
 
 /** Rewrites one label file with new values and one extra label, and moves its mtime forward. */
-export function changeLabelFile({ file, fileIndex, count }, revision) {
-  fs.writeFileSync(file, labelFileContent(fileIndex, 'en-US', count + 1, revision));
+export function changeLabelFile({ file, fileIndex, count, rowBytes = 0 }, revision) {
+  fs.writeFileSync(file, labelFileContent(fileIndex, 'en-US', count + 1, revision, rowBytes));
   const t = new Date(Date.UTC(2026, 1, 1) + revision * 1000);
   fs.utimesSync(file, t, t);
 }

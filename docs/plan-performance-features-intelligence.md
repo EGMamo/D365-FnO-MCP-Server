@@ -104,6 +104,10 @@ Update (2026-12-17, review QW2): the corpus is real-shaped (the FastTrack files 
 Azure subscription off, the full-SDK figure comes from `npm run bench:sdk -- --build` on a UDE download instead of
 the acquisition runner.
 
+Update (2026-12-17, review step 2): calibrated against the real 10.0.2790.105 SDK (`bench:sdk -- --build` on a UDE
+download): with `--profile` the corpus is within 25% on file size, label volume and row size, and index and bundle
+bytes per source byte. Real figures and the calibration table are in `docs/production-readiness.md`.
+
 ### A2. Cheap wins on the read path
 
 1. Pragmas on open (both `openDb` and `openDbReadOnly`): `mmap_size=1GiB` (or file size), 
