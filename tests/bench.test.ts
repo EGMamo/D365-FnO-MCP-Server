@@ -185,6 +185,16 @@ describe('bench corpus realism', () => {
     const root = tmp();
     const generated = corpus.generateCorpus(root, { objects: 600, labels: 10, profile });
     expect(generated.profileUnsupported).toEqual(['AggregateDimension']);
+    // Every reference to a numbered copy names a copy that was generated (a profile plans more copies of some types).
+    const files = (fs.readdirSync(root, { recursive: true, withFileTypes: true }) as fs.Dirent[]).filter((e) => e.isFile() && e.name.endsWith('.xml'));
+    const names = new Set(files.map((e) => e.name.slice(0, -4)));
+    const dangling = new Set<string>();
+    for (const e of files) {
+      for (const m of fs.readFileSync(path.join(e.parentPath, e.name), 'utf8').matchAll(/[A-Za-z_][\w.]*_B\d+x\d+\b/g)) {
+        if (!names.has(m[0])) dangling.add(m[0]);
+      }
+    }
+    expect([...dangling]).toEqual([]);
     // A type with no real file (Query) falls back to the fixture, named apart but pointing at the unit's probe table.
     const query = fs.readFileSync(path.join(root, 'BenchPkg0', 'BenchPkg0', 'AxQuery', 'Fill0x0Query.xml'), 'utf8');
     expect(query).toContain('<Name>Fill0x0Query</Name>');
@@ -258,6 +268,15 @@ describe('bench options', () => {
         byType: { Class: { files: 15, bytes: 1500 }, Table: { files: 1, bytes: 300 } },
         objectFiles: 16, objectBytes: 1800, labelBytes: 500,
       });
+      const first = run.readProfile(file) as unknown as { signature: string };
+      // The same counts under another file name are the same profile; a build narrows it to the built folder.
+      const other = path.join(dir, 'renamed.json');
+      fs.copyFileSync(file, other);
+      expect((run.readProfile(other) as unknown as { signature: string }).signature).toBe(first.signature);
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...raw, build: { folderIndex: 1, workingIndexBytes: 1, bundleBytes: 1 } }));
+      expect(run.readProfile(file)).toMatchObject({ byType: { Class: { files: 5, bytes: 500 }, Table: { files: 1, bytes: 300 } }, objectFiles: 6, labelBytes: 0 });
+      expect((run.readProfile(file) as unknown as { signature: string }).signature).not.toBe(first.signature);
       fs.writeFileSync(file, JSON.stringify({ harness: 'a1' }));
       expect(() => run.readProfile(file)).toThrow(/bench:sdk/);
     } finally {
