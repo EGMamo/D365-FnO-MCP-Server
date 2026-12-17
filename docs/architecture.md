@@ -97,7 +97,7 @@ registry.
 ## 2. Findings and decisions
 
 These are gaps the two-package change opened, not style points. Each has a written decision except 2.1, which
-is decided per feature; the work each decision implies is listed in section 4, step 4.
+is decided per feature (XRef so far); the work each decision implies is listed in section 4, step 4.
 
 ### 2.1 Five optional data features have no home any more (high)
 
@@ -126,7 +126,7 @@ not as a group. Until a feature has a decision here, its tools and command stay 
 
 | Feature | Decision |
 | --- | --- |
-| `index-xref` (`find_usages`) | Open |
+| `index-xref` (`find_usages`) | **Keep (2026-12-17)**: `find_usages` depends on it. Standard references go into the hosted bundle: the worker restores the UDE `DYNAMICSXREFDB.bak` and imports it, and it holds standard code only, never custom code. Custom references stay on the developer machine: the gateway imports the custom slice of the developer's `DynamicsXrefDB` into the custom index (`src/gateway/xrefImport.ts`, exists). The worker step is new and changes the boundary in `docs/hosted-deployment.md` (no SQL Server on the worker today); the standard local index can run the same import later |
 | `index-trace` (trace tools) | Open |
 | `index-bp` (`get_bp_findings`) | Open |
 | `index-docs` (`search_docs`, `get_doc_page`) | Open |
@@ -266,7 +266,8 @@ importable function. A rescan after step 1 found no test that imports any of the
 
 | Decision | Work |
 | --- | --- |
-| 2.1: open, per feature | One PR per feature once it is decided |
+| 2.1 XRef: keep, standard in the bundle, custom local | Worker: restore `DYNAMICSXREFDB.bak` and run the standard XRef import into the bundle; update `docs/hosted-deployment.md` and the README XRef section. Gateway import of custom references already exists |
+| 2.1 other four: open | One PR per feature once it is decided |
 | 2.2: `serve` from a bundle store only | Remove `index-status` (command, `indexStatus.ts`), the `packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` in `configLoader` and `.env.example`, `printServeClientEntry`; document `D365_INDEX_DB_PATH` as test-only |
 | 2.3: keep the standard index file | Nothing removed; the standard local index produces the file |
 | Always | The `index` entry in the help text and its refusal message after one release; the removed-flag refusals in `setup` after one release |
