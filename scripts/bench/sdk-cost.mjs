@@ -142,7 +142,20 @@ const log = (msg) => process.stderr.write(`[sdk-cost] ${msg}\n`);
 const round = (v, d = 1) => +v.toFixed(d);
 const mib = (bytes) => round(bytes / 2 ** 20);
 
-/** Counts what an index run would read, by type and by label language. Reads directory entries and sizes only. */
+/** Label rows in one label file, by the indexer's rule (parseLabels): a line with `=` whose key is not indented. */
+export function countLabelRows(content) {
+  let rows = 0;
+  for (const line of content.replace(/^\uFEFF/, '').split('\n')) {
+    const eq = line.indexOf('=');
+    if (eq > 0 && line[0] !== ' ' && line[0] !== '\t') rows++;
+  }
+  return rows;
+}
+
+/**
+ * Counts what an index run would read, by type and by label language. Reads directory entries and sizes, and the label
+ * files to count their rows: in a real SDK most of the working index is label rows, and their count sets the cost.
+ */
 export async function inventory(scanPackagesDir, root) {
   const byType = {};
   const labelLanguages = {};
@@ -158,9 +171,12 @@ export async function inventory(scanPackagesDir, root) {
     t.bytes += f.size ?? 0;
     if (f.type === 'Label') {
       const lang = path.basename(path.dirname(f.filePath));
-      const l = (labelLanguages[lang] ??= { files: 0, bytes: 0 });
+      const l = (labelLanguages[lang] ??= { files: 0, bytes: 0, rows: 0 });
       l.files++;
       l.bytes += f.size ?? 0;
+      const rows = countLabelRows(await fs.promises.readFile(f.filePath, 'utf8'));
+      l.rows += rows;
+      t.rows = (t.rows ?? 0) + rows;
     }
   }
   return { files, bytes, packages: packages.size, byType, labelLanguages };
@@ -196,7 +212,7 @@ async function main() {
     inventories.push(inv);
     const labels = inv.byType.Label ?? { files: 0, bytes: 0 };
     log(`folder ${i + 1}: ${inv.packages} packages, ${inv.files - labels.files} object files (${mib(inv.bytes - labels.bytes)} MiB), ` +
-      `${labels.files} label files in ${Object.keys(inv.labelLanguages).length} languages (${mib(labels.bytes)} MiB), scan ${inv.scanMs} ms`);
+      `${labels.files} label files in ${Object.keys(inv.labelLanguages).length} languages (${mib(labels.bytes)} MiB, ${(labels.rows ?? 0).toLocaleString('en-US')} rows), scan ${inv.scanMs} ms`);
   }
 
   let build = null;

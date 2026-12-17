@@ -40,9 +40,6 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 /** --scale presets. `sdk` is about the size of the standard application: 280,000 object files in 10.0.4x. */
 export const SCALES = { full: { objects: 50_000, labels: 2_000_000 }, sdk: { objects: 300_000, labels: 2_000_000 } };
 
-/** Average bytes of one generated label row, label file comments included (labelFileContent in corpus.mjs). */
-const BYTES_PER_GENERATED_LABEL = 49;
-
 /**
  * Reads an `npm run bench:sdk` result (sdk-cost.json) as a corpus profile: object files and bytes by type, summed over
  * its folders, and the label file bytes.
@@ -61,13 +58,16 @@ export function readProfile(file) {
     }
   }
   const labels = byType.Label ?? { files: 0, bytes: 0 };
+  // Label rows are counted by bench:sdk since this harness version; older results have bytes only.
+  let labelRows = 0;
+  for (const folder of folders) labelRows += folder.byType?.Label?.rows ?? 0;
   delete byType.Label;
   const objectFiles = Object.values(byType).reduce((sum, v) => sum + v.files, 0);
   const objectBytes = Object.values(byType).reduce((sum, v) => sum + v.bytes, 0);
   // What identifies the profile for comparisons: its counts and sizes, not the file's name.
-  const canonical = JSON.stringify([Object.keys(byType).sort().map((t) => [t, byType[t].files, byType[t].bytes]), labels.bytes]);
+  const canonical = JSON.stringify([Object.keys(byType).sort().map((t) => [t, byType[t].files, byType[t].bytes]), labels.bytes, ...(labelRows ? [labelRows] : [])]);
   const signature = createHash('sha256').update(canonical).digest('hex').slice(0, 16);
-  return { byType, objectFiles, objectBytes, labelBytes: labels.bytes, signature, applicationVersion: raw.source?.applicationVersion ?? null };
+  return { byType, objectFiles, objectBytes, labelBytes: labels.bytes, labelRows: labelRows || null, signature, applicationVersion: raw.source?.applicationVersion ?? null };
 }
 
 export function parseArgs(argv) {
@@ -391,18 +391,17 @@ async function main() {
   const bundleFile = path.join(work, 'bundle.db');
   try {
     const profile = opts.profile ? readProfile(opts.profile) : null;
-    // With a profile and no --labels, the label volume follows the profile: the same label bytes per object byte.
-    if (profile && !opts.labelsGiven && profile.objectFiles > 0) {
-      const objectBytes = opts.objects * (profile.objectBytes / profile.objectFiles);
-      opts.labels = Math.max(5, Math.round((profile.labelBytes / profile.objectBytes) * objectBytes / BYTES_PER_GENERATED_LABEL));
-    }
-    log(`corpus: ${opts.objects} objects, ${opts.labels} labels${profile ? `, profile ${path.basename(opts.profile)}` : ''} in ${work}`);
+    // With a profile and no --labels, generateCorpus sizes the labels from the profile.
+    const fromProfile = profile && !opts.labelsGiven;
+    log(`corpus: ${opts.objects} objects, ${fromProfile ? 'labels from the profile' : `${opts.labels} labels`}` +
+      `${profile ? `, profile ${path.basename(opts.profile)}` : ''} in ${work}`);
     let t = performance.now();
-    const corpus = generateCorpus(root, { objects: opts.objects, labels: opts.labels, profile });
+    const corpus = generateCorpus(root, { objects: opts.objects, labels: fromProfile ? null : opts.labels, profile });
+    if (fromProfile) opts.labels = corpus.labelRows;
     const generateMs = performance.now() - t;
     log(`corpus: ${corpus.objectFiles} object files (${(corpus.objectBytes / 2 ** 20).toFixed(1)} MiB, ${Math.round(corpus.objectBytes / corpus.objectFiles)} B average), ` +
       `${corpus.labelFiles} label files, ${corpus.labelRows} labels (${Math.round(generateMs)} ms)`);
-    if (corpus.profileUnsupported.length) log(`corpus: no template for ${corpus.profileUnsupported.join(', ')}; those types are left out`);
+    if (corpus.profileUnsupported.length) log(`corpus: no template for ${corpus.profileUnsupported.map((t) => t || '(no type)').join(', ')}; those types are left out`);
 
     const full = await timeIndexRun(mod, dbFile, root, true);
     assertClean('full build', full.stats);
@@ -507,7 +506,7 @@ async function main() {
         units: corpus.units, objectsPerUnit: corpus.objectsPerUnit, objectFiles: corpus.objectFiles, objectBytes: corpus.objectBytes,
         byType: corpus.byType, packages: corpus.packages,
         ...(corpus.profileUnsupported.length ? { profileUnsupported: corpus.profileUnsupported } : {}),
-        labelFiles: corpus.labelFiles, labelRows: corpus.labelRows, generateMs: Math.round(generateMs), ...seeded,
+        labelFiles: corpus.labelFiles, labelRows: corpus.labelRows, labelBytes: corpus.labelBytes, generateMs: Math.round(generateMs), ...seeded,
       },
       indexing,
       bundle: { bytes: bundleBytes, bytesCodeXmlDropped: droppedBytes, workingIndexBytes: dbBytes, snapshotMs: Math.round(bundleMs), stats: snap.stats },

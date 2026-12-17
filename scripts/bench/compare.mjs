@@ -77,46 +77,75 @@ export function compareResults(baseline, current, threshold = 0.25) {
  * How close a benchmark corpus is to a real SDK (review step 2: within 25% on file size, index size and bundle size).
  * `sdkCost` is an `npm run bench:sdk -- --build` result, `bench` a run.mjs result, ideally made with
  * `--profile <that sdk-cost.json>`. The SDK and the corpus differ in size, so index and bundle are compared per byte of
- * object XML, which carries over between sizes; the average file size is compared directly.
+ * source (object XML plus label files), which carries over between sizes; file and label row sizes are compared directly.
+ *
+ * Only the object types the corpus generates (`bench.corpus.byType`) count on the SDK side. The others are listed in
+ * the report but left out of the ratios: in 10.0.2790 they are 30% of the object XML, and most of that is SSRS reports,
+ * which the indexer stores by name only, so counting their bytes would make the real index look smaller than it is.
  */
 export function calibrate(sdkCost, bench, tolerance = 0.25) {
-  const objects = { files: 0, bytes: 0 };
   // `--build` indexes one folder only (build.folderIndex); the ratios must use that folder's bytes, not every folder's.
   const inventory = sdkCost.inventory ?? [];
   const built = sdkCost.build ? [inventory[sdkCost.build.folderIndex ?? 0]].filter(Boolean) : inventory;
+  const corpus = bench.corpus ?? {};
+  const generated = new Set(Object.keys(corpus.byType ?? {}));
+  const objects = { files: 0, bytes: 0 };
+  const other = { files: 0, bytes: 0, types: new Set() };
+  const labels = { files: 0, bytes: 0, rows: 0 };
   for (const folder of built) {
     for (const [type, v] of Object.entries(folder.byType ?? {})) {
-      if (type === 'Label') continue;
-      objects.files += v.files;
-      objects.bytes += v.bytes;
+      if (type === 'Label') {
+        labels.files += v.files;
+        labels.bytes += v.bytes;
+        labels.rows += v.rows ?? 0;
+        continue;
+      }
+      // A corpus without byType (an older run) is compared against every object type.
+      const into = generated.size === 0 || generated.has(type) ? objects : other;
+      into.files += v.files;
+      into.bytes += v.bytes;
+      if (into === other) other.types.add(type);
     }
   }
   const build = sdkCost.build ?? null;
-  const corpus = bench.corpus ?? {};
-  const row = (name, sdk, current) => {
-    if (!sdk || !current) return { name, sdk: sdk ?? null, bench: current ?? null, change: null, within: false };
+  const row = (name, sdk, current, gate = true) => {
+    if (!sdk || !current) return { name, sdk: sdk ?? null, bench: current ?? null, change: null, within: !gate, ...(gate ? {} : { info: true }) };
     const change = (current - sdk) / sdk;
-    return { name, sdk, bench: current, change, within: Math.abs(change) <= tolerance };
+    return { name, sdk, bench: current, change, within: !gate || Math.abs(change) <= tolerance, ...(gate ? {} : { info: true }) };
   };
+  const sdkSource = objects.bytes + labels.bytes;
+  const corpusSource = corpus.objectBytes ? corpus.objectBytes + (corpus.labelBytes ?? 0) : null;
   const rows = [
     row('average object file bytes', objects.files ? objects.bytes / objects.files : null,
       corpus.objectFiles ? corpus.objectBytes / corpus.objectFiles : null),
-    row('working index bytes per object byte', build && objects.bytes ? build.workingIndexBytes / objects.bytes : null,
-      corpus.objectBytes ? bench.bundle?.workingIndexBytes / corpus.objectBytes : null),
-    row('bundle bytes per object byte', build && objects.bytes ? build.bundleBytes / objects.bytes : null,
-      corpus.objectBytes ? bench.bundle?.bytes / corpus.objectBytes : null),
+    row('label file bytes per object byte', objects.bytes ? labels.bytes / objects.bytes : null,
+      corpus.objectBytes && corpus.labelBytes ? corpus.labelBytes / corpus.objectBytes : null),
+    row('average label row bytes', labels.rows ? labels.bytes / labels.rows : null,
+      corpus.labelRows && corpus.labelBytes ? corpus.labelBytes / corpus.labelRows : null, labels.rows > 0),
+    row('working index bytes per source byte', build && sdkSource ? build.workingIndexBytes / sdkSource : null,
+      corpusSource && corpus.labelBytes ? bench.bundle?.workingIndexBytes / corpusSource : null),
+    row('bundle bytes per source byte', build && sdkSource ? build.bundleBytes / sdkSource : null,
+      corpusSource && corpus.labelBytes ? bench.bundle?.bytes / corpusSource : null),
   ];
-  return { tolerance, rows, within: rows.every((r) => r.within) };
+  return {
+    tolerance, rows, within: rows.every((r) => r.within),
+    excluded: { files: other.files, bytes: other.bytes, share: objects.bytes + other.bytes ? other.bytes / (objects.bytes + other.bytes) : 0, types: [...other.types].sort() },
+  };
 }
 
 export function calibrationMarkdown(result) {
   const num = (v) => (v === null ? '—' : v >= 100 ? Math.round(v).toLocaleString('en-US') : v.toFixed(2));
   const lines = result.rows.map((r) =>
-    `| ${r.name} | ${num(r.sdk)} | ${num(r.bench)} | ${r.change === null ? '—' : `${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)}%`} | ${r.within ? 'ok' : '**off**'} |`);
+    `| ${r.name} | ${num(r.sdk)} | ${num(r.bench)} | ${r.change === null ? '—' : `${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)}%`} | ${r.info ? 'info' : r.within ? 'ok' : '**off**'} |`);
   const head = result.within
     ? `The corpus is within ${result.tolerance * 100}% of the SDK on every figure.`
     : `**The corpus is more than ${result.tolerance * 100}% off the SDK on at least one figure** (or the SDK run has no build).`;
-  return `${head}\n\n| Figure | SDK | Corpus | Difference | |\n|---|---:|---:|---:|---|\n${lines.join('\n')}\n`;
+  const ex = result.excluded;
+  const note = ex?.files
+    ? `\nLeft out on the SDK side (the corpus has no template for them): ${ex.files.toLocaleString('en-US')} files, ` +
+      `${(ex.share * 100).toFixed(1)}% of the object XML (${ex.types.map((t) => t || '(no type)').join(', ')}).\n`
+    : '';
+  return `${head}\n\n| Figure | SDK | Corpus | Difference | |\n|---|---:|---:|---:|---|\n${lines.join('\n')}\n${note}`;
 }
 
 function fmt(value, unit) {
