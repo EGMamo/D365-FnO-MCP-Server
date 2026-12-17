@@ -303,10 +303,10 @@ async function checkHostedHealth(origin: string, timeoutMs: number): Promise<{ r
       };
     }
     if (!response.ok) {
-      // This server answers every error as JSON. A 403 that is not JSON is the platform in front of it: Azure App
-      // Service serves an HTML 403 when the app is stopped or its subscription is disabled, and then no authenticated
-      // call can work. Other non-JSON answers stay ambiguous (a reverse proxy that mounts the server under a path can
-      // 404 the origin's /health while /mcp works), so they keep the key check.
+      // This server answers every error as JSON. A 403 that is not JSON comes from something in front of it: Azure
+      // App Service serves an HTML 403 when the app is stopped or its subscription is disabled, but a reverse proxy can
+      // also refuse the origin's /health while serving the configured MCP path. So say what it usually means and keep
+      // the key check, which settles it.
       if (response.status === 403 && !/json/i.test(response.headers.get('content-type') ?? '')) {
         await response.body?.cancel();
         return {
@@ -314,10 +314,11 @@ async function checkHostedHealth(origin: string, timeoutMs: number): Promise<{ r
             name,
             status: 'fail',
             message:
-              `Hosted server at ${origin} answered /health with HTTP ${response.status} and a page that is not this server's; ` +
-              'the host is up but the server is not running there (an Azure App Service that is stopped, or whose subscription is disabled, answers this way).',
+              `Hosted server at ${origin} answered /health with HTTP 403 and a page that is not this server's. An Azure App ` +
+              'Service that is stopped, or whose subscription is disabled, answers this way; if the key check passes, ' +
+              'something in front of the server refuses /health instead.',
           },
-          reachable: false,
+          reachable: true,
         };
       }
       return { result: { name, status: 'fail', message: `Hosted server at ${origin} answered /health with HTTP ${response.status}.` }, reachable: true };
@@ -647,8 +648,11 @@ export function nextStep(
       : `Next: run \`${bin} setup\`.`;
   }
   const failed = [...new Set(results.filter((r) => r.status === 'fail').map((r) => r.name))];
-  if (failed.length === 1 && failed[0] === 'gateway-hosted-health') {
-    // Not a dead end: the gateway degrades to the custom index when the hosted server is down.
+  const hostedOnly = new Set(['gateway-hosted-health', 'gateway-hosted-key']);
+  const keyAccepted = results.some((r) => r.name === 'gateway-hosted-key' && r.status === 'pass');
+  if (failed.includes('gateway-hosted-health') && failed.every((name) => hostedOnly.has(name)) && !keyAccepted) {
+    // Not a dead end: the gateway degrades to the custom index when the hosted server is down. Only when no
+    // authenticated call got through: a passing key check means /health alone is refused and the server works.
     return (
       `Next: \`${bin} gateway\` still starts and answers your custom models; standard objects return when the hosted ` +
       'server is reachable. Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or ' +

@@ -118,8 +118,9 @@ not `D365_PACKAGES_DIR`, the packages-folder, index and API-key checks of `serve
 
 When the hosted server cannot be reached, `doctor` fails that check but says the gateway still starts
 and answers your custom models. A host that answers `/health` with a 403 page that is not this
-server's JSON (what Azure App Service sends when the app is stopped or its subscription is disabled)
-is reported as a host that is up with no server running on it.
+server's JSON is named as what Azure App Service sends when the app is stopped or its subscription
+is disabled; the key check still runs, because a proxy in front of a working server can refuse
+`/health` alone.
 
 ### 3. Start and find the token
 
@@ -301,7 +302,7 @@ are not registered in the gateway, and a hosted server refuses them.
 ## Standard index
 
 This needs a bundle from a running hosted environment. Without one, leave the setting unset: the gateway
-then forwards these tools, or answers from the custom index alone in local mode.
+then forwards these tools to the hosted server, and in local mode they are not offered.
 
 Forwarded tools are answered by the hosted index alone, so they cannot see custom objects: a custom
 role is missing from `find_security_path`, and `create_data_entity` does not know a custom table.
