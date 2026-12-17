@@ -246,6 +246,41 @@ const CONNECTION_SETTINGS: Readonly<Record<string, string>> = {
   apiKey: 'D365_HOSTED_API_KEY',
 };
 
+/**
+ * The standard index file, when D365_GATEWAY_STANDARD_INDEX_DB_PATH is set: the gateway refuses to start on a file
+ * it cannot lay the custom index over, so doctor opens it the same way, read-only, before saying it serves anything.
+ */
+async function checkStandardIndexFile(dbPath: string | null): Promise<CheckResult | null> {
+  if (dbPath === null) return null;
+  const name = 'gateway-standard-index';
+  const shown = path.basename(dbPath);
+  try {
+    // Loaded here, not at the top: it pulls in node:sqlite, and doctor must still run on a Node too old for that
+    // so that the Node check can say to upgrade.
+    const { inspectStandardIndex } = await import('../gateway/layeredIndex.js');
+    const facts = inspectStandardIndex(dbPath);
+    if (facts.objects === 0) {
+      return { name, status: 'warn', message: `Standard index ${shown} holds no objects; standard objects will not be found in it.` };
+    }
+    return {
+      name,
+      status: 'pass',
+      message: `Standard index ${shown}: ${facts.objects} objects, application version ${facts.appVersion ?? 'unknown'}`,
+    };
+  } catch (error) {
+    return {
+      name,
+      status: 'fail',
+      message:
+        `Standard index ${shown} cannot be used and the gateway will not start with it: ${errorMessage(error)}. ` +
+        'Replace it with the d365_index.db of a validated bundle, or unset D365_GATEWAY_STANDARD_INDEX_DB_PATH for custom models only.',
+    };
+  }
+}
+
+/** Only a file that opened and holds objects answers standard objects; an empty one warns and answers none. */
+const standardIndexServes = (result: CheckResult | null): boolean => result?.status === 'pass';
+
 function checkLocalIndexPath(dbPath: string): CheckResult {
   const name = 'gateway-local-index';
   if (dbPath === ':memory:') {
@@ -303,6 +338,24 @@ async function checkHostedHealth(origin: string, timeoutMs: number): Promise<{ r
       };
     }
     if (!response.ok) {
+      // This server answers every error as JSON. A 403 that is not JSON comes from something in front of it: Azure
+      // App Service serves an HTML 403 when the app is stopped or its subscription is disabled, but a reverse proxy can
+      // also refuse the origin's /health while serving the configured MCP path. So say what it usually means and keep
+      // the key check, which settles it.
+      if (response.status === 403 && !/json/i.test(response.headers.get('content-type') ?? '')) {
+        await response.body?.cancel();
+        return {
+          result: {
+            name,
+            status: 'fail',
+            message:
+              `Hosted server at ${origin} answered /health with HTTP 403 and a page that is not this server's. An Azure App ` +
+              'Service that is stopped, or whose subscription is disabled, answers this way; if the key check passes, ' +
+              'something in front of the server refuses /health instead.',
+          },
+          reachable: true,
+        };
+      }
       return { result: { name, status: 'fail', message: `Hosted server at ${origin} answered /health with HTTP ${response.status}.` }, reachable: true };
     }
     const body = (await response.json().catch(() => null)) as { version?: unknown } | null;
@@ -526,12 +579,20 @@ export async function checkGateway(env: NodeJS.ProcessEnv): Promise<CheckResult[
   secrets.push(settings.hostedApiKey ?? '', settings.token ?? '');
   const tokenText = settings.token === null ? 'generated on first start and kept beside the local index' : 'from D365_GATEWAY_TOKEN';
   const { hostedUrl, hostedApiKey } = settings;
+  const standardIndex = await checkStandardIndexFile(settings.standardIndexDbPath);
   if (hostedUrl === null || hostedApiKey === null) {
     return redacted([
       { name: 'gateway-config', status: 'pass', message: `Local mode (custom models only); port ${settings.port}; token ${tokenText}` },
       await checkCustomMetadataDir(settings.customMetadataDir),
       checkLocalIndexPath(settings.localIndexDbPath),
-      { name: 'gateway-hosted', status: 'pass', message: 'local mode, no hosted server configured' },
+      ...(standardIndex ? [standardIndex] : []),
+      {
+        name: 'gateway-hosted',
+        status: 'pass',
+        message: standardIndexServes(standardIndex)
+          ? 'local mode, no hosted server configured: custom models, over the standard index file for the tools that layer it'
+          : 'local mode, no hosted server configured: custom models only; standard objects need a hosted server or a standard index file (D365_GATEWAY_STANDARD_INDEX_DB_PATH)',
+      },
     ]);
   }
   const hosted = { ...settings, hostedUrl, hostedApiKey };
@@ -545,6 +606,7 @@ export async function checkGateway(env: NodeJS.ProcessEnv): Promise<CheckResult[
     },
     await checkCustomMetadataDir(settings.customMetadataDir),
     checkLocalIndexPath(settings.localIndexDbPath),
+    ...(standardIndex ? [standardIndex] : []),
   ];
   const health = await checkHostedHealth(origin, settings.upstreamTimeoutMs);
   results.push(health.result);
@@ -626,6 +688,23 @@ export function nextStep(
       : `Next: run \`${bin} setup\`.`;
   }
   const failed = [...new Set(results.filter((r) => r.status === 'fail').map((r) => r.name))];
+  const hostedOnly = new Set(['gateway-hosted-health', 'gateway-hosted-key']);
+  const keyAccepted = results.some((r) => r.name === 'gateway-hosted-key' && r.status === 'pass');
+  if (failed.includes('gateway-hosted-health') && failed.every((name) => hostedOnly.has(name)) && !keyAccepted) {
+    // Not a dead end: the gateway degrades to the custom index when the hosted server is down. Only when no
+    // authenticated call got through: a passing key check means /health alone is refused and the server works.
+    // Only a standard index file that opened and holds objects; a broken one fails on its own, an empty one warns.
+    const standardFile = results.some((r) => r.name === 'gateway-standard-index' && r.status === 'pass');
+    return (
+      `Next: \`${bin} gateway\` still starts and answers your custom models` +
+      (standardFile
+        ? ', and the tools that layer the standard index file answer standard objects too; the rest return when the hosted server is reachable.'
+        : '; standard objects return when the hosted server is reachable.') +
+      ' Check D365_HOSTED_MCP_URL and ask your operator whether the hosted server is running, or ' +
+      `remove D365_HOSTED_MCP_URL and the hosted key setting (D365_HOSTED_API_KEY or D365_HOSTED_API_KEY_FILE) ` +
+      `for local mode, then run \`${bin} doctor\` again.`
+    );
+  }
   if (failed.length > 0) {
     return `Next: fix the failed checks above (${failed.join(', ')}), then run \`${bin} doctor\` again.`;
   }

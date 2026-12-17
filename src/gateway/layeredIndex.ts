@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { META_KEYS, type Database } from '../indexer/db.js';
+import { META_KEYS, openDb, type Database } from '../indexer/db.js';
 import type { StandardIndexStatus } from './types.js';
 import { SqliteDatabase } from '../indexer/sqlite.js';
 
@@ -94,6 +95,34 @@ export interface LayeredIndex {
   close(): void;
 }
 
+/** What `doctor` reports about a standard index file. */
+export interface StandardIndexFacts {
+  objects: number;
+  appVersion: string | null;
+}
+
+/**
+ * Checks that a file can serve as the standard index by opening it exactly as the gateway does, over an empty
+ * custom index in a scratch folder that is removed afterwards. The file is only read. Throws the gateway's own
+ * error when it cannot be used (not SQLite, a missing table or column, a query that does not prepare).
+ */
+export function inspectStandardIndex(standardDbPath: string): StandardIndexFacts {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-standard-check-'));
+  try {
+    const customFile = path.join(scratch, 'custom_index.db');
+    openDb(customFile).close();
+    const layered = openLayeredIndex(standardDbPath, readOnlyFileUri(customFile));
+    try {
+      const { objects, appVersion } = layered.status();
+      return { objects, appVersion };
+    } finally {
+      layered.close();
+    }
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 /** A SQLite URI for a database file, opened read-only. */
 export function readOnlyFileUri(file: string): string {
   return `${pathToFileURL(path.resolve(file)).href}?mode=ro`;
@@ -164,78 +193,85 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
     throw err;
   }
 
-  const objects = (db.prepare(`SELECT COUNT(*) AS count FROM ${STANDARD}.ax_objects`).get() as { count: number }).count;
-  const meta = {
-    builtAt: readMeta(db, META_KEYS.builtAt),
-    appVersion: readMeta(db, META_KEYS.appVersion),
-    schemaVersion: readMeta(db, META_KEYS.schemaVersion),
-  };
+  // A query below that does not prepare (an index from another version lacking a column) must not leave the
+  // standard file attached: on Windows an open handle keeps it from being replaced or deleted.
+  try {
+    const objects = (db.prepare(`SELECT COUNT(*) AS count FROM ${STANDARD}.ax_objects`).get() as { count: number }).count;
+    const meta = {
+      builtAt: readMeta(db, META_KEYS.builtAt),
+      appVersion: readMeta(db, META_KEYS.appVersion),
+      schemaVersion: readMeta(db, META_KEYS.schemaVersion),
+    };
 
-  // Reference chains are checked against the standard schema alone; results are cached because the
-  // arguments of one agent session repeat the same few names.
-  const standardObject = db.prepare(`SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE LIMIT 1`);
-  // Every standard object of one name (a Table and a Form are both called CustTable in the standard application).
-  const standardObjectsNamed = db.prepare(`SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE`);
-  const objectMember = db.prepare(
-    `SELECT 1 FROM ${STANDARD}.ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE
-     UNION ALL SELECT 1 FROM ${STANDARD}.ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE
-     UNION ALL SELECT 1 FROM ${STANDARD}.ax_enum_values WHERE object_id = ? AND name = ? COLLATE NOCASE
-     UNION ALL SELECT 1 FROM ${STANDARD}.ax_datasources WHERE object_id = ? AND name = ? COLLATE NOCASE
-     LIMIT 1`
-  );
-  // Tool arguments also carry AOT type names ("Table", "Class", ...): a closed standard vocabulary, not a name.
-  const standardTypes = new Set(
-    (db.prepare(`SELECT DISTINCT type FROM ${STANDARD}.ax_objects`).all() as { type: string }[]).map((row) => row.type.toLowerCase())
-  );
-  const typedObject = db.prepare(`SELECT 1 FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE AND type = ? COLLATE NOCASE LIMIT 1`);
-  const referenceCache = new Map<string, boolean>();
-  const isStandardReference = (chain: readonly string[]): boolean => {
-    if (chain.length === 0) return false;
-    const key = chain.join('.').toLowerCase();
-    const cached = referenceCache.get(key);
-    if (cached !== undefined) return cached;
-    // A type word is safe on its own and never vouches for what follows it: "Table" passes, and
-    // "Table.CustTable" only when CustTable is a standard table; "Table.Anything.more" never does.
-    const typeQualified =
-      standardTypes.has(chain[0].toLowerCase()) &&
-      (chain.length === 1 || (chain.length === 2 && typedObject.get(chain[1], chain[0]) !== undefined));
-    // Several standard objects can share the head's name. One of them must prove the whole chain: every later
-    // part a member it declares (or a standard object name), never members collected from different owners.
-    const heads = typeQualified ? [] : (standardObjectsNamed.all(chain[0]) as { id: number }[]);
-    const listed =
-      typeQualified ||
-      heads.some((head) =>
-        chain
-          .slice(1)
-          .every((part) => objectMember.get(head.id, part, head.id, part, head.id, part, head.id, part) !== undefined || standardObject.get(part) !== undefined)
-      );
-    referenceCache.set(key, listed);
-    return listed;
-  };
+    // Reference chains are checked against the standard schema alone; results are cached because the
+    // arguments of one agent session repeat the same few names.
+    const standardObject = db.prepare(`SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE LIMIT 1`);
+    // Every standard object of one name (a Table and a Form are both called CustTable in the standard application).
+    const standardObjectsNamed = db.prepare(`SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE`);
+    const objectMember = db.prepare(
+      `SELECT 1 FROM ${STANDARD}.ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE
+       UNION ALL SELECT 1 FROM ${STANDARD}.ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE
+       UNION ALL SELECT 1 FROM ${STANDARD}.ax_enum_values WHERE object_id = ? AND name = ? COLLATE NOCASE
+       UNION ALL SELECT 1 FROM ${STANDARD}.ax_datasources WHERE object_id = ? AND name = ? COLLATE NOCASE
+       LIMIT 1`
+    );
+    // Tool arguments also carry AOT type names ("Table", "Class", ...): a closed standard vocabulary, not a name.
+    const standardTypes = new Set(
+      (db.prepare(`SELECT DISTINCT type FROM ${STANDARD}.ax_objects`).all() as { type: string }[]).map((row) => row.type.toLowerCase())
+    );
+    const typedObject = db.prepare(`SELECT 1 FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE AND type = ? COLLATE NOCASE LIMIT 1`);
+    const referenceCache = new Map<string, boolean>();
+    const isStandardReference = (chain: readonly string[]): boolean => {
+      if (chain.length === 0) return false;
+      const key = chain.join('.').toLowerCase();
+      const cached = referenceCache.get(key);
+      if (cached !== undefined) return cached;
+      // A type word is safe on its own and never vouches for what follows it: "Table" passes, and
+      // "Table.CustTable" only when CustTable is a standard table; "Table.Anything.more" never does.
+      const typeQualified =
+        standardTypes.has(chain[0].toLowerCase()) &&
+        (chain.length === 1 || (chain.length === 2 && typedObject.get(chain[1], chain[0]) !== undefined));
+      // Several standard objects can share the head's name. One of them must prove the whole chain: every later
+      // part a member it declares (or a standard object name), never members collected from different owners.
+      const heads = typeQualified ? [] : (standardObjectsNamed.all(chain[0]) as { id: number }[]);
+      const listed =
+        typeQualified ||
+        heads.some((head) =>
+          chain
+            .slice(1)
+            .every((part) => objectMember.get(head.id, part, head.id, part, head.id, part, head.id, part) !== undefined || standardObject.get(part) !== undefined)
+        );
+      referenceCache.set(key, listed);
+      return listed;
+    };
 
-  // An explicit owner/member pair (className + methodName, table + field): the owner must name exactly one standard
-  // object (of that type, when one is given), and that object must declare the member itself, in the standard
-  // index alone. An owner name several standard objects share is ambiguous without a type, so it is not proven.
-  const ownerObjects = db.prepare(
-    `SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE AND (? IS NULL OR type = ? COLLATE NOCASE) LIMIT 2`
-  );
-  const declares = {
-    method: db.prepare(`SELECT 1 FROM ${STANDARD}.ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`),
-    field: db.prepare(`SELECT 1 FROM ${STANDARD}.ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`),
-  };
-  const isStandardMember = (owner: string, member: string, kind: 'method' | 'field', type?: string | null): boolean => {
-    const owners = ownerObjects.all(owner, type ?? null, type ?? null) as { id: number }[];
-    return owners.length === 1 && declares[kind].get(owners[0].id, member) !== undefined;
-  };
+    // An explicit owner/member pair (className + methodName, table + field): the owner must name exactly one standard
+    // object (of that type, when one is given), and that object must declare the member itself, in the standard
+    // index alone. An owner name several standard objects share is ambiguous without a type, so it is not proven.
+    const ownerObjects = db.prepare(
+      `SELECT id FROM ${STANDARD}.ax_objects WHERE name = ? COLLATE NOCASE AND (? IS NULL OR type = ? COLLATE NOCASE) LIMIT 2`
+    );
+    const declares = {
+      method: db.prepare(`SELECT 1 FROM ${STANDARD}.ax_methods WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`),
+      field: db.prepare(`SELECT 1 FROM ${STANDARD}.ax_fields WHERE object_id = ? AND name = ? COLLATE NOCASE LIMIT 1`),
+    };
+    const isStandardMember = (owner: string, member: string, kind: 'method' | 'field', type?: string | null): boolean => {
+      const owners = ownerObjects.all(owner, type ?? null, type ?? null) as { id: number }[];
+      return owners.length === 1 && declares[kind].get(owners[0].id, member) !== undefined;
+    };
 
-  return {
-    db,
-    // The file name only: the folder can name the developer's machine layout.
-    status: () => ({ fileName: path.basename(file), objects, ...meta }),
-    isStandardReference,
-    isStandardMember,
-    close() {
-      if (db.isOpen) db.close();
-    },
-  };
+    return {
+      db,
+      // The file name only: the folder can name the developer's machine layout.
+      status: () => ({ fileName: path.basename(file), objects, ...meta }),
+      isStandardReference,
+      isStandardMember,
+      close() {
+        if (db.isOpen) db.close();
+      },
+    };
+  } catch (err) {
+    db.close();
+    throw err;
+  }
 }
