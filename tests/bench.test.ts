@@ -162,8 +162,14 @@ describe('bench corpus realism', () => {
   });
 
   it('has the file size of real metadata, not of the small fixtures', () => {
-    const generated = corpus.generateCorpus(tmp(), { objects: 500, labels: 10 });
+    const root = tmp();
+    const generated = corpus.generateCorpus(root, { objects: 500, labels: 10 });
     const average = generated.objectBytes / generated.objectFiles;
+    // Renamed copies still call each other: static calls follow the rename, label ids and members do not.
+    const handlers = fs.readFileSync(path.join(root, 'BenchPkg0', 'BenchPkg0', 'AxClass', 'CET_MonitoringHandlers_B0.xml'), 'utf8');
+    expect(handlers).toContain('CET_MonitoringBase_B0::saveEventData(');
+    expect(handlers).not.toMatch(/CET_MonitoringBase::/);
+    expect(handlers).toContain('@CETM:MonitoringCallStack');
     // Real FastTrack files average about 4.4 KB; the fixtures alone averaged 0.6 KB.
     expect(average).toBeGreaterThan(3500);
     expect(average).toBeLessThan(5500);
@@ -184,6 +190,10 @@ describe('bench corpus realism', () => {
     const root = tmp();
     const generated = corpus.generateCorpus(root, { objects: 1500, labels: 10, profile });
     expect(generated.profileUnsupported).toEqual(['AggregateDimension']);
+    // A type with no real file (Query) falls back to the fixture, named apart but pointing at the unit's probe table.
+    const query = fs.readFileSync(path.join(root, 'BenchPkg0', 'BenchPkg0', 'AxQuery', 'Fill0x0Query.xml'), 'utf8');
+    expect(query).toContain('<Name>Fill0x0Query</Name>');
+    expect(query).toContain('<Table>Bench0Table</Table>');
     const avg = (type: string) => generated.byType[type].bytes / generated.byType[type].files;
     expect(avg('Class')).toBeGreaterThan(12_000 * 0.95);
     expect(avg('Class')).toBeLessThan(12_000 * 1.1);
@@ -222,6 +232,9 @@ describe('bench corpus realism', () => {
     const off = compare.calibrate(sdkCost, bench(600, 150_000 * 3, 1_200_000 * 0.12));
     expect(off.within).toBe(false);
     expect(off.rows.find((r) => r.name === 'average object file bytes')?.within).toBe(false);
+    // --build indexes one folder; a second inventoried folder must not dilute the reference ratios.
+    const twoFolders = { ...sdkCost, inventory: [...sdkCost.inventory, sdkCost.inventory[0]], build: { ...sdkCost.build, folderIndex: 0 } };
+    expect(compare.calibrate(twoFolders, bench(5000, 1_250_000, 1_200_000)).within).toBe(true);
     // An inventory without a build cannot confirm the index or bundle figures.
     expect(compare.calibrate({ inventory: sdkCost.inventory }, bench(5000, 1, 1)).within).toBe(false);
   });
