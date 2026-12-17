@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `D365_INDEX_LABEL_LANGUAGES`: the label languages an index run reads (default `*`, every language). Other languages'
   label files are skipped and their rows pruned on the next run; `index-status` applies the same filter. On the real
   10.0.2790 SDK, labels are 64% of what an index reads (76 languages); `en-US,en-GB,de,nl,ar` keeps 6.6% of them.
+- Benchmark calibration against a real SDK: `npm run bench:sdk` counts label rows per language; `--profile` sizes the
+  corpus's labels from the profile (bytes per byte of the object types it generates, and the profile's row size);
+  `compare.mjs --calibrate` compares only the generated object types (others such as SSRS reports are listed) and
+  checks label bytes, label row size, and index and bundle bytes per byte of source. Against 10.0.2790.105 a
+  `--profile` corpus is within 25% on every figure.
 - Benchmark concurrency probe (report-only): 8 and 32 parallel clients over one shared connection, cheap tools alone
   and with one client running `find_field_access`; `--concurrency 8,32` and `--concurrency-calls` set it, `0` turns it off.
 - Benchmark hit-path probes: five probes on real-shaped objects, an `expect` (hit or miss) per probe with a count of

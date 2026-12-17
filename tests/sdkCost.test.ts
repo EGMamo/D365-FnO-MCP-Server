@@ -11,7 +11,7 @@ const sdkCost = sdkCostModule as {
   configVersion(fileName: string): string | null;
   parseArgs(argv: string[]): { paths: string[]; xppconfig: string | null; build: boolean };
   resolveSdkRoots(opts: { paths: string[]; xppconfig: string | null }, configDir: string | null, exists?: (p: string) => boolean): Resolved;
-  inventory(scan: typeof scanPackagesDir, root: string): Promise<{ files: number; packages: number; byType: Record<string, { files: number }>; labelLanguages: Record<string, { files: number }> }>;
+  inventory(scan: typeof scanPackagesDir, root: string): Promise<{ files: number; packages: number; byType: Record<string, { files: number; rows?: number }>; labelLanguages: Record<string, { files: number; rows: number }> }>;
   snapshotForBenchmark(
     snapshotIndex: (dbFile: string, bundleFile: string, options: { relativePathsRoot: string; allowNoRawXml: boolean }) => void,
     dbFile: string,
@@ -118,7 +118,7 @@ describe('sdk-cost: inventory', () => {
     put('Pkg/Model/AxTable/T1.xml');
     put('Pkg/Model/AxClass/C1.xml');
     put('Pkg/Model/AxLabelFile/LabelResources/en-US/L.en-US.label.txt', 'A=a\n');
-    put('Pkg/Model/AxLabelFile/LabelResources/de/L.de.label.txt', 'A=a\n');
+    put('Pkg/Model/AxLabelFile/LabelResources/de/L.de.label.txt', '\uFEFFA=a\n ;comment = not a row\nB=b=c\r\n=no key\n');
     fs.mkdirSync(path.join(outside, 'Model', 'AxClass'), { recursive: true });
     fs.writeFileSync(path.join(outside, 'Model', 'AxClass', 'Custom.xml'), '<x/>');
     fs.symlinkSync(outside, path.join(root, 'Linked'), 'junction');
@@ -128,6 +128,10 @@ describe('sdk-cost: inventory', () => {
     expect(inv.byType.Class.files).toBe(1);
     expect(inv.byType.Label.files).toBe(2);
     expect(Object.keys(inv.labelLanguages).sort()).toEqual(['de', 'en-US']);
+    // Rows by the indexer's rule: comments (indented) and lines without a key are not rows.
+    expect(inv.labelLanguages['en-US'].rows).toBe(1);
+    expect(inv.labelLanguages.de.rows).toBe(2);
+    expect(inv.byType.Label.rows).toBe(3);
     expect(inv.packages).toBe(1);
   });
 
