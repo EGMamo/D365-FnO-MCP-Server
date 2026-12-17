@@ -1,13 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { getIndexStats } from './buildIndex.js';
 import { getMeta, META_KEYS, openDb, recordIndexCounts, setMeta } from './db.js';
 import { METHOD_SOURCE_VERSION, SOURCE_TYPES } from './methodSource.js';
 import { runtimeTuning } from '../runtimeTuning.js';
+import { SqliteDatabase } from './sqlite.js';
 
-const require = createRequire(import.meta.url);
-const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 
 export interface IndexSnapshot {
   file: string;
@@ -36,7 +34,7 @@ function escapeSqlString(value: string): string {
   return value.replace(/'/g, "''");
 }
 
-function rewritePathsRelative(db: InstanceType<typeof DatabaseSync>, root: string): void {
+function rewritePathsRelative(db: SqliteDatabase, root: string): void {
   const resolved = path.resolve(root).replace(/[\\/]+$/, '');
   const prefixes = new Set([resolved, resolved.replace(/\\/g, '/'), resolved.replace(/\//g, '\\')]);
   const columns: [string, string][] = [
@@ -61,7 +59,7 @@ function rewritePathsRelative(db: InstanceType<typeof DatabaseSync>, root: strin
  * INTO writes the compact copy directly instead of rebuilding the scratch file in place.
  */
 function normalizeSnapshot(scratchFile: string, destination: string, relativePathsRoot?: string, dropRawXml = false): void {
-  const db = new DatabaseSync(scratchFile);
+  const db = new SqliteDatabase(scratchFile);
   try {
     db.exec('PRAGMA journal_mode = OFF');
     db.exec('BEGIN');
@@ -87,7 +85,7 @@ function normalizeSnapshot(scratchFile: string, destination: string, relativePat
     db.close();
   }
   // A read-only server cannot open a WAL database without its shared-memory file.
-  const output = new DatabaseSync(destination);
+  const output = new SqliteDatabase(destination);
   try {
     output.exec('PRAGMA journal_mode = DELETE');
   } finally {
@@ -97,7 +95,7 @@ function normalizeSnapshot(scratchFile: string, destination: string, relativePat
 
 function verifySnapshot(dbFile: string, expectedObjects: number, integrityCheck: boolean): void {
   const pragma = integrityCheck ? 'integrity_check' : 'quick_check';
-  const db = new DatabaseSync(dbFile, { readOnly: true });
+  const db = new SqliteDatabase(dbFile, { readOnly: true });
   try {
     const verdict = Object.values(db.prepare(`PRAGMA ${pragma}`).get() as Record<string, string>)[0];
     if (verdict !== 'ok') throw new Error(`SQLite ${pragma} reported: ${verdict}`);

@@ -1,12 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRequire } from 'node:module';
 import { META_KEYS, type Database } from '../indexer/db.js';
 import type { StandardIndexStatus } from './types.js';
+import { SqliteDatabase } from '../indexer/sqlite.js';
 
-const require = createRequire(import.meta.url);
-const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 
 /**
  * Added to every id read from the custom index, so custom rows never collide with standard ones and a
@@ -149,7 +147,7 @@ export function openLayeredIndex(standardDbPath: string, customUri: string): Lay
   const file = path.resolve(standardDbPath);
   if (!fs.statSync(file).isFile()) throw new Error('The standard index path is not a file');
 
-  const db = new DatabaseSync(':memory:');
+  const db = new SqliteDatabase(':memory:');
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     db.exec('PRAGMA temp_store = MEMORY');
