@@ -107,6 +107,21 @@ describe('scanPackagesDir', () => {
     expect(inner.sort()).toEqual(['Class:Foo', 'Label:SYS.fr']);
   });
 
+  it('reads label files whose suffix is .Label.txt, as the SDK Leave package spells 15 of them', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-scanner-'));
+    roots.push(root);
+    const dir = (language: string) => path.join(root, 'Leave', 'Leave', 'AxLabelFile', 'LabelResources', language);
+    for (const [language, file] of [['de', 'Leave.de.Label.txt'], ['fr', 'Leave.fr.Label.txt'], ['en-US', 'Leave.en-US.label.txt']]) {
+      fs.mkdirSync(dir(language), { recursive: true });
+      fs.writeFileSync(path.join(dir(language), file), '@Leave1=x\n');
+    }
+
+    const found: string[] = [];
+    for await (const file of scanPackagesDir(root, { labelLanguages: ['en-US', 'de'] })) found.push(`${file.type}:${file.name}:${file.package}`);
+
+    expect(found.sort()).toEqual(['Label:Leave.de:Leave', 'Label:Leave.en-US:Leave']);
+  });
+
   it('reads only the package/model/type depth, skipping build output folders', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-scanner-'));
     roots.push(root);

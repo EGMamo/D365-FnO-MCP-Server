@@ -402,6 +402,22 @@ describe('index lifecycle: pruning, renames and collisions', () => {
     expect(languages()).toEqual(['de', 'en-US']);
   });
 
+  it('indexes labels from a .Label.txt file, with no collision', async () => {
+    const deDir = path.join(root, 'TestPackage', 'TestModel', 'AxLabelFile', 'LabelResources', 'de');
+    const frDir = path.join(root, 'TestPackage', 'TestModel', 'AxLabelFile', 'LabelResources', 'fr');
+    fs.mkdirSync(deDir, { recursive: true });
+    fs.mkdirSync(frDir, { recursive: true });
+    fs.writeFileSync(path.join(deDir, 'SampleLabels.de.Label.txt'), '@SYS1=Konto\n');
+    fs.writeFileSync(path.join(frDir, 'SampleLabels.fr.Label.txt'), '@SYS1=Compte\n');
+
+    const stats = await buildIndex(db, root, false);
+
+    expect(stats.collisions).toBe(0);
+    const rows = db.prepare(`SELECT language, value FROM ax_labels WHERE value IN ('Konto', 'Compte') ORDER BY language`).all();
+    expect(rows).toEqual([{ language: 'de', value: 'Konto' }, { language: 'fr', value: 'Compte' }]);
+    expect((await buildIndex(db, root, false)).updated).toBe(0);
+  });
+
   it('prunes objects whose file was removed from disk', async () => {
     fs.rmSync(path.join(root, 'TestPackage', 'TestModel', 'AxClass', 'SampleClass.xml'));
 
