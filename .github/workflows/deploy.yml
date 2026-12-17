@@ -77,7 +77,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: '24.24'
 
       # The bundle every gate below must find: the one production serves now, or the one the inputs name.
       # The script validates each value (sha256 id, positive revision, four-part version) before it is written.

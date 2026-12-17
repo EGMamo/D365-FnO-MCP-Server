@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Node is pinned to a minor in CI, the deploy and release workflows and the Docker image (26.15 and 24.24);
+  `tests/runtimePin.test.ts` fails when the pins for one major drift apart. `node:sqlite`'s database class is loaded
+  in one place, `src/indexer/sqlite.ts`, which prefers `Database` (Node 26.11+, DEP0210) over `DatabaseSync`.
 - `search_labels` description says when it is indexed (D365_INDEX_SEARCH_LANGUAGES) and when it scans.
 - The best-practice rule list moved from the `check_xpp_best_practices` description into its `rules` parameter.
 - `npm run bench` measures `search_code`, skips tools an older build lacks, and reports the bundle size with code XML

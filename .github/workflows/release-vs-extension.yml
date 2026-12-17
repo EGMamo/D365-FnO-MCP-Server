@@ -87,7 +87,7 @@ jobs:
       # The VSIX ships Node.js (this version) and the Node gateway for custom models.
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '24.24'
       - run: npm ci
       - run: node scripts/bundle-vs-node-gateway.mjs
 
