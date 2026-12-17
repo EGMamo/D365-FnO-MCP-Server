@@ -1,5 +1,4 @@
-import { createRequire } from 'node:module';
-import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
+import type { SQLInputValue, StatementSync } from 'node:sqlite';
 import fs from 'fs';
 import type { AxParam, AxRelationConstraint } from './parser.js';
 import type { ExtensionPoint } from '../xpp/extensionPoints.js';
@@ -14,11 +13,10 @@ import { runtimeTuning } from '../runtimeTuning.js';
 import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
 import { createMethodSourceSchema, type MethodSourceRow } from './methodSource.js';
 import { createObjectRankSchema } from './objectRank.js';
+import { SqliteDatabase } from './sqlite.js';
 
-export type Database = DatabaseSync;
+export type Database = SqliteDatabase;
 
-const require = createRequire(import.meta.url);
-const { DatabaseSync: NodeDatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 
 /** Prepared statements kept per connection (prepareCached); the least recently used one is dropped beyond this. */
 export const STATEMENT_CACHE_SIZE = 256;
@@ -78,7 +76,7 @@ function applyReadTuning(db: Database): void {
 /** Opens a finalized deployment index without creating or migrating any schema. */
 
 export function openDbReadOnly(dbPath: string): Database {
-  const db = new NodeDatabaseSync(dbPath, { readOnly: true });
+  const db = new SqliteDatabase(dbPath, { readOnly: true });
   try {
     applyReadTuning(db);
   } catch (err) {
@@ -128,7 +126,7 @@ export interface Xref {
 }
 
 export function openDb(dbPath: string): Database {
-  const db = new NodeDatabaseSync(dbPath);
+  const db = new SqliteDatabase(dbPath);
   try {
   db.exec('PRAGMA journal_mode = WAL');
   // An index run commits once per batch of files. With WAL, NORMAL skips the disk flush on each

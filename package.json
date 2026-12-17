@@ -54,6 +54,7 @@
     "test:watch": "vitest",
     "bench": "npm run build && node scripts/bench/run.mjs",
     "bench:lookups": "npm run build && node scripts/bench/lookups.mjs",
+    "bench:sdk": "npm run build && node scripts/bench/sdk-cost.mjs",
     "bench:compare": "node scripts/bench/compare.mjs"
   },
   "dependencies": {

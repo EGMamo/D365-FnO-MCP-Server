@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
 import { activateIndexFile, activateIndexFileAsync } from './indexActivation.js';
 import { snapshotIndex } from './indexSnapshot.js';
@@ -26,9 +25,8 @@ import {
   sha256FileAsync,
 } from './artifactContract.js';
 import { getMeta, META_KEYS } from './db.js';
+import { SqliteDatabase, WORKER_SQLITE_DATABASE_SOURCE } from './sqlite.js';
 
-const require = createRequire(import.meta.url);
-const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 
 export interface CreateArtifactBundleOptions {
   applicationVersion: string;
@@ -91,7 +89,7 @@ interface BundledDatabaseFacts {
 }
 
 function readBundledDatabaseFacts(file: string): BundledDatabaseFacts {
-  const database = new DatabaseSync(file, { readOnly: true });
+  const database = new SqliteDatabase(file, { readOnly: true });
   try {
     const quickCheck = Object.values(
       database.prepare('PRAGMA quick_check').get() as Record<string, string>
@@ -119,8 +117,8 @@ function readBundledDatabaseFacts(file: string): BundledDatabaseFacts {
  */
 const DATABASE_FACTS_WORKER = `
 const { parentPort, workerData } = require('node:worker_threads');
-const { DatabaseSync } = require('node:sqlite');
-const database = new DatabaseSync(workerData.file, { readOnly: true });
+${WORKER_SQLITE_DATABASE_SOURCE}
+const database = new SqliteDatabase(workerData.file, { readOnly: true });
 const meta = (key) => {
   const row = database.prepare('SELECT value FROM ax_meta WHERE key = ?').get(key);
   return row ? row.value : null;
@@ -213,7 +211,7 @@ function inspectSqliteIntegrity(
   pragma: 'integrity_check' | 'quick_check',
   expectedObjects: number
 ): string {
-  const database = new DatabaseSync(file, { readOnly: true });
+  const database = new SqliteDatabase(file, { readOnly: true });
   try {
     const verdict = Object.values(database.prepare(`PRAGMA ${pragma}`).get() as Record<string, string>)[0];
     if (verdict !== 'ok') throw new Error(`SQLite ${pragma} reported: ${verdict}`);
