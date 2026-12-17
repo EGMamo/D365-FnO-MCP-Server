@@ -221,6 +221,25 @@ export function planUnit(real, profile, fixtures) {
   return { slots, targets, unsupported };
 }
 
+/** See `probe.real` in generateCorpus. */
+function realProbes(plan) {
+  const templates = plan.slots.filter((s) => s.template && s.copy === 0).map((s) => s.template);
+  const ofType = (type) => templates.filter((t) => t.type === type);
+  const out = {};
+  const table = ofType('Table')[0];
+  if (table) out.Table = table.name;
+  const menuItems = ofType('MenuItemDisplay');
+  const privileges = ofType('SecurityPrivilege');
+  const securedBy = (form) => menuItems.some((m) => m.xml.includes(`<Object>${form}</Object>`)
+    && privileges.some((p) => p.xml.includes(`<Name>${m.name}</Name>`)));
+  const form = ofType('Form').find((f) => securedBy(f.name));
+  if (form) out.Form = form.name;
+  const classes = ofType('Class');
+  const base = classes.find((c) => classes.some((o) => o !== c && new RegExp(`\\bextends\\s+${c.name}\\b`).test(o.xml)));
+  if (base) out.Class = base.name;
+  return out;
+}
+
 /**
  * The real-shaped objects of one unit. `tally` holds the files and bytes the unit already has per folder (its probe
  * objects): a file is padded only by what brings the folder's running average up to the profile's, so large real
@@ -364,12 +383,14 @@ export function generateCorpus(root, { objects, labels, profile = null }) {
       package: packageOf(mid),
       hotTable: 'Bench0Table',
       /**
-       * A real-shaped object of each type in every unit (its name without the `_B<unit>` suffix): the first real file
-       * of that type, which every unit plan holds once. Hit-path probes query these.
+       * Real-shaped objects every unit holds (names without the `_B<unit>` suffix) that the hit-path probes query, each
+       * chosen so the probe has something to find in this corpus: a table, a form that a menu item and a privilege in
+       * the same unit secure, and a class another class in the unit extends. A type the plan cannot supply this way is
+       * missing, and its probe is left out.
        */
-      real: Object.fromEntries(
-        plan.slots.filter((s) => s.template && s.copy === 0).map((s) => [s.template.type, s.template.name]).reverse()
-      ),
+      real: realProbes(plan),
+      /** Tables in a full package, so list_objects pages stay inside it. */
+      tablesPerPackage: ((byType.Table?.files ?? 0) / units) * UNITS_PER_PACKAGE,
     },
     changeTargets: {
       label: labelPaths[Math.floor(labelPaths.length / 2)],
