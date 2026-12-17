@@ -276,7 +276,7 @@ describe('bench probes', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-bench-probes-'));
     try {
       const generated = corpus.generateCorpus(dir, { objects: 200, labels: 10 });
-      const probes = tools.toolCalls(generated.probe, generated.units, 1);
+      const probes = tools.toolCalls({ ...generated.probe, labelWords: ['customer'] }, generated.units, 1);
       const labels = probes.map((p) => p.label);
       expect(labels).toEqual(expect.arrayContaining([
         'search_symbols hit', 'search_labels hit', 'get_table_schema real', 'find_security_path real', 'get_class_hierarchy real',
@@ -287,13 +287,19 @@ describe('bench probes', () => {
       const { real: _real, ...older } = generated.probe;
       void _real;
       expect(tools.toolCalls(older, generated.units, 1).some((p) => p.label.endsWith(' real'))).toBe(false);
+      // The probes pick objects that have something to find: a form secured in the same unit, a class with a subclass.
+      expect(generated.probe.real).toMatchObject({ Form: 'CET_MonitoringConfiguration', Class: 'CET_MonitoringBase' });
+      // Without label words (no labels read yet) the label hit probe is left out rather than sent a null query.
+      expect(tools.toolCalls(generated.probe, generated.units, 1).some((p) => p.label === 'search_labels hit')).toBe(false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('recognises an empty answer', () => {
-    for (const text of ['', '[]', '{}', '{"query":"x","matches":[]}', '{"paths":{"total":0,"items":[]}}', 'Method x not found in Y.', 'No labels found']) {
+    const releasePlansNone = `0 release plan feature(s). ${'Imported from the release planner; this source is being retired. '.repeat(6)}`;
+    for (const text of ['', '[]', '{}', '{"query":"x","matches":[]}', '{"paths":{"total":0,"items":[]}}', 'Method x not found in Y.', 'No labels found',
+      '{"class":"A","children":[]}', '{"table":"T","accesses":[]}', releasePlansNone]) {
       expect(tools.isEmptyAnswer(text), text).toBe(true);
     }
     for (const text of ['[{"name":"A"}]', '{"matches":[{"object":"A"}]}', '{"name":"CustTable","fields":[]}', '{"paths":{"total":1,"items":[{}]}}']) {

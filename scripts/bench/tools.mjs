@@ -40,16 +40,17 @@ export function toolCalls(probe, units, packages = Math.max(1, Math.ceil(units /
     ['find_usages', 'hit', (i) => ({ name: i % 2 ? probe.hotTable : `Bench${unit(i)}Table`, type: 'Table' })],
     ['search_release_plans', 'hit', (i) => ({ query: ['ledger', 'warehouse', 'approval workflow'][i % 3] })],
     ['get_task_guidance', 'hit', () => ({ task: 'Add a batch job that posts vendor invoice journals and sends a workflow approval.' })],
-    // Full packages only (the last one may hold a single unit), and offsets a full package's tables always reach.
+    // Full packages only (the last one may hold a single unit), at offsets inside a full package's tables.
     ['list_objects', 'hit', (i) => (packages > 1
-      ? { type: 'Table', package: `BenchPkg${i % (packages - 1)}`, offset: (i % 4) * 25 }
+      ? { type: 'Table', package: `BenchPkg${i % (packages - 1)}`, offset: (i % 4) * Math.floor((probe.tablesPerPackage ?? 20) / 4) }
       : { type: 'Table', package: 'BenchPkg0', offset: 0 })],
     ['get_index_stats', 'hit', () => ({})],
     // Wave 3: a text every class mentions (the hot table field), first page of matches.
     ['search_code', 'hit', () => ({ query: 'hot.AccountNum' })],
     // Hit path on real-shaped objects (review QW2).
     ['search_symbols hit', 'hit', (i) => ({ query: real('Table', i) })],
-    ['search_labels hit', 'hit', (i) => ({ query: ['invoice', 'posting', 'warehouse'][i % 3], language: 'en-US' })],
+    // Words taken from en-US labels in the built index (run.mjs fills probe.labelWords), so they exist at any size.
+    ['search_labels hit', 'hit', (i) => ({ query: probe.labelWords?.length ? probe.labelWords[i % probe.labelWords.length] : null, language: 'en-US' })],
     ['get_table_schema real', 'hit', (i) => ({ tableName: real('Table', i) })],
     ['find_security_path real', 'hit', (i) => ({ objectType: 'Form', objectName: real('Form', i) })],
     ['get_class_hierarchy real', 'hit', (i) => ({ className: real('Class', i) })],
@@ -61,18 +62,20 @@ export function toolCalls(probe, units, packages = Math.max(1, Math.ceil(units /
 }
 
 /**
- * True when a tool answer holds no result: an empty list, an object whose result list is empty, or a plain "not found"
- * text. Used to count the calls of a `hit` probe that came back empty, which would make its timing a miss timing.
+ * True when a tool answer holds no result: an empty list, an object whose result list is empty, a plain "not found"
+ * text, or a text that opens with a zero count. Pass the first text block only: the knowledge filter appends its own. Used to count the calls of a `hit` probe that came back empty, which would make its timing a miss timing.
  */
 export function isEmptyAnswer(text) {
   const trimmed = text.trim();
   if (trimmed === '' || trimmed === '[]' || trimmed === '{}') return true;
   // A short plain-text refusal ("No labels found", "Method x not found in Y."); JSON answers are checked below.
   if (!/^[[{]/.test(trimmed) && trimmed.length < 300 && /^no |\bnot found\b/i.test(trimmed)) return true;
+  // A text answer that opens with a zero count ("0 release plan feature(s). ...") of any length.
+  if (/^0 [a-z]/i.test(trimmed)) return true;
   try {
     const json = JSON.parse(trimmed);
     if (Array.isArray(json)) return json.length === 0;
-    for (const key of ['matches', 'items', 'results', 'paths', 'usages']) {
+    for (const key of ['matches', 'items', 'results', 'paths', 'usages', 'children', 'accesses', 'byMethod']) {
       const v = json?.[key];
       if (Array.isArray(v)) return v.length === 0;
       if (Array.isArray(v?.items)) return v.items.length === 0;

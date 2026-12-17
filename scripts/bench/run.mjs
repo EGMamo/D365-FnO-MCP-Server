@@ -198,6 +198,23 @@ function seedImports(mod, dbFile, corpus) {
   }
 }
 
+/** Three words from en-US labels in the bundle, read after every change scenario, for the search_labels hit probe. */
+function labelWords(mod, bundleFile) {
+  const db = mod.db.openDbReadOnly(bundleFile);
+  try {
+    const rows = db.prepare(`SELECT value FROM ax_labels WHERE language = 'en-US' ORDER BY label_id LIMIT 50`).all();
+    const words = new Set();
+    for (const { value } of rows) {
+      const word = String(value).split(/\s+/).find((w) => /^[A-Za-z]{4,}$/.test(w));
+      if (word) words.add(word.toLowerCase());
+      if (words.size === 3) break;
+    }
+    return [...words];
+  } finally {
+    db.close();
+  }
+}
+
 async function measureTools(dist, dbFile, corpus, opts) {
   const server = await connectToolServer(dist, dbFile, REPO);
   const out = [];
@@ -225,7 +242,8 @@ async function measureTools(dist, dbFile, corpus, opts) {
         if (result.isError) {
           errors++;
           firstError ??= text.slice(0, 200);
-        } else if (isEmptyAnswer(text)) {
+        } else if (isEmptyAnswer(result.content?.[0]?.text ?? '')) {
+          // The first block is the tool's answer; the knowledge filter may append a second one.
           empty++;
         }
       }
@@ -397,6 +415,7 @@ async function main() {
     fs.rmSync(droppedFile, { force: true });
     log(`bundle: ${(droppedBytes / 1024 / 1024).toFixed(1)} MiB with code XML dropped (D365_SNAPSHOT_DROP_RAW_XML=1)`);
 
+    corpus.probe.labelWords = labelWords(mod, bundleFile);
     const tools = await measureTools(opts.dist, bundleFile, corpus, opts);
     const concurrency = opts.concurrency.length ? await measureConcurrency(opts.dist, bundleFile, corpus, opts) : [];
 
