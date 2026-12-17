@@ -142,8 +142,14 @@ describe('real metadata corpus (FastTrack, MIT)', () => {
       ).get(name) as { n: number };
       expect(row.n, name).toBe(declared);
     }
-    const withSource = db.prepare('SELECT COUNT(*) AS n FROM ax_method_source').get() as { n: number };
-    expect(withSource.n).toBeGreaterThan(0);
+    // Every class method keeps its own non-empty X++ source, not just some row somewhere in the corpus.
+    const missing = db.prepare(
+      `SELECT o.name AS object, m.name AS method FROM ax_objects o JOIN ax_methods m ON m.object_id = o.id
+       WHERE o.type = 'Class' AND NOT EXISTS (
+         SELECT 1 FROM ax_method_source s
+         WHERE s.object_id = o.id AND s.method_name = m.name AND s.owner_kind = '' AND length(trim(s.source)) > 0)`
+    ).all();
+    expect(missing).toEqual([]);
   });
 
   it('answers get_table_schema with the fields the table declares', async () => {
