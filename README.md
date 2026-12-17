@@ -533,7 +533,9 @@ Production indexing is an Azure responsibility:
    hosted tools with the installed SDK version and adds local workspace capabilities.
 
 The Azure acquisition worker is intentionally separate from the public API and is the only
-production component allowed to build or promote an index. See
+production component allowed to build or promote an index. Standard objects therefore need this
+pipeline running: with no hosted server, or one that is stopped, the [gateway](#hybrid-gateway-hosted-standard-index-plus-your-custom-code)
+still answers your custom models and says that standard objects are unavailable. See
 [`docs/hosted-deployment.md`](docs/hosted-deployment.md) and the guided
 [`Azure resource plan`](docs/azure-resource-guide.md).
 

@@ -116,6 +116,11 @@ that does not end in `/mcp` is not asked, so the key never goes to a path you di
 or token. On a machine that sets the hosted URL but
 not `D365_PACKAGES_DIR`, the packages-folder, index and API-key checks of `serve` are skipped.
 
+When the hosted server cannot be reached, `doctor` fails that check but says the gateway still starts
+and answers your custom models. A host that answers `/health` with a page that is not this server's
+JSON (what Azure App Service sends when the app is stopped or its subscription is disabled) is
+reported as a host that is up with no server running on it.
+
 ### 3. Start and find the token
 
 ```bash
@@ -294,6 +299,9 @@ knowledge base) and prompts. The gateway offers no resource templates of its own
 are not registered in the gateway, and a hosted server refuses them.
 
 ## Standard index
+
+This needs a bundle from a running hosted environment. Without one, leave the setting unset: the gateway
+then forwards these tools, or answers from the custom index alone in local mode.
 
 Forwarded tools are answered by the hosted index alone, so they cannot see custom objects: a custom
 role is missing from `find_security_path`, and `create_data_entity` does not know a custom table.
