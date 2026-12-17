@@ -293,7 +293,9 @@ Priority order, each with a `capabilityCoverage.ts` entry flipped to `complete`:
    `findCodeObject` case-insensitive via the new indexes.
 2. "Did you mean": on a miss, query the trigram name index and rank by Damerau-Levenshtein within
    the same type, return up to five `suggestions`. Generators still fail closed; suggestions are
-   advisory only and never substituted.
+   advisory only and never substituted. Done (`src/indexer/fuzzyNames.ts`): the SQLite trigram table took 140 ms
+   a query on the real index (an OR of a name's trigrams matches half the names), so the index is in memory instead
+   (0.9 ms), and CamelCase abbreviations are matched too. `npm run bench:fuzzy` measures it.
 3. `validateCoCTarget`: check interfaces as `Interface` once B1 adds them; treat `final` as a hard
    error for CoC on classes (it is today a note at `grounding.ts:215`).
 4. Collision checks for `create_table_extension` include fields from indexed extensions (B1).

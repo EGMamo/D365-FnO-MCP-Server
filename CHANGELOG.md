@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Fuzzy object-name matching (plan C1.2, `src/indexer/fuzzyNames.ts`): misspelt names (`CustTabel`,
+  `TaxRuntimeLokoupStructureBindingVersion`) and CamelCase abbreviations (`InvTransOrig` for `InventTransOrigin`).
+  Every "not found ... Did you mean" now puts these near misses first, and `search_symbols` returns them as its last
+  fallback, tagged `fuzzy: typo|abbreviation` (typos also carry `distance`), ranked below every other match class
+  (`explain` and the gateway merge say so). The index lives in memory, is built on the first miss and dropped when the
+  connection's data changes; no schema change and nothing added to the bundle. On the real 10.0.2790.105 index
+  (191,046 objects) the old suggestions found the meant name in their top 5 for 39.7% of one- and two-typo queries;
+  the fuzzy index puts it first 99.7% of the time (0.9 ms median, 0.5 s build, 23 MB of postings). Typos need five
+  characters or more.
+- `npm run bench:fuzzy -- --db <index.db>`: measures those suggestions on an index, read-only, against the SQLite
+  trigram table and an abbreviation matcher; the JSON holds no object names unless `--examples`.
+
 - `D365_INDEX_LABEL_LANGUAGES`: the label languages an index run reads (default `*`, every language). Other languages'
   label files are skipped and their rows pruned on the next run; `index-status` applies the same filter. On the real
   10.0.2790 SDK, labels are 64% of what an index reads (76 languages); `en-US,en-GB,de,nl,ar` keeps 6.6% of them.

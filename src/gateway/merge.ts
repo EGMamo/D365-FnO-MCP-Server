@@ -104,12 +104,12 @@ export function dedupeAcrossSides<T extends object>(rows: readonly T[], keyOf: (
     .map((row) => (isLocal(row) && hostedKeys.has(keyOf(row)) ? { ...row, shadowedHosted: true } : row));
 }
 
-const MATCH_RANK: Record<MatchReason, number> = { exact: 0, prefix: 1, substring: 2, token: 3, member: 4, glossary: 5 };
+const MATCH_RANK: Record<MatchReason, number> = { exact: 0, prefix: 1, substring: 2, token: 3, member: 4, glossary: 5, fuzzy: 6 };
 
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 /**
- * Orders merged search hits exact name > prefix > substring > other token > member > glossary, the same classes
+ * Orders merged search hits exact name > prefix > substring > other token > member > glossary > fuzzy, the same classes
  * explainSearchHits reports. The sort is stable and a local row goes before a hosted one within a class,
  * so the order each side already had (full-text rank) survives inside a class.
  */
@@ -124,6 +124,8 @@ export function rankSearchHits<T extends object>(query: string, rows: readonly T
       memberType: fields.memberType,
       memberMatch: fields.memberMatch,
       glossaryTerm: fields.glossaryTerm,
+      fuzzy: fields.fuzzy,
+      distance: fields.distance,
     };
   });
   const explained = explainSearchHits(query, named);
