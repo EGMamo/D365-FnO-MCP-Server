@@ -418,6 +418,14 @@ export const EXTENSIONS_VERSION = 1;
  */
 export const LABEL_REFS_VERSION = 1;
 
+/**
+ * Version of the method signature extraction (`ax_methods`), recorded as `methods_version` in `ax_meta`. Kept apart
+ * from INDEX_SCHEMA_VERSION like RELATIONS_VERSION. An index run re-reads every class, table, map and view while the
+ * recorded value is lower.
+ *   1  parameters whose default value calls a method (`conNull()`), and map and view methods.
+ */
+export const METHODS_VERSION = 1;
+
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
   builtAt: 'built_at',
@@ -443,6 +451,8 @@ export const META_KEYS = {
   extensionsVersion: 'extensions_version',
   /** LABEL_REFS_VERSION of the run that last filled `ax_label_refs`; absent on older indexes. */
   labelRefsVersion: 'label_refs_version',
+  /** METHODS_VERSION of the run that last filled `ax_methods`; absent on older indexes. */
+  methodsVersion: 'methods_version',
   /**
    * Object and label counts for get_index_stats (IndexCounts as JSON). Written at the end of an index run and when a
    * snapshot is normalized; removed by every write to objects or labels, so a missing key means "count live".

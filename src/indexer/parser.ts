@@ -137,6 +137,25 @@ function mapField(f: XmlNode, typeHint?: string): AxField {
   };
 }
 
+/**
+ * Method signatures of a table, map or view: each `<Method>` under `SourceCode/Methods` (or `Methods`), with what
+ * its source declares where the element leaves a property out.
+ */
+function parseSourceMethods(root: XmlNode): AxMethod[] {
+  return nodes(node(node(root['SourceCode'])['Methods'] ?? root['Methods'])['Method']).map((m) => {
+    const source = collectSource(m['Source']);
+    const fromSource = source ? parseXppMethods(source)[0] : undefined;
+    return {
+      name: text(m['Name']) || fromSource?.name || '',
+      returnType: text(m['ReturnType']) || fromSource?.returnType || 'void',
+      isStatic: isYes(m['IsStatic']) || fromSource?.isStatic === true,
+      isAbstract: isYes(m['IsAbstract']) || fromSource?.isAbstract === true,
+      accessModifier: text(m['AccessModifier']) || fromSource?.accessModifier || 'public',
+      params: fromSource?.params ?? [],
+    };
+  });
+}
+
 export function parseAxTable(xml: string, _name?: string, _pkg?: string) {
   const parsed = parser.parse(xml) as XmlNode;
   const root = node(parsed['AxTable']);
@@ -155,18 +174,7 @@ export function parseAxTable(xml: string, _name?: string, _pkg?: string) {
     }
   }
 
-  const methods: AxMethod[] = nodes(node(node(root['SourceCode'])['Methods'] ?? root['Methods'])['Method']).map((m) => {
-    const source = collectSource(m['Source']);
-    const fromSource = source ? parseXppMethods(source)[0] : undefined;
-    return {
-      name: text(m['Name']) || fromSource?.name || '',
-      returnType: text(m['ReturnType']) || fromSource?.returnType || 'void',
-      isStatic: isYes(m['IsStatic']) || fromSource?.isStatic === true,
-      isAbstract: isYes(m['IsAbstract']) || fromSource?.isAbstract === true,
-      accessModifier: text(m['AccessModifier']) || fromSource?.accessModifier || 'public',
-      params: fromSource?.params ?? [],
-    };
-  });
+  const methods = parseSourceMethods(root);
 
   const indexes = nodes(node(root['Indexes'])['AxTableIndex']).map((i) => text(i['Name']));
 
@@ -240,7 +248,7 @@ export function parseAxView(xml: string, _name?: string, _pkg?: string) {
       });
     }
   }
-  return { fields, dataSources: collectViewDataSources(root), label: text(root['Label']) };
+  return { fields, methods: parseSourceMethods(root), dataSources: collectViewDataSources(root), label: text(root['Label']) };
 }
 
 /** Parses an `AxMap`: its fields (a map holds no data; tables map onto it). */
@@ -264,7 +272,7 @@ export function parseAxMap(xml: string, _name?: string, _pkg?: string) {
     }
   }
   const mappings = nodes(node(root['Mappings'])['AxTableMapping']).map((m) => text(m['MappingTable'])).filter(Boolean);
-  return { fields, mappings, label: text(root['Label']) };
+  return { fields, methods: parseSourceMethods(root), mappings, label: text(root['Label']) };
 }
 
 
@@ -315,15 +323,32 @@ function splitParams(raw: string): AxParam[] {
   const inner = raw.trim();
   if (!inner) return [];
 
+  // Angle brackets nest only in a parameter's type (generics); after its `=` they are comparisons
+  // (`_on = conLen(c) > 0`), and quoted text in a default may hold commas.
   const chunks: string[] = [];
   let depth = 0;
   let current = '';
+  let inDefault = false;
+  let quote = '';
+  let escaped = false;
   for (const ch of inner) {
-    if (ch === '<' || ch === '[' || ch === '(') depth++;
-    else if (ch === '>' || ch === ']' || ch === ')') depth--;
-    if (ch === ',' && depth === 0) {
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = '';
+    } else if (inDefault && (ch === '"' || ch === "'")) {
+      quote = ch;
+    } else if (ch === '[' || ch === '(' || (!inDefault && ch === '<')) {
+      depth++;
+    } else if (ch === ']' || ch === ')' || (!inDefault && ch === '>')) {
+      depth--;
+    } else if (ch === '=' && depth === 0) {
+      inDefault = true;
+    }
+    if (ch === ',' && depth === 0 && !quote) {
       chunks.push(current);
       current = '';
+      inDefault = false;
     } else {
       current += ch;
     }

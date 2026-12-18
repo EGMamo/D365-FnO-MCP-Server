@@ -269,6 +269,45 @@ describe('parseAxTableExtension / parseAxView / parseAxMap', () => {
     expect(r.fields).toEqual([expect.objectContaining({ name: 'Num', type: 'String', edt: 'Name' })]);
     expect(r.mappings).toEqual(['CustTable']);
   });
+
+  it('keeps the parameters after a default that compares or quotes a comma', () => {
+    const view = parser.parseAxView(`<AxView><Name>V</Name><SourceCode><Methods><Method><Name>m</Name><Source><![CDATA[
+public void m(boolean _a = conLen(conNull()) > 0, boolean _b = x < 1, str _c = 'a,b', int _limit = 10)
+{
+}
+]]></Source></Method></Methods></SourceCode></AxView>`);
+    expect(view.methods[0].params.map((p) => p.name)).toEqual(['_a', '_b', '_c', '_limit']);
+  });
+
+  it('keeps the parameters after a default with escaped quotes', () => {
+    const view = parser.parseAxView(`<AxView><Name>V</Name><SourceCode><Methods><Method><Name>m</Name><Source><![CDATA[
+public void m(str _a = 'can\\'t, really', str _b = "say \\"hi\\", ok", int _limit = 10)
+{
+}
+]]></Source></Method></Methods></SourceCode></AxView>`);
+    expect(view.methods[0].params.map((p) => p.name)).toEqual(['_a', '_b', '_limit']);
+  });
+
+  it('reads view and map method signatures from their source', () => {
+    const methods = `<SourceCode><Methods><Method><Name>accountName</Name><Source><![CDATA[
+public static str accountName(CustAccount _account, boolean _withCode = conLen(conNull()) > 0)
+{
+    return '';
+}
+]]></Source></Method></Methods></SourceCode>`;
+    const view = parser.parseAxView(`<AxView><Name>MyView</Name>${methods}</AxView>`);
+    const map = parser.parseAxMap(`<AxMap><Name>MyMap</Name>${methods}</AxMap>`);
+    for (const r of [view, map]) {
+      expect(r.methods).toEqual([
+        expect.objectContaining({
+          name: 'accountName',
+          returnType: 'str',
+          isStatic: true,
+          params: [expect.objectContaining({ name: '_account', type: 'CustAccount' }), expect.objectContaining({ name: '_withCode', type: 'boolean' })],
+        }),
+      ]);
+    }
+  });
 });
 
 describe('parseAxService / parseAxServiceGroup', () => {
