@@ -22,6 +22,8 @@ import { openLayeredIndex, type LayeredIndex } from './layeredIndex.js';
 import { openLocalIndex } from './localIndex.js';
 import { captureLocalTools } from './localTools.js';
 import { startCustomXrefImport } from './xrefImport.js';
+import { allowSourceFileRoot } from '../indexer/sourceFiles.js';
+import { readStandardIndexSource } from '../indexer/standardSdk.js';
 import { privatePayloadReason, sanitizeReason } from './merge.js';
 import {
   LOCAL_ONLY_TOOL_NAMES,
@@ -647,6 +649,20 @@ async function warmCatalog(config: GatewayConfig, runtime: GatewayRuntime): Prom
   }
 }
 
+/**
+ * A standard local index built without raw XML (index-standard) names the SDK folder it read in the file beside it;
+ * the full XML of a standard object is read from there. A copied hosted bundle has no such file.
+ */
+function allowStandardSdkReads(standardIndexDbPath: string): void {
+  const source = readStandardIndexSource(standardIndexDbPath);
+  if (!source || source.storeRawXml) return;
+  if (!allowSourceFileRoot(source.packagesDir)) {
+    logger.warn('The SDK folder the standard local index was built from is gone, so get_element_xml cannot read standard objects', {
+      hint: 'Rerun index-standard after moving the SDK',
+    });
+  }
+}
+
 export interface RunningGateway {
   readonly config: GatewayConfig;
   readonly localIndex: LocalIndex;
@@ -737,6 +753,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     let layered: LayeredTools | null = null;
     if (config.standardIndexDbPath) {
       standardIndex = openLayeredIndex(config.standardIndexDbPath, localIndex.attachUri);
+      allowStandardSdkReads(config.standardIndexDbPath);
       layered = { index: standardIndex, tools: captureLocalTools(standardIndex.db, localIndex, config.workspace) };
       logger.info('Standard index laid under the custom models; forwarded tools run locally', { objects: standardIndex.status().objects });
     }

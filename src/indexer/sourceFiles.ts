@@ -11,36 +11,51 @@ import path from 'node:path';
  * when no local packages tree is configured, and only `.xml` files are read.
  */
 
-let sourceRoot: string | null = null;
+let sourceRoots: string[] = [];
 
-/** Allow reads only from the real configured packages tree. */
-export function setSourceFileReads(allowed: boolean, packagesRoot?: string): void {
-  sourceRoot = null;
-  if (!allowed || !packagesRoot) return;
+function realDirectory(dir: string): string | null {
   try {
-    const realRoot = fs.realpathSync(packagesRoot);
-    if (fs.statSync(realRoot).isDirectory()) sourceRoot = realRoot;
+    const realRoot = fs.realpathSync(dir);
+    return fs.statSync(realRoot).isDirectory() ? realRoot : null;
   } catch {
-    sourceRoot = null;
+    return null;
   }
+}
+
+/** Allow reads only from the real configured packages tree. Replaces every root allowed before. */
+export function setSourceFileReads(allowed: boolean, packagesRoot?: string): void {
+  sourceRoots = [];
+  if (!allowed || !packagesRoot) return;
+  const realRoot = realDirectory(packagesRoot);
+  if (realRoot !== null) sourceRoots = [realRoot];
+}
+
+/**
+ * Also allow reads from a second tree: the gateway's standard local index, built without raw XML, reads standard
+ * objects from the SDK folder it was built from. False when the folder is not there (moved or deleted).
+ */
+export function allowSourceFileRoot(packagesRoot: string): boolean {
+  const realRoot = realDirectory(packagesRoot);
+  if (realRoot === null) return false;
+  if (!sourceRoots.includes(realRoot)) sourceRoots.push(realRoot);
+  return true;
 }
 
 /** False when the server has no local packages tree. */
 export function sourceFileReadsAllowed(): boolean {
-  return sourceRoot !== null;
+  return sourceRoots.length > 0;
+}
+
+function inside(root: string, realFile: string): boolean {
+  const relative = path.relative(root, realFile);
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 function readablePath(filePath: string | null | undefined): string | null {
-  if (sourceRoot === null || typeof filePath !== 'string' || !/\.xml$/i.test(filePath)) return null;
+  if (sourceRoots.length === 0 || typeof filePath !== 'string' || !/\.xml$/i.test(filePath)) return null;
   try {
     const realFile = fs.realpathSync(filePath);
-    const relative = path.relative(sourceRoot, realFile);
-    return relative !== '' &&
-      relative !== '..' &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative)
-      ? realFile
-      : null;
+    return sourceRoots.some((root) => inside(root, realFile)) ? realFile : null;
   } catch {
     return null;
   }
