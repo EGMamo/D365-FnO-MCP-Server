@@ -323,15 +323,29 @@ function splitParams(raw: string): AxParam[] {
   const inner = raw.trim();
   if (!inner) return [];
 
+  // Angle brackets nest only in a parameter's type (generics); after its `=` they are comparisons
+  // (`_on = conLen(c) > 0`), and quoted text in a default may hold commas.
   const chunks: string[] = [];
   let depth = 0;
   let current = '';
+  let inDefault = false;
+  let quote = '';
   for (const ch of inner) {
-    if (ch === '<' || ch === '[' || ch === '(') depth++;
-    else if (ch === '>' || ch === ']' || ch === ')') depth--;
-    if (ch === ',' && depth === 0) {
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (inDefault && (ch === '"' || ch === "'")) {
+      quote = ch;
+    } else if (ch === '[' || ch === '(' || (!inDefault && ch === '<')) {
+      depth++;
+    } else if (ch === ']' || ch === ')' || (!inDefault && ch === '>')) {
+      depth--;
+    } else if (ch === '=' && depth === 0) {
+      inDefault = true;
+    }
+    if (ch === ',' && depth === 0 && !quote) {
       chunks.push(current);
       current = '';
+      inDefault = false;
     } else {
       current += ch;
     }
