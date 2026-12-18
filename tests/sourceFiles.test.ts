@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadObjectXml, loadObjectXmlSync, setSourceFileReads } from '../src/indexer/sourceFiles.js';
+import { allowSourceFileRoot, loadObjectXml, loadObjectXmlSync, setSourceFileReads } from '../src/indexer/sourceFiles.js';
 
 describe('loadObjectXml', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-source-'));
@@ -36,6 +36,15 @@ describe('loadObjectXml', () => {
   it('never reads XML outside the configured packages tree', async () => {
     expect(await loadObjectXml({ raw_xml: null, file_path: outsideXml })).toBeNull();
     expect(loadObjectXmlSync({ raw_xml: null, file_path: outsideXml })).toBe('');
+  });
+
+  it('reads from a second allowed tree, such as the standard local index SDK, until reads are reset', async () => {
+    expect(allowSourceFileRoot(outsideDir)).toBe(true);
+    expect(await loadObjectXml({ raw_xml: null, file_path: outsideXml })).toBe('<Secret/>');
+    expect(await loadObjectXml({ raw_xml: null, file_path: xmlFile })).toBe('<AxClass/>');
+    expect(allowSourceFileRoot(path.join(outsideDir, 'moved'))).toBe(false);
+    setSourceFileReads(true, dir);
+    expect(await loadObjectXml({ raw_xml: null, file_path: outsideXml })).toBeNull();
   });
 
   it('reads nothing from disk once source reads are turned off', async () => {

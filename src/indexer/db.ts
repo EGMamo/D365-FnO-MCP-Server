@@ -434,6 +434,10 @@ export const META_KEYS = {
   packagesDirBasename: 'packages_dir_basename',
   packagesDirHash: 'packages_dir_sha256',
   storeRawXml: 'store_raw_xml',
+  /** `standard` for a standard local index (index-standard); absent on every other index. */
+  indexKind: 'index_kind',
+  /** JSON provenance of a standard local index: its input packages and models, never a local path. */
+  standardProvenance: 'standard_provenance',
   /**
    * Four-part D365 application version the index was built from, when it could
    * be determined. Sessions are warned when their own SDK differs from it.

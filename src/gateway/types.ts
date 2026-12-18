@@ -174,6 +174,11 @@ export interface RouteContext {
    * Tools that are otherwise forwarded run here instead, so nothing goes to the hosted server.
    */
   layered?: LocalTools | null;
+  /**
+   * The standard index on this machine alone, in the place of the hosted server: merge and owner-routed tools use it
+   * in local mode and whenever the hosted server cannot answer. Null (or absent) without a standard index.
+   */
+  standard?: UpstreamPort | null;
 }
 
 /**
