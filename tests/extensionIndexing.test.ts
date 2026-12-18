@@ -2,12 +2,15 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { openDb, getObjectByName, getTableExtensionFieldNames, type Database, type Xref } from '../src/indexer/db.js';
+import { openDb, getMeta, getObjectByName, getTableExtensionFieldNames, METHODS_VERSION, META_KEYS, type Database, type Xref } from '../src/indexer/db.js';
 import { buildIndex } from '../src/indexer/buildIndex.js';
-import { collectGeneratorTools } from './helpers/toolHarness.js';
+import { collectGeneratorTools, fakeToolServer } from './helpers/toolHarness.js';
+import { registerMetadataTools } from '../src/tools/metadata.js';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const NS = 'xmlns:i="http://www.w3.org/2001/XMLSchema-instance"';
+const method = (name: string, signature: string) =>
+  `<SourceCode><Methods><Method><Name>${name}</Name><Source><![CDATA[\n${signature}\n{\n}\n]]></Source></Method></Methods></SourceCode>`;
 
 let root: string;
 let db: Database;
@@ -29,12 +32,12 @@ beforeAll(async () => {
   stage(
     'AxView',
     'CustView',
-    `<AxView ${NS}><Name>CustView</Name><Fields><AxViewField i:type="AxViewFieldBound"><Name>Acct</Name></AxViewField></Fields><ViewMetadata><DataSources><AxQuerySimpleRootDataSource><Name>CustTable</Name><Table>CustTable</Table></AxQuerySimpleRootDataSource></DataSources></ViewMetadata></AxView>`
+    `<AxView ${NS}><Name>CustView</Name><Fields><AxViewField i:type="AxViewFieldBound"><Name>Acct</Name></AxViewField></Fields><ViewMetadata><DataSources><AxQuerySimpleRootDataSource><Name>CustTable</Name><Table>CustTable</Table></AxQuerySimpleRootDataSource></DataSources></ViewMetadata>${method('custName', 'public display Name custName()')}</AxView>`
   );
   stage(
     'AxMap',
     'AcctMap',
-    `<AxMap ${NS}><Name>AcctMap</Name><Fields><AxMapField i:type="AxMapFieldString"><Name>Num</Name></AxMapField></Fields><Mappings><AxTableMapping><MappingTable>CustTable</MappingTable></AxTableMapping></Mappings></AxMap>`
+    `<AxMap ${NS}><Name>AcctMap</Name><Fields><AxMapField i:type="AxMapFieldString"><Name>Num</Name></AxMapField></Fields><Mappings><AxTableMapping><MappingTable>CustTable</MappingTable></AxTableMapping></Mappings>${method('initFromCust', 'public void initFromCust(CustTable _cust, boolean _all = conLen(conNull()) == 0)')}</AxMap>`
   );
   db = openDb(':memory:');
   await buildIndex(db, root, true);
@@ -140,5 +143,37 @@ describe('name-level indexing of services, workflows, reports and menu extension
       d3.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('view and map method signatures', () => {
+  it('stores view and map methods with their parameters and records the version', () => {
+    expect(getObjectByName(db, 'CustView', 'View')?.methods).toEqual([expect.objectContaining({ name: 'custName', return_type: 'Name' })]);
+    expect(getObjectByName(db, 'AcctMap', 'Map')?.methods).toEqual([
+      expect.objectContaining({
+        name: 'initFromCust',
+        return_type: 'void',
+        params: [expect.objectContaining({ name: '_cust', type: 'CustTable' }), expect.objectContaining({ name: '_all', type: 'boolean' })],
+      }),
+    ]);
+    expect(getMeta(db, META_KEYS.methodsVersion)).toBe(String(METHODS_VERSION));
+  });
+
+  it('get_method_signature reads a map method', async () => {
+    const handlers = new Map<string, (args: Record<string, unknown>) => Promise<{ content: { text: string }[] }>>();
+    registerMetadataTools(fakeToolServer(handlers as never), db);
+    const result = await handlers.get('get_method_signature')!({ className: 'AcctMap', methodName: 'initFromCust' });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ name: 'initFromCust', params: [{ name: '_cust' }, { name: '_all' }] });
+    const miss = await handlers.get('get_method_signature')!({ className: 'CustView', methodName: 'custNam' });
+    expect(miss.content[0].text).toBe('Method custNam not found in View CustView. Closest: custName.');
+  });
+
+  it('re-reads unchanged classes, tables, maps and views once when the index predates the version', async () => {
+    db.exec(`DELETE FROM ax_methods`);
+    db.prepare(`DELETE FROM ax_meta WHERE key = ?`).run(META_KEYS.methodsVersion);
+    const stats = await buildIndex(db, root, false);
+    expect(stats.updated).toBe(3);
+    expect(getObjectByName(db, 'AcctMap', 'Map')?.methods.map((m) => m.name)).toEqual(['initFromCust']);
+    expect((await buildIndex(db, root, false)).updated).toBe(0);
   });
 });

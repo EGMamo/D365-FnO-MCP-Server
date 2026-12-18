@@ -51,6 +51,9 @@ function extensionXrefs(className: string, points: ExtensionPoint[]): dbUtils.Xr
 /** Object types whose method source is scanned for label references; re-read once by an index that predates `ax_label_refs`. */
 export const LABEL_REF_TYPES = new Set(['Class', 'Table', 'TableExtension', 'Form', 'DataEntity', 'View', 'Map', 'Query']);
 
+/** Element types whose method signatures go to ax_methods. */
+export const SIGNATURE_TYPES = new Set(['Class', 'Table', 'View', 'Map']);
+
 /** Label references in an object's method source; form methods are named by owner (`DataSource.method`). */
 function labelRefsOf(type: string, content: string): dbUtils.LabelRefInput[] {
   if (!content.includes('@')) return [];
@@ -228,6 +231,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
     case 'View': {
       const parsed = parser.parseAxView(content, file.name, file.package);
       out.fields = parsed.fields;
+      out.methods = parsed.methods;
       out.dataSources = parsed.dataSources;
       out.properties = { label: parsed.label };
       for (const ds of parsed.dataSources) {
@@ -240,6 +244,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
     case 'Map': {
       const parsed = parser.parseAxMap(content, file.name, file.package);
       out.fields = parsed.fields;
+      out.methods = parsed.methods;
       out.properties = { label: parsed.label };
       for (const table of parsed.mappings) {
         out.xrefs.push({ fromType: 'Map', fromName: file.name, toType: 'Table', toName: table, xrefKind: 'maps' });

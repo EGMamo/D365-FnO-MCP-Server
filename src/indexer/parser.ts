@@ -137,6 +137,25 @@ function mapField(f: XmlNode, typeHint?: string): AxField {
   };
 }
 
+/**
+ * Method signatures of a table, map or view: each `<Method>` under `SourceCode/Methods` (or `Methods`), with what
+ * its source declares where the element leaves a property out.
+ */
+function parseSourceMethods(root: XmlNode): AxMethod[] {
+  return nodes(node(node(root['SourceCode'])['Methods'] ?? root['Methods'])['Method']).map((m) => {
+    const source = collectSource(m['Source']);
+    const fromSource = source ? parseXppMethods(source)[0] : undefined;
+    return {
+      name: text(m['Name']) || fromSource?.name || '',
+      returnType: text(m['ReturnType']) || fromSource?.returnType || 'void',
+      isStatic: isYes(m['IsStatic']) || fromSource?.isStatic === true,
+      isAbstract: isYes(m['IsAbstract']) || fromSource?.isAbstract === true,
+      accessModifier: text(m['AccessModifier']) || fromSource?.accessModifier || 'public',
+      params: fromSource?.params ?? [],
+    };
+  });
+}
+
 export function parseAxTable(xml: string, _name?: string, _pkg?: string) {
   const parsed = parser.parse(xml) as XmlNode;
   const root = node(parsed['AxTable']);
@@ -155,18 +174,7 @@ export function parseAxTable(xml: string, _name?: string, _pkg?: string) {
     }
   }
 
-  const methods: AxMethod[] = nodes(node(node(root['SourceCode'])['Methods'] ?? root['Methods'])['Method']).map((m) => {
-    const source = collectSource(m['Source']);
-    const fromSource = source ? parseXppMethods(source)[0] : undefined;
-    return {
-      name: text(m['Name']) || fromSource?.name || '',
-      returnType: text(m['ReturnType']) || fromSource?.returnType || 'void',
-      isStatic: isYes(m['IsStatic']) || fromSource?.isStatic === true,
-      isAbstract: isYes(m['IsAbstract']) || fromSource?.isAbstract === true,
-      accessModifier: text(m['AccessModifier']) || fromSource?.accessModifier || 'public',
-      params: fromSource?.params ?? [],
-    };
-  });
+  const methods = parseSourceMethods(root);
 
   const indexes = nodes(node(root['Indexes'])['AxTableIndex']).map((i) => text(i['Name']));
 
@@ -240,7 +248,7 @@ export function parseAxView(xml: string, _name?: string, _pkg?: string) {
       });
     }
   }
-  return { fields, dataSources: collectViewDataSources(root), label: text(root['Label']) };
+  return { fields, methods: parseSourceMethods(root), dataSources: collectViewDataSources(root), label: text(root['Label']) };
 }
 
 /** Parses an `AxMap`: its fields (a map holds no data; tables map onto it). */
@@ -264,7 +272,7 @@ export function parseAxMap(xml: string, _name?: string, _pkg?: string) {
     }
   }
   const mappings = nodes(node(root['Mappings'])['AxTableMapping']).map((m) => text(m['MappingTable'])).filter(Boolean);
-  return { fields, mappings, label: text(root['Label']) };
+  return { fields, methods: parseSourceMethods(root), mappings, label: text(root['Label']) };
 }
 
 
