@@ -76,6 +76,8 @@ const CASES: Record<string, Args[]> = {
     { query: 'GoldCust*.p*', explain: true },
     { query: 'GoldCustTable.GoldenExt' },
     { query: 'GoldCustTrans.*', type: 'Table' },
+    // A member the object does not have: its closest members, marked similar.
+    { query: 'GoldCustTable.validateWirte' },
   ],
   get_table_schema: [{ tableName: 'GoldCustTable' }, { tableName: 'GoldCustTrans' }, { tableName: 'GoldCustTabel' }],
   get_class_hierarchy: [{ className: 'GoldCustPosting' }, { className: 'GoldCustPostingBase' }],
@@ -83,6 +85,9 @@ const CASES: Record<string, Args[]> = {
     { className: 'GoldCustPosting', methodName: 'post' },
     { className: 'GoldCustPosting', methodName: 'parmAccountNum' },
     { className: 'GoldCustPosting', methodName: 'missing' },
+    { className: 'GoldCustPosting', methodName: 'pots' },
+    // A table method.
+    { className: 'GoldCustTable', methodName: 'validateWrite' },
   ],
   find_extensions: [
     { name: 'GoldCustTable' },

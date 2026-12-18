@@ -71,11 +71,42 @@ export interface TaskGuidance {
   task: string;
   /** strong: a topic clearly covers the request and most of its parts; partial: related topics only; none: no topic applies. */
   coverage: 'strong' | 'partial' | 'none';
-  topics: Array<{ topic: string; title: string; note: string; score: number }>;
+  /** `read`: standard methods (Object.method) that do the topic's job, to read with get_method_source. */
+  topics: Array<{ topic: string; title: string; note: string; score: number; read?: string[] }>;
   /** Parts of the request no topic covers; ground these in the index tools alone. */
   uncovered: string[];
   matchedBy: 'meaning' | 'keywords';
+  /** What to do before writing code: coverage is about the knowledge base, not about the answer. */
+  nextSteps: string[];
 }
+
+/** Said with every guidance answer: a model that reads "coverage: strong" otherwise writes the code from memory. */
+export const VERIFY_NAMES_STEP =
+  'Before presenting X++, confirm every Class::method, Table.field and Enum::Value you use with search_symbols "Object.member" ' +
+  '(get_method_signature for parameters). A name it does not return does not exist in this version; the closest members are listed instead.';
+
+/** Words too common to say that a request and a topic are about the same thing (keyword matching only). */
+const STOP_WORDS = new Set([
+  'that', 'with', 'this', 'from', 'then', 'when', 'have', 'into', 'only', 'each', 'they', 'them', 'their', 'what', 'which',
+  'will', 'your', 'should', 'would', 'could', 'there', 'these', 'those', 'than', 'also', 'just', 'some', 'more', 'most',
+  'such', 'must', 'make', 'need', 'needs', 'using', 'write', 'code', 'given', 'first', 'after', 'before', 'where', 'every',
+]);
+
+/** `creates`, `creating` and `created` count as one word; so do `orders` and `order`. */
+function stem(word: string): string {
+  for (const suffix of ['ing', 'ed', 'es', 's']) {
+    if (word.endsWith(suffix) && word.length - suffix.length >= 4) return word.slice(0, -suffix.length);
+  }
+  return word;
+}
+
+/** Content words of a text, CamelCase names split (ShippingDateRequested: shipping, date, requested), stemmed. */
+const contentWords = (text: string): Set<string> =>
+  new Set(
+    (text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z]{4,}/g) ?? [])
+      .filter((word) => !STOP_WORDS.has(word))
+      .map(stem)
+  );
 
 /** The request plus its clauses, so each part of a multi-step request is matched on its own. */
 export function splitTask(task: string): string[] {
@@ -160,9 +191,9 @@ export class KnowledgeFilter {
       }
     } else {
       // Without the model: shared words between the request and each topic's title and note.
-      const words = new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+      const words = contentWords(text);
       for (const topic of this.topics) {
-        const topicWords = new Set(`${topic.title} ${topic.header.note ?? topic.summary}`.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+        const topicWords = contentWords(`${topic.title} ${topic.header.note ?? topic.summary}`);
         const shared = [...words].filter((word) => topicWords.has(word)).length;
         scores.set(topic.slug, words.size === 0 ? 0 : Math.min(1, shared / 4));
       }
@@ -189,9 +220,18 @@ export class KnowledgeFilter {
         title: topic.title,
         note: topic.header.note ?? topic.summary,
         score: Number(score.toFixed(3)),
+        ...(topic.header.reference ? { read: topic.header.reference } : {}),
       })),
       uncovered,
       matchedBy: this.vectors ? 'meaning' : 'keywords',
+      nextSteps: [
+        ...(ranked.length > 0 ? ['Read each topic with its d365kb:// URI; its note is a summary, not a recipe.'] : []),
+        ...(ranked.some(({ topic }) => topic.header.reference)
+          ? ['Read the methods listed under read with get_method_source: they are standard code doing this job; follow their call order.']
+          : []),
+        ...(uncovered.length > 0 ? ['For the parts under uncovered, find the objects with search_symbols and search_code (a standard caller is the best template).'] : []),
+        VERIFY_NAMES_STEP,
+      ],
     };
   }
 

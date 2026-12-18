@@ -17,5 +17,6 @@ export const TOOL_FIRST_GUIDANCE = [
   '- Where a table field is read, written or compared (e.g. paymModeTable.FurtherPosting == NoYes::No): find_field_access.',
   "- A field's default on a new record: there is no field property for it; read the table's initValue with get_method_source and its wrappers with find_extensions (member initValue).",
   '- Labels: an exact label ID (@SYS12345, @File:Id) -> resolve_label; words of a caption or text -> search_labels_fts (search_labels only for text inside words); a runtime message the user saw -> find_message_source.',
+  '- Writing new code for a business process: get_task_guidance with the request first, read the standard methods it lists with get_method_source, and confirm every Class::method and Table.field you write with search_symbols "Object.member" before presenting the code.',
   'Search the files only for what these tools do not return, and say that you did.',
 ].join('\n');
