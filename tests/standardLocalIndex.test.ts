@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { locateStandardSdk, configVersion } from '../src/indexer/sdkLocation.js';
 import { inspectStandardSdk, readStandardIndexSource } from '../src/indexer/standardSdk.js';
-import { indexStandardCommand, resolveApplicationVersion, resolveLabelLanguages } from '../src/cli/index-standard-command.js';
+import { indexStandardCommand, lockStandardIndex, resolveApplicationVersion, resolveLabelLanguages } from '../src/cli/index-standard-command.js';
 import { openDb, getMeta, META_KEYS } from '../src/indexer/db.js';
 
 const FIXTURES = path.join(__dirname, 'fixtures');
@@ -136,6 +136,19 @@ describe('inspectStandardSdk', () => {
     expect(() => inspectStandardSdk(bare)).toThrow(/Loose: has AOT folders but no model descriptor/);
   });
 
+  it('refuses a model folder with code that no descriptor of its package names', () => {
+    const sdk = makeSdk(tmp());
+    fs.mkdirSync(path.join(sdk, 'ApplicationFoundation', 'PrivateModel', 'AxClass'), { recursive: true });
+    expect(() => inspectStandardSdk(sdk)).toThrow(/ApplicationFoundation\/PrivateModel: has AOT folders but no model descriptor/);
+    const named = makeSdk(tmp());
+    fs.writeFileSync(
+      path.join(named, 'ApplicationFoundation', 'Descriptor', 'Foundation.xml'),
+      descriptor('Foundation', 'Microsoft').replace('<Id>1</Id>', '<DisplayName>Foundation Upgrade</DisplayName><Id>1</Id>')
+    );
+    fs.mkdirSync(path.join(named, 'ApplicationFoundation', 'Foundation Upgrade', 'AxClass'), { recursive: true });
+    expect(inspectStandardSdk(named).packages[0].models.map((model) => model.name)).toEqual(['ApplicationFoundation', 'Foundation']);
+  });
+
   it('refuses a folder with no packages', () => {
     expect(() => inspectStandardSdk(tmp())).toThrow(/no packages with a model descriptor/);
   });
@@ -231,6 +244,17 @@ describe('index-standard command', () => {
 
     expect(await indexStandardCommand({ packagesDir: sdk, dbPath }, { D365_CUSTOM_METADATA_DIR: path.join(sdk, 'ApplicationFoundation') })).toBe(1);
     expect(err.join('\n')).toMatch(/overlaps the custom metadata folder/);
+  }, 60_000);
+
+  it('lets one run at a time build an index, and takes over the lock of a run that is gone', async () => {
+    const dbPath = path.join(tmp(), 'standard_index.db');
+    const release = lockStandardIndex(dbPath);
+    expect(await indexStandardCommand({ packagesDir: makeSdk(tmp()), dbPath }, {})).toBe(1);
+    expect(err.join('\n')).toMatch(new RegExp(`Another index-standard run \\(process ${process.pid}\\)`));
+    release();
+    fs.writeFileSync(`${dbPath}.lock`, '999999999');
+    expect(await indexStandardCommand({ packagesDir: makeSdk(tmp()), dbPath }, {})).toBe(0);
+    expect(fs.existsSync(`${dbPath}.lock`)).toBe(false);
   }, 60_000);
 
   it('rejects a bad application version', async () => {
