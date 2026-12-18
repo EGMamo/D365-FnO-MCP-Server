@@ -4,7 +4,7 @@ import * as dbUtils from './db.js';
 import * as trigram from './trigram.js';
 import * as methodSource from './methodSource.js';
 import * as objectRank from './objectRank.js';
-import { parseLabelFile, LABEL_REF_TYPES, type ParsedObject } from './parseFile.js';
+import { parseLabelFile, LABEL_REF_TYPES, SIGNATURE_TYPES, type ParsedObject } from './parseFile.js';
 import { createParsePool, type ParseJob, type ParseOutcome } from './parsePool.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { getUsageSnapshotStatus } from './xrefUsage.js';
@@ -197,6 +197,9 @@ export async function buildIndex(
   // And one that predates label references re-reads every object with methods, once.
   const builtLabelRefs = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.labelRefsVersion) ?? 0);
   const rereadLabelRefs = builtLabelRefs < dbUtils.LABEL_REFS_VERSION;
+  // And one from before the current method signature extraction re-reads every type with signatures, once.
+  const builtMethods = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.methodsVersion) ?? 0);
+  const rereadMethods = builtMethods < dbUtils.METHODS_VERSION;
   // And one without method source rows re-reads every element with code, once (src/indexer/methodSource.ts).
   const methodSourceReady =
     dbUtils.getMeta(db, dbUtils.META_KEYS.methodSourceVersion) === String(methodSource.METHOD_SOURCE_VERSION);
@@ -403,6 +406,7 @@ export async function buildIndex(
             (rereadRelations && RELATION_SOURCE_TYPES.has(file.type)) ||
             (rereadExtensions && file.type === 'Class') ||
             (rereadLabelRefs && LABEL_REF_TYPES.has(file.type)) ||
+            (rereadMethods && SIGNATURE_TYPES.has(file.type)) ||
             (rereadMethodSource && methodSource.isSourceType(file.type));
           if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime && sameSize(existing.file_size, file.size)) {
             stats.skipped++;
@@ -557,6 +561,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     dbUtils.setMeta(db, dbUtils.META_KEYS.relationsVersion, String(dbUtils.RELATIONS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.extensionsVersion, String(dbUtils.EXTENSIONS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.labelRefsVersion, String(dbUtils.LABEL_REFS_VERSION));
+    dbUtils.setMeta(db, dbUtils.META_KEYS.methodsVersion, String(dbUtils.METHODS_VERSION));
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');

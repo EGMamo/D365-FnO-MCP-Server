@@ -256,7 +256,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Owner-routed | `get_query_datasources` | By `queryName` (Query). |
 | Owner-routed | `get_data_entity_details` | By `entityName` (DataEntity). |
 | Owner-routed | `get_entity_relationships` | By `entity` (DataEntity, AOT name). A public entity or collection name is not found locally, so it goes to the hosted server. |
-| Owner-routed | `get_method_signature` | By `className` (Class, then Table). |
+| Owner-routed | `get_method_signature` | By `className` (Class, then Table, View, Map). |
 | Owner-routed | `get_method_source` | By `objectName`, among the given `objectType` or Class, Table, Form, DataEntity, View, Map and Query. A custom element asked for under the wrong type is still answered locally, with a `typeNote`. |
 | Owner-routed | `get_element_xml` | By `name` and `type`. |
 | Owner-routed | `get_security_object` | By `name` and `type` (Role, Duty or Privilege). |
@@ -628,7 +628,7 @@ What counts as standard, exactly:
 
   | Tool | Owner | Member | Owner type |
   | --- | --- | --- | --- |
-  | `get_method_signature` | `className` | `methodName` (a method) | `Class` or `Table`: the member passes when either standard object of that name declares it |
+  | `get_method_signature` | `className` | `methodName` (a method) | `Class`, `Table`, `View` or `Map`: the member passes when a standard object of that name and one of those types declares it |
   | `get_method_source` | `objectName` | `methodName` (a method) | `objectType` when given; without it the owner name must be unique in the standard index. A call with `owner` (form methods) is withheld. |
   | `find_usages` | `name` | `method` (a method) | `type` when given; otherwise the owner name must be unique. |
   | `find_field_access` | `table` | `field` (a field) | `Table` |

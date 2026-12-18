@@ -69,7 +69,7 @@ export interface MetadataToolOptions {
 }
 
 /** Element types whose method signatures the index holds (maps and views keep only method source), the ones get_method_signature reads, in the order a name is looked up. */
-const SIGNATURE_TYPES = ['Class', 'Table'];
+const SIGNATURE_TYPES = ['Class', 'Table', 'View', 'Map'];
 
 export function registerMetadataTools(server: McpServer, db: Database, options: MetadataToolOptions = {}) {
   server.tool(
@@ -157,7 +157,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_method_signature',
-    'Signature of a class or table method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.',
+    'Signature of a class, table, view or map method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.',
     { className: z.string(), methodName: z.string() },
     READ_ONLY_TOOL,
     async ({ className, methodName }) => {
@@ -165,7 +165,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
         (found, type) => found ?? dbUtils.getObjectByName(db, className, type),
         null
       );
-      if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Class or table', className, 'Class') }] };
+      if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Class, table, view or map', className, 'Class') }] };
       const method = obj.methods.find((m) => m.name === methodName) ??
         obj.methods.find((m) => m.name.toLowerCase() === methodName.toLowerCase());
       if (!method) {
