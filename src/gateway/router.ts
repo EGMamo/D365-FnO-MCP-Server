@@ -1,6 +1,6 @@
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { ZodError } from 'zod';
-import { getObjectHeader } from '../indexer/db.js';
+import { getObjectHeader, prepareCached } from '../indexer/db.js';
 import { CODE_TYPES } from '../tools/codeQuality.js';
 import { SECURITY_TYPE_TO_AOT } from '../tools/security.js';
 import { logger } from '../utils/logger.js';
@@ -658,9 +658,15 @@ async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext):
   const ownerMissing = (row: NameIssue) => /^no /.test(row.problem);
   const unresolvedLocally = (row: NameSkip) => /is not in the index$/.test(row.reason);
 
+  // An owner the custom index holds under any type is a custom name: its row is the local answer and it is never
+  // sent (`new ContosoTable()` finds no class, but ContosoTable is a custom table, not a standard name to ask about).
+  const heldLocally = prepareCached(ctx.localIndex.db, `SELECT 1 FROM ax_objects WHERE name = ? COLLATE NOCASE LIMIT 1`);
+  const customOwner = (row: NameIssue | NameSkip) => heldLocally.get(row.owner) !== undefined;
+  const unresolved = [...local.missing.filter(ownerMissing), ...local.notChecked.filter(unresolvedLocally)].filter((row) => !customOwner(row));
+
   // Local mode has no standard objects at all: an owner the custom index lacks is unknown, not invented.
   if (isLocalMode(ctx)) {
-    const unknown = [...local.missing.filter(ownerMissing), ...local.notChecked.filter(unresolvedLocally)];
+    const unknown = unresolved;
     const unknownKeys = new Set(unknown.map(refKey));
     const reason = (row: NameIssue | NameSkip) =>
       'closest' in row && row.closest.length > 0
@@ -678,9 +684,7 @@ async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext):
 
   // Only plain identifiers go out, whatever the input schema let through: a name is never a place for code.
   const plainName = (row: NameIssue | NameSkip) => NAME_PATTERN.test(row.owner) && (row.member === undefined || NAME_PATTERN.test(row.member));
-  const askable = [...local.missing.filter(ownerMissing), ...local.notChecked.filter(unresolvedLocally)].filter(
-    (row) => plainName(row) && !containsPrivateName([row.owner, row.member ?? ''], ctx.privatePrefixes)
-  );
+  const askable = unresolved.filter((row) => plainName(row) && !containsPrivateName([row.owner, row.member ?? ''], ctx.privatePrefixes));
   if (askable.length === 0) return finish(local);
   const askKeys = new Set(askable.map(refKey));
   const askRefs = askable.map((row) => nameParts(byKey.get(refKey(row)) ?? row));
