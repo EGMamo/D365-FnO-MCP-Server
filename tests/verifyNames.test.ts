@@ -7,6 +7,7 @@ import { extractNameRefs } from '../src/xpp/nameRefs.js';
 import { refKey, verifyNameRefs, verifyXppNames } from '../src/tools/verifyNames.js';
 import { seedDb } from './helpers/toolHarness.js';
 import { setMeta } from '../src/indexer/db.js';
+import { markMethodSourceReady } from '../src/indexer/methodSource.js';
 
 const fixtureRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'golden');
 let db: Database;
@@ -260,6 +261,25 @@ describe('verifyNameRefs on inheritance and extensions', () => {
     expect(result.verified).toBe(1);
     expect(result.missing).toEqual([]);
     expect(result.notChecked[0].reason).toMatch(/no methods of data entity SomeEntity are indexed/);
+    seededDb.close();
+  });
+
+  it('reads an entity method\'s modifiers from its declaration, not from comments or the body', () => {
+    const seededDb = seeded();
+    const entity = seededDb.prepare(`SELECT id FROM ax_objects WHERE name = 'SomeEntity'`).get() as { id: number };
+    const add = seededDb.prepare(`INSERT INTO ax_method_source (object_id, kind, ord, method_name, source) VALUES (?, 1, ?, ?, ?)`);
+    add.run(entity.id, 0, 'mentionsStatic', '    /// <summary>Not a static method.</summary>\n    public void mentionsStatic()\n    {\n        // static\n    }');
+    add.run(entity.id, 1, 'realStatic', `    /// <summary>\n    /// ${'Long documentation. '.repeat(20)}\n    /// </summary>\n    public static SomeEntity realStatic()\n    {\n        return null;\n    }`);
+    add.run(entity.id, 2, 'unreadable', '    ??? unreadable(');
+    markMethodSourceReady(seededDb);
+    const result = verifyNameRefs(seededDb, [
+      { kind: 'staticMethod', owner: 'SomeEntity', member: 'mentionsStatic' },
+      { kind: 'staticMethod', owner: 'SomeEntity', member: 'realStatic' },
+      { kind: 'staticMethod', owner: 'SomeEntity', member: 'unreadable' },
+      { kind: 'method', owner: 'SomeEntity', member: 'notThere' },
+    ]);
+    expect(result.missing.map((m) => m.text).sort()).toEqual(['SomeEntity.notThere()', 'SomeEntity::mentionsStatic()']);
+    expect(result.verified).toBe(2);
     seededDb.close();
   });
 });

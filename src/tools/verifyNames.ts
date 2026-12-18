@@ -9,6 +9,7 @@ import * as dbUtils from '../indexer/db.js';
 import { osaDistance } from '../indexer/fuzzyNames.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
 import { storedPlainMethods } from '../indexer/methodSource.js';
+import { parseXppMethods } from '../indexer/parser.js';
 import { extractNameRefs, KERNEL_TYPES, type NameRef } from '../xpp/nameRefs.js';
 
 /** Element types a declaration or `new` may name. */
@@ -227,7 +228,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     const methods = all.map((m) => m.name);
     const found = all.filter((m) => m.name.toLowerCase() === ref.member!.toLowerCase());
     const inherited = owner.type === 'Class' ? OBJECT_METHODS : RECORD_METHODS;
-    if (ref.kind === 'staticMethod' && found.length > 0 && !found.some((m) => m.isStatic)) {
+    if (ref.kind === 'staticMethod' && found.length > 0 && found.every((m) => m.isStatic === false)) {
       miss(ref, `${ref.member} is an instance method of ${owner.name}; call it on a variable, not with ::`, []);
     } else if (found.length > 0 || (ref.kind === 'method' && inherited.has(ref.member!.toLowerCase()))) result.verified++;
     else if (owner.type === 'Class' && extendsKernel(db, owner)) skip(ref, `${owner.name} extends a kernel class whose methods are not indexed`);
@@ -315,7 +316,8 @@ function savesPerCompany(db: Database, owner: Owner): boolean | null {
 
 interface MethodRow {
   name: string;
-  isStatic: boolean;
+  /** null when the declaration could not be read (staticness is then left unchecked). */
+  isStatic: boolean | null;
   /** Declared on the element or a base type, not added by an extension class. */
   own: boolean;
 }
@@ -344,7 +346,10 @@ function methodRows(db: Database, owner: Owner): MethodRow[] {
   if (owner.type === 'DataEntity' && own.length === 0) {
     for (const id of owner.chain) {
       for (const m of storedPlainMethods(db, id) ?? []) {
-        if (m.name !== 'classDeclaration') own.push({ name: m.name, isStatic: /\bstatic\b/.test(m.source.slice(0, 200)), own: true });
+        if (m.name === 'classDeclaration') continue;
+        // Modifiers come from the parsed declaration (comments and the body are not read for them).
+        const declaration = parseXppMethods(m.source).find((d) => d.name.toLowerCase() === m.name.toLowerCase());
+        own.push({ name: m.name, isStatic: declaration ? declaration.isStatic : null, own: true });
       }
     }
   }
