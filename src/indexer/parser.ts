@@ -330,9 +330,12 @@ function splitParams(raw: string): AxParam[] {
   let current = '';
   let inDefault = false;
   let quote = '';
+  let escaped = false;
   for (const ch of inner) {
     if (quote) {
-      if (ch === quote) quote = '';
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = '';
     } else if (inDefault && (ch === '"' || ch === "'")) {
       quote = ch;
     } else if (ch === '[' || ch === '(' || (!inDefault && ch === '<')) {
