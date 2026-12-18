@@ -82,9 +82,8 @@ export interface TaskGuidance {
 
 /** Said with every guidance answer: a model that reads "coverage: strong" otherwise writes the code from memory. */
 export const VERIFY_NAMES_STEP =
-  'Before presenting X++, confirm every Class::method and Table.field you use with search_symbols "Object.member" ' +
-  '(get_method_signature for parameters) and every Enum::Value with get_enum_values. A member search does not return does not exist ' +
-  'in this version; the closest members are listed instead.';
+  'Before presenting X++, run verify_xpp_names on the draft and replace every name it lists as missing (the closest real names ' +
+  'are given); get_method_signature gives a method\'s parameters.';
 
 /** Words too common to say that a request and a topic are about the same thing (keyword matching only). */
 const STOP_WORDS = new Set([

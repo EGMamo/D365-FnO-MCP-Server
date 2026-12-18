@@ -81,7 +81,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   );
   server.tool(
     'search_symbols',
-    'Search indexed AOT metadata for an object name or term; start here when you half know a name. Prefix full-text over names, types and packages, exact names first, then substring name matching; then objects with a field or method containing it (rows name the member); then the business glossary ("open PO"; rows name the glossaryTerm); last, misspelt or abbreviated names (fuzzy). A dotted query Object.member (CustTable.insert, SalesTable.SalesId) lists the fields and methods of that object and its extensions, member exact or by prefix; add * for a prefix on either part (Cust*.ins*, CustTable.*). type narrows results. Open a match with its typed get_* tool (raw XML only via get_element_xml); to page through one type or package use list_objects; for product documentation search_docs.',
+    'Search indexed AOT metadata for an object name or term; start here when you half know a name. Prefix full-text over names, types and packages, exact names first, then substring name matching; then objects with a field or method containing it (rows name the member); then the business glossary ("open PO"; rows name the glossaryTerm); last, misspelt or abbreviated names (fuzzy). A dotted query Object.member (CustTable.insert, SalesTable.SalesId) lists the fields and methods of that object and its extensions, member exact or by prefix; add * for a prefix on either part (Cust*.ins*, CustTable.*). type narrows results. Open a match with its typed get_* tool; to page through one type or package use list_objects.',
     {
       query: z
         .string()

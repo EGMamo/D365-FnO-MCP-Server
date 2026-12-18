@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `verify_xpp_names`: checks a draft of X++ for invented names before it is shown. It reads every type, `new X`,
+  `Class::method`, `Enum::Value`, `tableNum`/`fieldNum`/`methodStr`-style name and member of a declared variable,
+  looks each up in the index (base classes, CoC extensions, table and enum extensions and system fields count), and
+  lists the missing ones with the line and the closest real names; kernel types it cannot check are listed apart.
+  `get_task_guidance` now ends with "run verify_xpp_names on the draft". In the hybrid gateway the source never
+  leaves the machine: only bare names the custom index lacks go to the hosted server, as parts. In the core profile.
 - Next steps for plain-language requests, from a trace of GitHub Copilot CLI on the real 10.0.2790.105 index: given
   "create a sales order in code", it made 0 to 4 server calls and wrote the rest from memory, inventing API names in
   every run. `get_task_guidance` now returns `nextSteps` (read the topic, read the standard methods it lists, confirm

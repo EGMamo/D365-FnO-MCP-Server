@@ -259,6 +259,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Owner-routed | `get_method_signature` | By `className` (Class, then Table, View, Map). |
 | Owner-routed | `get_method_source` | By `objectName`, among the given `objectType` or Class, Table, Form, DataEntity, View, Map and Query. A custom element asked for under the wrong type is still answered locally, with a `typeNote`. |
 | Owner-routed | `get_element_xml` | By `name` and `type`. |
+| Split | `verify_xpp_names` | The names are read from `source` on the machine and checked against the custom index (or the standard index with custom laid on top). Without a standard index, only the bare names the custom index lacks (an owner it does not hold, never a private-prefixed name) go to the hosted server as `references` parts; the source never leaves. If the hosted server cannot be reached, those names come back under `notChecked` with a warning. |
 | Owner-routed | `get_security_object` | By `name` and `type` (Role, Duty or Privilege). |
 | Owner-routed | `check_xpp_best_practices` | By `objectName`, among the given `objectType` or Class, Table, Form, DataEntity, View, Map and Query. A custom element asked for under the wrong type is still answered locally, with a `typeNote`. With `source` it always runs locally and nothing is sent upstream. |
 | Owner-routed | `create_coc_extension`, `create_class_extension` | By `targetClass` (Class, Table or Form). A custom target is drafted locally. |
@@ -470,7 +471,7 @@ the hosted server for most tools, and those arguments can contain custom object 
   gateway sends upstream only the arguments the agent passed, exactly as received; it adds nothing
   it read from the custom index. What the agent puts into those arguments, typically names it saw in
   earlier local answers, is covered below.
-- Source passed in `check_xpp_best_practices` (`source`), and the answers of `local_index_status` and
+- Source passed in `check_xpp_best_practices` or `verify_xpp_names` (`source`), and the answers of `local_index_status` and
   `get_visual_studio_workspace`.
 - Custom content in any argument: pasted XML, X++ source or any value over 4096 characters. See
   [Custom content never leaves the machine](#custom-content-never-leaves-the-machine).
@@ -493,6 +494,7 @@ the hosted server for most tools, and those arguments can contain custom object 
 | `list_objects` | Unless `package` names a package the custom index holds. |
 | `search_symbols`, `search_labels`, `search_labels_fts`, `find_references`, `find_usages`, `find_field_access`, `search_code`, `analyze_impact` | Always, even when the name is a custom object (a query with a private name or pasted X++ is not sent). |
 | `list_packages`, `list_models` | Always, with no arguments. |
+| `verify_xpp_names` | Never the source; only bare standard names (`Owner`, `member`, kind) that the custom index does not hold, and none with a private prefix. |
 | `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source`, `convert_security_customizations`, any call with custom content | Never. |
 
 - Resource reads (the `d365kb://` knowledge base) and prompt requests are relayed to the hosted
