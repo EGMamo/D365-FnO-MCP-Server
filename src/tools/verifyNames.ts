@@ -124,6 +124,9 @@ interface Owner {
   names: string[];
   /** Chain of Command classes extending any element of the chain (only their non-private methods are callable). */
   extensions: (number | bigint)[];
+  /** Member lists, read once per owner for the run. */
+  methods?: MethodRow[];
+  fields?: string[];
 }
 
 export function verifyXppNames(db: Database, source: string): NameCheckResult {
@@ -160,6 +163,20 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
   const miss = (ref: NameRefInput, problem: string, closest: string[]) => result.missing.push({ ...parts(ref), problem, closest });
   const skip = (ref: NameRefInput, reason: string) => result.notChecked.push({ ...parts(ref), reason });
   const isKernel = (name: string) => KERNEL_TYPES.has(name.toLowerCase());
+  const enumValues = new Map<string, string[]>();
+  const valuesOf = (name: string): string[] => {
+    const key = name.toLowerCase();
+    let values = enumValues.get(key);
+    if (!values) enumValues.set(key, (values = enumValueNames(db, name)));
+    return values;
+  };
+  const extensionMembers = new Map<string, string[]>();
+  const extensionMembersOf = (owner: string, kind: NameRef['kind'], types: readonly string[]): string[] => {
+    const key = `${kind}|${types.join(',')}|${owner.toLowerCase()}`;
+    let names = extensionMembers.get(key);
+    if (!names) extensionMembers.set(key, (names = extensionMemberNames(db, owner, kind, types)));
+    return names;
+  };
   // Owners the code declares a variable of: a missing one is reported once, under that declaration.
   const declaredTypes = new Set(refs.filter((ref) => ref.kind === 'type').map((ref) => ref.owner.toLowerCase()));
 
@@ -180,10 +197,10 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     if (ref.kind === 'enumValue') {
       const enumOwner = ownerOf(ref.owner, ['Enum']);
       if (enumOwner) {
-        const values = enumValueNames(db, enumOwner.name);
+        const values = valuesOf(enumOwner.name);
         if (has(values, ref.member!)) result.verified++;
         else miss(ref, `enum ${enumOwner.name} has no value ${ref.member}`, closestMemberNames(values, ref.member!));
-      } else if (has(enumValueNames(db, ref.owner), ref.member!)) result.verified++; // an extension value; the base enum is elsewhere
+      } else if (has(valuesOf(ref.owner), ref.member!)) result.verified++; // an extension value; the base enum is elsewhere
       else if (ownerOf(ref.owner, METHOD_TYPES)) skip(ref, 'a constant or static member of a class or table; only methods are indexed');
       else if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else if (ref.mayBeClr) skip(ref, CLR_REASON);
@@ -197,7 +214,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
       if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else if (ownerOf(ref.owner, ['Edt', 'Enum'])) skip(ref, `${ref.owner} is an EDT or enum`);
       // A member an extension in this index adds (a custom index holds the extension but not the standard owner).
-      else if (has(extensionMemberNames(db, ref.owner, ref.kind, memberTypes), ref.member!)) result.verified++;
+      else if (has(extensionMembersOf(ref.owner, ref.kind, memberTypes), ref.member!)) result.verified++;
       // A variable of an unknown type was already reported once, under its declaration.
       else if ((ref.kind === 'method' || ref.kind === 'field') && declaredTypes.has(ref.owner.toLowerCase())) skip(ref, `type ${ref.owner} is not in the index`);
       else if (ref.mayBeClr) skip(ref, CLR_REASON);
@@ -335,7 +352,7 @@ function extensionsIndexed(db: Database): boolean {
 
 /** Methods callable on the owner: its chain's, and the non-private ones of its CoC extensions. Data entities keep
  * no signatures, so their method names come from the method source rows. */
-function methodRows(db: Database, owner: Owner): MethodRow[] {
+function loadMethodRows(db: Database, owner: Owner): MethodRow[] {
   const select = dbUtils.prepareCached(db, `SELECT name, is_static, access_modifier FROM ax_methods WHERE object_id = ?`);
   type Row = { name: string; is_static: number | null; access_modifier: string | null };
   const toRow = (own: boolean) => (row: Row): MethodRow => ({ name: row.name, isStatic: Boolean(row.is_static), own });
@@ -356,9 +373,11 @@ function methodRows(db: Database, owner: Owner): MethodRow[] {
   return [...own, ...added];
 }
 
+const methodRows = (db: Database, owner: Owner): MethodRow[] => (owner.methods ??= loadMethodRows(db, owner));
 const methodNames = (db: Database, owner: Owner): string[] => methodRows(db, owner).map((m) => m.name);
+const fieldNames = (db: Database, owner: Owner): string[] => (owner.fields ??= loadFieldNames(db, owner));
 
-function fieldNames(db: Database, owner: Owner): string[] {
+function loadFieldNames(db: Database, owner: Owner): string[] {
   const select = dbUtils.prepareCached(db, `SELECT name FROM ax_fields WHERE object_id = ?`);
   const own = owner.chain.flatMap((id) => (select.all(id) as { name: string }[]).map((row) => row.name));
   const extensionType = owner.type === 'Table' ? 'TableExtension' : owner.type === 'DataEntity' ? 'DataEntityExtension' : null;

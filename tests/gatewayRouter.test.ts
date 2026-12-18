@@ -1098,6 +1098,22 @@ void run()
     expect(textOf(result)).toMatch(/member is required/);
   });
 
+  it('keeps a name the custom index holds under another type local', async () => {
+    const source = 'void run() { ContosoCustTable t = new ContosoCustTable(); CustTable c; }';
+    const { ctx, upstream } = setupCurrent();
+    upstream.callTool.mockResolvedValue(hostedCheck());
+    const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source }, ctx)));
+    expect(JSON.stringify(upstream.callTool.mock.calls)).not.toContain('ContosoCustTable');
+    expect(upstream.callTool).toHaveBeenCalledWith('verify_xpp_names', { references: [{ kind: 'type', owner: 'CustTable' }] });
+    expect(out.missing).toEqual([expect.objectContaining({ text: 'new ContosoCustTable', problem: 'no class named ContosoCustTable' })]);
+
+    const local = setupCurrent();
+    Object.assign(local.upstream, { configured: false });
+    const offline = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source }, local.ctx)));
+    expect(offline.missing.map((m: { text: string }) => m.text)).toEqual(['new ContosoCustTable']);
+    expect(offline.notChecked.map((n: { text: string }) => n.text)).toEqual(['CustTable']);
+  });
+
   it('answers over the standard index with no hosted call when there is one', async () => {
     const layered = setup().ctx.local;
     const { ctx, upstream } = setup({ layered });
