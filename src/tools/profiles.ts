@@ -34,6 +34,7 @@ export const CORE_TOOL_NAMES: readonly string[] = Object.freeze([
   'find_extensions',
   'find_field_access',
   'check_xpp_best_practices',
+  'verify_xpp_names',
   // Dependencies
   'find_references',
   'find_usages',

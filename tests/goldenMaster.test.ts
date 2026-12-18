@@ -159,6 +159,20 @@ const CASES: Record<string, Args[]> = {
   create_readonly_role_for_entities: [{ roleName: 'GoldCustReader', entities: ['GoldCustomerEntity'] }],
   create_odata_action: [{ entityName: 'GoldCustomerEntity', actionName: 'block' }],
   // code quality
+  verify_xpp_names: [
+    {
+      source: [
+        'void run(GoldCustAccount _account)',
+        '{',
+        '    GoldCustTable cust = GoldCustTable::find(_account);',
+        '    GoldCustTable::findByName(_account);',
+        '    cust.CreditLimt = 0;',
+        '    if (cust.Status == GoldCustStatus::Blocked) { cust.validateWrite(); }',
+        '}',
+      ].join('\n'),
+    },
+    { references: [{ kind: 'method', owner: 'GoldCustTable', member: 'insert' }, { kind: 'type', owner: 'GoldCustTabel' }] },
+  ],
   check_xpp_best_practices: [
     { objectName: 'GoldCustPosting', objectType: 'Class' },
     { objectName: 'GoldCustTable', objectType: 'Table' },

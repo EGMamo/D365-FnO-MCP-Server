@@ -12,6 +12,7 @@ import {
 } from '../src/gateway/router.js';
 import type { GatewayWorkspaceConfig, LocalIndex, LocalTools, RouteContext, UpstreamPort } from '../src/gateway/types.js';
 import { seedDb } from './helpers/toolHarness.js';
+import { setMeta } from '../src/indexer/db.js';
 
 // The merge strategies are written and tested elsewhere; the router is exercised against stand-ins.
 const strategies = vi.hoisted(() => ({
@@ -938,5 +939,186 @@ describe('computeSkewedTools', () => {
     // Wording, defaults and the order of the members are not part of what the tool accepts.
     expect(skewedBy({ type: { ...properties.type, description: 'Other words.', enum: [...properties.type.enum].reverse() } })).toEqual(new Set());
     expect(skewedBy({ limit: { ...properties.limit, default: 50, description: 'Other words.' } })).toEqual(new Set());
+  });
+});
+
+describe('verify_xpp_names', () => {
+  const SOURCE = `
+void run()
+{
+    ContosoCustHelper helper = new ContosoCustHelper();
+    CustTable custTable = CustTable::find('x');
+    helper.run();
+    helper.runAll();
+    custTable.AccountNum;
+    custTable.InventedField;
+    ContosoSecretType secretThing;
+}`;
+
+  /** A custom index built by a current indexer: its Chain of Command rows are complete. */
+  const setupCurrent = (overrides: Partial<RouteContext> = {}) => {
+    const made = setup(overrides);
+    setMeta(made.ctx.localIndex.db, 'extensions_version', '1');
+    return made;
+  };
+
+  it('checks custom names locally and sends only bare standard names, never the code', async () => {
+    const { ctx, upstream } = setupCurrent({ privatePrefixes: ['ContosoSecret'] });
+    upstream.callTool.mockResolvedValue({
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            checked: 4,
+            verified: 3,
+            missing: [{ text: 'CustTable.InventedField', line: 0, kind: 'field', owner: 'CustTable', member: 'InventedField', problem: 'table CustTable has no field InventedField', closest: ['InventFieldX'] }],
+            notChecked: [],
+            note: '',
+          }),
+        },
+      ],
+    });
+    const result = await executeToolCall('verify_xpp_names', { source: SOURCE }, ctx);
+
+    expect(upstream.callTool).toHaveBeenCalledTimes(1);
+    const [tool, sent] = upstream.callTool.mock.calls[0] as [string, Record<string, unknown>];
+    expect(tool).toBe('verify_xpp_names');
+    const egress = JSON.stringify(sent);
+    expect(egress).not.toMatch(/source|helper|custTable|ContosoSecret|ContosoCustHelper|void run/);
+    expect(sent).toEqual({
+      references: expect.arrayContaining([
+        { kind: 'type', owner: 'CustTable' },
+        { kind: 'staticMethod', owner: 'CustTable', member: 'find' },
+        { kind: 'field', owner: 'CustTable', member: 'InventedField' },
+      ]),
+    });
+
+    const out = JSON.parse(textOf(result));
+    expect(out.missing.map((m: { text: string; line: number }) => [m.text, m.line])).toEqual(
+      expect.arrayContaining([
+        ['helper.runAll', 7],
+        ['custTable.InventedField', 9],
+        ['ContosoSecretType', 10],
+      ])
+    );
+    expect(out.missing).toHaveLength(3);
+    expect(out.verified).toBe(out.checked - 3 - out.notChecked.length);
+    expect(warningsOf(result)).toEqual([]);
+  });
+
+  it('keeps the local answer and says so when the hosted index cannot be asked', async () => {
+    const { ctx, upstream } = setupCurrent();
+    upstream.isAvailable.mockReturnValue(false);
+    const result = await executeToolCall('verify_xpp_names', { source: SOURCE }, ctx);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    const out = JSON.parse(textOf(result));
+    expect(out.notChecked.map((n: { text: string }) => n.text)).toEqual(expect.arrayContaining(['CustTable', 'CustTable::find']));
+    expect(out.notChecked.every((n: { reason: string }) => /hosted index could not be asked|not in the index|kernel/.test(n.reason))).toBe(true);
+    expect(out.missing.map((m: { text: string }) => m.text)).toEqual(['helper.runAll']);
+    expect(warningsOf(result)[0]).toMatch(/^hosted unavailable/);
+  });
+
+  const hostedCheck = (missing: unknown[] = []): CallToolResult => ({
+    content: [{ type: 'text', text: JSON.stringify({ checked: 0, verified: 0, missing, notChecked: [], note: '' }) }],
+  });
+
+  it('does not trust a hosted answer the result budget cut', async () => {
+    const { ctx, upstream } = setup();
+    upstream.callTool.mockResolvedValue({
+      content: [...hostedCheck().content, { type: 'text', text: JSON.stringify({ truncated: { reason: 'too large' } }) }],
+    });
+    const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source: SOURCE }, ctx)));
+    expect(out.notChecked.map((n: { text: string }) => n.text)).toEqual(expect.arrayContaining(['CustTable', 'custTable.InventedField']));
+    expect(out.notChecked.find((n: { text: string }) => n.text === 'CustTable').reason).toMatch(/hosted index could not be asked/);
+  });
+
+  it('checks more than 500 names in batches, without falling back to the custom index alone', async () => {
+    const { ctx, upstream } = setup();
+    upstream.callTool.mockResolvedValue(hostedCheck());
+    const calls = Array.from({ length: 620 }, (_, i) => `CustTable::m${i}();`).join('\n');
+    const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source: `void run()\n{\n${calls}\n}` }, ctx)));
+    expect(upstream.callTool).toHaveBeenCalledTimes(7);
+    for (const [, sent] of upstream.callTool.mock.calls as [string, { references: unknown[] }][]) expect(sent.references.length).toBeLessThanOrEqual(100);
+    expect(out).toMatchObject({ checked: 620, verified: 620, missing: [] });
+  });
+
+  it('never takes or forwards code passed as a name', async () => {
+    for (const owner of ['<AxClass><Name>X</Name>', 'void run() { secret(); }', 'Cust Table', 'a.b']) {
+      const { ctx, upstream } = setup();
+      const result = await executeToolCall('verify_xpp_names', { references: [{ kind: 'type', owner }] }, ctx);
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toMatch(/owner must be one identifier/);
+      expect(upstream.callTool).not.toHaveBeenCalled();
+    }
+  });
+
+  it('validates element types on references', async () => {
+    const { ctx } = setup();
+    const untyped = await executeToolCall('verify_xpp_names', { references: [{ kind: 'element', owner: 'CustTable' }] }, ctx);
+    expect(textOf(untyped)).toMatch(/elementType is required/);
+    const wrongCase = await executeToolCall('verify_xpp_names', { references: [{ kind: 'element', owner: 'CustTable', elementType: 'table' }] }, ctx);
+    expect(wrongCase.isError).toBe(true);
+  });
+
+  it('leaves methods unchecked on an index without Chain of Command rows', async () => {
+    const { ctx, upstream } = setup({ layered: setup().ctx.local });
+    const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source: 'void run() { ContosoCustHelper h; h.runAll(); }' }, ctx)));
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(out.missing).toEqual([]);
+    expect(out.notChecked[0].reason).toMatch(/predates Chain of Command/);
+  });
+
+  it('treats an unknown owner as a possible .NET type when the code has using directives', async () => {
+    const { ctx, upstream } = setupCurrent();
+    upstream.callTool.mockImplementation(async (_tool: string, sent: Record<string, unknown>) => {
+      const asked = sent.references as { kind: string; owner: string; member?: string }[];
+      return hostedCheck(asked.map((ref) => ({ ...ref, text: ref.owner, problem: `no enum, class or table named ${ref.owner}`, closest: [] })));
+    });
+    const source = 'using System.Diagnostics;\nclass A\n{\n    void run() { Stopwatch::StartNew(); }\n}';
+    const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source }, ctx)));
+    expect(out.missing).toEqual([]);
+    expect(out.notChecked.find((n: { text: string }) => n.text === 'Stopwatch::StartNew')).toMatchObject({ line: 4, reason: expect.stringMatching(/\.NET type/) });
+  });
+
+  it('in local mode, reports standard names as unknown rather than invented', async () => {
+    const { ctx, upstream } = setupCurrent();
+    Object.assign(upstream, { configured: false });
+    const result = await executeToolCall('verify_xpp_names', { source: SOURCE }, ctx);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    const out = JSON.parse(textOf(result));
+    expect(out.missing.map((m: { text: string }) => m.text)).toEqual(['helper.runAll']);
+    expect(out.notChecked.find((n: { text: string }) => n.text === 'CustTable').reason).toMatch(/local mode has no standard objects/);
+    expect(warningsOf(result).join(' ')).toMatch(/Local mode indexes only your custom models/);
+  });
+
+  it('rejects a member reference without its member', async () => {
+    const { ctx } = setup();
+    const result = await executeToolCall('verify_xpp_names', { references: [{ kind: 'method', owner: 'CustTable' }] }, ctx);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/member is required/);
+  });
+
+  it('keeps a name the custom index holds under another type local', async () => {
+    const source = 'void run() { ContosoCustTable t = new ContosoCustTable(); CustTable c; }';
+    const { ctx, upstream } = setupCurrent();
+    upstream.callTool.mockResolvedValue(hostedCheck());
+    const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source }, ctx)));
+    expect(JSON.stringify(upstream.callTool.mock.calls)).not.toContain('ContosoCustTable');
+    expect(upstream.callTool).toHaveBeenCalledWith('verify_xpp_names', { references: [{ kind: 'type', owner: 'CustTable' }] });
+    expect(out.missing).toEqual([expect.objectContaining({ text: 'new ContosoCustTable', problem: 'no class named ContosoCustTable' })]);
+
+    const local = setupCurrent();
+    Object.assign(local.upstream, { configured: false });
+    const offline = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source }, local.ctx)));
+    expect(offline.missing.map((m: { text: string }) => m.text)).toEqual(['new ContosoCustTable']);
+    expect(offline.notChecked.map((n: { text: string }) => n.text)).toEqual(['CustTable']);
+  });
+
+  it('answers over the standard index with no hosted call when there is one', async () => {
+    const layered = setup().ctx.local;
+    const { ctx, upstream } = setup({ layered });
+    const result = await executeToolCall('verify_xpp_names', { source: 'void run() { ContosoCustHelper h; h.run(); }' }, ctx);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(JSON.parse(textOf(result))).toMatchObject({ checked: 2, verified: 2, missing: [] });
   });
 });

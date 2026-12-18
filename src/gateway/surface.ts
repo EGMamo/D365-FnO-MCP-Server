@@ -71,6 +71,7 @@ export const KNOWN_HOSTED_TOOL_NAMES: readonly string[] = Object.freeze([
   'search_release_plans',
   'search_symbols',
   'search_trace',
+  'verify_xpp_names',
   'write_table_extension',
 ]);
 

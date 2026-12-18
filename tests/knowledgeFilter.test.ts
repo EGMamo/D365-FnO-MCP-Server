@@ -173,7 +173,7 @@ describe('task guidance', () => {
     });
     // Common words ("that", "with", "code") no longer pull in the arrival journal topic.
     expect(guidance.topics.map((t) => t.topic)).not.toContain('d365kb://25-arrival-journals-to-product-receipts');
-    expect(guidance.nextSteps.at(-1)).toMatch(/search_symbols "Object\.member"/);
+    expect(guidance.nextSteps.at(-1)).toMatch(/verify_xpp_names/);
     expect(guidance.nextSteps.some((step) => step.includes('get_method_source'))).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { ZodError } from 'zod';
-import { getObjectHeader } from '../indexer/db.js';
+import { getObjectHeader, prepareCached } from '../indexer/db.js';
 import { CODE_TYPES } from '../tools/codeQuality.js';
 import { SECURITY_TYPE_TO_AOT } from '../tools/security.js';
 import { logger } from '../utils/logger.js';
@@ -19,6 +19,8 @@ import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
 import { KNOWN_HOSTED_TOOL_NAMES } from './surface.js';
+import { extractNameRefs, NAME_PATTERN } from '../xpp/nameRefs.js';
+import { noteFor, refKey, refText, type NameCheckResult, type NameIssue, type NameRefInput, type NameSkip } from '../tools/verifyNames.js';
 import type { LocalTools, MergeFn, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
 
 /** How the gateway answers a tool call: from the local index only, by whoever owns the named object, by merging both sides, or by the hosted server alone. */
@@ -110,6 +112,12 @@ const OWNER_LOOKUPS: ReadonlyMap<string, OwnerLookup> = new Map<string, OwnerLoo
 
 /** Owner-routed tools; check_xpp_best_practices is also local-only whenever it is given source. */
 export const OWNER_ROUTED_TOOL_NAMES: readonly string[] = [...OWNER_LOOKUPS.keys()];
+
+/**
+ * Tools the gateway answers from the custom index and completes from the hosted server when there is one: they work
+ * in local mode and before the hosted tool list has loaded, so they are always listed.
+ */
+export const SPLIT_TOOL_NAMES: readonly string[] = ['verify_xpp_names'];
 
 const LOCAL_ONLY = new Set(LOCAL_ONLY_TOOL_NAMES);
 const MERGE = new Set(MERGE_TOOL_NAMES);
@@ -289,6 +297,7 @@ const payloadError = (verdict: PrivatePayloadReason): string => (verdict === 'de
 const PAYLOAD_ARGUMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['convert_security_customizations', new Set(['xml'])],
   ['check_xpp_best_practices', new Set(['source'])],
+  ['verify_xpp_names', new Set(['source'])],
 ]);
 
 /** Why a call's arguments must not be sent to the hosted server (custom content or too deep to check), or null. */
@@ -537,6 +546,169 @@ async function runMerge(name: string, args: Record<string, unknown>, ctx: RouteC
   }
 }
 
+const VERIFY_NAMES = 'verify_xpp_names';
+
+/** The bare name of a reference, as the hosted tool takes it: no line, no text, so no code goes upstream. */
+const nameParts = ({ kind, owner, member, elementType }: NameRefInput): NameRefInput => ({
+  kind,
+  owner,
+  ...(member === undefined ? {} : { member }),
+  ...(elementType === undefined ? {} : { elementType }),
+});
+
+/** The answer of a name check, or null for an error, an unreadable answer or one the result budget cut (a cut
+ * answer may have lost missing rows, which would then count as verified). */
+function nameCheckOf(result: CallToolResult): NameCheckResult | null {
+  if (result.isError) return null;
+  const texts = result.content.filter((item): item is { type: 'text'; text: string } => item.type === 'text');
+  if (texts.length === 0) return null;
+  try {
+    const parsed = texts.map((item) => JSON.parse(item.text) as Record<string, unknown>);
+    if (parsed.some((value) => value !== null && typeof value === 'object' && 'truncated' in value)) return null;
+    return parsed[0] as unknown as NameCheckResult;
+  } catch {
+    return null;
+  }
+}
+
+/** The tool takes at most 500 references a call; hosted answers are kept well under the result budget. */
+const LOCAL_BATCH = 500;
+const HOSTED_BATCH = 100;
+
+/** Checks `refs` in batches and joins the answers; null when any batch fails. */
+async function checkInBatches(
+  refs: readonly NameRefInput[],
+  size: number,
+  call: (args: { references: NameRefInput[] }) => Promise<CallToolResult>
+): Promise<NameCheckResult | null> {
+  const joined: NameCheckResult = { checked: 0, verified: 0, missing: [], notChecked: [], note: '' };
+  for (let i = 0; i < refs.length; i += size) {
+    const part = nameCheckOf(await call({ references: refs.slice(i, i + size).map(nameParts) }));
+    if (part === null) return null;
+    joined.checked += part.checked;
+    joined.verified += part.verified;
+    joined.missing.push(...part.missing);
+    joined.notChecked.push(...part.notChecked);
+  }
+  return joined;
+}
+
+const skipOf = (row: NameIssue | NameSkip, reason: string): NameSkip => ({
+  text: row.text,
+  ...(row.line === undefined ? {} : { line: row.line }),
+  kind: row.kind,
+  owner: row.owner,
+  ...(row.member === undefined ? {} : { member: row.member }),
+  ...(row.elementType === undefined ? {} : { elementType: row.elementType }),
+  reason,
+});
+
+/**
+ * verify_xpp_names. The code is read here and never sent anywhere: its names are checked over the local index (the
+ * standard one with the custom one on top, when there is one). Without a standard index, the names the custom index
+ * does not have are sent to the hosted server as bare names (kind, owner, member), under the usual custom-content,
+ * private-name and allowlist checks; a name either index confirms passes.
+ */
+async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
+  const checked = parseLocally(VERIFY_NAMES, args, ctx);
+  if ('rejected' in checked) return checked.rejected;
+  const { source, references } = checked.parsed as { source?: string; references?: NameRefInput[] };
+  if ((source === undefined) === (references === undefined)) return ctx.local.call(VERIFY_NAMES, checked.parsed);
+  const refs: NameRefInput[] = source !== undefined ? extractNameRefs(source) : references!;
+  await ctx.localIndex.ensureFresh();
+
+  // Types the code declares itself are not in any index yet; they are never looked up or sent.
+  const declared = refs.filter((ref) => ref.declaredHere);
+  const lookedUp = refs.filter((ref) => !ref.declaredHere);
+  const tools = ctx.layered ?? ctx.local;
+  const local = await checkInBatches(lookedUp, LOCAL_BATCH, (batch) => tools.call(VERIFY_NAMES, batch));
+  if (local === null) return errorResult('verify_xpp_names: the local index could not check these names.');
+
+  const byKey = new Map(refs.map((ref) => [refKey(ref), ref]));
+  const placed = <T extends NameIssue | NameSkip>(row: T): T => {
+    const ref = byKey.get(refKey(row));
+    return ref ? { ...row, text: refText(ref), ...(ref.line === undefined ? {} : { line: ref.line }) } : row;
+  };
+  const ownSkips = declared.map((ref): NameSkip => ({
+    ...skipOf({ ...nameParts(ref), text: refText(ref), reason: '' }, `${ref.owner} is declared in this code, not in the index yet`),
+    ...(ref.line === undefined ? {} : { line: ref.line }),
+  }));
+  // With `using` directives in the code, an owner no index has may be a .NET type: unknown, not invented.
+  const maybeClr = (row: NameIssue) => /^no /.test(row.problem) && byKey.get(refKey(row))?.mayBeClr === true;
+  const finish = (result: NameCheckResult, warnings: string[] = []): CallToolResult => {
+    const out: NameCheckResult = {
+      ...result,
+      checked: refs.length,
+      missing: result.missing.filter((row) => !maybeClr(row)).map(placed),
+      notChecked: [
+        ...ownSkips,
+        ...result.notChecked.map(placed),
+        ...result.missing.filter(maybeClr).map((row) => placed(skipOf(row, 'not in the index; the code has using directives, so this may be a .NET type'))),
+      ],
+    };
+    out.verified = out.checked - out.missing.length - out.notChecked.length;
+    out.note = noteFor(out);
+    return withWarnings({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }, warnings);
+  };
+  // With the standard index here, the local answer is the whole answer.
+  if (ctx.layered) return finish(local);
+
+  // Names whose owner the custom index lacks: a missing owner ("no class named X") and the members of a type it does
+  // not have ("type X is not in the index"). A member missing from a custom owner stays a local answer.
+  const ownerMissing = (row: NameIssue) => /^no /.test(row.problem);
+  const unresolvedLocally = (row: NameSkip) => /is not in the index$/.test(row.reason);
+
+  // An owner the custom index holds under any type is a custom name: its row is the local answer and it is never
+  // sent (`new ContosoTable()` finds no class, but ContosoTable is a custom table, not a standard name to ask about).
+  const heldLocally = prepareCached(ctx.localIndex.db, `SELECT 1 FROM ax_objects WHERE name = ? COLLATE NOCASE LIMIT 1`);
+  const customOwner = (row: NameIssue | NameSkip) => heldLocally.get(row.owner) !== undefined;
+  const unresolved = [...local.missing.filter(ownerMissing), ...local.notChecked.filter(unresolvedLocally)].filter((row) => !customOwner(row));
+
+  // Local mode has no standard objects at all: an owner the custom index lacks is unknown, not invented.
+  if (isLocalMode(ctx)) {
+    const unknown = unresolved;
+    const unknownKeys = new Set(unknown.map(refKey));
+    const reason = (row: NameIssue | NameSkip) =>
+      'closest' in row && row.closest.length > 0
+        ? `not in the custom index (local mode has no standard objects); closest custom names: ${row.closest.join(', ')}`
+        : 'not in the custom index (local mode has no standard objects)';
+    return finish(
+      {
+        ...local,
+        missing: local.missing.filter((row) => !unknownKeys.has(refKey(row))),
+        notChecked: [...local.notChecked.filter((row) => !unknownKeys.has(refKey(row))), ...unknown.map((row) => skipOf(row, reason(row)))],
+      },
+      unknown.length > 0 ? [LOCAL_MODE_HINT] : []
+    );
+  }
+
+  // Only plain identifiers go out, whatever the input schema let through: a name is never a place for code.
+  const plainName = (row: NameIssue | NameSkip) => NAME_PATTERN.test(row.owner) && (row.member === undefined || NAME_PATTERN.test(row.member));
+  const askable = unresolved.filter((row) => plainName(row) && !containsPrivateName([row.owner, row.member ?? ''], ctx.privatePrefixes));
+  if (askable.length === 0) return finish(local);
+  const askKeys = new Set(askable.map(refKey));
+  const askRefs = askable.map((row) => nameParts(byKey.get(refKey(row)) ?? row));
+  // The names were built here, so they are scanned for custom content like any argument the agent passes.
+  const asked = { references: askRefs };
+  const hosted = guardUpstream(VERIFY_NAMES, asked, ctx, privatePayloadReason(asked));
+  let remote: NameCheckResult | null = null;
+  try {
+    remote = await checkInBatches(askRefs, HOSTED_BATCH, (batch) => hosted.port.callTool(VERIFY_NAMES, batch));
+  } catch {
+    remote = null;
+  }
+  const kept = {
+    missing: local.missing.filter((row) => !askKeys.has(refKey(row))),
+    notChecked: local.notChecked.filter((row) => !askKeys.has(refKey(row))),
+  };
+  if (remote === null) {
+    const unchecked = askable.map((row) => skipOf(row, 'not in the custom index, and the hosted index could not be asked'));
+    const warnings = hosted.warnings();
+    return finish({ ...local, ...kept, notChecked: [...kept.notChecked, ...unchecked] }, warnings.length > 0 ? warnings : ['hosted unavailable: no answer']);
+  }
+  return finish({ ...local, missing: [...kept.missing, ...remote.missing], notChecked: [...kept.notChecked, ...remote.notChecked] }, hosted.warnings());
+}
+
 /** A forwarded tool answered over the standard index with the custom one on top; nothing is sent upstream. */
 async function runLayered(name: string, args: Record<string, unknown>, layered: LocalTools, ctx: RouteContext): Promise<CallToolResult> {
   let parsed: Record<string, unknown>;
@@ -595,6 +767,7 @@ export async function executeToolCall(
         return ctx.skewedTools.has(name) && payload === null ? await runSkewed(name, args, ctx) : await runMerge(name, args, ctx, payload);
       }
       case 'forward':
+        if (name === VERIFY_NAMES && ctx.local.has(name)) return await runVerifyNames(args, ctx);
         if (ctx.layered?.has(name) && !HOSTED_INDEX_TOOLS.has(name) && !ctx.skewedTools.has(name)) {
           return await runLayered(name, args, ctx.layered, ctx);
         }
