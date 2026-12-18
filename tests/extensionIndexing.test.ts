@@ -177,3 +177,57 @@ describe('view and map method signatures', () => {
     expect((await buildIndex(db, root, false)).updated).toBe(0);
   });
 });
+
+describe('signature re-read safety', () => {
+  let dir: string;
+  let idx: Database;
+  const put = (pkgRoot: string, type: string, name: string, xml: string) => {
+    const d = path.join(pkgRoot, 'AppPkg', 'AppModel', type);
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, `${name}.xml`), xml);
+  };
+  const mapXml = (name: string) => `<AxMap ${NS}><Name>${name}</Name>${method('run', 'public void run(int _n)')}</AxMap>`;
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(testDir, '.tmp-sigreread-'));
+  });
+  afterAll(() => {
+    idx?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('records the version but reads a file whose re-read failed again on the next run', async () => {
+    const full = path.join(dir, 'full');
+    for (const n of ['MapA', 'MapB', 'MapC']) put(full, 'AxMap', n, mapXml(n));
+    // A whole-second mtime that utimes can restore exactly, so only the cleared row makes the retry happen.
+    const mtime = new Date('2026-01-01T00:00:00Z');
+    const broken = path.join(full, 'AppPkg', 'AppModel', 'AxMap', 'MapC.xml');
+    fs.utimesSync(broken, mtime, mtime);
+    idx = openDb(':memory:');
+    await buildIndex(idx, full, true);
+    idx.prepare(`DELETE FROM ax_meta WHERE key = ?`).run(META_KEYS.methodsVersion);
+
+    fs.writeFileSync(broken, 'not xml at all <<<');
+    fs.utimesSync(broken, mtime, mtime);
+    const failed = await buildIndex(idx, full, false);
+    expect(failed.errors).toBe(1);
+    expect(getMeta(idx, META_KEYS.methodsVersion)).toBe(String(METHODS_VERSION));
+
+    fs.writeFileSync(broken, mapXml('MapC'));
+    fs.utimesSync(broken, mtime, mtime);
+    const retried = await buildIndex(idx, full, false);
+    expect(retried.updated).toBe(1);
+    expect(retried.errors).toBe(0);
+  });
+
+  it('keeps the re-read pending after a partial scan', async () => {
+    idx.prepare(`DELETE FROM ax_meta WHERE key = ?`).run(META_KEYS.methodsVersion);
+    const part = path.join(dir, 'part');
+    put(part, 'AxMap', 'MapA', mapXml('MapA'));
+    await buildIndex(idx, part, false);
+    expect(getMeta(idx, META_KEYS.methodsVersion)).toBeNull();
+
+    await buildIndex(idx, path.join(dir, 'full'), false);
+    expect(getMeta(idx, META_KEYS.methodsVersion)).toBe(String(METHODS_VERSION));
+  });
+});
