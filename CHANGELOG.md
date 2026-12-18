@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Helpful misses: a dotted `search_symbols` query whose object exists but has no such member returns the object's
   closest members (`memberMatch: similar`, e.g. `DirParty.createPostalAddress` -> `createOrUpdatePostalAddress`);
   an empty `search_symbols` result and an empty `find_usages` result on an index without an XRef snapshot add a
-  hint with the next call to make. `get_method_signature` reads table, map and view methods too, and a missing
+  hint with the next call to make. `get_method_signature` reads table methods too, and a missing
   method lists the closest ones.
 
 - Fuzzy object-name matching (plan C1.2, `src/indexer/fuzzyNames.ts`): misspelt names (`CustTabel`,

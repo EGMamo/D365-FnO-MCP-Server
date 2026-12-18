@@ -1,4 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { NO_XREF_HINT, withoutMissHint } from '../../tools/missHints.js';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
 import type { Database } from '../../indexer/db.js';
@@ -142,7 +143,7 @@ const findUsages: MergeFn = async (args, ctx, raw) => {
   const { rows, extras } = hostedList(hosted);
 
   const merged = dedupeBy([...local, ...tag(rows, 'hosted')], (row) => keyOf(row, USAGE_KEY));
-  return jsonResult(merged.slice(0, limit), extras, hosted.warnings);
+  return jsonResult(merged.slice(0, limit), withoutMissHint(extras, NO_XREF_HINT, merged.length === 0), hosted.warnings);
 };
 
 /** A dependent in an impact result, as the tool lists it, plus the side that found it. */
