@@ -550,22 +550,58 @@ const nameParts = ({ kind, owner, member, elementType }: NameRefInput): NameRefI
   ...(elementType === undefined ? {} : { elementType }),
 });
 
+/** The answer of a name check, or null for an error, an unreadable answer or one the result budget cut (a cut
+ * answer may have lost missing rows, which would then count as verified). */
 function nameCheckOf(result: CallToolResult): NameCheckResult | null {
   if (result.isError) return null;
-  const item = result.content[0];
-  if (item?.type !== 'text') return null;
+  const texts = result.content.filter((item): item is { type: 'text'; text: string } => item.type === 'text');
+  if (texts.length === 0) return null;
   try {
-    return JSON.parse(item.text) as NameCheckResult;
+    const parsed = texts.map((item) => JSON.parse(item.text) as Record<string, unknown>);
+    if (parsed.some((value) => value !== null && typeof value === 'object' && 'truncated' in value)) return null;
+    return parsed[0] as unknown as NameCheckResult;
   } catch {
     return null;
   }
 }
 
+/** The tool takes at most 500 references a call; hosted answers are kept well under the result budget. */
+const LOCAL_BATCH = 500;
+const HOSTED_BATCH = 100;
+
+/** Checks `refs` in batches and joins the answers; null when any batch fails. */
+async function checkInBatches(
+  refs: readonly NameRefInput[],
+  size: number,
+  call: (args: { references: NameRefInput[] }) => Promise<CallToolResult>
+): Promise<NameCheckResult | null> {
+  const joined: NameCheckResult = { checked: 0, verified: 0, missing: [], notChecked: [], note: '' };
+  for (let i = 0; i < refs.length; i += size) {
+    const part = nameCheckOf(await call({ references: refs.slice(i, i + size).map(nameParts) }));
+    if (part === null) return null;
+    joined.checked += part.checked;
+    joined.verified += part.verified;
+    joined.missing.push(...part.missing);
+    joined.notChecked.push(...part.notChecked);
+  }
+  return joined;
+}
+
+const skipOf = (row: NameIssue | NameSkip, reason: string): NameSkip => ({
+  text: row.text,
+  ...(row.line === undefined ? {} : { line: row.line }),
+  kind: row.kind,
+  owner: row.owner,
+  ...(row.member === undefined ? {} : { member: row.member }),
+  ...(row.elementType === undefined ? {} : { elementType: row.elementType }),
+  reason,
+});
+
 /**
  * verify_xpp_names. The code is read here and never sent anywhere: its names are checked over the local index (the
  * standard one with the custom one on top, when there is one). Without a standard index, the names the custom index
- * does not have are sent to the hosted server as bare names (kind, owner, member), under the usual private-name and
- * allowlist checks; a name either index confirms passes.
+ * does not have are sent to the hosted server as bare names (kind, owner, member), under the usual custom-content,
+ * private-name and allowlist checks; a name either index confirms passes.
  */
 async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
   const checked = parseLocally(VERIFY_NAMES, args, ctx);
@@ -575,38 +611,71 @@ async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext):
   const refs: NameRefInput[] = source !== undefined ? extractNameRefs(source) : references!;
   await ctx.localIndex.ensureFresh();
 
+  // Types the code declares itself are not in any index yet; they are never looked up or sent.
+  const declared = refs.filter((ref) => ref.declaredHere);
+  const lookedUp = refs.filter((ref) => !ref.declaredHere);
   const tools = ctx.layered ?? ctx.local;
-  const local = nameCheckOf(await tools.call(VERIFY_NAMES, { references: refs.map(nameParts) }));
-  if (refs.length === 0 || local === null) return ctx.local.call(VERIFY_NAMES, checked.parsed);
+  const local = await checkInBatches(lookedUp, LOCAL_BATCH, (batch) => tools.call(VERIFY_NAMES, batch));
+  if (local === null) return errorResult('verify_xpp_names: the local index could not check these names.');
 
   const byKey = new Map(refs.map((ref) => [refKey(ref), ref]));
   const placed = <T extends NameIssue | NameSkip>(row: T): T => {
     const ref = byKey.get(refKey(row));
-    return ref ? { ...row, text: refText(ref), line: ref.line ?? 0 } : row;
+    return ref ? { ...row, text: refText(ref), ...(ref.line === undefined ? {} : { line: ref.line }) } : row;
   };
+  const ownSkips = declared.map((ref): NameSkip => ({
+    ...skipOf({ ...nameParts(ref), text: refText(ref), reason: '' }, `${ref.owner} is declared in this code, not in the index yet`),
+    ...(ref.line === undefined ? {} : { line: ref.line }),
+  }));
   const finish = (result: NameCheckResult, warnings: string[] = []): CallToolResult => {
-    const out: NameCheckResult = { ...result, checked: refs.length, missing: result.missing.map(placed), notChecked: result.notChecked.map(placed) };
+    const out: NameCheckResult = {
+      ...result,
+      checked: refs.length,
+      missing: result.missing.map(placed),
+      notChecked: [...ownSkips, ...result.notChecked.map(placed)],
+    };
     out.verified = out.checked - out.missing.length - out.notChecked.length;
     out.note = noteFor(out);
     return withWarnings({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }, warnings);
   };
-  // With the standard index here, or in local mode, the local answer is the whole answer.
-  if (ctx.layered || isLocalMode(ctx)) return finish(local);
+  // With the standard index here, the local answer is the whole answer.
+  if (ctx.layered) return finish(local);
 
-  // Only names whose owner the custom index lacks go out: a missing owner ("no class named X") and the members of a
-  // type it does not have ("type X is not in the index"). A member missing from a custom owner stays a local answer.
+  // Names whose owner the custom index lacks: a missing owner ("no class named X") and the members of a type it does
+  // not have ("type X is not in the index"). A member missing from a custom owner stays a local answer.
   const ownerMissing = (row: NameIssue) => /^no /.test(row.problem);
   const unresolvedLocally = (row: NameSkip) => /is not in the index$/.test(row.reason);
+
+  // Local mode has no standard objects at all: an owner the custom index lacks is unknown, not invented.
+  if (isLocalMode(ctx)) {
+    const unknown = [...local.missing.filter(ownerMissing), ...local.notChecked.filter(unresolvedLocally)];
+    const unknownKeys = new Set(unknown.map(refKey));
+    const reason = (row: NameIssue | NameSkip) =>
+      'closest' in row && row.closest.length > 0
+        ? `not in the custom index (local mode has no standard objects); closest custom names: ${row.closest.join(', ')}`
+        : 'not in the custom index (local mode has no standard objects)';
+    return finish(
+      {
+        ...local,
+        missing: local.missing.filter((row) => !unknownKeys.has(refKey(row))),
+        notChecked: [...local.notChecked.filter((row) => !unknownKeys.has(refKey(row))), ...unknown.map((row) => skipOf(row, reason(row)))],
+      },
+      unknown.length > 0 ? [LOCAL_MODE_HINT] : []
+    );
+  }
+
   const askable = [...local.missing.filter(ownerMissing), ...local.notChecked.filter(unresolvedLocally)].filter(
     (row) => !containsPrivateName([row.owner, row.member ?? ''], ctx.privatePrefixes)
   );
   if (askable.length === 0) return finish(local);
   const askKeys = new Set(askable.map(refKey));
-  const asked = { references: askable.map((row) => nameParts(byKey.get(refKey(row)) ?? row)) };
-  const hosted = guardUpstream(VERIFY_NAMES, asked, ctx, null);
+  const askRefs = askable.map((row) => nameParts(byKey.get(refKey(row)) ?? row));
+  // The names were built here, so they are scanned for custom content like any argument the agent passes.
+  const asked = { references: askRefs };
+  const hosted = guardUpstream(VERIFY_NAMES, asked, ctx, privatePayloadReason(asked));
   let remote: NameCheckResult | null = null;
   try {
-    remote = nameCheckOf(await hosted.port.callTool(VERIFY_NAMES, asked));
+    remote = await checkInBatches(askRefs, HOSTED_BATCH, (batch) => hosted.port.callTool(VERIFY_NAMES, batch));
   } catch {
     remote = null;
   }
@@ -615,14 +684,7 @@ async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext):
     notChecked: local.notChecked.filter((row) => !askKeys.has(refKey(row))),
   };
   if (remote === null) {
-    const unchecked = askable.map((row): NameSkip => ({
-      text: row.text,
-      line: row.line,
-      kind: row.kind,
-      owner: row.owner,
-      ...(row.member === undefined ? {} : { member: row.member }),
-      reason: 'not in the custom index, and the hosted index could not be asked',
-    }));
+    const unchecked = askable.map((row) => skipOf(row, 'not in the custom index, and the hosted index could not be asked'));
     const warnings = hosted.warnings();
     return finish({ ...local, ...kept, notChecked: [...kept.notChecked, ...unchecked] }, warnings.length > 0 ? warnings : ['hosted unavailable: no answer']);
   }

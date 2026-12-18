@@ -8,19 +8,28 @@ import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
 import { osaDistance } from '../indexer/fuzzyNames.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
+import { storedPlainMethods } from '../indexer/methodSource.js';
 import { extractNameRefs, KERNEL_TYPES, type NameRef } from '../xpp/nameRefs.js';
 
 /** Element types a declaration or `new` may name. */
 const TYPE_TYPES = ['Class', 'Table', 'View', 'Map', 'DataEntity', 'Edt', 'Enum'];
 /** Element types with methods. */
 const METHOD_TYPES = ['Class', 'Table', 'View', 'Map', 'DataEntity'];
-/** Element types with fields a variable can read. */
-const FIELD_TYPES = new Set(['Table', 'View', 'Map', 'DataEntity']);
+/** Element types with fields a variable can read; also what a table intrinsic (`tableNum`, `fieldNum`) accepts. */
+const TABLE_TYPES = ['Table', 'View', 'Map', 'DataEntity'];
+const FIELD_TYPES = new Set(TABLE_TYPES);
 
-/** Fields every table buffer has (system fields). Lower case. */
-const SYSTEM_FIELDS = new Set(
-  'recid dataareaid tableid recversion partition createddatetime modifieddatetime createdby modifiedby createdtransactionid modifiedtransactionid validfrom validto'.split(' ')
+/** System fields every table buffer has. Lower case. */
+const SYSTEM_FIELDS = new Set(['recid', 'tableid', 'recversion', 'partition']);
+/** System fields a table has only when a property turns them on (CreatedDateTime, ValidTimeStateFieldType...),
+ * which the index does not keep. Lower case. */
+const OPTIONAL_SYSTEM_FIELDS = new Set(
+  'createddatetime modifieddatetime createdby modifiedby createdtransactionid modifiedtransactionid validfrom validto'.split(' ')
 );
+
+/** The element types a reference may name: a table intrinsic takes any table-like element. */
+const typesFor = (elementType: string | undefined, fallback: readonly string[]): readonly string[] =>
+  elementType === undefined ? fallback : elementType === 'Table' ? TABLE_TYPES : [elementType];
 
 /** Methods every table buffer has from xRecord / Common. Lower case. */
 const RECORD_METHODS = new Set(
@@ -44,12 +53,12 @@ export type NameRefInput = Omit<NameRef, 'line' | 'text'> & { line?: number; tex
 
 export interface NameIssue {
   text: string;
-  /** 0 when the name was passed in rather than read from code. */
   /** Line in the source; absent for names passed as parts. */
   line?: number;
   kind: NameRef['kind'];
   owner: string;
   member?: string;
+  elementType?: string;
   problem: string;
   closest: string[];
 }
@@ -61,6 +70,7 @@ export interface NameSkip {
   kind: NameRef['kind'];
   owner: string;
   member?: string;
+  elementType?: string;
   reason: string;
 }
 
@@ -104,7 +114,10 @@ export interface NameCheckResult {
 interface Owner {
   name: string;
   type: string;
-  ids: (number | bigint)[];
+  /** The element and its base types (`extends`), nearest first. */
+  chain: (number | bigint)[];
+  /** Chain of Command classes extending any element of the chain (only their non-private methods are callable). */
+  extensions: (number | bigint)[];
 }
 
 export function verifyXppNames(db: Database, source: string): NameCheckResult {
@@ -123,7 +136,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     for (const type of types) {
       const header = dbUtils.getObjectHeader(db, name, type);
       if (!header) continue;
-      found = { name: header.name, type, ids: chainIds(db, header.name, type) };
+      found = { name: header.name, type, ...chainOf(db, header.name, type) };
       break;
     }
     owners.set(key, found);
@@ -136,14 +149,21 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     kind: ref.kind,
     owner: ref.owner,
     ...(ref.member === undefined ? {} : { member: ref.member }),
+    ...(ref.elementType === undefined ? {} : { elementType: ref.elementType }),
   });
   const miss = (ref: NameRefInput, problem: string, closest: string[]) => result.missing.push({ ...parts(ref), problem, closest });
   const skip = (ref: NameRefInput, reason: string) => result.notChecked.push({ ...parts(ref), reason });
   const isKernel = (name: string) => KERNEL_TYPES.has(name.toLowerCase());
+  // Owners the code declares a variable of: a missing one is reported once, under that declaration.
+  const declaredTypes = new Set(refs.filter((ref) => ref.kind === 'type').map((ref) => ref.owner.toLowerCase()));
 
   for (const ref of refs) {
+    if (ref.declaredHere) {
+      skip(ref, `${ref.owner} is declared in this code, not in the index yet`);
+      continue;
+    }
     if (ref.kind === 'type' || ref.kind === 'new' || ref.kind === 'element') {
-      const types = ref.elementType ? [ref.elementType] : ref.kind === 'new' ? ['Class'] : TYPE_TYPES;
+      const types = typesFor(ref.elementType, ref.kind === 'new' ? ['Class'] : TYPE_TYPES);
       if (ownerOf(ref.owner, types)) result.verified++;
       else if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else miss(ref, `no ${types.length === 1 ? types[0].toLowerCase() : 'type'} named ${ref.owner}`, suggest(db, ref.owner, types));
@@ -156,21 +176,22 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
         const values = enumValueNames(db, enumOwner.name);
         if (has(values, ref.member!)) result.verified++;
         else miss(ref, `enum ${enumOwner.name} has no value ${ref.member}`, closestMemberNames(values, ref.member!));
-      } else if (ownerOf(ref.owner, METHOD_TYPES)) skip(ref, 'a constant or static member of a class or table; only methods are indexed');
+      } else if (has(enumValueNames(db, ref.owner), ref.member!)) result.verified++; // an extension value; the base enum is elsewhere
+      else if (ownerOf(ref.owner, METHOD_TYPES)) skip(ref, 'a constant or static member of a class or table; only methods are indexed');
       else if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else miss(ref, `no enum, class or table named ${ref.owner}`, suggest(db, ref.owner, ['Enum', ...METHOD_TYPES]));
       continue;
     }
 
-    const memberTypes = ref.elementType ? [ref.elementType] : METHOD_TYPES;
+    const memberTypes = typesFor(ref.elementType, METHOD_TYPES);
     const owner = ownerOf(ref.owner, memberTypes);
     if (!owner) {
       if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else if (ownerOf(ref.owner, ['Edt', 'Enum'])) skip(ref, `${ref.owner} is an EDT or enum`);
       // A member an extension in this index adds (a custom index holds the extension but not the standard owner).
-      else if (has(extensionMemberNames(db, ref.owner, ref.kind), ref.member!)) result.verified++;
+      else if (has(extensionMemberNames(db, ref.owner, ref.kind, memberTypes), ref.member!)) result.verified++;
       // A variable of an unknown type was already reported once, under its declaration.
-      else if (ref.kind === 'method' || ref.kind === 'field') skip(ref, `type ${ref.owner} is not in the index`);
+      else if ((ref.kind === 'method' || ref.kind === 'field') && declaredTypes.has(ref.owner.toLowerCase())) skip(ref, `type ${ref.owner} is not in the index`);
       else miss(ref, `no ${memberTypes.length === 1 ? memberTypes[0].toLowerCase() : 'class or table'} named ${ref.owner}`, suggest(db, ref.owner, memberTypes));
       continue;
     }
@@ -181,17 +202,27 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
         continue;
       }
       const fields = fieldNames(db, owner);
-      if (has(fields, ref.member!) || SYSTEM_FIELDS.has(ref.member!.toLowerCase())) result.verified++;
+      const lower = ref.member!.toLowerCase();
+      if (has(fields, ref.member!) || SYSTEM_FIELDS.has(lower)) result.verified++;
+      else if (lower === 'dataareaid') {
+        if (owner.type === 'Table' && savesPerCompany(db, owner) === false) miss(ref, `table ${owner.name} is shared across companies and has no DataAreaId`, []);
+        else result.verified++;
+      } else if (OPTIONAL_SYSTEM_FIELDS.has(lower)) skip(ref, 'a system field the table has only when a table property turns it on; that property is not indexed');
       else if (has(methodNames(db, owner), ref.member!)) result.verified++; // a method passed as a value, e.g. a delegate
       else miss(ref, `${owner.type.toLowerCase()} ${owner.name} has no field ${ref.member}`, closestMemberNames(fields, ref.member!));
       continue;
     }
 
     // method / staticMethod
-    const methods = methodNames(db, owner);
+    const all = methodRows(db, owner);
+    const methods = all.map((m) => m.name);
+    const found = all.filter((m) => m.name.toLowerCase() === ref.member!.toLowerCase());
     const inherited = owner.type === 'Class' ? OBJECT_METHODS : RECORD_METHODS;
-    if (has(methods, ref.member!) || inherited.has(ref.member!.toLowerCase())) result.verified++;
+    if (ref.kind === 'staticMethod' && found.length > 0 && !found.some((m) => m.isStatic)) {
+      miss(ref, `${ref.member} is an instance method of ${owner.name}; call it on a variable, not with ::`, []);
+    } else if (found.length > 0 || (ref.kind === 'method' && inherited.has(ref.member!.toLowerCase()))) result.verified++;
     else if (owner.type === 'Class' && extendsKernel(db, owner)) skip(ref, `${owner.name} extends a kernel class whose methods are not indexed`);
+    else if (owner.type === 'DataEntity' && methods.length === 0) skip(ref, `no methods of data entity ${owner.name} are indexed`);
     else miss(ref, `${owner.type.toLowerCase()} ${owner.name} has no method ${ref.member}`, closestMemberNames(methods, ref.member!));
   }
 
@@ -223,47 +254,82 @@ function suggest(db: Database, name: string, types: readonly string[]): string[]
   return all.sort((a, b) => a.dist - b.dist || a.order - b.order).slice(0, 3).map((c) => c.name);
 }
 
-/** Ids of the element, its base types (`extends`, up to 10 levels) and the CoC classes that extend any of them. */
-function chainIds(db: Database, name: string, type: string): (number | bigint)[] {
-  const ids: (number | bigint)[] = [];
+/** The element and its base types (`extends`, up to 10 levels), and the CoC classes that extend any of them. */
+function chainOf(db: Database, name: string, type: string): Pick<Owner, 'chain' | 'extensions'> {
+  const chain: (number | bigint)[] = [];
+  const extensions: (number | bigint)[] = [];
   const seen = new Set<string>();
   let current: string | undefined = name;
   for (let depth = 0; current && depth < 10 && !seen.has(current.toLowerCase()); depth++) {
     seen.add(current.toLowerCase());
     const header = dbUtils.getObjectHeader(db, current, type);
     if (!header) break;
-    ids.push(header.id);
-    const extensions = dbUtils
+    chain.push(header.id);
+    const rows = dbUtils
       .prepareCached(db, `SELECT o.id FROM ax_xref x JOIN ax_objects o ON o.type = 'Class' AND o.name = x.from_name
-         WHERE x.xref_kind = 'extension_of' AND x.to_name = ? COLLATE NOCASE`)
-      .all(header.name) as { id: number | bigint }[];
-    ids.push(...extensions.map((row) => row.id));
-    const base = dbUtils.prepareCached(db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'extends'`).get(header.id) as
-      | { value: string | null }
-      | undefined;
-    current = base?.value || undefined;
+         WHERE x.xref_kind = 'extension_of' AND x.to_name = ? COLLATE NOCASE AND x.to_type IN (?, ?)`)
+      .all(header.name, type, cocTargetType(type)) as { id: number | bigint }[];
+    extensions.push(...rows.map((row) => row.id));
+    current = extendsOf(db, header.id) ?? undefined;
   }
-  return ids;
+  return { chain, extensions };
 }
 
-/** True when the top of the chain extends a type the index does not have (a kernel class such as FormRun). */
+/** How a CoC class names its target: `tableStr` for every table-like element, so those are recorded as Table. */
+const cocTargetType = (type: string): string => (FIELD_TYPES.has(type) ? 'Table' : type);
+
+const extendsOf = (db: Database, id: number | bigint): string | null => {
+  const row = dbUtils.prepareCached(db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'extends'`).get(id) as
+    | { value: string | null }
+    | undefined;
+  return row?.value || null;
+};
+
+/** True when the top of the inheritance chain extends a type the index does not have (a kernel class such as FormRun). */
 function extendsKernel(db: Database, owner: Owner): boolean {
-  const last = owner.ids.length > 0 ? owner.ids[owner.ids.length - 1] : null;
-  if (last === null) return false;
-  const row = dbUtils
-    .prepareCached(db, `SELECT p.value FROM ax_objects o JOIN ax_properties p ON p.object_id = o.id AND p.key = 'extends' WHERE o.id = ?`)
-    .get(last) as { value: string | null } | undefined;
-  return Boolean(row?.value && !dbUtils.getObjectHeader(db, row.value, owner.type));
+  const top = owner.chain.at(-1);
+  if (top === undefined) return false;
+  const base = extendsOf(db, top);
+  return Boolean(base && !dbUtils.getObjectHeader(db, base, owner.type));
 }
 
-function methodNames(db: Database, owner: Owner): string[] {
-  const select = dbUtils.prepareCached(db, `SELECT name FROM ax_methods WHERE object_id = ?`);
-  return owner.ids.flatMap((id) => (select.all(id) as { name: string }[]).map((row) => row.name));
+/** False when a table's SaveDataPerCompany is No; null when the index does not say. */
+function savesPerCompany(db: Database, owner: Owner): boolean | null {
+  const row = dbUtils
+    .prepareCached(db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'saveDataPerCompany'`)
+    .get(owner.chain[0]) as { value: string | null } | undefined;
+  return row?.value == null ? null : row.value !== 'false';
 }
+
+interface MethodRow {
+  name: string;
+  isStatic: boolean;
+}
+
+/** Methods callable on the owner: its chain's, and the non-private ones of its CoC extensions. Data entities keep
+ * no signatures, so their method names come from the method source rows. */
+function methodRows(db: Database, owner: Owner): MethodRow[] {
+  const select = dbUtils.prepareCached(db, `SELECT name, is_static, access_modifier FROM ax_methods WHERE object_id = ?`);
+  type Row = { name: string; is_static: number | null; access_modifier: string | null };
+  const toRow = (row: Row): MethodRow => ({ name: row.name, isStatic: Boolean(row.is_static) });
+  const own = owner.chain.flatMap((id) => (select.all(id) as Row[]).map(toRow));
+  const added = owner.extensions.flatMap((id) =>
+    (select.all(id) as Row[]).filter((row) => (row.access_modifier ?? '').toLowerCase() !== 'private').map(toRow)
+  );
+  const rows = [...own, ...added];
+  if (owner.type === 'DataEntity' && rows.length === 0) {
+    for (const id of owner.chain) {
+      for (const m of storedPlainMethods(db, id) ?? []) if (m.name !== 'classDeclaration') rows.push({ name: m.name, isStatic: /\bstatic\b/.test(m.source.slice(0, 200)) });
+    }
+  }
+  return rows;
+}
+
+const methodNames = (db: Database, owner: Owner): string[] => methodRows(db, owner).map((m) => m.name);
 
 function fieldNames(db: Database, owner: Owner): string[] {
   const select = dbUtils.prepareCached(db, `SELECT name FROM ax_fields WHERE object_id = ?`);
-  const own = owner.ids.flatMap((id) => (select.all(id) as { name: string }[]).map((row) => row.name));
+  const own = owner.chain.flatMap((id) => (select.all(id) as { name: string }[]).map((row) => row.name));
   const extensionType = owner.type === 'Table' ? 'TableExtension' : owner.type === 'DataEntity' ? 'DataEntityExtension' : null;
   if (!extensionType) return own;
   const escaped = owner.name.replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase();
@@ -286,7 +352,7 @@ function enumValueNames(db: Database, enumName: string): string[] {
 
 /** Members that extensions in this index add to `owner` without the owner itself being indexed: fields of table and
  * entity extensions (`Owner.Suffix`), methods of Chain of Command classes. */
-function extensionMemberNames(db: Database, owner: string, kind: NameRef['kind']): string[] {
+function extensionMemberNames(db: Database, owner: string, kind: NameRef['kind'], types: readonly string[]): string[] {
   if (kind === 'field') {
     const escaped = owner.replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase();
     const rows = dbUtils
@@ -296,9 +362,10 @@ function extensionMemberNames(db: Database, owner: string, kind: NameRef['kind']
     return rows.map((row) => row.name);
   }
   if (kind !== 'method' && kind !== 'staticMethod') return [];
-  const rows = dbUtils
-    .prepareCached(db, `SELECT DISTINCT m.name FROM ax_xref x JOIN ax_objects o ON o.type = 'Class' AND o.name = x.from_name
-       JOIN ax_methods m ON m.object_id = o.id WHERE x.xref_kind = 'extension_of' AND x.to_name = ? COLLATE NOCASE`)
-    .all(owner) as { name: string }[];
-  return rows.map((row) => row.name);
+  const select = dbUtils.prepareCached(db, `SELECT DISTINCT m.name FROM ax_xref x JOIN ax_objects o ON o.type = 'Class' AND o.name = x.from_name
+       JOIN ax_methods m ON m.object_id = o.id
+       WHERE x.xref_kind = 'extension_of' AND x.to_name = ? COLLATE NOCASE AND x.to_type IN (?, ?) AND lower(coalesce(m.access_modifier, '')) <> 'private'
+         AND (? = 0 OR m.is_static = 1)`);
+  const isStatic = kind === 'staticMethod' ? 1 : 0;
+  return types.flatMap((type) => (select.all(owner, type, cocTargetType(type), isStatic) as { name: string }[]).map((row) => row.name));
 }
