@@ -161,6 +161,21 @@ describe('task guidance', () => {
       fs.rmSync(kbDir, { recursive: true, force: true });
     }
   });
+
+  it('answers a plain sales order request with the method to read and steps before code', async () => {
+    const filter = await KnowledgeFilter.create(findKnowledgeDir());
+    const guidance = await filter.guidance(
+      'Write X++ code that creates a sales order for a given customer account, with a requested delivery date and a delivery address.'
+    );
+    expect(guidance.topics[0]).toMatchObject({
+      topic: 'd365kb://28-create-sales-order-in-code',
+      read: expect.arrayContaining(['SalesAutoCreate.setSalesTable', 'SalesTable.insert']),
+    });
+    // Common words ("that", "with", "code") no longer pull in the arrival journal topic.
+    expect(guidance.topics.map((t) => t.topic)).not.toContain('d365kb://25-arrival-journals-to-product-receipts');
+    expect(guidance.nextSteps.at(-1)).toMatch(/search_symbols "Object\.member"/);
+    expect(guidance.nextSteps.some((step) => step.includes('get_method_source'))).toBe(true);
+  });
 });
 
 const modelDir = findEmbeddingModelDir();

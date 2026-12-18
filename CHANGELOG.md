@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Next steps for plain-language requests, from a trace of GitHub Copilot CLI on the real 10.0.2790.105 index: given
+  "create a sales order in code", it made 0 to 4 server calls and wrote the rest from memory, inventing API names in
+  every run. `get_task_guidance` now returns `nextSteps` (read the topic, read the standard methods it lists, confirm
+  every name with `search_symbols "Object.member"` before presenting X++) and, per topic, `read`: standard methods that
+  do the job (new topic header field `reference`). New knowledge topic `28-create-sales-order-in-code` with the facts
+  models got wrong (`ShippingDateRequested`, `insert` needs a `SalesId` and a transaction and overwrites
+  `DeliveryDate`). Keyword matching ignores common words and splits CamelCase, so "that"/"with" no longer pull in
+  unrelated topics.
+- Helpful misses: a dotted `search_symbols` query whose object exists but has no such member returns the object's
+  closest members (`memberMatch: similar`, e.g. `DirParty.createPostalAddress` -> `createOrUpdatePostalAddress`);
+  an empty `search_symbols` result and an empty `find_usages` result on an index without an XRef snapshot add a
+  hint with the next call to make. `get_method_signature` reads table methods too, and a missing
+  method lists the closest ones.
+
 - Fuzzy object-name matching (plan C1.2, `src/indexer/fuzzyNames.ts`): misspelt names (`CustTabel`,
   `TaxRuntimeLokoupStructureBindingVersion`) and CamelCase abbreviations (`InvTransOrig` for `InventTransOrigin`).
   Every "not found ... Did you mean" now puts these near misses first, and `search_symbols` returns them as its last
@@ -120,6 +134,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gateway).
 
 ### Fixed
+
+- Method signatures whose parameter defaults call a method (`container _roles = conNull()`,
+  `SalesParameters::find().OrderType`) were stored as `void` with no parameters; they are parsed in full now
+  (re-index to pick it up).
 
 - Minimal deployments no longer create unused private DNS zones, and the post-deploy secret seeding step leaves
   public Key Vault access enabled when the deployed profile has no private networking. The deploy script supports

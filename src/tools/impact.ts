@@ -67,7 +67,7 @@ export function analyzeImpact(db: Database, name: string, type: string, maxDepth
   return { root: { type, name: header.name }, maxDepth, levels, totals: { objects: total, byType }, truncated, caveat: CAVEAT };
 }
 
-export type MatchReason = 'exact' | 'prefix' | 'substring' | 'token' | 'member' | 'glossary' | 'fuzzy';
+export type MatchReason = 'exact' | 'prefix' | 'substring' | 'token' | 'member' | 'glossary' | 'fuzzy' | 'similar';
 
 export interface ExplainedHit<T extends { name: string; type: string; package: string }> {
   hit: T;
@@ -120,6 +120,14 @@ export function explainSearchHits<T extends { name: string; type: string; packag
           memberMatch === 'exact'
             ? `Dotted query "${query}": ${hit.type} ${hit.name} has the ${kind} ${member}.`
             : `Dotted query "${query}": ${hit.type} ${hit.name} has the ${kind} ${member}, whose name starts with the member part.`,
+      };
+    }
+    if (typeof member === 'string' && memberMatch === 'similar') {
+      const kind = typeof memberType === 'string' ? memberType.toLowerCase() : 'member';
+      return {
+        hit,
+        match: 'similar',
+        explanation: `Dotted query "${query}": ${hit.type} ${hit.name} has no such member; its ${kind} ${member} is the closest name. Check it is the one you meant.`,
       };
     }
     if (typeof member === 'string') {

@@ -173,7 +173,7 @@
   },
   {
     "name": "get_method_signature",
-    "description": "Signature of one method of an indexed class: return type, parameters, static/abstract and access modifier. For the method body, or a table or form method, use get_method_source.",
+    "description": "Signature of a class or table method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2843,7 +2843,7 @@
   },
   {
     "name": "get_task_guidance",
-    "description": "Match a whole D365 F&O development request against the knowledge base before planning it. For a multi-step request (a feature, batch job, integration or fix), call get_task_guidance with the user's request, in English, first: it returns the knowledge base topics that apply and the parts no topic covers, and later tool results in this session carry the matching topic notes. Read the returned topics with their d365kb:// URIs. For parts listed under \"uncovered\", rely on the index tools only and say the knowledge base has no guidance for them.",
+    "description": "Match a whole D365 F&O development request against the knowledge base before planning it. For a multi-step request (a feature, batch job, integration or fix), call get_task_guidance with the user's request, in English, first: it returns the knowledge base topics that apply and the parts no topic covers, and later tool results in this session carry the matching topic notes. Read the returned topics (d365kb:// URIs) and follow nextSteps before presenting code; for parts under \"uncovered\" use the index tools only and say the knowledge base has no guidance.",
     "inputSchema": {
       "type": "object",
       "properties": {

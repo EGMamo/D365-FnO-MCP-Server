@@ -341,8 +341,10 @@ function splitParams(raw: string): AxParam[] {
     .filter((p) => p.name.length > 0);
 }
 
+// The parameter list may hold calls in default values, nested two deep: `container _roles = conNull()`,
+// `SalesType _type = SalesParameters::find().OrderType`.
 const METHOD_RE =
-  /^((?:(?:public|protected|private|internal|default|static|abstract|final|server|client|display|edit)\s+)*)([A-Za-z_][\w.]*(?:\s*<[^>]*>)?\s+)?([A-Za-z_]\w*)\s*\(([^)]*)\)\s*\{?$/;
+  /^((?:(?:public|protected|private|internal|default|static|abstract|final|server|client|display|edit)\s+)*)([A-Za-z_][\w.]*(?:\s*<[^>]*>)?\s+)?([A-Za-z_]\w*)\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*\{?$/;
 
 function matchMethodDeclaration(signature: string): AxMethod | null {
   const s = signature.replace(/\s+/g, ' ').trim();
