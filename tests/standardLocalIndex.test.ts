@@ -238,3 +238,70 @@ describe('index-standard command', () => {
     expect(err.join('\n')).toMatch(/four-part version/);
   });
 });
+
+describe('gateway over a standard local index without raw XML', () => {
+  it('reads the full XML of a standard object from the SDK folder', async () => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    const { loadGatewayConfig } = await import('../src/gateway/config.js');
+    const { launchGateway } = await import('../src/gateway/server.js');
+    const { createServer } = await import('node:net');
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const root = tmp();
+    const sdk = makeSdk(path.join(root, 'sdk'));
+    const customDir = path.join(root, 'custom');
+    fs.mkdirSync(path.join(customDir, 'ContosoPkg', 'ContosoPkg', 'AxClass'), { recursive: true });
+    const dbPath = path.join(root, 'standard_index.db');
+    expect(await indexStandardCommand({ packagesDir: sdk, dbPath }, {})).toBe(0);
+
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, '127.0.0.1', () => {
+        const { port: free } = probe.address() as { port: number };
+        probe.close(() => resolve(free));
+      });
+    });
+    const token = 't'.repeat(40);
+    const gateway = await launchGateway(
+      loadGatewayConfig({
+        D365_CUSTOM_METADATA_DIR: customDir,
+        D365_LOCAL_INDEX_DB_PATH: path.join(root, 'state', 'custom_index.db'),
+        D365_INDEX_DB_PATH: path.join(root, 'unused.db'),
+        D365_GATEWAY_TOKEN: token,
+        D365_GATEWAY_PORT: String(port),
+        D365_GATEWAY_STANDARD_INDEX_DB_PATH: dbPath,
+      })
+    );
+    const client = new Client({ name: 'standard-local-index-test', version: '1.0.0' });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(gateway.url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+      const result = (await client.callTool({ name: 'get_element_xml', arguments: { type: 'Class', name: 'SampleClass' } })) as {
+        isError?: boolean;
+        content: { type: string; text: string }[];
+      };
+      const text = result.content.map((part) => part.text).join('\n');
+      expect(result.isError).not.toBe(true);
+      expect(text).toContain('class SampleClass extends RunBaseBatch');
+    } finally {
+      await client.close();
+      await gateway.stop();
+    }
+  }, 60_000);
+});
+
+describe('relabelStandardRows', () => {
+  it('retags hosted rows of the payload as standard and leaves other items alone', async () => {
+    const { relabelStandardRows } = await import('../src/gateway/standardPort.js');
+    const payload = [{ name: 'CustTable', source: 'hosted' }, { name: 'X', source: 'local', shadowedHosted: true, nested: { source: 'hosted' } }];
+    const warning = JSON.stringify({ gateway: { warnings: ['hosted unavailable: x'] } });
+    const result = relabelStandardRows({ content: [{ type: 'text', text: JSON.stringify(payload) }, { type: 'text', text: warning }] });
+    expect(JSON.parse((result.content[0] as { text: string }).text)).toEqual([
+      { name: 'CustTable', source: 'standard' },
+      { name: 'X', source: 'local', shadowedStandard: true, nested: { source: 'standard' } },
+    ]);
+    expect((result.content[1] as { text: string }).text).toBe(warning);
+    const plain = { content: [{ type: 'text' as const, text: 'not json' }] };
+    expect(relabelStandardRows(plain)).toBe(plain);
+  });
+});
