@@ -87,6 +87,8 @@ export interface BuildIndexOptions extends ScanOptions {
   indexWorkers?: number;
   /** Files parsed in-thread before the workers start (default WORKER_START_THRESHOLD; tests use 0). */
   indexWorkerStartAfter?: number;
+  /** Whether element XML is stored in `raw_xml` (default: D365_INDEX_STORE_RAW_XML, else true). */
+  storeRawXml?: boolean;
 }
 
 function shouldStoreRawXml(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -173,7 +175,7 @@ export async function buildIndex(
   // (type|name) -> the file holding the key so far in this run (compareCollisionCandidates decides), and whether it
   // was queued for writing, in which case a file that beats it later must be written over it.
   const seenKeys = new Map<string, { file: ScannedFile; queued: boolean }>();
-  const storeRawXml = shouldStoreRawXml();
+  const storeRawXml = options.storeRawXml ?? shouldStoreRawXml();
   let labelsChanged = false;
   // Objects written by this run; the object ranks are recounted when any changed (src/indexer/objectRank.ts).
   let objectsWritten = 0;
@@ -547,10 +549,16 @@ export async function buildIndex(
  * directory is stored as a basename plus a short hash: the full path names the
  * build user's profile folder and every reader of the index can see meta.
  */
-function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, methodsDone: boolean): void {
+/** The short hash of a packages folder that `packages_dir_sha256` records: the full path is never stored. */
+export function packagesDirHash(packagesDir: string): string {
   const resolved = path.resolve(packagesDir);
   const normalized = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  const hash = createHash('sha256').update(normalized).digest('hex').slice(0, 16);
+  return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
+}
+
+function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, methodsDone: boolean): void {
+  const resolved = path.resolve(packagesDir);
+  const hash = packagesDirHash(resolved);
   db.exec('BEGIN');
   try {
     dbUtils.setMeta(db, dbUtils.META_KEYS.builtAt, new Date().toISOString());

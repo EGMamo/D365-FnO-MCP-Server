@@ -88,7 +88,18 @@ Commands:
       --db-path <path>      New SQLite index to build (must not exist yet)
       --bundle-options <path> CreateArtifactBundleOptions JSON to write (never overwritten)
       --release-id <id>     Release identity for the manifest (default ude-<applicationVersion>)
-  index                     No longer supported: full local indexes are built only by the hosted worker
+  index                     No longer supported: use index-standard for the standard SDK, gateway for custom models
+  index-standard            Build the standard local index: Microsoft's SDK on this machine, never custom code.
+                            Optional: for when the hosted server is not available. Use the file it writes as
+                            D365_GATEWAY_STANDARD_INDEX_DB_PATH; rerun it after an SDK update or move.
+      --packages <dir>      The SDK's PackagesLocalDirectory (default: Visual Studio's XPPConfig reference folder)
+      --xppconfig <name>    The XPPConfig configuration to follow when there are several
+      --db-path <path>      Index file (default ~/.d365/standard_index.db; never the custom-code index)
+      --raw-xml drop|keep   drop (default) reads full XML from the SDK folder; keep stores it (about 2x the size)
+      --languages <codes>   Label languages (default D365_INDEX_LABEL_LANGUAGES, else en-US,en-GB,de,nl,ar; * = all)
+      --app-version <v>     Four-part application version, when neither the folder nor XPPConfig names it
+      --allow-publisher <p> Also accept models of this publisher (a licensed ISV); comma separated
+      --force               Rebuild from scratch instead of updating
   index-xref                 Import compiler cross-reference snapshot from SQL Server
       --connection-string    SQL Server connection string (prefer D365_XREF_CONNECTION_STRING)
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)

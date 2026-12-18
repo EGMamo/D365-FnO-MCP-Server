@@ -78,7 +78,7 @@ Set these in the environment or in a `.env` file in the folder you start the gat
 | `D365_GATEWAY_PRIVATE_PREFIXES` | _(empty)_ | Comma-separated name prefixes (for example your customer prefix) that must never be sent to the hosted server. See [Privacy](#privacy). |
 | `D365_GATEWAY_FORWARD_POLICY` | `open` | `open` forwards names as before (the prefix checks still apply). `allowlist` forwards only names the standard index knows: an object, or a member it declares (`CustTable.find`). Anything else is treated like a private name, so without `D365_GATEWAY_STANDARD_INDEX_DB_PATH` no call that names anything is forwarded. The standard index must be the hosted standard bundle, never an index that holds customer models. See [Privacy](#privacy). |
 | `D365_TOOL_PROFILE` | `full` | `core` offers agents only the core read tools (see [Tool profiles](../README.md#tool-profiles)) plus `local_index_status`, and refuses calls to the others without sending them anywhere. `full` lists every hosted tool. |
-| `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application: the `d365_index.db` of the validated bundle the hosted server serves (see [Standard index](#standard-index) for where it comes from and how to check it). The `index` command no longer builds one. The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
+| `D365_GATEWAY_STANDARD_INDEX_DB_PATH` | _(empty)_ | Optional index of the standard application: the standard local index that `index-standard` builds from the SDK on this machine, or the `d365_index.db` of the validated bundle the hosted server serves (see [Standard index](#standard-index) for where each comes from and how to check it). The gateway opens it read-only and lays the custom index over it, so the forwarded tools run locally. It must be an existing file and differ from `D365_LOCAL_INDEX_DB_PATH`. See [Standard index](#standard-index). |
 | `D365_GATEWAY_XREF_CONNECTION_STRING` | _(empty)_ | Optional connection string of the compiler's cross-reference database, for example `Server=(LocalDB)\MSSQLLocalDB;Database=XRef_<config>;Trusted_Connection=yes`. After the custom index is built, the references whose source or target is a custom object are imported into it, so `find_usages` lists call sites in custom code ahead of the hosted ones. Windows authentication needs the optional `msnodesqlv8` driver and an ODBC driver for SQL Server. A database without snapshot isolation is read serializably, which can hold a compile's writes until the read ends. SQL Server selects the rows: the gateway reads `dbo.Names` once, sends the IDs of the custom objects back as one JSON parameter and counts and streams only the `dbo.References` rows whose source or target is one of them (`OPENJSON`, so compatibility level 130 or later). When no `Names` row is a custom object, the import is a proven empty one. Older `SysXRef*` schemas, or a database without `OPENJSON`, fail instead of being read in full. Each SQL request times out after 2 minutes and the whole import after 3. A failure or timeout is logged, rolls the read back and keeps the previous import. The string is never logged. |
 | `D365_GATEWAY_UPSTREAM_TIMEOUT_MS` | `15000` | How long to wait for the hosted server before falling back to local results with a warning. 1000 to 120000. |
 | `D365_GATEWAY_REINDEX_TTL_MS` | `30000` | Longest the custom index is served without a re-check, in case the file watcher misses a change. 1000 to 3600000. |
@@ -306,7 +306,8 @@ are not registered in the gateway, and a hosted server refuses them.
 
 ## Standard index
 
-The file comes from a bundle the hosted worker built. Once copied, it does not need the hosted server: the
+The file is either the standard local index that `index-standard` builds from the SDK on your machine
+(below), or the database of a bundle the hosted worker built. Either way it does not need the hosted server: the
 tools below run on the machine in hosted and local mode alike, also while the hosted server is down. Without
 such a file, leave the setting unset: the gateway then forwards these tools to the hosted server, and in local
 mode they are not offered.
@@ -314,12 +315,43 @@ mode they are not offered.
 Forwarded tools are answered by the hosted index alone, so they cannot see custom objects: a custom
 role is missing from `find_security_path`, and `create_data_entity` does not know a custom table.
 Set `D365_GATEWAY_STANDARD_INDEX_DB_PATH` to an index of the standard application to fix that: the
-database of a bundle the hosted worker built, replaced when you move to a new application version.
-`setup` does not offer this setting, and no command on the developer machine builds or downloads it:
-the `index` command is retired ("No longer supported"), and an index built over a developer
-`PackagesLocalDirectory` would also hold your own models.
+standard local index, or the database of a bundle the hosted worker built, replaced when you move to a new
+application version. `setup` does not offer this setting yet.
 
-Where the file comes from, and how to check it:
+### Standard local index (built on your machine)
+
+Optional, for when the hosted server is not available. `index-standard` indexes Microsoft's SDK, the
+`PackagesLocalDirectory` that the unified developer experience downloads, into its own file. It is never
+the custom-code local index (`D365_LOCAL_INDEX_DB_PATH`) and never reads custom code:
+
+```bash
+npx d365-fno-mcp-server index-standard                      # SDK from Visual Studio's XPPConfig
+npx d365-fno-mcp-server index-standard --packages <...>/PackagesLocalDirectory --app-version 10.0.2790.105
+```
+
+- **Where the SDK is.** `--packages` wins. Otherwise the command reads Visual Studio's metadata
+  configuration (`%LOCALAPPDATA%\Microsoft\Dynamics365\XPPConfig\*.json`) and takes its "Folders for
+  reference metadata". The SDK may move: rerun the command after moving it (and after Visual Studio points at
+  the new folder). With several configurations, pick one with `--xppconfig <name>`.
+- **Standard code only.** Every model descriptor must name Microsoft as publisher (`--allow-publisher` adds a
+  licensed ISV), no package or model may start with a `D365_GATEWAY_PRIVATE_PREFIXES` prefix, a package with
+  code but no descriptor is refused, and the folder may not hold, or sit inside, `D365_CUSTOM_METADATA_DIR` or
+  the XPPConfig custom metadata folder. Any of these stops the run before anything is written.
+- **Size.** By default the index keeps label languages en-US, en-GB, de, nl and ar (`--languages`, or
+  `D365_INDEX_LABEL_LANGUAGES`) and leaves raw XML out (`--raw-xml keep` stores it). On the 10.0.2790.105 SDK
+  that is about 2.3 GiB instead of 4.2 GiB with XML kept. Without stored XML, `search_code` and
+  `find_field_access` still work from the method source rows; the full XML of a standard object is read from the
+  SDK folder.
+- **Where it goes.** `~/.d365/standard_index.db` (`--db-path` to change it), with
+  `standard_index.db.source.json` beside it naming the SDK folder it read. A rerun over the same folder with the
+  same XML setting updates the file in place; another folder or setting builds a new file and swaps it in, so
+  stop the gateway first on Windows.
+- **Provenance.** The index records `index_kind=standard` and the list of input packages, models and
+  publishers (never a local path) in `ax_meta`.
+
+### Hosted bundle copy
+
+Where a copied bundle database comes from, and how to check it:
 
 1. **Source.** The hosted worker (`acquire`, then `prepare-bundle`) builds each bundle from the UDE
    packages it acquires for one application version and publishes it to the artifact store (see
