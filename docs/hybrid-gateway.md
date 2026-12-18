@@ -318,6 +318,13 @@ Set `D365_GATEWAY_STANDARD_INDEX_DB_PATH` to an index of the standard applicatio
 standard local index, or the database of a bundle the hosted worker built, replaced when you move to a new
 application version. `setup` does not offer this setting yet.
 
+With a standard index set, it also stands in for the hosted server in the merge and owner-routed tools
+(`search_symbols`, `get_table_schema`, `get_method_source`, `get_element_xml`, ...): in local mode always, and in
+hosted mode whenever the hosted server cannot be asked (down, or the call is withheld for privacy). The strategies
+merge it with the custom index exactly as they merge hosted answers, and its rows say `source: "standard"`. When
+the hosted server was down, the warnings add "standard objects were answered from the standard index on this
+machine instead". While the hosted server answers, it stays the source for standard objects.
+
 ### Standard local index (built on your machine)
 
 Optional, for when the hosted server is not available. `index-standard` indexes Microsoft's SDK, the
@@ -408,8 +415,10 @@ Merged lists say which side each row came from.
 | --- | --- |
 | `source: "local"` | The row comes from the custom index on this machine. |
 | `source: "hosted"` | The row comes from the hosted index. |
+| `source: "standard"` | The row comes from the standard index on this machine (`D365_GATEWAY_STANDARD_INDEX_DB_PATH`), which answered in the hosted index's place. |
 | `source: "both"` | `list_packages` and `list_models` only: the name exists on both sides. |
 | `shadowedHosted: true` | On a local row: the hosted index has a row with the same identity (type and name; label id and language; the reference tuple), which was dropped in favour of the local one. |
+| `shadowedStandard: true` | The same, when the dropped twin came from the standard index on this machine. |
 
 Local rows lose their numeric `id`: it is a row id of the local database and would collide with
 hosted ids. Rows inside merged whole-object answers are tagged too: `xrefs` and `localExtensions`

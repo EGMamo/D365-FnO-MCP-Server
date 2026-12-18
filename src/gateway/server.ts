@@ -24,6 +24,8 @@ import { captureLocalTools } from './localTools.js';
 import { startCustomXrefImport } from './xrefImport.js';
 import { allowSourceFileRoot } from '../indexer/sourceFiles.js';
 import { readStandardIndexSource } from '../indexer/standardSdk.js';
+import { openDbReadOnly, type Database } from '../indexer/db.js';
+import { standardPort } from './standardPort.js';
 import { privatePayloadReason, sanitizeReason } from './merge.js';
 import {
   LOCAL_ONLY_TOOL_NAMES,
@@ -100,6 +102,14 @@ const LOCAL_MODE_NOTE = [
 ].join(' ');
 
 const LOCAL_MODE_INSTRUCTIONS = `${LOCAL_MODE_NOTE}\n\n${TOOL_FIRST_GUIDANCE}`;
+
+const LOCAL_STANDARD_NOTE = [
+  'This server is a local gateway in local mode with a standard index: standard Microsoft objects come from a standard index on this machine, and the custom models on this machine are indexed here; there is no hosted server.',
+  'Search, label, listing, schema and reference tools merge both and tag rows with source "local" (custom) or "standard".',
+  'Call local_index_status to see both indexes.',
+].join(' ');
+
+const LOCAL_STANDARD_INSTRUCTIONS = `${LOCAL_STANDARD_NOTE}\n\n${TOOL_FIRST_GUIDANCE}`;
 
 /** Stands in for the hosted server in local mode: nothing is configured, so nothing is ever sent anywhere. */
 const NO_UPSTREAM: UpstreamPort = {
@@ -312,6 +322,8 @@ export interface GatewayRuntime {
   readonly local: LocalTools;
   /** Handlers over the standard index with the custom one laid on top; null without a standard index. */
   readonly layered: LocalTools | null;
+  /** The standard index alone in the hosted server's place (local mode, hosted down); null without a standard index. */
+  readonly standard?: UpstreamPort | null;
   /**
    * D365_GATEWAY_FORWARD_POLICY=allowlist: verifies reference chains against the standard index before
    * anything is forwarded; null when the policy is open.
@@ -332,6 +344,8 @@ export interface GatewayRuntime {
 export interface LayeredTools {
   index: LayeredIndex;
   tools: LocalTools;
+  /** Handlers over the standard index alone, which stand in for the hosted server in merges and owner lookups. */
+  standardOnly?: LocalTools;
 }
 
 /** Wires the shared state around an open local index and its tool handlers; `createGatewayServer` builds one server per session on it. */
@@ -374,6 +388,7 @@ export function createGatewayRuntime(
     localIndex,
     local,
     layered: layered?.tools ?? null,
+    standard: layered?.standardOnly ? standardPort(layered.standardOnly) : null,
     // Allowlist without a standard index verifies nothing: the empty check keeps every name home.
     standardNames:
       config.forwardPolicy === 'allowlist'
@@ -477,6 +492,7 @@ function routeContext(runtime: GatewayRuntime, upstream: UpstreamPort): RouteCon
     standardNames: runtime.standardNames,
     skewedTools: runtime.catalog.skewedTools,
     layered: runtime.layered,
+    standard: runtime.standard,
   };
 }
 
@@ -599,7 +615,7 @@ function localModeTools({ local, layered }: GatewayRuntime): Tool[] {
 function createLocalModeServer(runtime: GatewayRuntime): Server {
   const server = new Server(
     { name: SERVER_NAME, version: VERSION },
-    { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: LOCAL_MODE_INSTRUCTIONS }
+    { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: runtime.standard ? LOCAL_STANDARD_INSTRUCTIONS : LOCAL_MODE_INSTRUCTIONS }
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: offeredTools(runtime.config, localModeTools(runtime)),
@@ -614,6 +630,7 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
     standardNames: runtime.standardNames,
       skewedTools: new Set(),
       layered: runtime.layered,
+      standard: runtime.standard,
     };
     if (!offered(runtime.config, request.params.name)) return notInProfile(request.params.name);
     const result = await executeToolCall(request.params.name, request.params.arguments, context);
@@ -748,13 +765,19 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
   let runtime: GatewayRuntime;
   let http: RunningHttpServer;
   let standardIndex: LayeredIndex | null = null;
+  let standardDb: Database | null = null;
   let ready = false;
   try {
     let layered: LayeredTools | null = null;
     if (config.standardIndexDbPath) {
       standardIndex = openLayeredIndex(config.standardIndexDbPath, localIndex.attachUri);
       allowStandardSdkReads(config.standardIndexDbPath);
-      layered = { index: standardIndex, tools: captureLocalTools(standardIndex.db, localIndex, config.workspace) };
+      standardDb = openDbReadOnly(config.standardIndexDbPath);
+      layered = {
+        index: standardIndex,
+        tools: captureLocalTools(standardIndex.db, localIndex, config.workspace),
+        standardOnly: captureLocalTools(standardDb, localIndex, config.workspace),
+      };
       logger.info('Standard index laid under the custom models; forwarded tools run locally', { objects: standardIndex.status().objects });
     }
     localIndex.startWatcher();
@@ -777,6 +800,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     });
   } catch (error) {
     standardIndex?.close();
+    standardDb?.close();
     localIndex.close();
     throw error;
   }
@@ -795,6 +819,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
       await settleWithin(xrefImported, UPSTREAM_CLOSE_GRACE_MS);
       // The local indexes first: closing them is quick and must not wait for a hosted server that does not answer.
       standardIndex?.close();
+      standardDb?.close();
       localIndex.close();
       await settleWithin(runtime.closeUpstreams(), UPSTREAM_CLOSE_GRACE_MS);
     })();
