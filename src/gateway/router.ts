@@ -95,7 +95,7 @@ const OWNER_LOOKUPS: ReadonlyMap<string, OwnerLookup> = new Map<string, OwnerLoo
   ['get_query_datasources', byName('queryName', ['Query'])],
   ['get_data_entity_details', byName('entityName', ['DataEntity'])],
   ['get_entity_relationships', byName('entity', ['DataEntity'])],
-  ['get_method_signature', byName('className', ['Class'])],
+  ['get_method_signature', byName('className', ['Class', 'Table'])],
   ['get_method_source', byNameAndType('objectName', 'objectType', CODE_TYPES)],
   ['get_element_xml', byNameAndType('name', 'type', [])],
   ['get_security_object', securityObject],
@@ -200,11 +200,12 @@ interface MemberPair {
   owner: string;
   member: string;
   kind: 'method' | 'field';
-  type: { fixed: string } | { key: string };
+  /** fixed: the owner's type; anyOf: the tool tries these in order, so the member may belong to any of them. */
+  type: { fixed: string } | { anyOf: readonly string[] } | { key: string };
   forbidden?: readonly string[];
 }
 const MEMBER_PAIRS: ReadonlyMap<string, MemberPair> = new Map<string, MemberPair>([
-  ['get_method_signature', { owner: 'className', member: 'methodName', kind: 'method', type: { fixed: 'Class' } }],
+  ['get_method_signature', { owner: 'className', member: 'methodName', kind: 'method', type: { anyOf: ['Class', 'Table'] } }],
   ['get_method_source', { owner: 'objectName', member: 'methodName', kind: 'method', type: { key: 'objectType' }, forbidden: ['owner'] }],
   ['find_usages', { owner: 'name', member: 'method', kind: 'method', type: { key: 'type' } }],
   ['find_field_access', { owner: 'table', member: 'field', kind: 'field', type: { fixed: 'Table' } }],
@@ -232,6 +233,11 @@ function memberArgument(
   const member = args[pair.member];
   if (typeof owner !== 'string' || typeof member !== 'string' || !PLAIN_IDENTIFIER.test(owner) || !PLAIN_IDENTIFIER.test(member)) return unverified;
   if (pair.forbidden?.some((key) => args[key] !== undefined)) return unverified;
+  // A standard member of any type the tool may resolve names nothing private, whichever one the tool picks.
+  if ('anyOf' in pair.type) {
+    const verified = pair.type.anyOf.some((type) => check.member!(owner, member, pair.kind, type));
+    return { key: pair.member, verified };
+  }
   let type: string | null = null;
   if ('fixed' in pair.type) type = pair.type.fixed;
   else if (args[pair.type.key] !== undefined) {

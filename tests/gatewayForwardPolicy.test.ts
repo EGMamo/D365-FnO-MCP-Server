@@ -348,6 +348,8 @@ describe('allowlist: a dotted name whose owner name several standard objects sha
 describe('allowlist: explicit owner/member pairs proven by the standard index', () => {
   it.each([
     ['get_method_signature', { className: 'SampleClass', methodName: 'run' }],
+    // get_method_signature reads a class, then a table: a standard method of either one passes.
+    ['get_method_signature', { className: 'SampleTable', methodName: 'find' }],
     ['get_method_source', { objectName: 'SampleClass', methodName: 'buildMessage' }],
     ['get_method_source', { objectName: 'SampleTable', methodName: 'find', objectType: 'Table' }],
     ['find_usages', { name: 'SampleClass', method: 'run' }],
@@ -371,7 +373,6 @@ describe('allowlist: explicit owner/member pairs proven by the standard index', 
     ['a field named as a method', 'find_usages', { name: 'SampleTable', method: 'AccountNum' }],
     ['the wrong owner type', 'find_usages', { name: 'SampleClass', type: 'Table', method: 'run' }],
     ['the wrong owner type on get_method_source', 'get_method_source', { objectName: 'SampleTable', methodName: 'find', objectType: 'Class' }],
-    ['a table method asked as a class method', 'get_method_signature', { className: 'SampleTable', methodName: 'find' }],
     ['a form owner (richer ownership)', 'get_method_source', { objectName: 'SampleClass', methodName: 'run', owner: 'form' }],
     ['a dotted member', 'get_method_source', { objectName: 'SampleClass', methodName: 'Grid.run' }],
     ['a member with spaces', 'get_method_signature', { className: 'SampleClass', methodName: ' run' }],

@@ -151,7 +151,7 @@
     "type": "function",
     "function": {
       "name": "get_method_signature",
-      "description": "Signature of a class, table, map or view method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.",
+      "description": "Signature of a class or table method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.",
       "parameters": {
         "type": "object",
         "properties": {

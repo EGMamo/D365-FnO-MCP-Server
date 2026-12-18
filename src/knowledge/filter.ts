@@ -82,8 +82,9 @@ export interface TaskGuidance {
 
 /** Said with every guidance answer: a model that reads "coverage: strong" otherwise writes the code from memory. */
 export const VERIFY_NAMES_STEP =
-  'Before presenting X++, confirm every Class::method, Table.field and Enum::Value you use with search_symbols "Object.member" ' +
-  '(get_method_signature for parameters). A name it does not return does not exist in this version; the closest members are listed instead.';
+  'Before presenting X++, confirm every Class::method and Table.field you use with search_symbols "Object.member" ' +
+  '(get_method_signature for parameters) and every Enum::Value with get_enum_values. A member search does not return does not exist ' +
+  'in this version; the closest members are listed instead.';
 
 /** Words too common to say that a request and a topic are about the same thing (keyword matching only). */
 const STOP_WORDS = new Set([

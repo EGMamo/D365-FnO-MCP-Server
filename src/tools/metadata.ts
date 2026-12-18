@@ -14,6 +14,7 @@ import { findExtensions } from '../indexer/extensionPoints.js';
 import { jsonText } from './result.js';
 import { objectRanks } from '../indexer/objectRank.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
+import { NO_SYMBOL_HINT, NO_XREF_HINT } from './missHints.js';
 
 /** Every object type the indexer stores, for tools that accept any indexed type. */
 const INDEXED_OBJECT_TYPES = [
@@ -67,17 +68,8 @@ export interface MetadataToolOptions {
   artifact?: ArtifactDescription | null;
 }
 
-/** Said after an empty search_symbols result, so a model has a next step instead of guessing a name. */
-const NO_SYMBOL_HINT =
-  'No object, member or glossary term matches. Search one AOT name or part of it (SalesTable, SalesTable.Delivery*), ' +
-  'or map plain business words with resolve_business_term. Do not use a name this search did not return.';
-
-/** Said after an empty find_usages result on an index without a compiler usage snapshot. */
-const NO_XREF_HINT =
-  'No compiler usage snapshot is imported, so an empty list says nothing about callers. Find callers by text with search_code instead.';
-
-/** Element types whose methods get_method_signature reads, in the order a name is looked up. */
-const SIGNATURE_TYPES = ['Class', 'Table', 'Map', 'View'];
+/** Element types whose method signatures the index holds (maps and views keep only method source), the ones get_method_signature reads, in the order a name is looked up. */
+const SIGNATURE_TYPES = ['Class', 'Table'];
 
 export function registerMetadataTools(server: McpServer, db: Database, options: MetadataToolOptions = {}) {
   server.tool(
@@ -163,7 +155,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_method_signature',
-    'Signature of a class, table, map or view method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.',
+    'Signature of a class or table method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.',
     { className: z.string(), methodName: z.string() },
     READ_ONLY_TOOL,
     async ({ className, methodName }) => {
