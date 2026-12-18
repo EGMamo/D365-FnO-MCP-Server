@@ -1,0 +1,153 @@
+/**
+ * The AOT names a piece of X++ uses, for verify_xpp_names: types in declarations, `new` targets, static calls and
+ * enum values (`Owner::member`), members of declared variables (`custTable.AccountNum`, `salesTable.insert()`) and
+ * the compile-time intrinsics that name an element (`tableNum(CustTable)`, `fieldNum(CustTable, AccountNum)`).
+ * Heuristic like the rest of src/xpp: comments and strings are masked first, and anything it cannot tie to a
+ * declared type (chained calls, `this`, members of members) is left out rather than guessed.
+ */
+import { lineAt, maskXpp } from './scanner.js';
+
+export const NAME_REF_KINDS = ['type', 'new', 'staticMethod', 'enumValue', 'method', 'field', 'element'] as const;
+
+export type NameRefKind =
+  /** A type in a declaration or parameter: `CustTable custTable;`. */
+  | 'type'
+  /** `new SalesFormLetter_Invoice(...)`. */
+  | 'new'
+  /** `Owner::member(...)`: a static method. */
+  | 'staticMethod'
+  /** `Owner::Member` without a call: an enum value (or a static of a kernel type). */
+  | 'enumValue'
+  /** `variable.member(...)` on a declared variable: an instance method of its type. */
+  | 'method'
+  /** `variable.Member` on a declared variable: a field of its type. */
+  | 'field'
+  /** An element named inside an intrinsic: `tableNum(X)`, `classStr(X)`, `enumNum(X)`, `formStr(X)` ... */
+  | 'element';
+
+export interface NameRef {
+  kind: NameRefKind;
+  /** The type or element; for `method` and `field` the declared type of the variable. */
+  owner: string;
+  /** Method, field or enum value; absent for `type`, `new` and `element`. */
+  member?: string;
+  /** AOT element type an intrinsic names (`Table`, `Class`, `Enum`, `Edt`, `Form`, `MenuItem`...); absent otherwise. */
+  elementType?: string;
+  line: number;
+  /** The text as written, e.g. `custTable.AccountNum` or `SalesTable::find`. */
+  text: string;
+}
+
+/** X++ keywords and primitive types: never AOT names. Compared in lower case. */
+const KEYWORDS = new Set(
+  (
+    'abstract anytype as asc at avg boolean break breakpoint by byref case catch changecompany class client container continue count ' +
+    'crosscompany date default delegate delete_from desc display div do edit else eventhandler exists extends false final finally firstfast ' +
+    'firstonly firstonly1 firstonly10 firstonly100 firstonly1000 flush for forceliterals forcenestedloop forceplaceholders forceselectorder ' +
+    'forupdate from generateonly group guid hint if implements index insert_recordset int int64 interface internal is join like maxof minof ' +
+    'mod new next noFetch nofetch notexists null optimisticlock order outer pessimisticlock print private protected public readonly real ' +
+    'repeatableread retry return reverse select server setting static str sum super switch this throw true try ttsabort ttsbegin ttscommit ' +
+    'unchecked update_recordset using utcdatetime validtimestate var void while window where with'
+  ).split(/\s+/)
+);
+
+/** Kernel (system) types and classes: real, but not AOT elements, so the index cannot know them. Lower case. */
+export const KERNEL_TYPES = new Set(
+  (
+    'args array asciiio binaryio binary bindata box classfactory comio commaio commatextio common connection dictclass dictenum dictfield ' +
+    'dictindex dictmethod dictrelation dicttable dicttype dictionary datetimeutil enumerator error exception filename formrun formdatasource ' +
+    'formcontrol formbuildcontrol formdesign global image info infolog io list listenumerator listiterator map mapenumerator mapiterator ' +
+    'object query querybuilddatasource querybuildfieldlist querybuildlink querybuildrange querybuilddynalink queryrun queryfilter ' +
+    'recordinsertlist recordsortedlist resultset session set setenumerator setiterator sqlstatementexecutepermission statement struct ' +
+    'textbuffer textio timezone treenode userconnection xapplication xclassfactory xglobal xinfo xrecord xsession xversioncontrol'
+  ).split(/\s+/)
+);
+
+/** Intrinsic functions whose first argument names an element of this type, and whose second (if any) a member. */
+const INTRINSICS: Readonly<Record<string, { type: string; member?: 'field' | 'method' | 'staticMethod' }>> = {
+  tablenum: { type: 'Table' },
+  tablestr: { type: 'Table' },
+  tablepname: { type: 'Table' },
+  classnum: { type: 'Class' },
+  classstr: { type: 'Class' },
+  enumnum: { type: 'Enum' },
+  enumstr: { type: 'Enum' },
+  extendedtypenum: { type: 'Edt' },
+  extendedtypestr: { type: 'Edt' },
+  formstr: { type: 'Form' },
+  querystr: { type: 'Query' },
+  viewstr: { type: 'View' },
+  mapstr: { type: 'Map' },
+  dataentitystr: { type: 'DataEntity' },
+  menuitemdisplaystr: { type: 'MenuItemDisplay' },
+  menuitemactionstr: { type: 'MenuItemAction' },
+  menuitemoutputstr: { type: 'MenuItemOutput' },
+  fieldnum: { type: 'Table', member: 'field' },
+  fieldstr: { type: 'Table', member: 'field' },
+  fieldpname: { type: 'Table', member: 'field' },
+  methodstr: { type: 'Class', member: 'method' },
+  staticmethodstr: { type: 'Class', member: 'staticMethod' },
+  tablemethodstr: { type: 'Table', member: 'method' },
+  tablestaticmethodstr: { type: 'Table', member: 'staticMethod' },
+};
+
+const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
+
+/** Declarations and parameters: `Type name;`, `Type name =`, `Type name,` or `Type name)`; also `Type[] name`. */
+const DECLARATION = new RegExp(`(?<![\\w.:])(${IDENT})(?:\\[\\])?\\s+(${IDENT})\\s*(?=[;,=)])`, 'g');
+const NEW_CALL = new RegExp(`\\bnew\\s+(${IDENT})\\s*\\(`, 'g');
+const STATIC_REF = new RegExp(`(?<![\\w.])(${IDENT})\\s*::\\s*(${IDENT})(\\s*\\()?`, 'g');
+const MEMBER_REF = new RegExp(`(?<![\\w.:])(${IDENT})\\.(${IDENT})(?![\\w.])(\\s*\\()?`, 'g');
+const INTRINSIC_CALL = new RegExp(`(?<![\\w.])(${IDENT})\\s*\\(\\s*(${IDENT})\\s*(?:,\\s*(${IDENT})\\s*)?\\)`, 'g');
+
+const isKeyword = (word: string) => KEYWORDS.has(word.toLowerCase());
+
+/** The names `source` uses, each once per kind, owner and member (the first line it appears on). */
+export function extractNameRefs(source: string): NameRef[] {
+  const code = maskXpp(source).code;
+  const refs = new Map<string, NameRef>();
+  const add = (ref: NameRef) => {
+    const key = `${ref.kind}|${ref.owner.toLowerCase()}|${(ref.member ?? '').toLowerCase()}`;
+    if (!refs.has(key)) refs.set(key, ref);
+  };
+
+  // Variables and their declared types; the last declaration of a name wins (scopes are not tracked).
+  const variables = new Map<string, string>();
+  for (const m of code.matchAll(DECLARATION)) {
+    const [, type, name] = m;
+    if (isKeyword(type) || isKeyword(name)) continue;
+    variables.set(name.toLowerCase(), type);
+    add({ kind: 'type', owner: type, line: lineAt(code, m.index), text: type });
+  }
+
+  for (const m of code.matchAll(NEW_CALL)) {
+    add({ kind: 'new', owner: m[1], line: lineAt(code, m.index), text: `new ${m[1]}` });
+  }
+
+  for (const m of code.matchAll(STATIC_REF)) {
+    const [, owner, member, call] = m;
+    if (isKeyword(owner)) continue;
+    add({ kind: call ? 'staticMethod' : 'enumValue', owner, member, line: lineAt(code, m.index), text: `${owner}::${member}` });
+  }
+
+  for (const m of code.matchAll(MEMBER_REF)) {
+    const [, variable, member, call] = m;
+    const type = variables.get(variable.toLowerCase());
+    if (!type) continue;
+    add({ kind: call ? 'method' : 'field', owner: type, member, line: lineAt(code, m.index), text: `${variable}.${member}` });
+  }
+
+  for (const m of code.matchAll(INTRINSIC_CALL)) {
+    const [, fn, element, member] = m;
+    const spec = INTRINSICS[fn.toLowerCase()];
+    if (!spec) continue;
+    const line = lineAt(code, m.index);
+    if (spec.member && member) {
+      add({ kind: spec.member, owner: element, member, elementType: spec.type, line, text: `${fn}(${element}, ${member})` });
+    } else if (!spec.member) {
+      add({ kind: 'element', owner: element, elementType: spec.type, line, text: `${fn}(${element})` });
+    }
+  }
+
+  return [...refs.values()].sort((a, b) => a.line - b.line);
+}

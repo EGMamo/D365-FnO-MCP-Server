@@ -19,6 +19,8 @@ import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
 import { KNOWN_HOSTED_TOOL_NAMES } from './surface.js';
+import { extractNameRefs } from '../xpp/nameRefs.js';
+import { noteFor, refKey, refText, type NameCheckResult, type NameIssue, type NameRefInput, type NameSkip } from '../tools/verifyNames.js';
 import type { LocalTools, MergeFn, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
 
 /** How the gateway answers a tool call: from the local index only, by whoever owns the named object, by merging both sides, or by the hosted server alone. */
@@ -289,6 +291,7 @@ const payloadError = (verdict: PrivatePayloadReason): string => (verdict === 'de
 const PAYLOAD_ARGUMENTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['convert_security_customizations', new Set(['xml'])],
   ['check_xpp_best_practices', new Set(['source'])],
+  ['verify_xpp_names', new Set(['source'])],
 ]);
 
 /** Why a call's arguments must not be sent to the hosted server (custom content or too deep to check), or null. */
@@ -537,6 +540,95 @@ async function runMerge(name: string, args: Record<string, unknown>, ctx: RouteC
   }
 }
 
+const VERIFY_NAMES = 'verify_xpp_names';
+
+/** The bare name of a reference, as the hosted tool takes it: no line, no text, so no code goes upstream. */
+const nameParts = ({ kind, owner, member, elementType }: NameRefInput): NameRefInput => ({
+  kind,
+  owner,
+  ...(member === undefined ? {} : { member }),
+  ...(elementType === undefined ? {} : { elementType }),
+});
+
+function nameCheckOf(result: CallToolResult): NameCheckResult | null {
+  if (result.isError) return null;
+  const item = result.content[0];
+  if (item?.type !== 'text') return null;
+  try {
+    return JSON.parse(item.text) as NameCheckResult;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * verify_xpp_names. The code is read here and never sent anywhere: its names are checked over the local index (the
+ * standard one with the custom one on top, when there is one). Without a standard index, the names the custom index
+ * does not have are sent to the hosted server as bare names (kind, owner, member), under the usual private-name and
+ * allowlist checks; a name either index confirms passes.
+ */
+async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
+  const checked = parseLocally(VERIFY_NAMES, args, ctx);
+  if ('rejected' in checked) return checked.rejected;
+  const { source, references } = checked.parsed as { source?: string; references?: NameRefInput[] };
+  if ((source === undefined) === (references === undefined)) return ctx.local.call(VERIFY_NAMES, checked.parsed);
+  const refs: NameRefInput[] = source !== undefined ? extractNameRefs(source) : references!;
+  await ctx.localIndex.ensureFresh();
+
+  const tools = ctx.layered ?? ctx.local;
+  const local = nameCheckOf(await tools.call(VERIFY_NAMES, { references: refs.map(nameParts) }));
+  if (refs.length === 0 || local === null) return ctx.local.call(VERIFY_NAMES, checked.parsed);
+
+  const byKey = new Map(refs.map((ref) => [refKey(ref), ref]));
+  const placed = <T extends NameIssue | NameSkip>(row: T): T => {
+    const ref = byKey.get(refKey(row));
+    return ref ? { ...row, text: refText(ref), line: ref.line ?? 0 } : row;
+  };
+  const finish = (result: NameCheckResult, warnings: string[] = []): CallToolResult => {
+    const out: NameCheckResult = { ...result, checked: refs.length, missing: result.missing.map(placed), notChecked: result.notChecked.map(placed) };
+    out.verified = out.checked - out.missing.length - out.notChecked.length;
+    out.note = noteFor(out);
+    return withWarnings({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }, warnings);
+  };
+  // With the standard index here, or in local mode, the local answer is the whole answer.
+  if (ctx.layered || isLocalMode(ctx)) return finish(local);
+
+  // Only names whose owner the custom index lacks go out: a missing owner ("no class named X") and the members of a
+  // type it does not have ("type X is not in the index"). A member missing from a custom owner stays a local answer.
+  const ownerMissing = (row: NameIssue) => /^no /.test(row.problem);
+  const unresolvedLocally = (row: NameSkip) => /is not in the index$/.test(row.reason);
+  const askable = [...local.missing.filter(ownerMissing), ...local.notChecked.filter(unresolvedLocally)].filter(
+    (row) => !containsPrivateName([row.owner, row.member ?? ''], ctx.privatePrefixes)
+  );
+  if (askable.length === 0) return finish(local);
+  const askKeys = new Set(askable.map(refKey));
+  const asked = { references: askable.map((row) => nameParts(byKey.get(refKey(row)) ?? row)) };
+  const hosted = guardUpstream(VERIFY_NAMES, asked, ctx, null);
+  let remote: NameCheckResult | null = null;
+  try {
+    remote = nameCheckOf(await hosted.port.callTool(VERIFY_NAMES, asked));
+  } catch {
+    remote = null;
+  }
+  const kept = {
+    missing: local.missing.filter((row) => !askKeys.has(refKey(row))),
+    notChecked: local.notChecked.filter((row) => !askKeys.has(refKey(row))),
+  };
+  if (remote === null) {
+    const unchecked = askable.map((row): NameSkip => ({
+      text: row.text,
+      line: row.line,
+      kind: row.kind,
+      owner: row.owner,
+      ...(row.member === undefined ? {} : { member: row.member }),
+      reason: 'not in the custom index, and the hosted index could not be asked',
+    }));
+    const warnings = hosted.warnings();
+    return finish({ ...local, ...kept, notChecked: [...kept.notChecked, ...unchecked] }, warnings.length > 0 ? warnings : ['hosted unavailable: no answer']);
+  }
+  return finish({ ...local, missing: [...kept.missing, ...remote.missing], notChecked: [...kept.notChecked, ...remote.notChecked] }, hosted.warnings());
+}
+
 /** A forwarded tool answered over the standard index with the custom one on top; nothing is sent upstream. */
 async function runLayered(name: string, args: Record<string, unknown>, layered: LocalTools, ctx: RouteContext): Promise<CallToolResult> {
   let parsed: Record<string, unknown>;
@@ -595,6 +687,7 @@ export async function executeToolCall(
         return ctx.skewedTools.has(name) && payload === null ? await runSkewed(name, args, ctx) : await runMerge(name, args, ctx, payload);
       }
       case 'forward':
+        if (name === VERIFY_NAMES && ctx.local.has(name)) return await runVerifyNames(args, ctx);
         if (ctx.layered?.has(name) && !HOSTED_INDEX_TOOLS.has(name) && !ctx.skewedTools.has(name)) {
           return await runLayered(name, args, ctx.layered, ctx);
         }

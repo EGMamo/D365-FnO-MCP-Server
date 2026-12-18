@@ -487,6 +487,12 @@
         "source"
       ]
     },
+    "verify_xpp_names": {
+      "input": [
+        "references",
+        "source"
+      ]
+    },
     "write_table_extension": {
       "input": [
         "extensionName*",
@@ -530,7 +536,8 @@
     "search_docs",
     "search_labels",
     "search_labels_fts",
-    "search_symbols"
+    "search_symbols",
+    "verify_xpp_names"
   ],
   "gateway": [
     "analyze_batch_class",
@@ -599,6 +606,7 @@
     "search_release_plans",
     "search_symbols",
     "search_trace",
+    "verify_xpp_names",
     "write_table_extension"
   ]
 }

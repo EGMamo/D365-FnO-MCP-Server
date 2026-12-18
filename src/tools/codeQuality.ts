@@ -17,6 +17,8 @@ import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
 import { prepareCached } from '../indexer/db.js';
 import { jsonText } from './result.js';
+import { verifyNameRefs, verifyXppNames } from './verifyNames.js';
+import { NAME_REF_KINDS } from '../xpp/nameRefs.js';
 import { methodsWithSource, methodSourceCapability, objectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
 
 /** AOT element types that carry X++ method source, in the order a lookup without a type tries them. */
@@ -624,7 +626,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
   server.tool(
     'check_xpp_best_practices',
     'Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. ' +
-      '17 rules adapted from Microsoft Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops, select forupdate and firstonly, empty catch-all, TODOs and more (see rules). ' +
+      '17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). ' +
       'Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.',
     {
       objectName: z.string().min(1).optional().describe('Indexed element name.'),
@@ -636,6 +638,36 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     },
     READ_ONLY_TOOL,
     async (args) => checkBestPractices(db, args)
+  );
+
+  server.tool(
+    'verify_xpp_names',
+    'Check draft X++ before showing it: lists types, Class::method, Enum::Value, fields and methods not in the index, ' +
+      'with the closest real names.',
+    {
+      source: z.string().min(1).max(200_000).optional().describe('X++ code: methods or a whole class.'),
+      references: z
+        .array(
+          z.object({
+            kind: z.enum(NAME_REF_KINDS),
+            owner: z.string().min(1).max(200),
+            member: z.string().min(1).max(200).optional(),
+            elementType: z.string().min(1).max(50).optional(),
+          })
+        )
+        .min(1)
+        .max(500)
+        .optional()
+        .describe('Names instead of source, e.g. {kind:"method", owner:"SalesTable", member:"insert"}.'),
+    },
+    READ_ONLY_TOOL,
+    async ({ source, references }) => {
+      if ((source === undefined) === (references === undefined)) {
+        return { content: [{ type: 'text' as const, text: 'Pass either source or references.' }], isError: true };
+      }
+      const result = source !== undefined ? verifyXppNames(db, source) : verifyNameRefs(db, references!);
+      return { content: [{ type: 'text' as const, text: jsonText(result) }] };
+    }
   );
 
   server.tool(

@@ -1,0 +1,73 @@
+[
+  {
+    "args": {
+      "source": "void run(GoldCustAccount _account)\n{\n    GoldCustTable cust = GoldCustTable::find(_account);\n    GoldCustTable::findByName(_account);\n    cust.CreditLimt = 0;\n    if (cust.Status == GoldCustStatus::Blocked) { cust.validateWrite(); }\n}"
+    },
+    "content": [
+      {
+        "checked": 8,
+        "verified": 6,
+        "missing": [
+          {
+            "text": "GoldCustTable::findByName",
+            "line": 4,
+            "kind": "staticMethod",
+            "owner": "GoldCustTable",
+            "member": "findByName",
+            "problem": "table GoldCustTable has no method findByName",
+            "closest": []
+          },
+          {
+            "text": "cust.CreditLimt",
+            "line": 5,
+            "kind": "field",
+            "owner": "GoldCustTable",
+            "member": "CreditLimt",
+            "problem": "table GoldCustTable has no field CreditLimt",
+            "closest": [
+              "CreditLimit"
+            ]
+          }
+        ],
+        "notChecked": [],
+        "note": "Replace each missing name with one the index has (the closest are listed) or confirm it with search_symbols \"Object.member\"; do not present code that uses a missing name."
+      }
+    ]
+  },
+  {
+    "args": {
+      "references": [
+        {
+          "kind": "method",
+          "owner": "GoldCustTable",
+          "member": "insert"
+        },
+        {
+          "kind": "type",
+          "owner": "GoldCustTabel"
+        }
+      ]
+    },
+    "content": [
+      {
+        "checked": 2,
+        "verified": 1,
+        "missing": [
+          {
+            "text": "GoldCustTabel",
+            "kind": "type",
+            "owner": "GoldCustTabel",
+            "problem": "no type named GoldCustTabel",
+            "closest": [
+              "GoldCustTable",
+              "GoldCustTrans",
+              "GoldCustStatus"
+            ]
+          }
+        ],
+        "notChecked": [],
+        "note": "Replace each missing name with one the index has (the closest are listed) or confirm it with search_symbols \"Object.member\"; do not present code that uses a missing name."
+      }
+    ]
+  }
+]
