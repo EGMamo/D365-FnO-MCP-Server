@@ -9,6 +9,7 @@ import { createReleasePlanSchema } from './releasePlans.js';
 import { createDocsSchema } from './docs.js';
 import { createBpSchema } from './bpFindings.js';
 import { searchGlossary } from './glossary.js';
+import { closestMemberNames } from './memberHints.js';
 import { fuzzyNameMatches } from './fuzzyNames.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
@@ -1408,6 +1409,9 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
     const named = searchObjectsNamed(db, query, type, limit);
     const members = searchDotted(db, dotted, type, limit - named.length);
     if (named.length + members.length > 0) return [...named, ...members];
+    // The object exists but has no such member (often a name a model made up): its closest members instead.
+    const similar = searchSimilarMembers(db, dotted, type, limit);
+    if (similar.length > 0) return similar;
   }
   // Sanitize query for FTS5: a quoted phrase with internal quotes doubled, as a prefix.
   const ftsQuery = `"${query.replace(/"/g, '""')}"*`;
@@ -1463,6 +1467,30 @@ function searchFuzzy(db: Database, query: string, type: string | undefined, limi
     if (!row) return [];
     return [m.distance === undefined ? { ...row, fuzzy: m.kind } : { ...row, fuzzy: m.kind, distance: m.distance }];
   });
+}
+
+/**
+ * For a dotted query whose object exists but has no member of that name: the object's closest fields and methods,
+ * each row marked `memberMatch: 'similar'`. Prefix queries (`Cust*.x`) get none.
+ */
+function searchSimilarMembers(db: Database, query: DottedQuery, type: string | undefined, limit: number) {
+  if (query.objectPrefix || query.memberPrefix || limit <= 0) return [];
+  const objects = prepareCached(
+    db,
+    `SELECT name, type, package, id FROM ax_objects WHERE name = ? COLLATE NOCASE${type ? ' AND type = ?' : ''} ORDER BY id LIMIT 5`
+  ).all(...(type ? [query.object, type] : [query.object])) as { name: string; type: string; package: string; id: number }[];
+  const rows: Array<{ name: string; type: string; package: string; id: number; member: string; memberType: string; memberMatch: string }> = [];
+  for (const object of objects) {
+    const members = prepareCached(
+      db,
+      `SELECT name, 'Field' AS kind FROM ax_fields WHERE object_id = ? UNION ALL SELECT name, 'Method' AS kind FROM ax_methods WHERE object_id = ?`
+    ).all(object.id, object.id) as { name: string; kind: string }[];
+    const kinds = new Map(members.map((m) => [m.name, m.kind]));
+    for (const member of closestMemberNames([...kinds.keys()], query.member, Math.min(5, limit))) {
+      rows.push({ ...object, member, memberType: kinds.get(member) ?? 'Method', memberMatch: 'similar' });
+    }
+  }
+  return rows.slice(0, limit);
 }
 
 /** `Object.member` with an optional trailing `*` on either part (`Cust*.ins*`, `CustTable.*`). */

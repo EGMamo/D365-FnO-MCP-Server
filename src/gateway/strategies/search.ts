@@ -2,6 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as dbUtils from '../../indexer/db.js';
 import type { Database } from '../../indexer/db.js';
 import { explainSearchHits } from '../../tools/impact.js';
+import { NO_SYMBOL_HINT, withoutMissHint } from '../../tools/missHints.js';
 import { objectRanks } from '../../indexer/objectRank.js';
 import {
   dedupeBy,
@@ -111,7 +112,9 @@ const searchSymbols: MergeFn = async (args, ctx, raw) => {
 
   const merged = dedupeBy([...tag(localHits, 'local'), ...tag(rows, 'hosted')], objectKey);
   const hits = rankSearchHits(query, merged).slice(0, limit);
-  return jsonResult(explain ? addLocalScores(ctx.localIndex.db, localHits, addExplanations(query, hits)) : hits, extras, hosted.warnings);
+  // The hosted side's "no match" hint is wrong once a local hit is in the list.
+  const kept = withoutMissHint(extras, NO_SYMBOL_HINT, hits.length === 0);
+  return jsonResult(explain ? addLocalScores(ctx.localIndex.db, localHits, addExplanations(query, hits)) : hits, kept, hosted.warnings);
 };
 
 /**

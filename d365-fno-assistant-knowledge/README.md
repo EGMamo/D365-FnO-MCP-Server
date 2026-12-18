@@ -48,6 +48,8 @@ concerns one topic.
 | `resources/24-form-patterns-ui-layout.md` | Web client logical/physical split, selecting form patterns and subpatterns, ArrangeMethod/ColumnsMode/sizing, pattern property ownership |
 | `resources/25-arrival-journals-to-product-receipts.md` | Batch-posting arrival journals, then product receipts per PO with the journal's packing slip id; registered-quantity and idempotency gotchas (API names to verify) |
 | `resources/26-sales-orders-from-excel.md` | Creating sales orders from an uploaded Excel file: Data management import first, then staging, EPPlus reading, SalesTable/SalesLine creation and idempotency (API names to verify) |
+| `resources/27-business-area-primary-objects.md` | Primary table per business area (vendor, customer, ledger, purchase, sales, inventory) and the look-alike tables to avoid |
+| `resources/28-create-sales-order-in-code.md` | One sales order header in X++: number sequence, initFromCustTable, ShippingDateRequested, DeliveryPostalAddress, insert rules, names models invent |
 
 ## Query patterns
 

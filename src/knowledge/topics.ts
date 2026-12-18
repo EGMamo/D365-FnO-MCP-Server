@@ -36,6 +36,8 @@ const topicHeaderSchema = z
     filter: z.object({ exclude: z.array(rowPattern).min(1) }).strict().optional(),
     rank: z.object({ prefer: z.array(rowPattern).min(1) }).strict().optional(),
     note: z.string().min(1).max(400).optional(),
+    /** Standard methods (Object.method) that do the topic's job; get_task_guidance lists them to read first. */
+    reference: z.array(z.string().regex(/^[A-Za-z_]\w*\.[A-Za-z_]\w*$/, 'Use Object.method.')).min(1).max(8).optional(),
   })
   .strict();
 
