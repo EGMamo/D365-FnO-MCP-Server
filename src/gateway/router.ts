@@ -95,7 +95,7 @@ const OWNER_LOOKUPS: ReadonlyMap<string, OwnerLookup> = new Map<string, OwnerLoo
   ['get_query_datasources', byName('queryName', ['Query'])],
   ['get_data_entity_details', byName('entityName', ['DataEntity'])],
   ['get_entity_relationships', byName('entity', ['DataEntity'])],
-  ['get_method_signature', byName('className', ['Class', 'Table'])],
+  ['get_method_signature', byName('className', ['Class', 'Table', 'View', 'Map'])],
   ['get_method_source', byNameAndType('objectName', 'objectType', CODE_TYPES)],
   ['get_element_xml', byNameAndType('name', 'type', [])],
   ['get_security_object', securityObject],
@@ -205,7 +205,7 @@ interface MemberPair {
   forbidden?: readonly string[];
 }
 const MEMBER_PAIRS: ReadonlyMap<string, MemberPair> = new Map<string, MemberPair>([
-  ['get_method_signature', { owner: 'className', member: 'methodName', kind: 'method', type: { anyOf: ['Class', 'Table'] } }],
+  ['get_method_signature', { owner: 'className', member: 'methodName', kind: 'method', type: { anyOf: ['Class', 'Table', 'View', 'Map'] } }],
   ['get_method_source', { owner: 'objectName', member: 'methodName', kind: 'method', type: { key: 'objectType' }, forbidden: ['owner'] }],
   ['find_usages', { owner: 'name', member: 'method', kind: 'method', type: { key: 'type' } }],
   ['find_field_access', { owner: 'table', member: 'field', kind: 'field', type: { fixed: 'Table' } }],

@@ -4,7 +4,7 @@ import * as dbUtils from './db.js';
 import * as trigram from './trigram.js';
 import * as methodSource from './methodSource.js';
 import * as objectRank from './objectRank.js';
-import { parseLabelFile, LABEL_REF_TYPES, type ParsedObject } from './parseFile.js';
+import { parseLabelFile, LABEL_REF_TYPES, SIGNATURE_TYPES, type ParsedObject } from './parseFile.js';
 import { createParsePool, type ParseJob, type ParseOutcome } from './parsePool.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { getUsageSnapshotStatus } from './xrefUsage.js';
@@ -197,6 +197,9 @@ export async function buildIndex(
   // And one that predates label references re-reads every object with methods, once.
   const builtLabelRefs = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.labelRefsVersion) ?? 0);
   const rereadLabelRefs = builtLabelRefs < dbUtils.LABEL_REFS_VERSION;
+  // And one from before the current method signature extraction re-reads every type with signatures, once.
+  const builtMethods = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.methodsVersion) ?? 0);
+  const rereadMethods = builtMethods < dbUtils.METHODS_VERSION;
   // And one without method source rows re-reads every element with code, once (src/indexer/methodSource.ts).
   const methodSourceReady =
     dbUtils.getMeta(db, dbUtils.META_KEYS.methodSourceVersion) === String(methodSource.METHOD_SOURCE_VERSION);
@@ -242,10 +245,15 @@ export async function buildIndex(
     }
   }
 
-  const recordFailure = (file: ScannedFile, err: unknown) => {
+  const recordFailure = (file: ScannedFile, err: unknown, existing?: dbUtils.ExistingObjectRow) => {
     stats.errors++;
     stats.errorsByType[file.type] = (stats.errorsByType[file.type] ?? 0) + 1;
     logger.error('Failed to index file', { filePath: file.filePath, message: String(err) });
+    // A signature re-read that failed keeps the old rows; clear the row's mtime so the next run reads it again,
+    // although METHODS_VERSION is recorded at the end of this one.
+    if (rereadMethods && existing && SIGNATURE_TYPES.has(file.type)) {
+      db.prepare(`UPDATE ax_objects SET file_mtime = -1 WHERE id = ?`).run(existing.id);
+    }
   };
 
   const writeObject = (file: ScannedFile, existing: dbUtils.ExistingObjectRow | undefined, content: string | undefined, parsed: ParsedObject) => {
@@ -314,7 +322,7 @@ export async function buildIndex(
         else stats.updated++;
       }
     } catch (err) {
-      recordFailure(file, err);
+      recordFailure(file, err, existing);
     }
     if (++batchFiles >= INDEX_BATCH_FILES) commitBatch();
   };
@@ -403,6 +411,7 @@ export async function buildIndex(
             (rereadRelations && RELATION_SOURCE_TYPES.has(file.type)) ||
             (rereadExtensions && file.type === 'Class') ||
             (rereadLabelRefs && LABEL_REF_TYPES.has(file.type)) ||
+            (rereadMethods && SIGNATURE_TYPES.has(file.type)) ||
             (rereadMethodSource && methodSource.isSourceType(file.type));
           if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime && sameSize(existing.file_size, file.size)) {
             stats.skipped++;
@@ -436,6 +445,8 @@ export async function buildIndex(
   // Overlap, not raw scan size: a disjoint tree of similar size must not be
   // treated as covering the existing index.
   const overlapCount = dbUtils.countObjectsWithPaths(preScanObjectPaths, seenObjectFiles);
+  // Whether every object left in the index was seen by this scan (prune ran), so a version re-read reached them all.
+  let scanCoversIndex = false;
   const bypassMagnitudeGuard = process.env.D365_BYPASS_PRUNE_GUARD === '1';
   if (stats.total === 0) {
     logger.warn('Skipping prune: no files were scanned', { packagesDir });
@@ -457,6 +468,7 @@ export async function buildIndex(
     );
   } else {
     const pruned = dbUtils.prune(db, seenObjectFiles, seenLabelFiles);
+    scanCoversIndex = true;
     stats.deleted = pruned.objects;
     if (pruned.objects > 0 || pruned.labels > 0 || pruned.xrefs > 0) {
       logger.info('Pruned stale index entries', { ...pruned });
@@ -511,7 +523,8 @@ export async function buildIndex(
   }
 
   stats.durationMs = Date.now() - startTime;
-  recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs);
+  // A partial scan left objects this run did not re-read: keep the signature re-read pending for the next run.
+  recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs, !rereadMethods || scanCoversIndex);
   dbUtils.recordIndexCounts(db);
   logger.info('Indexing complete', { ...stats });
 
@@ -534,7 +547,7 @@ export async function buildIndex(
  * directory is stored as a basename plus a short hash: the full path names the
  * build user's profile folder and every reader of the index can see meta.
  */
-function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number): void {
+function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, methodsDone: boolean): void {
   const resolved = path.resolve(packagesDir);
   const normalized = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
   const hash = createHash('sha256').update(normalized).digest('hex').slice(0, 16);
@@ -557,6 +570,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     dbUtils.setMeta(db, dbUtils.META_KEYS.relationsVersion, String(dbUtils.RELATIONS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.extensionsVersion, String(dbUtils.EXTENSIONS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.labelRefsVersion, String(dbUtils.LABEL_REFS_VERSION));
+    if (methodsDone) dbUtils.setMeta(db, dbUtils.META_KEYS.methodsVersion, String(dbUtils.METHODS_VERSION));
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');

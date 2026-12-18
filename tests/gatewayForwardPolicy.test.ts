@@ -112,6 +112,9 @@ beforeAll(async () => {
     ['AxClass', 'SampleClass', fixture('AxClassSample.xml')],
     ['AxTable', 'SampleTable', fixture('AxTableSample.xml')],
     ['AxClass', 'SampleOtherClass', CLASS_WITHOUT_RUN],
+    // A standard view declaring describe and a standard map declaring initFrom.
+    ['AxView', 'SampleView', `<AxView><Name>SampleView</Name><SourceCode><Methods><Method><Name>describe</Name><Source><![CDATA[\npublic str describe()\n{\n    return '';\n}\n]]></Source></Method></Methods></SourceCode></AxView>`],
+    ['AxMap', 'SampleMap', `<AxMap><Name>SampleMap</Name><SourceCode><Methods><Method><Name>initFrom</Name><Source><![CDATA[\npublic void initFrom()\n{\n}\n]]></Source></Method></Methods></SourceCode></AxMap>`],
     // A standard class that shares its name with the standard table SampleTable: an untyped owner is ambiguous.
     ['AxClass', 'SampleTable', CLASS_WITHOUT_RUN.replace(/SampleOtherClass/g, 'SampleTable')],
     // ...and with a standard form, as in D365 (CustTable is a table and a form): the form declares only the data
@@ -350,6 +353,8 @@ describe('allowlist: explicit owner/member pairs proven by the standard index', 
     ['get_method_signature', { className: 'SampleClass', methodName: 'run' }],
     // get_method_signature reads a class, then a table: a standard method of either one passes.
     ['get_method_signature', { className: 'SampleTable', methodName: 'find' }],
+    ['get_method_signature', { className: 'SampleView', methodName: 'describe' }],
+    ['get_method_signature', { className: 'SampleMap', methodName: 'initFrom' }],
     ['get_method_source', { objectName: 'SampleClass', methodName: 'buildMessage' }],
     ['get_method_source', { objectName: 'SampleTable', methodName: 'find', objectType: 'Table' }],
     ['find_usages', { name: 'SampleClass', method: 'run' }],
@@ -367,6 +372,8 @@ describe('allowlist: explicit owner/member pairs proven by the standard index', 
   it.each([
     ['a private member of a standard class', 'get_method_signature', { className: 'SampleClass', methodName: `${CUSTOM}Method` }],
     ['a standard member of another standard class', 'get_method_signature', { className: 'SampleOtherClass', methodName: 'run' }],
+    ['a private member of a standard view', 'get_method_signature', { className: 'SampleView', methodName: `${CUSTOM}Method` }],
+    ['a view method asked on a standard map', 'get_method_signature', { className: 'SampleMap', methodName: 'describe' }],
     ['a standard member of another owner', 'find_usages', { name: 'SampleOtherClass', method: 'buildMessage' }],
     ['a field of another table', 'find_field_access', { table: 'SampleStandardTable', field: 'Amount' }],
     ['a method named as a field', 'find_field_access', { table: 'SampleTable', field: 'find' }],

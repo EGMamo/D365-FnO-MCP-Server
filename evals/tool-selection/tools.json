@@ -173,7 +173,7 @@
   },
   {
     "name": "get_method_signature",
-    "description": "Signature of a class or table method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.",
+    "description": "Signature of a class, table, view or map method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.",
     "inputSchema": {
       "type": "object",
       "properties": {

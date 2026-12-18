@@ -136,8 +136,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Method signatures whose parameter defaults call a method (`container _roles = conNull()`,
-  `SalesParameters::find().OrderType`) were stored as `void` with no parameters; they are parsed in full now
-  (re-index to pick it up).
+  `SalesParameters::find().OrderType`) were stored as `void` with no parameters; they are parsed in full now.
+  The next `index` run re-reads every class, table, view and map once to pick it up (`methods_version` in
+  `ax_meta`).
+- View and map methods were never stored as signatures, so `get_method_signature` and dotted `search_symbols`
+  (`MyView.method`) did not find them; they are indexed now, and `get_method_signature` reads them (routed and
+  allowlisted by the gateway as Class, Table, View, Map).
 
 - Minimal deployments no longer create unused private DNS zones, and the post-deploy secret seeding step leaves
   public Key Vault access enabled when the deployed profile has no private networking. The deploy script supports
