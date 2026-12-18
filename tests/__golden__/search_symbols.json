@@ -203,7 +203,8 @@
       "query": "NoSuchThing"
     },
     "content": [
-      []
+      [],
+      "No object, member or glossary term matches. Search one AOT name or part of it (SalesTable, SalesTable.Delivery*), or map plain business words with resolve_business_term. Do not use a name this search did not return."
     ]
   },
   {
@@ -396,6 +397,24 @@
           "member": "AccountNum",
           "memberType": "Field",
           "memberMatch": "prefix"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "GoldCustTable.validateWirte"
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustTable",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "validateWrite",
+          "memberType": "Method",
+          "memberMatch": "similar"
         }
       ]
     ]

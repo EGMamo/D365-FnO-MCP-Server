@@ -121,6 +121,27 @@ describe('parseXppMethods', () => {
       { name: '_b', type: 'int' },
     ]);
   });
+
+  it('reads parameters whose default values call methods', () => {
+    const methods = parser.parseXppMethods(`
+      public DirPartyPostalAddressView createOrUpdatePostalAddress(DirPartyPostalAddressView _partyPostalAddressView, container _roles = conNull(), ValidTimeStateUpdate _validTimeStateUpdate = ValidTimeStateUpdate::CreateNewTimePeriod)
+      {
+          return _partyPostalAddressView;
+      }
+
+      void initValue(SalesType _salesType = SalesParameters::find().OrderType)
+      {
+      }
+    `);
+    expect(methods.map((m) => m.name)).toEqual(['createOrUpdatePostalAddress', 'initValue']);
+    expect(methods[0]).toMatchObject({ returnType: 'DirPartyPostalAddressView', accessModifier: 'public' });
+    expect(methods[0].params).toEqual([
+      { name: '_partyPostalAddressView', type: 'DirPartyPostalAddressView' },
+      { name: '_roles', type: 'container' },
+      { name: '_validTimeStateUpdate', type: 'ValidTimeStateUpdate' },
+    ]);
+    expect(methods[1].params).toEqual([{ name: '_salesType', type: 'SalesType' }]);
+  });
 });
 
 describe('parseAxEnum', () => {

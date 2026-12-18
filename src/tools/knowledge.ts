@@ -203,7 +203,7 @@ export function registerTaskGuidanceTool(
   server.tool(
     'get_task_guidance',
     `Match a whole D365 F&O development request against the knowledge base before planning it. ${TASK_GUIDANCE_HINT} ` +
-      'Read the returned topics with their d365kb:// URIs. For parts listed under "uncovered", rely on the index tools only and say the knowledge base has no guidance for them.',
+      'Read the returned topics (d365kb:// URIs) and follow nextSteps before presenting code; for parts under "uncovered" use the index tools only and say the knowledge base has no guidance.',
     {
       task: z
         .string()

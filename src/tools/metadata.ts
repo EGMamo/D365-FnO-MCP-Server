@@ -13,6 +13,7 @@ import { analyzeImpact, explainSearchHits } from './impact.js';
 import { findExtensions } from '../indexer/extensionPoints.js';
 import { jsonText } from './result.js';
 import { objectRanks } from '../indexer/objectRank.js';
+import { closestMemberNames } from '../indexer/memberHints.js';
 
 /** Every object type the indexer stores, for tools that accept any indexed type. */
 const INDEXED_OBJECT_TYPES = [
@@ -66,6 +67,18 @@ export interface MetadataToolOptions {
   artifact?: ArtifactDescription | null;
 }
 
+/** Said after an empty search_symbols result, so a model has a next step instead of guessing a name. */
+const NO_SYMBOL_HINT =
+  'No object, member or glossary term matches. Search one AOT name or part of it (SalesTable, SalesTable.Delivery*), ' +
+  'or map plain business words with resolve_business_term. Do not use a name this search did not return.';
+
+/** Said after an empty find_usages result on an index without a compiler usage snapshot. */
+const NO_XREF_HINT =
+  'No compiler usage snapshot is imported, so an empty list says nothing about callers. Find callers by text with search_code instead.';
+
+/** Element types whose methods get_method_signature reads, in the order a name is looked up. */
+const SIGNATURE_TYPES = ['Class', 'Table', 'Map', 'View'];
+
 export function registerMetadataTools(server: McpServer, db: Database, options: MetadataToolOptions = {}) {
   server.tool(
     'get_usage_snapshot_status',
@@ -115,7 +128,9 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
         });
         return { content: [{ type: 'text', text: jsonText(scored) }] };
       }
-      return { content: [{ type: 'text', text: jsonText(results) }] };
+      const content = [{ type: 'text' as const, text: jsonText(results) }];
+      if (results.length === 0) content.push({ type: 'text' as const, text: NO_SYMBOL_HINT });
+      return { content };
     }
   );
 
@@ -148,15 +163,22 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 
   server.tool(
     'get_method_signature',
-    'Signature of one method of an indexed class: return type, parameters, static/abstract and access modifier. For the method body, or a table or form method, use get_method_source.',
+    'Signature of a class, table, map or view method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.',
     { className: z.string(), methodName: z.string() },
     READ_ONLY_TOOL,
     async ({ className, methodName }) => {
-      const obj = dbUtils.getObjectByName(db, className, 'Class');
-      if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Class', className, 'Class') }] };
+      const obj = SIGNATURE_TYPES.reduce<ReturnType<typeof dbUtils.getObjectByName>>(
+        (found, type) => found ?? dbUtils.getObjectByName(db, className, type),
+        null
+      );
+      if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Class or table', className, 'Class') }] };
       const method = obj.methods.find((m) => m.name === methodName) ??
         obj.methods.find((m) => m.name.toLowerCase() === methodName.toLowerCase());
-      if (!method) return { content: [{ type: 'text', text: `Method ${methodName} not found in ${className}.` }] };
+      if (!method) {
+        const closest = closestMemberNames(obj.methods.map((m) => m.name), methodName);
+        const hint = closest.length ? ` Closest: ${closest.join(', ')}.` : ' Omit methodName in get_method_source to list its methods.';
+        return { content: [{ type: 'text', text: `Method ${methodName} not found in ${obj.type} ${obj.name}.${hint}` }] };
+      }
       return { content: [{ type: 'text', text: jsonText(method) }] };
     }
   );
@@ -234,7 +256,12 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     READ_ONLY_TOOL,
     async ({ name, type, method, limit }) => {
       const usages = findUsageRefs(db, name, type, method, limit);
-      return { content: [{ type: 'text', text: jsonText(usages) }] };
+      const content = [{ type: 'text' as const, text: jsonText(usages) }];
+      if (Array.isArray(usages) && usages.length === 0) {
+        const status = getUsageSnapshotStatus(db) as { status?: string };
+        if (status.status !== 'imported') content.push({ type: 'text' as const, text: NO_XREF_HINT });
+      }
+      return { content };
     }
   );
 
