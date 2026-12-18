@@ -36,6 +36,8 @@ export interface NameRef {
   line: number;
   /** The text as written, e.g. `custTable.AccountNum` or `SalesTable::find`. */
   text: string;
+  /** The owner is a class or interface the code itself declares (a new class is not in the index yet). */
+  declaredHere?: true;
 }
 
 /** X++ keywords and primitive types: never AOT names. Compared in lower case. */
@@ -59,7 +61,13 @@ export const KERNEL_TYPES = new Set(
     'formcontrol formbuildcontrol formdesign global image info infolog io list listenumerator listiterator map mapenumerator mapiterator ' +
     'object query querybuilddatasource querybuildfieldlist querybuildlink querybuildrange querybuilddynalink queryrun queryfilter ' +
     'recordinsertlist recordsortedlist resultset session set setenumerator setiterator sqlstatementexecutepermission statement struct ' +
-    'textbuffer textio timezone treenode userconnection xapplication xclassfactory xglobal xinfo xrecord xsession xversioncontrol'
+    'textbuffer textio timezone treenode userconnection xapplication xclassfactory xglobal xinfo xrecord xsession xversioncontrol ' +
+    // Event handler arguments and system enums the generators and common code use.
+    'xppprepostargs dataeventargs dataeventtype validateeventargs validatefieldvalueeventargs formeventtype formeventargs ' +
+    'formdatasourceeventtype formcontroleventtype formcontroleventargs types tablegroupall ' +
+    'formstringcontrol formintcontrol formint64control formrealcontrol formdatecontrol formdatetimecontrol formcheckboxcontrol ' +
+    'formcomboboxcontrol formbuttoncontrol formcommandbuttoncontrol formmenubuttoncontrol formgroupcontrol formtabpagecontrol ' +
+    'formgridcontrol formreferencegroupcontrol formsegmentedentrycontrol formdataobject formobjectset'
   ).split(/\s+/)
 );
 
@@ -98,26 +106,77 @@ const DECLARATION = new RegExp(`(?<![\\w.:])(${IDENT})(?:\\[\\])?\\s+(${IDENT})\
 const NEW_CALL = new RegExp(`\\bnew\\s+(${IDENT})\\s*\\(`, 'g');
 const STATIC_REF = new RegExp(`(?<![\\w.])(${IDENT})\\s*::\\s*(${IDENT})(\\s*\\()?`, 'g');
 const MEMBER_REF = new RegExp(`(?<![\\w.:])(${IDENT})\\.(${IDENT})(?![\\w.])(\\s*\\()?`, 'g');
+/** `Type name(`: a method signature's return type. A call has no second word before its `(`, and `return f(`,
+ * `new X(` or `void run(` start with a keyword. */
+const SIGNATURE = new RegExp(`(?<![\\w.:])(${IDENT})(?:\\[\\])?\\s+(${IDENT})\\s*\\(`, 'g');
+/** `class X extends Y implements A, B` and `interface X extends A, B`. */
+const TYPE_DECLARATION = new RegExp(
+  `\\b(?:class|interface)\\s+(${IDENT})(?:\\s+extends\\s+(${IDENT}(?:\\s*,\\s*${IDENT})*))?(?:\\s+implements\\s+(${IDENT}(?:\\s*,\\s*${IDENT})*))?`,
+  'g'
+);
+/** The next declarator of `Type a, b, c;`: `, name` followed by `,`, `;` or `=`. */
+const NEXT_DECLARATOR = new RegExp(`\\s*,\\s*(${IDENT})(?:\\[\\])?\\s*(?:=[^,;]*)?(?=[,;])`, 'y');
 const INTRINSIC_CALL = new RegExp(`(?<![\\w.])(${IDENT})\\s*\\(\\s*(${IDENT})\\s*(?:,\\s*(${IDENT})\\s*)?\\)`, 'g');
 
 const isKeyword = (word: string) => KEYWORDS.has(word.toLowerCase());
 
-/** The names `source` uses, each once per kind, owner and member (the first line it appears on). */
+/** Identity of a reference: kind, element type, owner and member, case-insensitive. */
+const identity = (ref: Pick<NameRef, 'kind' | 'owner' | 'member' | 'elementType'>) =>
+  `${ref.kind}|${(ref.elementType ?? '').toLowerCase()}|${ref.owner.toLowerCase()}|${(ref.member ?? '').toLowerCase()}`;
+
+interface Declaration {
+  name: string;
+  type: string;
+  at: number;
+}
+
+/** The names `source` uses, each once per kind, element type, owner and member (the first line it appears on). */
 export function extractNameRefs(source: string): NameRef[] {
   const code = maskXpp(source).code;
   const refs = new Map<string, NameRef>();
   const add = (ref: NameRef) => {
-    const key = `${ref.kind}|${ref.owner.toLowerCase()}|${(ref.member ?? '').toLowerCase()}`;
+    const key = identity(ref);
     if (!refs.has(key)) refs.set(key, ref);
   };
+  const typeRef = (type: string, at: number) => {
+    if (!isKeyword(type)) add({ kind: 'type', owner: type, line: lineAt(code, at), text: type });
+  };
 
-  // Variables and their declared types; the last declaration of a name wins (scopes are not tracked).
-  const variables = new Map<string, string>();
+  // Classes and interfaces the code declares, with their base types and interfaces.
+  const declaredTypes = new Set<string>();
+  for (const m of code.matchAll(TYPE_DECLARATION)) {
+    declaredTypes.add(m[1].toLowerCase());
+    for (const list of [m[2], m[3]]) {
+      if (!list) continue;
+      for (const base of list.split(',')) typeRef(base.trim(), m.index + m[0].indexOf(base.trim()));
+    }
+  }
+
+  // Variables with their declared types and positions; a member access binds to the nearest declaration before it
+  // (scopes are not tracked, so a name declared in two methods takes the one above the access).
+  const declarations: Declaration[] = [];
   for (const m of code.matchAll(DECLARATION)) {
     const [, type, name] = m;
     if (isKeyword(type) || isKeyword(name)) continue;
-    variables.set(name.toLowerCase(), type);
-    add({ kind: 'type', owner: type, line: lineAt(code, m.index), text: type });
+    declarations.push({ name: name.toLowerCase(), type, at: m.index });
+    typeRef(type, m.index);
+    // `Type a, b, c;`: the names after the first share its type. A parameter list (`Type a, Type b`) stops here,
+    // because the next item has two words.
+    NEXT_DECLARATOR.lastIndex = m.index + m[0].length;
+    for (let next = NEXT_DECLARATOR.exec(code); next; next = NEXT_DECLARATOR.exec(code)) {
+      if (!isKeyword(next[1])) declarations.push({ name: next[1].toLowerCase(), type, at: next.index });
+    }
+  }
+  const typeOf = (variable: string, at: number): string | undefined => {
+    let best: Declaration | undefined;
+    for (const d of declarations) if (d.name === variable && d.at < at && (!best || d.at > best.at)) best = d;
+    return best?.type;
+  };
+
+  for (const m of code.matchAll(SIGNATURE)) {
+    const [, type, name] = m;
+    if (isKeyword(type) || isKeyword(name)) continue;
+    typeRef(type, m.index);
   }
 
   for (const m of code.matchAll(NEW_CALL)) {
@@ -132,7 +191,7 @@ export function extractNameRefs(source: string): NameRef[] {
 
   for (const m of code.matchAll(MEMBER_REF)) {
     const [, variable, member, call] = m;
-    const type = variables.get(variable.toLowerCase());
+    const type = typeOf(variable.toLowerCase(), m.index);
     if (!type) continue;
     add({ kind: call ? 'method' : 'field', owner: type, member, line: lineAt(code, m.index), text: `${variable}.${member}` });
   }
@@ -149,5 +208,7 @@ export function extractNameRefs(source: string): NameRef[] {
     }
   }
 
-  return [...refs.values()].sort((a, b) => a.line - b.line);
+  return [...refs.values()]
+    .map((ref) => (declaredTypes.has(ref.owner.toLowerCase()) ? { ...ref, declaredHere: true as const } : ref))
+    .sort((a, b) => a.line - b.line);
 }

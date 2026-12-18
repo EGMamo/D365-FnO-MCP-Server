@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lists the missing ones with the line and the closest real names; kernel types it cannot check are listed apart.
   `get_task_guidance` now ends with "run verify_xpp_names on the draft". In the hybrid gateway the source never
   leaves the machine: only bare names the custom index lacks go to the hosted server, as parts. In the core profile.
+  Types the draft declares itself, kernel types and system fields that depend on a table property are listed as not
+  checked; a `::` call to an instance method is reported.
 - Next steps for plain-language requests, from a trace of GitHub Copilot CLI on the real 10.0.2790.105 index: given
   "create a sales order in code", it made 0 to 4 server calls and wrote the rest from memory, inventing API names in
   every run. `get_task_guidance` now returns `nextSteps` (read the topic, read the standard methods it lists, confirm

@@ -21,6 +21,9 @@ import { verifyNameRefs, verifyXppNames } from './verifyNames.js';
 import { NAME_REF_KINDS } from '../xpp/nameRefs.js';
 import { methodsWithSource, methodSourceCapability, objectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
 
+/** Reference kinds that name an element alone, without a member. */
+const MEMBERLESS_KINDS: ReadonlySet<string> = new Set(['type', 'new', 'element']);
+
 /** AOT element types that carry X++ method source, in the order a lookup without a type tries them. */
 export const CODE_TYPES = ['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map', 'Query'] as const;
 const MAX_INLINE_SOURCE = 500_000;
@@ -648,12 +651,17 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
       source: z.string().min(1).max(200_000).optional().describe('X++ code: methods or a whole class.'),
       references: z
         .array(
-          z.object({
-            kind: z.enum(NAME_REF_KINDS),
-            owner: z.string().min(1).max(200),
-            member: z.string().min(1).max(200).optional(),
-            elementType: z.string().min(1).max(50).optional(),
-          })
+          z
+            .object({
+              kind: z.enum(NAME_REF_KINDS),
+              owner: z.string().min(1).max(200),
+              member: z.string().min(1).max(200).optional(),
+              elementType: z.string().min(1).max(50).optional(),
+            })
+            .refine((ref) => MEMBERLESS_KINDS.has(ref.kind) === (ref.member === undefined), {
+              message: 'member is required for method, staticMethod, field and enumValue, and not allowed otherwise',
+              path: ['member'],
+            })
         )
         .min(1)
         .max(500)

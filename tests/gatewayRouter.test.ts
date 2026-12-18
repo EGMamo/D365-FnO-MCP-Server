@@ -1010,6 +1010,56 @@ void run()
     expect(warningsOf(result)[0]).toMatch(/^hosted unavailable/);
   });
 
+  const hostedCheck = (missing: unknown[] = []): CallToolResult => ({
+    content: [{ type: 'text', text: JSON.stringify({ checked: 0, verified: 0, missing, notChecked: [], note: '' }) }],
+  });
+
+  it('does not trust a hosted answer the result budget cut', async () => {
+    const { ctx, upstream } = setup();
+    upstream.callTool.mockResolvedValue({
+      content: [...hostedCheck().content, { type: 'text', text: JSON.stringify({ truncated: { reason: 'too large' } }) }],
+    });
+    const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source: SOURCE }, ctx)));
+    expect(out.notChecked.map((n: { text: string }) => n.text)).toEqual(expect.arrayContaining(['CustTable', 'custTable.InventedField']));
+    expect(out.notChecked.find((n: { text: string }) => n.text === 'CustTable').reason).toMatch(/hosted index could not be asked/);
+  });
+
+  it('checks more than 500 names in batches, without falling back to the custom index alone', async () => {
+    const { ctx, upstream } = setup();
+    upstream.callTool.mockResolvedValue(hostedCheck());
+    const calls = Array.from({ length: 620 }, (_, i) => `CustTable::m${i}();`).join('\n');
+    const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source: `void run()\n{\n${calls}\n}` }, ctx)));
+    expect(upstream.callTool).toHaveBeenCalledTimes(7);
+    for (const [, sent] of upstream.callTool.mock.calls as [string, { references: unknown[] }][]) expect(sent.references.length).toBeLessThanOrEqual(100);
+    expect(out).toMatchObject({ checked: 620, verified: 620, missing: [] });
+  });
+
+  it('never forwards custom content passed as a name', async () => {
+    const { ctx, upstream } = setup();
+    const result = await executeToolCall('verify_xpp_names', { references: [{ kind: 'type', owner: '<AxClass><Name>X</Name>' }] }, ctx);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(JSON.parse(textOf(result)).notChecked).toHaveLength(1);
+    expect(warningsOf(result).join(' ')).toMatch(/custom content|XML|withheld/i);
+  });
+
+  it('in local mode, reports standard names as unknown rather than invented', async () => {
+    const { ctx, upstream } = setup();
+    Object.assign(upstream, { configured: false });
+    const result = await executeToolCall('verify_xpp_names', { source: SOURCE }, ctx);
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    const out = JSON.parse(textOf(result));
+    expect(out.missing.map((m: { text: string }) => m.text)).toEqual(['helper.runAll']);
+    expect(out.notChecked.find((n: { text: string }) => n.text === 'CustTable').reason).toMatch(/local mode has no standard objects/);
+    expect(warningsOf(result).join(' ')).toMatch(/Local mode indexes only your custom models/);
+  });
+
+  it('rejects a member reference without its member', async () => {
+    const { ctx } = setup();
+    const result = await executeToolCall('verify_xpp_names', { references: [{ kind: 'method', owner: 'CustTable' }] }, ctx);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/member is required/);
+  });
+
   it('answers over the standard index with no hosted call when there is one', async () => {
     const layered = setup().ctx.local;
     const { ctx, upstream } = setup({ layered });
