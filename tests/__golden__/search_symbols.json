@@ -204,7 +204,7 @@
     },
     "content": [
       [],
-      "No object, member or glossary term matches. Search one AOT name or part of it (SalesTable, SalesTable.Delivery*), or map plain business words with resolve_business_term. Do not use a name this search did not return."
+      "No object, member or glossary term matches. Search one AOT name or part of it (SalesTable, SalesTable.Delivery*), or one plain business word, which the glossary maps to objects. Do not use a name this search did not return."
     ]
   },
   {
@@ -417,6 +417,39 @@
           "memberMatch": "similar"
         }
       ]
+    ]
+  },
+  {
+    "args": {
+      "query": "GoldCustTable.validateWirte",
+      "explain": true
+    },
+    "content": [
+      [
+        {
+          "name": "GoldCustTable",
+          "type": "Table",
+          "package": "GoldenApp",
+          "id": "<volatile>",
+          "member": "validateWrite",
+          "memberType": "Method",
+          "memberMatch": "similar",
+          "match": "similar",
+          "explanation": "Dotted query \"GoldCustTable.validateWirte\": Table GoldCustTable has no such member; its method validateWrite is the closest name. Check it is the one you meant.",
+          "score": 2.807,
+          "why": "6 declared references, 0 compiled usages"
+        }
+      ]
+    ]
+  },
+  {
+    "args": {
+      "query": "NoSuchThing",
+      "explain": true
+    },
+    "content": [
+      [],
+      "No object, member or glossary term matches. Search one AOT name or part of it (SalesTable, SalesTable.Delivery*), or one plain business word, which the glossary maps to objects. Do not use a name this search did not return."
     ]
   }
 ]

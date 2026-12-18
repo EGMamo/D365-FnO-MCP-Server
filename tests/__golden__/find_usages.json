@@ -5,7 +5,7 @@
     },
     "content": [
       [],
-      "No compiler usage snapshot is imported, so an empty list says nothing about callers. Find callers by text with search_code instead."
+      "No compiler usage snapshot is imported, so an empty list says nothing about callers. Use find_references for declared references, or search_code (where listed) for callers by text."
     ]
   },
   {
@@ -15,7 +15,7 @@
     },
     "content": [
       [],
-      "No compiler usage snapshot is imported, so an empty list says nothing about callers. Find callers by text with search_code instead."
+      "No compiler usage snapshot is imported, so an empty list says nothing about callers. Use find_references for declared references, or search_code (where listed) for callers by text."
     ]
   }
 ]

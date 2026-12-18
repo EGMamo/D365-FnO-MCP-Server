@@ -118,7 +118,9 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
           const rank = ranks.get(String(row.id));
           return rank ? { ...row, score: rank.score, why: rank.why } : row;
         });
-        return { content: [{ type: 'text', text: jsonText(scored) }] };
+        const content = [{ type: 'text' as const, text: jsonText(scored) }];
+        if (results.length === 0) content.push({ type: 'text' as const, text: NO_SYMBOL_HINT });
+        return { content };
       }
       const content = [{ type: 'text' as const, text: jsonText(results) }];
       if (results.length === 0) content.push({ type: 'text' as const, text: NO_SYMBOL_HINT });

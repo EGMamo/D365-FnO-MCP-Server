@@ -230,7 +230,7 @@ export class KnowledgeFilter {
         ...(ranked.some(({ topic }) => topic.header.reference)
           ? ['Read the methods listed under read with get_method_source: they are standard code doing this job; follow their call order.']
           : []),
-        ...(uncovered.length > 0 ? ['For the parts under uncovered, find the objects with search_symbols and search_code (a standard caller is the best template).'] : []),
+        ...(uncovered.length > 0 ? ['For the parts under uncovered, find the objects with search_symbols and read a standard caller with get_method_source (the best template).'] : []),
         VERIFY_NAMES_STEP,
       ],
     };
