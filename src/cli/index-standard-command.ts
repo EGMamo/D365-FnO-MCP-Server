@@ -75,6 +75,38 @@ function removeDbFiles(file: string): void {
   for (const suffix of ['', '-wal', '-shm', '-journal']) fs.rmSync(`${file}${suffix}`, { force: true });
 }
 
+/**
+ * Takes `<db>.lock` for this process, so two runs for the same index (the default path is shared by every
+ * repository of the user) never build into, or delete, each other's staging file. A lock whose process is gone is
+ * taken over. Returns the release function.
+ */
+export function lockStandardIndex(dbPath: string): () => void {
+  const lockFile = `${dbPath}.lock`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(lockFile, String(process.pid), { flag: 'wx' });
+      return () => fs.rmSync(lockFile, { force: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      const owner = Number(fs.readFileSync(lockFile, 'utf8').trim());
+      if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) {
+        throw new Error(`Another index-standard run (process ${owner}) is building ${dbPath}; wait for it, or pass another --db-path.`);
+      }
+      fs.rmSync(lockFile, { force: true });
+    }
+  }
+  throw new Error(`Cannot take ${lockFile}; remove it if no index-standard run is going.`);
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 interface ExistingIndex {
   kind: string | null;
   packagesHash: string | null;
@@ -146,78 +178,100 @@ export async function indexStandardCommand(raw: IndexStandardOptions, env: NodeJ
     if (custom && custom !== ':memory:' && path.resolve(custom) === dbPath) {
       throw new Error(`--db-path is the custom-code local index (D365_LOCAL_INDEX_DB_PATH); the two are never mixed.`);
     }
-    const { packagesDirHash, buildIndex, getIndexStats } = await import('../indexer/buildIndex.js');
-    const existing = await readExisting(dbPath);
-    if (existing && existing.kind !== 'standard') {
-      throw new Error(`${dbPath} is not a standard local index; refusing to overwrite it. Pass another --db-path.`);
-    }
-    // Updated in place only when it read the same folder the same way; a moved SDK or another XML setting starts a
-    // new file, because unchanged files would keep their old rows and the old tree's rows would never be pruned.
-    const inPlace =
-      existing !== null &&
-      !options.force &&
-      existing.packagesHash === packagesDirHash(location.root) &&
-      existing.storeRawXml === (storeRawXml ? '1' : '0');
-    const target = inPlace ? dbPath : `${dbPath}.building`;
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    if (!inPlace) removeDbFiles(target);
-
-    console.error(
-      `${inPlace ? 'Updating' : 'Building'} ${dbPath}: labels ${labelLanguages.join(', ')}, raw XML ${storeRawXml ? 'kept' : 'left out (read from the SDK folder)'}`
-    );
-    const { openDb, setMeta, getMeta, META_KEYS } = await import('../indexer/db.js');
-    const started = Date.now();
-    const db = openDb(target);
-    let stats: Awaited<ReturnType<typeof buildIndex>>;
-    let summary: ReturnType<typeof getIndexStats>;
+    const release = lockStandardIndex(dbPath);
     try {
-      stats = await buildIndex(db, location.root, !inPlace, { confined: true, labelLanguages, storeRawXml });
-      setMeta(db, META_KEYS.indexKind, 'standard');
-      setMeta(db, META_KEYS.standardProvenance, JSON.stringify(provenance(inventory, location, applicationVersion, labelLanguages, storeRawXml)));
-      if (applicationVersion && getMeta(db, META_KEYS.appVersion) !== applicationVersion) {
-        setMeta(db, META_KEYS.appVersion, applicationVersion);
-        setMeta(db, META_KEYS.appVersionSource, options.appVersion ? 'configured' : location.config ? 'xppconfig' : 'packages-dir');
-      }
-      summary = getIndexStats(db);
+      await buildStandardIndex({ dbPath, location, inventory, options, storeRawXml, labelLanguages, applicationVersion });
     } finally {
-      db.close();
+      release();
     }
-    if (!inPlace) {
-      removeDbFiles(dbPath);
-      fs.renameSync(target, dbPath);
-    }
-
-    const source: StandardIndexSource = {
-      kind: 'standard-local-index',
-      packagesDir: location.root,
-      applicationVersion,
-      storeRawXml,
-      labelLanguages,
-      builtAt: new Date().toISOString(),
-    };
-    fs.writeFileSync(standardIndexSourceFile(dbPath), `${JSON.stringify(source, null, 2)}\n`, 'utf8');
-
-    if (stats.errors > 0) console.error(`Warning: ${stats.errors} files could not be indexed (${JSON.stringify(stats.errorsByType)}).`);
-    console.error(`Done in ${Math.round((Date.now() - started) / 1000)} s. Use it with D365_GATEWAY_STANDARD_INDEX_DB_PATH=${dbPath}`);
-    console.log(
-      JSON.stringify({
-        dbPath,
-        applicationVersion,
-        objects: summary.totalObjects,
-        labels: summary.totalLabels,
-        packages: inventory.packages.length,
-        storeRawXml,
-        labelLanguages,
-        rebuilt: !inPlace,
-        added: stats.added,
-        updated: stats.updated,
-        deleted: stats.deleted,
-        errors: stats.errors,
-      })
-    );
     return 0;
   } catch (err) {
     console.error(`index-standard failed: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }
+}
+
+interface BuildPlan {
+  dbPath: string;
+  location: SdkLocation;
+  inventory: StandardSdkInventory;
+  options: z.output<typeof OptionsSchema>;
+  storeRawXml: boolean;
+  labelLanguages: string[];
+  applicationVersion: string | null;
+}
+
+/** Builds or updates the index; the caller holds the index's lock. */
+async function buildStandardIndex(plan: BuildPlan): Promise<void> {
+  const { dbPath, location, inventory, options, storeRawXml, labelLanguages, applicationVersion } = plan;
+  const { packagesDirHash, buildIndex, getIndexStats } = await import('../indexer/buildIndex.js');
+  const existing = await readExisting(dbPath);
+  if (existing && existing.kind !== 'standard') {
+    throw new Error(`${dbPath} is not a standard local index; refusing to overwrite it. Pass another --db-path.`);
+  }
+  // Updated in place only when it read the same folder the same way; a moved SDK or another XML setting starts a
+  // new file, because unchanged files would keep their old rows and the old tree's rows would never be pruned.
+  const inPlace =
+    existing !== null &&
+    !options.force &&
+    existing.packagesHash === packagesDirHash(location.root) &&
+    existing.storeRawXml === (storeRawXml ? '1' : '0');
+  const target = inPlace ? dbPath : `${dbPath}.building`;
+  // Only this run holds the lock, so a staging file here is a leftover of a run that stopped.
+  if (!inPlace) removeDbFiles(target);
+
+  console.error(
+    `${inPlace ? 'Updating' : 'Building'} ${dbPath}: labels ${labelLanguages.join(', ')}, raw XML ${storeRawXml ? 'kept' : 'left out (read from the SDK folder)'}`
+  );
+  const { openDb, setMeta, getMeta, META_KEYS } = await import('../indexer/db.js');
+  const started = Date.now();
+  const db = openDb(target);
+  let stats: Awaited<ReturnType<typeof buildIndex>>;
+  let summary: ReturnType<typeof getIndexStats>;
+  try {
+    stats = await buildIndex(db, location.root, !inPlace, { confined: true, labelLanguages, storeRawXml });
+    setMeta(db, META_KEYS.indexKind, 'standard');
+    setMeta(db, META_KEYS.standardProvenance, JSON.stringify(provenance(inventory, location, applicationVersion, labelLanguages, storeRawXml)));
+    if (applicationVersion && getMeta(db, META_KEYS.appVersion) !== applicationVersion) {
+      setMeta(db, META_KEYS.appVersion, applicationVersion);
+      setMeta(db, META_KEYS.appVersionSource, options.appVersion ? 'configured' : location.config ? 'xppconfig' : 'packages-dir');
+    }
+    summary = getIndexStats(db);
+  } finally {
+    db.close();
+  }
+  if (!inPlace) {
+    removeDbFiles(dbPath);
+    fs.renameSync(target, dbPath);
+  }
+
+  const source: StandardIndexSource = {
+    kind: 'standard-local-index',
+    packagesDir: location.root,
+    applicationVersion,
+    storeRawXml,
+    labelLanguages,
+    builtAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(standardIndexSourceFile(dbPath), `${JSON.stringify(source, null, 2)}\n`, 'utf8');
+
+  if (stats.errors > 0) console.error(`Warning: ${stats.errors} files could not be indexed (${JSON.stringify(stats.errorsByType)}).`);
+  console.error(`Done in ${Math.round((Date.now() - started) / 1000)} s. Use it with D365_GATEWAY_STANDARD_INDEX_DB_PATH=${dbPath}`);
+  console.log(
+    JSON.stringify({
+      dbPath,
+      applicationVersion,
+      objects: summary.totalObjects,
+      labels: summary.totalLabels,
+      packages: inventory.packages.length,
+      storeRawXml,
+      labelLanguages,
+      rebuilt: !inPlace,
+      added: stats.added,
+      updated: stats.updated,
+      deleted: stats.deleted,
+      errors: stats.errors,
+    })
+  );
 }

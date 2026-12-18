@@ -48,7 +48,7 @@ function childText(root: XmlElement, name: string): string | null {
   return text ? text : null;
 }
 
-function readDescriptor(file: string): StandardModel & { module: string | null } {
+function readDescriptor(file: string): StandardModel & { displayName: string | null } {
   const document = parseXml(fs.readFileSync(file), file);
   if (document.root.name !== 'AxModelInfo') throw new Error(`${file} is not a model descriptor (AxModelInfo)`);
   const layer = childText(document.root, 'Layer');
@@ -56,7 +56,7 @@ function readDescriptor(file: string): StandardModel & { module: string | null }
     name: childText(document.root, 'Name') ?? path.basename(file, path.extname(file)),
     publisher: childText(document.root, 'Publisher') ?? '',
     layer: layer !== null && /^\d+$/.test(layer) ? Number(layer) : null,
-    module: childText(document.root, 'ModelModule'),
+    displayName: childText(document.root, 'DisplayName'),
   };
 }
 
@@ -68,16 +68,16 @@ function subfolders(dir: string): string[] {
     .sort((a, b) => a.localeCompare(b, 'en'));
 }
 
-/** True when a model folder of the package holds AOT folders (`<Package>/<Model>/Ax*`), which the indexer reads. */
-function holdsAotFolders(packageDir: string): boolean {
-  for (const model of subfolders(packageDir)) {
+/** The model folders of a package that hold AOT folders (`<Package>/<Model>/Ax*`): the ones the indexer reads. */
+function codeFolders(packageDir: string): string[] {
+  return subfolders(packageDir).filter((model) => {
     try {
-      if (subfolders(path.join(packageDir, model)).some((name) => /^Ax/.test(name))) return true;
+      return subfolders(path.join(packageDir, model)).some((name) => /^Ax/.test(name));
     } catch {
       // An unreadable folder is not indexed either.
+      return false;
     }
-  }
-  return false;
+  });
 }
 
 /** Inspects `root` and returns its packages, or throws naming every package that is not standard code. */
@@ -96,14 +96,18 @@ export function inspectStandardSdk(root: string, options: InspectOptions = {}): 
     const descriptors = descriptorDir
       ? fs.readdirSync(path.join(packageDir, descriptorDir)).filter((file) => /\.xml$/i.test(file)).sort()
       : [];
+    const withCode = codeFolders(packageDir);
     if (descriptors.length === 0) {
-      if (holdsAotFolders(packageDir)) problems.push(`${name}: has AOT folders but no model descriptor, so its publisher is unknown`);
+      if (withCode.length > 0) problems.push(`${name}: has AOT folders but no model descriptor, so its publisher is unknown`);
       else ignoredFolders.push(name);
       continue;
     }
     const prefix = isPrivate(name);
     if (prefix) problems.push(`${name}: package name starts with the private prefix ${prefix}`);
     const models: StandardModel[] = [];
+    // Model folder names a descriptor of this package vouches for: its Name, or its DisplayName (the SDK names some
+    // folders that way, e.g. "Electronic Reporting Application Suite Integration").
+    const vouched = new Set<string>();
     for (const file of descriptors) {
       let model: ReturnType<typeof readDescriptor>;
       try {
@@ -117,7 +121,16 @@ export function inspectStandardSdk(root: string, options: InspectOptions = {}): 
       }
       const modelPrefix = isPrivate(model.name);
       if (modelPrefix) problems.push(`${name}/${model.name}: model name starts with the private prefix ${modelPrefix}`);
+      vouched.add(model.name.toLowerCase());
+      if (model.displayName) vouched.add(model.displayName.toLowerCase());
       models.push({ name: model.name, publisher: model.publisher, layer: model.layer });
+    }
+    // Every folder the indexer would read must belong to a checked model: a valid descriptor must not carry an
+    // unchecked model folder beside it into the index.
+    for (const folder of withCode) {
+      if (!vouched.has(folder.toLowerCase())) problems.push(`${name}/${folder}: has AOT folders but no model descriptor in ${name}/Descriptor names it`);
+      const folderPrefix = isPrivate(folder);
+      if (folderPrefix) problems.push(`${name}/${folder}: model folder starts with the private prefix ${folderPrefix}`);
     }
     packages.push({ name, models });
   }
