@@ -969,6 +969,8 @@ describe('gateway in local mode', () => {
     const names = tools.map((tool) => tool.name);
     expect(names).toContain('local_index_status');
     expect(names).toContain('search_symbols');
+    // Answered from the custom index, so it is offered without a hosted server too.
+    expect(names).toContain('verify_xpp_names');
     expect(names).not.toContain('get_index_stats');
     expect(tools.some((tool) => (tool.description ?? '').includes('[hosted unavailable]'))).toBe(false);
     expect(client.getInstructions()).toContain('local mode');
@@ -1178,6 +1180,7 @@ describe('gateway tool list changes', () => {
       });
       const fallback = (await client.listTools()).tools.map((tool) => tool.name);
       expect(fallback).not.toContain('get_index_stats');
+      expect(fallback).toContain('verify_xpp_names');
       expect(notifications).toBe(0);
 
       restarted = await startHosted(Number(new URL(stack.hosted.url).port));

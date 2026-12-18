@@ -5,6 +5,8 @@ import { openDb, type Database } from '../src/indexer/db.js';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { extractNameRefs } from '../src/xpp/nameRefs.js';
 import { refKey, verifyNameRefs, verifyXppNames } from '../src/tools/verifyNames.js';
+import { seedDb } from './helpers/toolHarness.js';
+import { setMeta } from '../src/indexer/db.js';
 
 const fixtureRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'golden');
 let db: Database;
@@ -186,5 +188,78 @@ class MyBatch
   it('reports a member whose owner is missing when nothing declares that owner', () => {
     const result = verifyNameRefs(db, [{ kind: 'method', owner: 'GoldMissingClass', member: 'run' }]);
     expect(result.missing).toEqual([expect.objectContaining({ problem: 'no class or table named GoldMissingClass' })]);
+  });
+
+  it('binds declarators after an initializer and does not read `in` as a type', () => {
+    const refs = extractNameRefs(`
+void run()
+{
+    GoldCustTable first = GoldCustTable::find(conPeek(c, 1), true), second;
+    second.CreditLimt = 0;
+    if (first.Status in allowed) { }
+}`);
+    expect(refs.map((r) => `${r.kind}:${r.owner}.${r.member ?? ''}`)).toContain('field:GoldCustTable.CreditLimt');
+    expect(refs.filter((r) => r.kind === 'type').map((r) => r.owner)).toEqual(['GoldCustTable']);
+  });
+
+  it('reads dataEntityViewStr and marks names that may be .NET types', () => {
+    const refs = extractNameRefs('using System.Diagnostics;\nvoid run() { Stopwatch sw = Stopwatch::StartNew(); info(dataEntityViewStr(GoldMissingEntity)); }');
+    expect(refs.find((r) => r.kind === 'element')).toMatchObject({ owner: 'GoldMissingEntity', elementType: 'DataEntity' });
+    const result = verifyNameRefs(db, refs);
+    expect(result.missing.map((m) => m.text)).toEqual(['dataEntityViewStr(GoldMissingEntity)']);
+    expect(result.notChecked.map((n) => n.reason)).toEqual(expect.arrayContaining([expect.stringMatching(/\.NET type/)]));
+  });
+
+  it('accepts kernel record methods, and a field intrinsic only for a field', () => {
+    const result = verifyNameRefs(db, [
+      { kind: 'method', owner: 'GoldCustTable', member: 'skipTTSCheck' },
+      { kind: 'method', owner: 'GoldCustTable', member: 'isTempDb' },
+      { kind: 'field', owner: 'GoldCustTable', member: 'find' },
+      { kind: 'field', owner: 'GoldCustTable', member: 'find', elementType: 'Table' },
+    ]);
+    expect(result.verified).toBe(3);
+    expect(result.missing).toEqual([expect.objectContaining({ elementType: 'Table', problem: 'table GoldCustTable has no field find' })]);
+  });
+});
+
+describe('verifyNameRefs on inheritance and extensions', () => {
+  const seeded = () => {
+    const seededDb = seedDb([
+      { type: 'Table', name: 'BaseTable', fields: [{ name: 'Id' }] },
+      { type: 'Table', name: 'DerivedTable', fields: [{ name: 'Extra' }], properties: { extends: 'BaseTable' } },
+      { type: 'TableExtension', name: 'BaseTable.Ext', fields: [{ name: 'AddedOnBase' }] },
+      { type: 'DataEntity', name: 'SomeEntity' },
+      { type: 'Class', name: 'SomeEntity_Extension', methods: [{ name: 'added', accessModifier: 'public' }] },
+      { type: 'Form', name: 'BaseTable' },
+      { type: 'Class', name: 'BaseTableForm_Extension', methods: [{ name: 'formOnly', accessModifier: 'public' }] },
+    ]);
+    const xref = seededDb.prepare(`INSERT INTO ax_xref (from_type, from_name, to_type, to_name, xref_kind) VALUES ('Class', ?, ?, ?, 'extension_of')`);
+    xref.run('SomeEntity_Extension', 'DataEntity', 'SomeEntity');
+    xref.run('BaseTableForm_Extension', 'Form', 'BaseTable');
+    setMeta(seededDb, 'extensions_version', '1');
+    return seededDb;
+  };
+
+  it('finds a field a base table extension adds, and keeps a form extension off a same-named table', () => {
+    const seededDb = seeded();
+    const result = verifyNameRefs(seededDb, [
+      { kind: 'field', owner: 'DerivedTable', member: 'AddedOnBase' },
+      { kind: 'method', owner: 'BaseTable', member: 'formOnly' },
+    ]);
+    expect(result.verified).toBe(1);
+    expect(result.missing.map((m) => m.text)).toEqual(['BaseTable.formOnly()']);
+    seededDb.close();
+  });
+
+  it('does not call an entity method missing when only its extension methods are indexed', () => {
+    const seededDb = seeded();
+    const result = verifyNameRefs(seededDb, [
+      { kind: 'method', owner: 'SomeEntity', member: 'added' },
+      { kind: 'method', owner: 'SomeEntity', member: 'ownMethod' },
+    ]);
+    expect(result.verified).toBe(1);
+    expect(result.missing).toEqual([]);
+    expect(result.notChecked[0].reason).toMatch(/no methods of data entity SomeEntity are indexed/);
+    seededDb.close();
   });
 });

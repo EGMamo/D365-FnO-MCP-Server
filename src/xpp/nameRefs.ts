@@ -38,6 +38,8 @@ export interface NameRef {
   text: string;
   /** The owner is a class or interface the code itself declares (a new class is not in the index yet). */
   declaredHere?: true;
+  /** The code has `using` directives, so an owner the index lacks may be a .NET type rather than an invented name. */
+  mayBeClr?: true;
 }
 
 /** X++ keywords and primitive types: never AOT names. Compared in lower case. */
@@ -46,7 +48,7 @@ const KEYWORDS = new Set(
     'abstract anytype as asc at avg boolean break breakpoint by byref case catch changecompany class client container continue count ' +
     'crosscompany date default delegate delete_from desc display div do edit else eventhandler exists extends false final finally firstfast ' +
     'firstonly firstonly1 firstonly10 firstonly100 firstonly1000 flush for forceliterals forcenestedloop forceplaceholders forceselectorder ' +
-    'forupdate from generateonly group guid hint if implements index insert_recordset int int64 interface internal is join like maxof minof ' +
+    'forupdate from generateonly group guid hint if implements in index insert_recordset int int64 interface internal is join like maxof minof ' +
     'mod new next noFetch nofetch notexists null optimisticlock order outer pessimisticlock print private protected public readonly real ' +
     'repeatableread retry return reverse select server setting static str sum super switch this throw true try ttsabort ttsbegin ttscommit ' +
     'unchecked update_recordset using utcdatetime validtimestate var void while window where with'
@@ -64,7 +66,7 @@ export const KERNEL_TYPES = new Set(
     'textbuffer textio timezone treenode userconnection xapplication xclassfactory xglobal xinfo xrecord xsession xversioncontrol ' +
     // Event handler arguments and system enums the generators and common code use.
     'xppprepostargs dataeventargs dataeventtype validateeventargs validatefieldvalueeventargs formeventtype formeventargs ' +
-    'formdatasourceeventtype formcontroleventtype formcontroleventargs types tablegroupall ' +
+    'formdatasourceeventtype formdatasourceeventargs formcontroleventtype formcontroleventargs types tablegroupall xformrun ' +
     'formstringcontrol formintcontrol formint64control formrealcontrol formdatecontrol formdatetimecontrol formcheckboxcontrol ' +
     'formcomboboxcontrol formbuttoncontrol formcommandbuttoncontrol formmenubuttoncontrol formgroupcontrol formtabpagecontrol ' +
     'formgridcontrol formreferencegroupcontrol formsegmentedentrycontrol formdataobject formobjectset'
@@ -87,6 +89,7 @@ const INTRINSICS: Readonly<Record<string, { type: string; member?: 'field' | 'me
   viewstr: { type: 'View' },
   mapstr: { type: 'Map' },
   dataentitystr: { type: 'DataEntity' },
+  dataentityviewstr: { type: 'DataEntity' },
   menuitemdisplaystr: { type: 'MenuItemDisplay' },
   menuitemactionstr: { type: 'MenuItemAction' },
   menuitemoutputstr: { type: 'MenuItemOutput' },
@@ -99,7 +102,12 @@ const INTRINSICS: Readonly<Record<string, { type: string; member?: 'field' | 'me
   tablestaticmethodstr: { type: 'Table', member: 'staticMethod' },
 };
 
+/** The AOT element types an intrinsic can name; the values `elementType` takes. */
+export const ELEMENT_TYPES = [...new Set(Object.values(INTRINSICS).map((spec) => spec.type))] as [string, ...string[]];
+
 const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
+/** A whole string that is one X++ identifier: what an owner or member must be, so no code can pass as a name. */
+export const NAME_PATTERN = new RegExp(`^${IDENT}$`);
 
 /** Declarations and parameters: `Type name;`, `Type name =`, `Type name,` or `Type name)`; also `Type[] name`. */
 const DECLARATION = new RegExp(`(?<![\\w.:])(${IDENT})(?:\\[\\])?\\s+(${IDENT})\\s*(?=[;,=)])`, 'g');
@@ -114,8 +122,46 @@ const TYPE_DECLARATION = new RegExp(
   `\\b(?:class|interface)\\s+(${IDENT})(?:\\s+extends\\s+(${IDENT}(?:\\s*,\\s*${IDENT})*))?(?:\\s+implements\\s+(${IDENT}(?:\\s*,\\s*${IDENT})*))?`,
   'g'
 );
-/** The next declarator of `Type a, b, c;`: `, name` followed by `,`, `;` or `=`. */
-const NEXT_DECLARATOR = new RegExp(`\\s*,\\s*(${IDENT})(?:\\[\\])?\\s*(?:=[^,;]*)?(?=[,;])`, 'y');
+/** `using System.Diagnostics;` at the top of a file (not the `using (var x = ...)` statement). */
+const USING_DIRECTIVE = new RegExp(`\\busing\\s+${IDENT}(?:\\s*\\.\\s*${IDENT})*\\s*(?:=[^;()]*)?;`);
+/** `, name` in a declaration, to be followed by `,`, `;` or `=`. */
+const NEXT_DECLARATOR = new RegExp(`\\s*,\\s*(${IDENT})(?:\\[\\])?\\s*(?=[,;=])`, 'y');
+
+/** From `at`, the end of an initializer (`= expr`): the first `,` or `;` outside brackets, or -1. */
+function initializerEnd(code: string, at: number): number {
+  let depth = 0;
+  for (let i = at; i < code.length; i++) {
+    const c = code[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') {
+      if (depth === 0) return -1;
+      depth--;
+    } else if (depth === 0 && (c === ',' || c === ';')) return i;
+  }
+  return -1;
+}
+
+/**
+ * The names after the first in `Type a = f(1, 2), b, c;`, with their positions. Starts where the first declarator
+ * ended. A parameter list (`Type a, Type b`) yields nothing, because its next item has two words.
+ */
+function moreDeclarators(code: string, from: number): { name: string; at: number }[] {
+  const out: { name: string; at: number }[] = [];
+  let at = from;
+  for (;;) {
+    while (/\s/.test(code[at] ?? '')) at++;
+    if (code[at] === '=') {
+      at = initializerEnd(code, at + 1);
+      if (at < 0) break;
+    }
+    NEXT_DECLARATOR.lastIndex = at;
+    const next = NEXT_DECLARATOR.exec(code);
+    if (!next) break;
+    out.push({ name: next[1], at: next.index });
+    at = next.index + next[0].length;
+  }
+  return out;
+}
 const INTRINSIC_CALL = new RegExp(`(?<![\\w.])(${IDENT})\\s*\\(\\s*(${IDENT})\\s*(?:,\\s*(${IDENT})\\s*)?\\)`, 'g');
 
 const isKeyword = (word: string) => KEYWORDS.has(word.toLowerCase());
@@ -160,11 +206,9 @@ export function extractNameRefs(source: string): NameRef[] {
     if (isKeyword(type) || isKeyword(name)) continue;
     declarations.push({ name: name.toLowerCase(), type, at: m.index });
     typeRef(type, m.index);
-    // `Type a, b, c;`: the names after the first share its type. A parameter list (`Type a, Type b`) stops here,
-    // because the next item has two words.
-    NEXT_DECLARATOR.lastIndex = m.index + m[0].length;
-    for (let next = NEXT_DECLARATOR.exec(code); next; next = NEXT_DECLARATOR.exec(code)) {
-      if (!isKeyword(next[1])) declarations.push({ name: next[1].toLowerCase(), type, at: next.index });
+    // `Type a = x, b, c;`: the names after the first share its type.
+    for (const next of moreDeclarators(code, m.index + m[0].length)) {
+      if (!isKeyword(next.name)) declarations.push({ name: next.name.toLowerCase(), type, at: next.at });
     }
   }
   const typeOf = (variable: string, at: number): string | undefined => {
@@ -208,7 +252,9 @@ export function extractNameRefs(source: string): NameRef[] {
     }
   }
 
+  const mayBeClr = USING_DIRECTIVE.test(code);
   return [...refs.values()]
     .map((ref) => (declaredTypes.has(ref.owner.toLowerCase()) ? { ...ref, declaredHere: true as const } : ref))
+    .map((ref) => (mayBeClr && !ref.elementType ? { ...ref, mayBeClr: true as const } : ref))
     .sort((a, b) => a.line - b.line);
 }

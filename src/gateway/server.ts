@@ -25,6 +25,7 @@ import { startCustomXrefImport } from './xrefImport.js';
 import { privatePayloadReason, sanitizeReason } from './merge.js';
 import {
   LOCAL_ONLY_TOOL_NAMES,
+  SPLIT_TOOL_NAMES,
   MERGE_TOOL_NAMES,
   OWNER_ROUTED_TOOL_NAMES,
   computeSkewedTools,
@@ -451,13 +452,15 @@ function allListedTools({ catalog, local, layered }: GatewayRuntime): Tool[] {
   if (!catalog.loaded) {
     const answerable = new Set([
       ...LOCAL_ONLY_TOOL_NAMES,
+      ...SPLIT_TOOL_NAMES,
       ...MERGE_TOOL_NAMES,
       ...OWNER_ROUTED_TOOL_NAMES,
       ...(layered ? layerableToolNames(layered) : []),
     ]);
     return [...definitions.values()].filter((definition) => answerable.has(definition.name)).map((definition) => asTool(definition, true));
   }
-  const gatewayOnly = LOCAL_ONLY_TOOL_NAMES.filter((name) => !catalog.toolMap.has(name)).flatMap((name) => definitions.get(name) ?? []);
+  // Tools the gateway answers itself are listed even when the hosted server (an older one) does not have them.
+  const gatewayOnly = [...LOCAL_ONLY_TOOL_NAMES, ...SPLIT_TOOL_NAMES].filter((name) => !catalog.toolMap.has(name)).flatMap((name) => definitions.get(name) ?? []);
   return [...catalog.tools, ...gatewayOnly.map((definition) => asTool(definition, false))];
 }
 
@@ -582,6 +585,7 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
 function localModeTools({ local, layered }: GatewayRuntime): Tool[] {
   const answerable = new Set([
     ...LOCAL_ONLY_TOOL_NAMES,
+    ...SPLIT_TOOL_NAMES,
     ...MERGE_TOOL_NAMES,
     ...OWNER_ROUTED_TOOL_NAMES,
     ...(layered ? layerableToolNames(layered) : []),

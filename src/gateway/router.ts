@@ -19,7 +19,7 @@ import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
 import { KNOWN_HOSTED_TOOL_NAMES } from './surface.js';
-import { extractNameRefs } from '../xpp/nameRefs.js';
+import { extractNameRefs, NAME_PATTERN } from '../xpp/nameRefs.js';
 import { noteFor, refKey, refText, type NameCheckResult, type NameIssue, type NameRefInput, type NameSkip } from '../tools/verifyNames.js';
 import type { LocalTools, MergeFn, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
 
@@ -112,6 +112,12 @@ const OWNER_LOOKUPS: ReadonlyMap<string, OwnerLookup> = new Map<string, OwnerLoo
 
 /** Owner-routed tools; check_xpp_best_practices is also local-only whenever it is given source. */
 export const OWNER_ROUTED_TOOL_NAMES: readonly string[] = [...OWNER_LOOKUPS.keys()];
+
+/**
+ * Tools the gateway answers from the custom index and completes from the hosted server when there is one: they work
+ * in local mode and before the hosted tool list has loaded, so they are always listed.
+ */
+export const SPLIT_TOOL_NAMES: readonly string[] = ['verify_xpp_names'];
 
 const LOCAL_ONLY = new Set(LOCAL_ONLY_TOOL_NAMES);
 const MERGE = new Set(MERGE_TOOL_NAMES);
@@ -627,12 +633,18 @@ async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext):
     ...skipOf({ ...nameParts(ref), text: refText(ref), reason: '' }, `${ref.owner} is declared in this code, not in the index yet`),
     ...(ref.line === undefined ? {} : { line: ref.line }),
   }));
+  // With `using` directives in the code, an owner no index has may be a .NET type: unknown, not invented.
+  const maybeClr = (row: NameIssue) => /^no /.test(row.problem) && byKey.get(refKey(row))?.mayBeClr === true;
   const finish = (result: NameCheckResult, warnings: string[] = []): CallToolResult => {
     const out: NameCheckResult = {
       ...result,
       checked: refs.length,
-      missing: result.missing.map(placed),
-      notChecked: [...ownSkips, ...result.notChecked.map(placed)],
+      missing: result.missing.filter((row) => !maybeClr(row)).map(placed),
+      notChecked: [
+        ...ownSkips,
+        ...result.notChecked.map(placed),
+        ...result.missing.filter(maybeClr).map((row) => placed(skipOf(row, 'not in the index; the code has using directives, so this may be a .NET type'))),
+      ],
     };
     out.verified = out.checked - out.missing.length - out.notChecked.length;
     out.note = noteFor(out);
@@ -664,8 +676,10 @@ async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext):
     );
   }
 
+  // Only plain identifiers go out, whatever the input schema let through: a name is never a place for code.
+  const plainName = (row: NameIssue | NameSkip) => NAME_PATTERN.test(row.owner) && (row.member === undefined || NAME_PATTERN.test(row.member));
   const askable = [...local.missing.filter(ownerMissing), ...local.notChecked.filter(unresolvedLocally)].filter(
-    (row) => !containsPrivateName([row.owner, row.member ?? ''], ctx.privatePrefixes)
+    (row) => plainName(row) && !containsPrivateName([row.owner, row.member ?? ''], ctx.privatePrefixes)
   );
   if (askable.length === 0) return finish(local);
   const askKeys = new Set(askable.map(refKey));
