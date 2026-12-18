@@ -19,6 +19,7 @@ import { objectStrategies } from './strategies/objects.js';
 import { searchStrategies } from './strategies/search.js';
 import { xrefStrategies } from './strategies/xrefs.js';
 import { KNOWN_HOSTED_TOOL_NAMES } from './surface.js';
+import { relabelStandardRows } from './standardPort.js';
 import { extractNameRefs, NAME_PATTERN } from '../xpp/nameRefs.js';
 import { noteFor, refKey, refText, type NameCheckResult, type NameIssue, type NameRefInput, type NameSkip } from '../tools/verifyNames.js';
 import type { LocalTools, MergeFn, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
@@ -420,24 +421,34 @@ async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteC
 
   const ref = lookup(checked.parsed);
   if (ref === null || ownsLocally(ref, ctx)) return ctx.local.call(name, checked.parsed);
+  // The standard index on this machine answers for the hosted server when there is none, or when it cannot be asked.
+  const standard = ctx.standard ?? null;
+  const fromStandard = async (warnings: string[] = []) => withWarnings(await standard!.callTool(name, checked.parsed), warnings);
   if (isLocalMode(ctx)) {
+    if (standard) return fromStandard();
     const local = await ctx.local.call(name, checked.parsed);
     return { ...local, content: [...local.content, { type: 'text', text: LOCAL_MODE_HINT }] };
   }
 
-  // The hosted server owns it, unless the call cannot or must not go there: then the local answer
-  // (usually "not found", with local suggestions) is all there is, and the warning says why.
+  // The hosted server owns it, unless the call cannot or must not go there: then the standard index on this machine
+  // answers, or else the local answer (usually "not found", with local suggestions) is all there is, and the warning
+  // says why. A call withheld for privacy needs no warning when the standard index answered it here.
   const withheld = async (warning: string) => withWarnings(await ctx.local.call(name, checked.parsed), [warning]);
-  if (payload !== null) return withheld(payloadWarning(payload));
-  if (containsPrivateName(args, ctx.privatePrefixes)) return withheld(PRIVATE_NAME_WARNING);
-  if (hasUnlistedName(name, args, ctx)) return withheld(UNLISTED_NAME_WARNING);
-  if (!ctx.upstream.isAvailable()) return withheld(unavailableWarning(NOT_CONNECTED));
+  const kept = async (warning: string) => (standard ? fromStandard() : withheld(warning));
+  const down = async (warning: string) => (standard ? fromStandard([warning, STANDARD_FALLBACK_NOTE]) : withheld(warning));
+  if (payload !== null) return kept(payloadWarning(payload));
+  if (containsPrivateName(args, ctx.privatePrefixes)) return kept(PRIVATE_NAME_WARNING);
+  if (hasUnlistedName(name, args, ctx)) return kept(UNLISTED_NAME_WARNING);
+  if (!ctx.upstream.isAvailable()) return down(unavailableWarning(NOT_CONNECTED));
   try {
     return await ctx.upstream.callTool(name, args);
   } catch (error) {
-    return withheld(unavailableWarning(failureReason(error)));
+    return down(unavailableWarning(failureReason(error)));
   }
 }
+
+/** Added when the standard index on this machine answered because the hosted server could not. */
+const STANDARD_FALLBACK_NOTE = 'standard objects were answered from the standard index on this machine instead';
 
 /**
  * The hosted server as a merge strategy sees it. Nothing private is ever sent: a call is refused when
@@ -530,14 +541,35 @@ async function runMerge(name: string, args: Record<string, unknown>, ctx: RouteC
   const checked = parseLocally(name, args, ctx);
   if ('rejected' in checked) return checked.rejected;
   await ctx.localIndex.ensureFresh();
-  // Local mode: the custom index is the whole answer, so there is nothing to merge and nothing to warn about.
-  if (isLocalMode(ctx)) return ctx.local.call(name, checked.parsed);
+  const standard = ctx.standard ?? null;
+  // The standard index on this machine takes the hosted server's place: rows from it are tagged "standard".
+  const mergeWithStandard = async (warnings: string[]): Promise<CallToolResult> => {
+    try {
+      const result = await strategy(checked.parsed, { ...ctx, upstream: standard! }, args);
+      return addMissingWarnings(relabelStandardRows(result), warnings);
+    } catch (error) {
+      const local = await ctx.local.call(name, checked.parsed);
+      return withWarnings(local, [...warnings, `merge failed: ${failureReason(error)}`]);
+    }
+  };
+  // Local mode: without a standard index the custom index is the whole answer, so there is nothing to merge and nothing to warn about.
+  if (isLocalMode(ctx)) return standard ? mergeWithStandard([]) : ctx.local.call(name, checked.parsed);
 
   const hosted = guardUpstream(name, args, ctx, payload);
+  // Not asked (withheld for privacy, or known to be down): the standard index answers, with a note only when it was down.
+  const unavailable = (warnings: readonly string[]) => warnings.filter((warning) => warning.startsWith(HOSTED_UNAVAILABLE));
+  if (standard && !hosted.port.isAvailable()) {
+    const down = unavailable(hosted.warnings());
+    return mergeWithStandard(down.length > 0 ? [...down, STANDARD_FALLBACK_NOTE] : []);
+  }
   try {
     const result = await strategy(checked.parsed, { ...ctx, upstream: hosted.port }, args);
+    const down = unavailable(hosted.warnings());
+    if (standard && down.length > 0) return mergeWithStandard([...down, STANDARD_FALLBACK_NOTE]);
     return addMissingWarnings(result, hosted.warnings());
   } catch (error) {
+    const down = unavailable(hosted.warnings());
+    if (standard && down.length > 0) return mergeWithStandard([...down, STANDARD_FALLBACK_NOTE]);
     // The hosted leg failed or was withheld and the strategy did not cope (or the strategy itself broke):
     // the plain local handler still gives the developer what the custom index knows.
     const warnings = hosted.warnings();

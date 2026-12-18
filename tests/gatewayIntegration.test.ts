@@ -911,12 +911,15 @@ describe('gateway with the allowlist forward policy', () => {
     expect(schema.isError).toBeFalsy();
     expect(hosted.toolCalls(mark).map((entry) => entry.name)).toContain('get_table_schema');
 
-    // A custom name is not in the standard index: nothing is sent.
+    // A custom name is not in the standard index: nothing is sent, and the standard index on this machine answers
+    // in the hosted server's place, so nothing was lost and there is nothing to warn about.
     const mark2 = hosted.requests.length;
     const search = await call('search_symbols', { query: 'ContosoLoyalty' });
-    expect(warningsOf(search)).toEqual([expect.stringContaining('standard index')]);
+    expect(search.isError).toBeFalsy();
+    expect(warningsOf(search)).toEqual([]);
     const missing = await call('get_enum_values', { enumName: 'ContosoMissingEnum' });
-    expect(warningsOf(missing)).toEqual([expect.stringContaining('standard index')]);
+    expect(warningsOf(missing)).toEqual([]);
+    expect(textsOf(missing).join('\n')).toContain('ContosoMissingEnum');
     expect(hosted.toolCalls(mark2)).toEqual([]);
   }, TEST_TIMEOUT_MS);
 });
@@ -1122,6 +1125,55 @@ describe('gateway started while the hosted server is down', () => {
     expect(table.name).toBe('ContosoLoyaltyCard');
     const forwarded = await stack().call('get_index_stats');
     expect(forwarded.isError).toBe(true);
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('gateway in local mode with a standard index', () => {
+  const stack = useStack({ localMode: true, standardIndex: true });
+
+  it('merges standard and custom rows, tags them local and standard, and sends nothing anywhere', async () => {
+    const { call, client, hosted } = stack();
+    const agent = await client();
+    expect(agent.getInstructions()).toContain('standard Microsoft objects come from a standard index on this machine');
+
+    const search = await call('search_symbols', { query: 'CustTable' });
+    expect(search.isError).not.toBe(true);
+    expect(warningsOf(search)).toEqual([]);
+    const rows = payloadOf<Row[]>(search);
+    expect(find(rows, 'CustTable', 'Table')).toMatchObject({ source: 'standard' });
+    expect(find(rows, 'CustTable.ContosoExt', 'TableExtension')).toMatchObject({ source: 'local' });
+    expect(rows.some((row) => row.source === 'hosted')).toBe(false);
+
+    const table = payloadOf<{ name: string; fields: { name: string }[]; localExtensions: { fields: { name: string }[] }[] }>(
+      await call('get_table_schema', { tableName: 'CustTable' })
+    );
+    expect(table.fields.map((field) => field.name)).toContain('AccountNum');
+    expect(table.localExtensions[0].fields.map((field) => field.name)).toEqual(['ContosoLoyaltyTier']);
+
+    const method = await call('get_method_source', { objectName: 'SalesFormLetter', methodName: 'run' });
+    expect(method.isError).not.toBe(true);
+    expect(textsOf(method).join('\n')).not.toContain('Local mode indexes only');
+    const custom = await call('get_method_source', { objectName: 'ContosoLoyaltyService', methodName: 'tierFor' });
+    expect(textsOf(custom).join('\n')).toContain('ContosoLoyaltyTier');
+    expect(hosted.requests).toEqual([]);
+  }, TEST_TIMEOUT_MS);
+});
+
+describe('gateway with a standard index while the hosted server is down', () => {
+  const stack = useStack({ hostedDown: true, standardIndex: true });
+
+  it('answers standard lookups from the standard index on this machine and says so', async () => {
+    const { call } = stack();
+    const table = await call('get_table_schema', { tableName: 'CustTable' });
+    expect(table.isError).not.toBe(true);
+    expect(payloadOf<{ fields: { name: string }[] }>(table).fields.map((field) => field.name)).toContain('AccountNum');
+    expect(warningsOf(table)).toEqual([
+      expect.stringMatching(/^hosted unavailable/),
+      'standard objects were answered from the standard index on this machine instead',
+    ]);
+    const enumCall = await call('get_method_source', { objectName: 'SalesFormLetter', methodName: 'run' });
+    expect(enumCall.isError).not.toBe(true);
+    expect(warningsOf(enumCall)).toContain('standard objects were answered from the standard index on this machine instead');
   }, TEST_TIMEOUT_MS);
 });
 
