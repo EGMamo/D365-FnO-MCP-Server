@@ -18,7 +18,7 @@ import { fail, ok, type ToolResult } from './generators.js';
 import { prepareCached } from '../indexer/db.js';
 import { jsonText } from './result.js';
 import { verifyNameRefs, verifyXppNames } from './verifyNames.js';
-import { NAME_REF_KINDS } from '../xpp/nameRefs.js';
+import { ELEMENT_TYPES, NAME_PATTERN, NAME_REF_KINDS } from '../xpp/nameRefs.js';
 import { methodsWithSource, methodSourceCapability, objectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
 
 /** Reference kinds that name an element alone, without a member. */
@@ -654,13 +654,17 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
           z
             .object({
               kind: z.enum(NAME_REF_KINDS),
-              owner: z.string().min(1).max(200),
-              member: z.string().min(1).max(200).optional(),
-              elementType: z.string().min(1).max(50).optional(),
+              owner: z.string().min(1).max(200).regex(NAME_PATTERN, 'owner must be one identifier'),
+              member: z.string().min(1).max(200).regex(NAME_PATTERN, 'member must be one identifier').optional(),
+              elementType: z.enum(ELEMENT_TYPES).optional(),
             })
             .refine((ref) => MEMBERLESS_KINDS.has(ref.kind) === (ref.member === undefined), {
               message: 'member is required for method, staticMethod, field and enumValue, and not allowed otherwise',
               path: ['member'],
+            })
+            .refine((ref) => ref.kind !== 'element' || ref.elementType !== undefined, {
+              message: 'elementType is required for kind element',
+              path: ['elementType'],
             })
         )
         .min(1)

@@ -894,17 +894,31 @@
                 "owner": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 200
+                  "maxLength": 200,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
                 },
                 "member": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 200
+                  "maxLength": 200,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
                 },
                 "elementType": {
                   "type": "string",
-                  "minLength": 1,
-                  "maxLength": 50
+                  "enum": [
+                    "Table",
+                    "Class",
+                    "Enum",
+                    "Edt",
+                    "Form",
+                    "Query",
+                    "View",
+                    "Map",
+                    "DataEntity",
+                    "MenuItemDisplay",
+                    "MenuItemAction",
+                    "MenuItemOutput"
+                  ]
                 }
               },
               "required": [
