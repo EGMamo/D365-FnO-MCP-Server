@@ -421,13 +421,22 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   sweep.unref?.();
   app.locals.sessionSweep = sweep;
   app.locals.sessions = sessions;
+  /** 2026-era exchanges still open (a subscriptions/listen stream can stay open for hours), by registry key digest. */
+  const modernExchanges = new Map<Response, string>();
   // ── Revocation ────────────────────────────────────────────────────────────
-  // A registry key that is gone ends every session it opened, open event stream included.
+  // A registry key that is gone ends every session it opened, open event stream included, and every 2026-era
+  // exchange it still has open.
   const stopWatchingKeys = options.registryKeys?.onChange(() => {
     const current = options.registryKeys?.developerKeys();
     if (!current) return;
     for (const [sid, entry] of [...sessions]) {
       if (entry.registryDigest !== null && !current.has(entry.registryDigest)) closeSession(sid, entry, 'key revoked');
+    }
+    for (const [res, digest] of [...modernExchanges]) {
+      if (current.has(digest)) continue;
+      modernExchanges.delete(res);
+      logger.info('Closing a 2026-era MCP stream', { reason: 'key revoked' });
+      res.destroy();
     }
   });
   app.locals.stopWatchingKeys = stopWatchingKeys;
@@ -525,6 +534,11 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
           extra: { callerKey: apiKeyDigest, clientSdkVersion: readDeclaredClientVersion(req.headers) },
         };
         (req as Request & { auth?: AuthInfo }).auth = auth;
+        const registryDigest = res.locals.registryDigest as string | null;
+        if (registryDigest !== null) {
+          modernExchanges.set(res, registryDigest);
+          res.once('close', () => modernExchanges.delete(res));
+        }
         await serveModern(req, res, req.body);
         return;
       }
