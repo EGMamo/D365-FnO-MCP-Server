@@ -104,20 +104,23 @@ export function extractXpp(answer) {
 
 /**
  * Scores one run against its case. `verified` is verify_xpp_names' answer for the answer's X++ (null when there was
- * no code or no server to ask). A run passes when it called enough d365-fno tools (and one of `anyTool` when the
+ * no code or no server to ask; an answer with X++ and no check fails noInventedNames). A run passes when it called enough d365-fno tools (and one of `anyTool` when the
  * case names some), mentioned every group, and its code used no name the index lacks.
  */
 export function scoreRun(testCase, run, verified) {
   const d365Calls = run.toolCalls.filter((c) => c.d365Tool).map((c) => c.d365Tool);
   const answerLower = run.answer.toLowerCase();
   const mentions = (testCase.mention ?? []).map((group) => ({ group, found: group.find((s) => answerLower.includes(s.toLowerCase())) ?? null }));
+  const xppBlocks = extractXpp(run.answer).length;
   const missingNames = verified ? verified.missing.map((m) => m.text ?? JSON.stringify(m)) : [];
+  // X++ whose names could not be checked (no server) never counts as grounded.
+  const namesUnchecked = xppBlocks > 0 && !verified;
   const checks = {
     answered: run.answer.trim().length > 0,
     enoughCalls: d365Calls.length >= (testCase.minD365Calls ?? 1),
     rightTool: !testCase.anyTool || testCase.anyTool.some((t) => d365Calls.includes(t)),
     mentions: mentions.every((m) => m.found !== null),
-    noInventedNames: missingNames.length === 0,
+    noInventedNames: missingNames.length === 0 && !namesUnchecked,
   };
   return {
     id: testCase.id,
@@ -127,7 +130,8 @@ export function scoreRun(testCase, run, verified) {
     otherCalls: run.toolCalls.filter((c) => !c.d365Tool).map((c) => c.name),
     skills: skillsUsed(run.toolCalls),
     mentionsMissing: mentions.filter((m) => m.found === null).map((m) => m.group.join(' | ')),
-    xppBlocks: extractXpp(run.answer).length,
+    xppBlocks,
+    namesUnchecked,
     namesChecked: verified?.checked ?? 0,
     namesMissing: missingNames,
     errors: run.errors,
@@ -146,7 +150,7 @@ export function renderMarkdown(rows, meta) {
   ];
   for (const r of rows) {
     lines.push(
-      `| ${r.id} | ${r.guidance} | ${r.pass ? 'yes' : 'no'} | ${r.d365Calls.length}${r.d365Calls.length ? ` (${[...new Set(r.d365Calls)].join(', ')})` : ''} | ${r.skills.join(', ') || '-'} | ${r.mentionsMissing.join('; ') || '-'} | ${r.namesMissing.join(', ') || (r.xppBlocks ? '0' : 'no code')} |`
+      `| ${r.id} | ${r.guidance} | ${r.pass ? 'yes' : 'no'} | ${r.d365Calls.length}${r.d365Calls.length ? ` (${[...new Set(r.d365Calls)].join(', ')})` : ''} | ${r.skills.join(', ') || '-'} | ${r.mentionsMissing.join('; ') || '-'} | ${r.namesUnchecked ? 'not checked' : r.namesMissing.join(', ') || (r.xppBlocks ? '0' : 'no code')} |`
     );
   }
   return `${lines.join('\n')}\n`;

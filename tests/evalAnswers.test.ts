@@ -75,3 +75,14 @@ describe('eval:answers cases', () => {
     }
   });
 });
+
+describe('eval:answers without a name check', () => {
+  it('does not pass X++ whose names were not checked', () => {
+    const run = { toolCalls: [{ name: 'x', args: {}, d365Tool: 'get_task_guidance' }], answer: ANSWER, exitCode: 0, errors: [] };
+    const row = scoreRun({ id: 'c', mention: [] }, run, null);
+    expect(row.namesUnchecked).toBe(true);
+    expect(row.checks.noInventedNames).toBe(false);
+    expect(renderMarkdown([{ ...row, guidance: 'repo' }], { client: 'c', url: 'u', started: 't' })).toContain('| not checked |');
+    expect(scoreRun({ id: 'c', mention: [] }, { ...run, answer: 'No code.' }, null).checks.noInventedNames).toBe(true);
+  });
+});

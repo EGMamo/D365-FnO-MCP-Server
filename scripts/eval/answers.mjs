@@ -132,17 +132,24 @@ async function main() {
   }
   const outDir = rescore ?? path.resolve(flags.out ?? path.join(root, 'evals', 'answers', 'out', meta.started.replace(/[:.]/g, '-')));
   fs.mkdirSync(path.join(outDir, 'raw'), { recursive: true });
-  if (!rescore) fs.writeFileSync(path.join(outDir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
 
   let server = null;
   try {
     server = await connect(meta.url, headers);
   } catch (err) {
-    console.error(`eval:answers: cannot reach ${meta.url} (${err.message}); names in code are not checked.`);
+    console.error(`eval:answers: cannot reach ${meta.url} (${err.message}); names in code are not checked, so answers with X++ fail.`);
   }
 
-  const guidances = String(flags.guidance ?? 'none,repo').split(',');
-  const repeat = Math.max(1, Number(flags.repeat ?? 1));
+  // A rescore uses the settings the run was made with, so that no repetition is left out of the new report.
+  const guidances = rescore && meta.guidances ? meta.guidances : String(flags.guidance ?? 'none,repo').split(',');
+  const savedRepeat = () =>
+    Math.max(1, ...fs.readdirSync(path.join(outDir, 'raw')).map((f) => Number(/--(\d+)\.jsonl$/.exec(f)?.[1] ?? 0)));
+  const repeat = rescore ? (meta.repeat ?? savedRepeat()) : Math.max(1, Number(flags.repeat ?? 1));
+  if (!rescore) {
+    meta.guidances = guidances;
+    meta.repeat = repeat;
+    fs.writeFileSync(path.join(outDir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
+  }
   const parse = meta.client === 'claude' ? parseClaudeStreamJson : parseCopilotJsonl;
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'eval-answers-'));
   const rows = [];
