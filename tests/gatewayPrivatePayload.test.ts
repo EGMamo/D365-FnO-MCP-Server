@@ -87,6 +87,7 @@ function runtimeFor(upstream: Hosted, overrides: Partial<GatewayConfig> = {}): G
     catalog: new HostedCatalog(local),
     layered: null,
     openUpstream: () => upstream as unknown as UpstreamSession,
+    sharedUpstream: () => upstream as unknown as UpstreamSession,
     releaseUpstream: () => undefined,
     hosted: () => ({ reachable: true, lastError: null }),
     closeUpstreams: async () => undefined,

@@ -320,6 +320,11 @@ export interface GatewayRuntime {
   readonly catalog: HostedCatalog;
   /** Opens the hosted connection of one downstream session; connects on first use. */
   openUpstream(clientSdkVersion?: string | null): UpstreamSession;
+  /**
+   * The hosted connection that 2026-era requests share: those clients keep no session, so one connection per
+   * declared SDK version serves them all. Created on first use, closed by `closeUpstreams`.
+   */
+  sharedUpstream(clientSdkVersion?: string | null): UpstreamSession;
   /** Starts closing a session's hosted connection; shutdown waits for it. */
   releaseUpstream(upstream: UpstreamSession): void;
   /** Hosted availability as the gateway last saw it: no failed refresh and no session that lost the hosted server. */
@@ -345,6 +350,7 @@ export function createGatewayRuntime(
 ): GatewayRuntime {
   const catalog = new HostedCatalog(local, layered !== null);
   const sessions = new Set<UpstreamSession>();
+  const shared = new Map<string, UpstreamSession>();
   const closing = new Set<Promise<void>>();
 
   const hosted = (): { reachable: boolean; lastError: string | null } => {
@@ -366,6 +372,7 @@ export function createGatewayRuntime(
 
   const releaseUpstream = (upstream: UpstreamSession): void => {
     sessions.delete(upstream);
+    for (const [version, open] of shared) if (open === upstream) shared.delete(version);
     const done = upstream.close().catch(() => undefined);
     closing.add(done);
     void done.then(() => closing.delete(done));
@@ -388,6 +395,17 @@ export function createGatewayRuntime(
     openUpstream(clientSdkVersion) {
       const upstream = connectTo(config, declarableVersion(clientSdkVersion) ?? declarableVersion(config.appVersion));
       sessions.add(upstream);
+      return upstream;
+    },
+    sharedUpstream(clientSdkVersion) {
+      const version = declarableVersion(clientSdkVersion) ?? declarableVersion(config.appVersion);
+      const key = version ?? '';
+      let upstream = shared.get(key);
+      if (!upstream) {
+        upstream = connectTo(config, version);
+        shared.set(key, upstream);
+        sessions.add(upstream);
+      }
       return upstream;
     },
     releaseUpstream,
@@ -534,20 +552,25 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: instructionsFor(runtime.catalog) }
   );
 
+  // A 2026-era request lives for one call: it borrows the connection those clients share, and the HTTP layer
+  // tells them about list changes. A 2025-era session owns its connection and hears of changes itself.
+  const perRequest = context?.scope === 'request';
   let opened: UpstreamSession | null = null;
   const upstream = (): UpstreamSession => {
-    opened ??= runtime.openUpstream(context?.clientSdkVersion);
+    opened ??= perRequest ? runtime.sharedUpstream(context.clientSdkVersion) : runtime.openUpstream(context?.clientSdkVersion);
     return opened;
   };
-  // The list an agent was given may be the local fallback, so it is told to ask again once the hosted tools arrive.
-  const stopListening = runtime.catalog.onChange(() => {
-    if (server.getClientCapabilities() === undefined) return;
-    void server.sendToolListChanged().catch(() => undefined);
-  });
-  server.onclose = () => {
-    stopListening();
-    if (opened) runtime.releaseUpstream(opened);
-  };
+  if (!perRequest) {
+    // The list an agent was given may be the local fallback, so it is told to ask again once the hosted tools arrive.
+    const stopListening = runtime.catalog.onChange(() => {
+      if (server.getClientCapabilities() === undefined) return;
+      void server.sendToolListChanged().catch(() => undefined);
+    });
+    server.onclose = () => {
+      stopListening();
+      if (opened) runtime.releaseUpstream(opened);
+    };
+  }
 
   server.setRequestHandler('tools/list', async () => {
     await runtime.catalog.refresh(upstream());
@@ -792,6 +815,8 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     localIndex.close();
     throw error;
   }
+  // 2026-era clients keep no session to notify; they hear of hosted list changes on their subscriptions/listen stream.
+  const stopNotifying = localMode ? () => undefined : runtime.catalog.onChange(() => http.notifyToolsChanged());
 
   let stopping: Promise<void> | null = null;
   const xrefImport = new AbortController();
@@ -799,6 +824,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       xrefImport.abort();
+      stopNotifying();
       http.closeAllSessions();
       const closed = new Promise<void>((resolve) => http.server.close(() => resolve()));
       http.server.closeAllConnections();

@@ -217,6 +217,12 @@ opened it and is closed when that key is revoked.
 full); `MAX_SESSIONS_PER_API_KEY` (429); `SESSION_IDLE_TIMEOUT_MS` (swept every 60 s); `MCP_REQUEST_TIMEOUT_MS`.
 Client IPs come from the socket unless `TRUST_PROXY_HOPS` > 0 *and* the direct peer is loopback or private.
 
+**Protocol eras.** 2025-era clients (`initialize`, then `Mcp-Session-Id`) get a session and the session limits
+above. A request carrying the 2026-07-28 per-request envelope is served without a session by the SDK's
+`createMcpHandler`; its per-caller state (knowledge-filter task, pending write previews) is kept per API key
+digest, dropped after 30 minutes idle (`src/server/callerState.ts`). List-change notices reach those clients on
+their `subscriptions/listen` stream.
+
 **Version negotiation.** A client may send `X-D365-Client-Sdk-Version: a.b.c.d` on `initialize`. The session's MCP
 `instructions` then state the indexed version and warn when the client's build is older (different release wave),
 or note revision drift or a newer client. Nothing is blocked. Ready responses carry `x-d365-index-version`.

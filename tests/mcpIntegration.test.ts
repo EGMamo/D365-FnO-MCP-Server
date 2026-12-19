@@ -71,9 +71,10 @@ afterEach(async () => {
 async function connect(
   transport: 'http',
   baseEnv: Record<string, string> = environment,
-  extraHeaders: Record<string, string> = {}
+  extraHeaders: Record<string, string> = {},
+  clientOptions: ConstructorParameters<typeof Client>[1] = {}
 ): Promise<Client> {
-  const client = new Client({ name: 'd365-integration-test', version: '1.0.0' });
+  const client = new Client({ name: 'd365-integration-test', version: '1.0.0' }, clientOptions);
   clients.push(client);
   const env = { ...baseEnv, MCP_TRANSPORT: transport };
   {
@@ -186,7 +187,20 @@ describe('compiled MCP server over http', () => {
     expect(unfiltered.content).toHaveLength(1);
   }, 30_000);
 
-  it('previews and applies a synthetic supported offline project through the real protocol', async () => {
+  it('serves a 2026-07-28 client statelessly next to 2025-era sessions', async () => {
+    const client = await connect('http', environment, {}, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+    expect(client.getProtocolEra()).toBe('modern');
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain('search_symbols');
+    expect(await search(client, 'AlreadyIndexed')).toHaveLength(1);
+    const unknown = client.callTool({ name: 'no_such_tool', arguments: {} });
+    await expect(unknown).rejects.toMatchObject({ code: -32602 });
+  }, 30_000);
+
+  // A 2026-07-28 client has no session; the preview must still be there when its next request applies it.
+  it.each([
+    ['a 2025-era session', {}],
+    ['2026-07-28 requests', { versionNegotiation: { mode: { pin: '2026-07-28' } } }],
+  ] as const)('previews and applies a synthetic supported offline project through the real protocol (%s)', async (_era, clientOptions) => {
     const workspace = path.join(root, 'workspace');
     const metadata = path.join(root, 'metadata');
     const modelDir = path.join(metadata, 'MyPackage', 'My Model');
@@ -210,7 +224,7 @@ describe('compiled MCP server over http', () => {
       file_path: path.join(root, 'ExampleTable.xml'), raw_xml: null, file_mtime: 1,
     });
     db.close();
-    const client = await connect('http');
+    const client = await connect('http', environment, {}, clientOptions);
     const beforeMetadata = treeSnapshot(metadata);
     const beforeProject = fs.readFileSync(path.join(workspace, 'MyProject.rnrproj'));
     const preview = await client.callTool({

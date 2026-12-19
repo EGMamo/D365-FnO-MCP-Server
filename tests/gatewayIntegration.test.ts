@@ -309,7 +309,7 @@ interface Stack {
   /** Calls a tool through the gateway and records the answer in the transcript. */
   call(name: string, args?: Record<string, unknown>): Promise<Result>;
   /** Connects another agent session; `headers` are sent on top of the bearer token. */
-  client(headers?: Record<string, string>): Promise<Client>;
+  client(headers?: Record<string, string>, options?: ConstructorParameters<typeof Client>[1]): Promise<Client>;
   stop(): Promise<void>;
 }
 
@@ -383,8 +383,8 @@ async function startStack(options: StackOptions = {}): Promise<Stack> {
   }
 
   const url = gateway.url;
-  const connect = async (headers: Record<string, string> = {}): Promise<Client> => {
-    const client = new Client({ name: 'gateway-integration-test', version: '1.0.0' });
+  const connect = async (headers: Record<string, string> = {}, clientOptions: ConstructorParameters<typeof Client>[1] = {}): Promise<Client> => {
+    const client = new Client({ name: 'gateway-integration-test', version: '1.0.0' }, clientOptions);
     clients.push(client);
     await client.connect(
       new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${GATEWAY_TOKEN}`, ...headers } } })
@@ -540,6 +540,20 @@ describe('gateway with the hosted server up', () => {
     // Exact name matches rank ahead of the local prefix match.
     expect(rows.indexOf(extension as Row)).toBeGreaterThan(rows.indexOf(find(rows, 'CustTable', 'Table') as Row));
     expect(rows.indexOf(extension as Row)).toBeGreaterThan(rows.indexOf(find(rows, 'CustTable', 'Form') as Row));
+  }, TEST_TIMEOUT_MS);
+
+  it('serves a 2026-07-28 agent per request with the same merged answers and the hosted instructions', async () => {
+    const client = await stack().client({}, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+    expect(client.getProtocolEra()).toBe('modern');
+    expect(client.getInstructions() ?? '').toContain(HOSTED_INSTRUCTIONS);
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toEqual(expect.arrayContaining(['search_symbols', 'local_index_status']));
+
+    const rows = payloadOf<Row[]>((await client.callTool({ name: 'search_symbols', arguments: { query: 'CustTable' } })) as Result);
+    expect(find(rows, 'CustTable', 'Table')).toMatchObject({ source: 'hosted' });
+    expect(find(rows, 'CustTable.ContosoExt', 'TableExtension')).toMatchObject({ source: 'local' });
+    const prompts = await client.listPrompts();
+    expect(Array.isArray(prompts.prompts)).toBe(true);
   }, TEST_TIMEOUT_MS);
 
   it('adds the custom fields of table extensions to the hosted get_table_schema as localExtensions', async () => {

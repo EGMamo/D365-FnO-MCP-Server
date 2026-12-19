@@ -13,6 +13,7 @@ import {
 } from './artifactStartup.js';
 import { setSourceFileReads } from '../indexer/sourceFiles.js';
 import { startHttpServer, type SessionContext } from './httpTransport.js';
+import { CallerStateStore } from './callerState.js';
 import { createKeyAdminRouter } from './adminRoutes.js';
 import { openKeyRegistry } from './keyRegistryOpen.js';
 import { createStatusProvider, describeArtifact, type ArtifactDescription } from './serverStatus.js';
@@ -31,7 +32,7 @@ import { registerDocsTools } from '../tools/docs.js';
 import { registerTelemetryTools } from '../tools/telemetry.js';
 import { registerCodeQualityTools } from '../tools/codeQuality.js';
 import { registerGeneratorTools } from '../tools/generators.js';
-import { registerWriterTools } from '../tools/writers.js';
+import { newPendingChanges, registerWriterTools } from '../tools/writers.js';
 import {
   findKnowledgeDir,
   registerKnowledgeResources,
@@ -128,8 +129,14 @@ export async function startServer(): Promise<void> {
   const knowledgeFilter = config.knowledgeFilter ? startKnowledgeFilter(knowledgeDir) : { current: () => null };
 
   /**
+   * What a 2026-era caller keeps between requests: its task for the knowledge filter and its pending write previews.
+   * A 2025-era session keeps both on the server built for it instead.
+   */
+  const callerStates = new CallerStateStore(() => ({ knowledge: new KnowledgeSession(), pendingChanges: newPendingChanges() }));
+
+  /**
    * Factory: create a new McpServer instance with all tools registered.
-   * Called once per MCP client session. All sessions share the same `db`
+   * Called once per 2025-era session and once per 2026-era request. All of them share the same `db`
    * connection (Node's built-in SQLite driver is synchronous and safe for shared reads).
    */
   function createMcpServer(context?: SessionContext): McpServer {
@@ -139,7 +146,8 @@ export async function startServer(): Promise<void> {
       clientVersion: context?.clientSdkVersion ?? config.appVersion ?? null,
       builtAt: getMeta(db, META_KEYS.builtAt),
     });
-    if (instructions.drift.severity === 'warning') {
+    // Logged once per session, not on every request of a 2026-era client.
+    if (instructions.drift.severity === 'warning' && context?.scope !== 'request') {
       logger.warn('Client SDK version is older than the indexed application version', {
         clientVersion: instructions.drift.clientVersion,
         indexVersion: instructions.drift.indexVersion,
@@ -151,7 +159,8 @@ export async function startServer(): Promise<void> {
         instructions: [TOOL_FIRST_GUIDANCE, instructions.text, ...(config.knowledgeFilter ? [TASK_GUIDANCE_HINT] : [])].join('\n\n'),
       }
     );
-    const knowledgeSession = new KnowledgeSession();
+    const callerState = context?.scope === 'request' && context.callerKey ? callerStates.get(context.callerKey) : null;
+    const knowledgeSession = callerState?.knowledge ?? new KnowledgeSession();
 
     // D365_TOOL_PROFILE=core registers only the core read tools; full (the default) registers every one.
     // Outermost first: the profile decides what is registered, then every result is capped
@@ -189,6 +198,7 @@ export async function startServer(): Promise<void> {
       }, knowledgeSession);
       if (config.knowledgeFilter) registerTaskGuidanceTool(server, knowledgeFilter.current, knowledgeSession);
       registerWriterTools(server, db, {
+        pendingChanges: callerState?.pendingChanges,
         enableWriteTools: config.enableWriteTools,
         projectDir: config.projectDir,
         workspaceDir: config.visualStudioWorkspaceDir,

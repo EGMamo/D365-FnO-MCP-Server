@@ -113,6 +113,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Moved to the MCP TypeScript SDK v2 (`@modelcontextprotocol/server` and `client` 2.6, `node` 2.1) from
+  `@modelcontextprotocol/sdk` 1.32, whose fixes end around 27 January 2027. Clients on the 2026-07-28 protocol
+  revision are now served next to today's clients: their requests carry the per-request envelope and get a fresh
+  server each (no session), with the same API keys, rate limit, readiness gate and timeout. What such a caller must
+  keep between requests (the task the knowledge filter was told about, write previews waiting for apply) is kept per
+  API key for 30 minutes of idleness. 2025-era clients keep their sessions unchanged, so `MAX_CONCURRENT_SESSIONS`,
+  `MAX_SESSIONS_PER_API_KEY` and `SESSION_IDLE_TIMEOUT_MS` apply to them only. The gateway serves both eras too:
+  2026-era requests share one hosted connection per declared SDK version and hear of hosted tool list changes on
+  their `subscriptions/listen` stream. Wire changes from the SDK: tool input schemas are listed as JSON Schema
+  2020-12 without `execution.taskSupport`; an unknown or unregistered tool is a protocol error `-32602` instead of an
+  error result; relayed hosted errors no longer carry the `MCP error <code>:` prefix.
 - Node is pinned to a minor in CI, the deploy and release workflows and the Docker image (26.15 and 24.24);
   `tests/runtimePin.test.ts` fails when the pins for one major drift apart. `node:sqlite`'s database class is loaded
   in one place, `src/indexer/sqlite.ts`, which prefers `Database` (Node 26.11+, DEP0210) over `DatabaseSync`.
