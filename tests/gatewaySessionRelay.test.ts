@@ -66,9 +66,10 @@ function fakeUpstream() {
 type FakeUpstream = ReturnType<typeof fakeUpstream>;
 
 /** A runtime whose hosted connections are fakes, so each relay can be driven without a network. */
-function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string | null | undefined)[]; released: unknown[] } {
+function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string | null | undefined)[]; shared: (string | null | undefined)[]; released: unknown[] } {
   const { local, localIndex } = localSide();
   const opened: (string | null | undefined)[] = [];
+  const shared: (string | null | undefined)[] = [];
   const released: unknown[] = [];
   return {
     config: baseConfig,
@@ -81,20 +82,25 @@ function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string
       opened.push(clientSdkVersion);
       return upstream as unknown as UpstreamSession;
     },
+    sharedUpstream(clientSdkVersion) {
+      shared.push(clientSdkVersion);
+      return upstream as unknown as UpstreamSession;
+    },
     releaseUpstream(session) {
       released.push(session);
     },
     hosted: () => ({ reachable: true, lastError: null }),
     closeUpstreams: async () => undefined,
     opened,
+    shared,
     released,
   };
 }
 
 const clients: Client[] = [];
 
-async function connect(runtime: GatewayRuntime, clientSdkVersion?: string | null): Promise<Client> {
-  const server = createGatewayServer(runtime, { clientSdkVersion });
+async function connect(runtime: GatewayRuntime, clientSdkVersion?: string | null, scope: 'session' | 'request' = 'session'): Promise<Client> {
+  const server = createGatewayServer(runtime, { clientSdkVersion, scope });
   const client = new Client({ name: 'relay-test', version: '0.0.0' });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -224,6 +230,34 @@ describe('gateway session lifecycle', () => {
   });
 });
 
+describe('gateway 2026-era requests', () => {
+  it('borrow the shared hosted connection for their SDK version and never release it', async () => {
+    const upstream = fakeUpstream();
+    const runtime = fakeRuntime(upstream);
+    const client = await connect(runtime, '10.0.2177.20', 'request');
+    await client.listPrompts();
+    await client.listResources();
+    expect(runtime.shared).toEqual(['10.0.2177.20']);
+    expect(runtime.opened).toEqual([]);
+
+    await client.close();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(runtime.released).toEqual([]);
+  });
+
+  it('leave list changes to the HTTP layer instead of each per-request server', async () => {
+    const upstream = fakeUpstream();
+    const runtime = fakeRuntime(upstream);
+    const client = await connect(runtime, null, 'request');
+    const changed = vi.fn();
+    client.setNotificationHandler('notifications/tools/list_changed', changed);
+
+    await runtime.catalog.refresh(upstream as unknown as UpstreamPort);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(changed).not.toHaveBeenCalled();
+  });
+});
+
 describe('gateway runtime connections', () => {
   it('turns a hosted setting the connection rejects into a config problem that names the variable, not the value', () => {
     const { local, localIndex } = localSide();
@@ -260,6 +294,24 @@ describe('gateway runtime connections', () => {
     expect(sentVersion(silent.openUpstream(undefined))).toBeUndefined();
     await runtime.closeUpstreams();
     await silent.closeUpstreams();
+  });
+
+  it('keeps one shared connection per declared SDK version for 2026-era requests and closes it on shutdown', async () => {
+    const { local, localIndex } = localSide();
+    const runtime = createGatewayRuntime(baseConfig, localIndex, local);
+    const first = runtime.sharedUpstream('10.0.2177.20');
+    expect(runtime.sharedUpstream(' 10.0.2177.20 ')).toBe(first);
+    const fallback = runtime.sharedUpstream(null);
+    expect(fallback).not.toBe(first);
+    // A version the hosted server cannot accept falls back to D365_APP_VERSION, so it shares that connection.
+    expect(runtime.sharedUpstream('10.0.\u00e9')).toBe(fallback);
+    const close = vi.spyOn(first, 'close');
+
+    await runtime.closeUpstreams();
+    expect(close).toHaveBeenCalledTimes(1);
+    // After shutdown a new request gets a fresh connection rather than the closed one.
+    expect(runtime.sharedUpstream('10.0.2177.20')).not.toBe(first);
+    await runtime.closeUpstreams();
   });
 
   it('reports a lost session as the hosted state and closes every open connection on shutdown', async () => {

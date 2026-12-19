@@ -16,6 +16,8 @@ import { jsonText } from './result.js';
 
 export interface WriterOptions {
   enableWriteTools: boolean;
+  /** Where previews wait for apply; a fresh map for this server when absent (see registerWriterTools). */
+  pendingChanges?: PendingChanges;
   /** Legacy custom metadata root alias; still requires an existing authoritative descriptor/model. */
   projectDir: string;
   workspaceDir?: string;
@@ -57,20 +59,33 @@ function result(payload: object, isError = false) {
   return { content: [{ type: 'text' as const, text: jsonText(payload) }], ...(isError ? { isError: true } : {}) };
 }
 
-/** Pending changes live only in this registered server session, never in a process-global cache. */
+/** Previews waiting for apply_table_extension_change, by change id. */
+export type PendingChanges = Map<string, {
+  input: PreviewInput;
+  binding: string;
+  expiresAt: number;
+  size: number;
+  change: OfflineChange;
+}>;
+
+export function newPendingChanges(): PendingChanges {
+  return new Map();
+}
+
+/**
+ * Pending changes live only in this registered server session, never in a process-global cache. A server that
+ * serves one 2026-era request is handed its caller's map in `options.pendingChanges` instead, so a preview made in
+ * one request can be applied in the next by the same API key.
+ */
 export function registerWriterTools(server: McpServer, db: Database, options: WriterOptions): void {
   if (options.enableWriteTools !== true) return;
-  const registeredOptions = JSON.stringify(options);
-  const pending = new Map<string, {
-    input: PreviewInput;
-    binding: string;
-    expiresAt: number;
-    size: number;
-    change: OfflineChange;
-  }>();
+  // The options a change is bound to; the pending map is where changes wait, not part of what they are bound to.
+  const describeOptions = (): string => JSON.stringify({ ...options, pendingChanges: undefined });
+  const registeredOptions = describeOptions();
+  const pending = options.pendingChanges ?? newPendingChanges();
 
   function prepare(input: PreviewInput, id: string) {
-    if (JSON.stringify(options) !== registeredOptions) {
+    if (describeOptions() !== registeredOptions) {
       throw new Error('Registered writer options changed; re-register the server and prepare again.');
     }
     const workspace = options.workspaceDir

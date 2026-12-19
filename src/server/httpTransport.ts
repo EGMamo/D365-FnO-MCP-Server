@@ -1,5 +1,5 @@
-import type { Transport } from '@modelcontextprotocol/server';
-import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
+import { createMcpHandler, isLegacyRequest, type AuthInfo, type McpHttpHandler, type McpServer, type Server as McpLowLevelServer } from '@modelcontextprotocol/server';
+import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '@modelcontextprotocol/node';
 import express, { type Express, type NextFunction, type Request, type Response, type Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
@@ -10,24 +10,28 @@ import { digestKey, type ApiKeyEntry, type RegistryKeys } from './apiKeys.js';
 import { effectiveClientIp } from './clientAddress.js';
 import type { StatusProvider } from './serverStatus.js';
 
-/**
- * What a session needs from its server. `McpServer` and the SDK's low-level
- * `Server` both satisfy it, so the gateway reuses this transport unchanged.
- */
-export interface ConnectableServer {
-  connect(transport: Transport): Promise<void>;
-  close(): Promise<void>;
-}
+/** `McpServer` (the hosted server) or the SDK's low-level `Server` (the gateway); both serve either protocol era. */
+export type ConnectableServer = McpServer | McpLowLevelServer;
 
 export type ServerFactory = (context?: SessionContext) => ConnectableServer;
 
-/** Per-session facts the transport knows and the server needs at `initialize`. */
+/**
+ * What the transport knows about the caller when it asks for a server.
+ *
+ * A 2025-era client gets one server per session (`scope: 'session'`), built at `initialize` and kept until the
+ * session ends. A 2026-07-28 client has no session: it gets a fresh server for every request
+ * (`scope: 'request'`), so whatever must outlive one request is looked up by `callerKey`.
+ */
 export interface SessionContext {
   /**
    * D365 application version the client declared for its own
    * PackagesLocalDirectory, used to warn about SDK drift at session start.
    */
   clientSdkVersion?: string | null;
+  /** How long the server serves: one 2025-era session, or one 2026-era request. Absent means a session. */
+  scope?: 'session' | 'request';
+  /** SHA-256 of the API key the request presented: names the caller across requests without holding the key. */
+  callerKey?: string;
 }
 
 export interface HttpTransportOptions {
@@ -428,9 +432,40 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   });
   app.locals.stopWatchingKeys = stopWatchingKeys;
 
-  /** Closes every session; graceful shutdown uses it to end SSE streams. */
+  /** Closes every session and every 2026-era exchange in flight; graceful shutdown uses it to end SSE streams. */
   app.locals.closeAllSessions = (): void => {
     for (const [sid, entry] of [...sessions]) closeSession(sid, entry, 'shutdown');
+    void (app.locals.modernHandler as McpHttpHandler | undefined)?.close().catch((err: unknown) => {
+      logger.error('Failed to close the MCP request handler', { message: String(err) });
+    });
+  };
+
+  // ── 2026-07-28 clients ────────────────────────────────────────────────────
+  // A request that carries the per-request protocol envelope is served statelessly: the SDK builds a server for
+  // it, answers, and closes the server again. Everything 2025-era (initialize, session requests, GET streams,
+  // DELETE) stays on the session transport below. Authentication, rate limiting, the readiness gate and the
+  // response timeout above apply to both. The caller reaches the factory through authInfo, which the SDK passes
+  // through untouched.
+  const modern = createMcpHandler(
+    ({ authInfo }) => {
+      const extra = (authInfo?.extra ?? {}) as { callerKey?: string; clientSdkVersion?: string | null };
+      return createMcpServer({ scope: 'request', callerKey: extra.callerKey, clientSdkVersion: extra.clientSdkVersion ?? null });
+    },
+    {
+      // Sessionful 2025 traffic never reaches it; routing below sends only envelope-carrying requests here.
+      legacy: 'reject',
+      onerror: (error) => logger.warn('MCP request failed', { message: error.message }),
+    }
+  );
+  const serveModern = toNodeHandler(modern, {
+    onerror: (error) => logger.error('MCP request could not be served', { message: error.message }),
+  });
+  app.locals.modernHandler = modern;
+
+  /** True for a POST that carries the 2026-07-28 per-request envelope; everything else is 2025-era. */
+  const isModernRequest = async (req: Request): Promise<boolean> => {
+    if (req.method !== 'POST') return false;
+    return !(await isLegacyRequest(await toWebRequest(req, req.body), req.body));
   };
 
   /** First JSON-RPC message method in the body, if any. */
@@ -477,6 +512,20 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
         });
         await existing.transport.handleRequest(req, res, req.body);
         existing.lastActivity = Date.now();
+        return;
+      }
+
+      if (await isModernRequest(req)) {
+        const apiKeyDigest = res.locals.apiKeyDigest as string;
+        // The digest, never the key: the SDK hands authInfo to the server factory and its handlers.
+        const auth: AuthInfo = {
+          token: apiKeyDigest,
+          clientId: res.locals.apiKeyName as string,
+          scopes: [],
+          extra: { callerKey: apiKeyDigest, clientSdkVersion: readDeclaredClientVersion(req.headers) },
+        };
+        (req as Request & { auth?: AuthInfo }).auth = auth;
+        await serveModern(req, res, req.body);
         return;
       }
 
@@ -611,6 +660,11 @@ export interface RunningHttpServer {
   listening: Promise<void>;
   /** Closes every MCP session so their SSE streams end before the listener closes. */
   closeAllSessions: () => void;
+  /**
+   * Tells 2026-era clients that the tool list changed, on the subscription streams they opened
+   * (subscriptions/listen). A 2025-era session is told by its own server instead.
+   */
+  notifyToolsChanged: () => void;
 }
 
 /** Start the MCP Streamable HTTP transport server. */
@@ -669,5 +723,11 @@ export function startHttpServer(
     }
   });
 
-  return { server: httpServer, listening, closeAllSessions: app.locals.closeAllSessions as () => void };
+  const modern = app.locals.modernHandler as McpHttpHandler;
+  return {
+    server: httpServer,
+    listening,
+    closeAllSessions: app.locals.closeAllSessions as () => void,
+    notifyToolsChanged: () => modern.notify.toolsChanged(),
+  };
 }
