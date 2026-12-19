@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import { getObjectByName } from '../indexer/db.js';
@@ -53,16 +53,18 @@ function objectSummary(db: Database, type: string, name: string) {
 }
 
 export function registerSecurityTools(server: McpServer, db: Database) {
-  server.tool(
+  server.registerTool(
     'get_security_object',
-    'Describe an indexed security role, duty or privilege: its direct content (including role/duty extensions), where it is used, and for privileges the entry points and data entities it grants. flatten=true expands a role through sub-roles and duties into its effective privileges. To find which roles reach an object use find_security_path; to compare two roles diff_roles.',
     {
-      type: z.enum(['Role', 'Duty', 'Privilege']),
-      name: z.string(),
-      flatten: z.boolean().default(false),
-      maxItems: z.number().int().min(1).max(1000).default(100),
+      description: 'Describe an indexed security role, duty or privilege: its direct content (including role/duty extensions), where it is used, and for privileges the entry points and data entities it grants. flatten=true expands a role through sub-roles and duties into its effective privileges. To find which roles reach an object use find_security_path; to compare two roles diff_roles.',
+      inputSchema: z.object({
+        type: z.enum(['Role', 'Duty', 'Privilege']),
+        name: z.string(),
+        flatten: z.boolean().default(false),
+        maxItems: z.number().int().min(1).max(1000).default(100),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ type, name, flatten, maxItems }) => {
       const aotType = SECURITY_TYPE_TO_AOT[type];
       const summary = objectSummary(db, aotType, name);
@@ -132,15 +134,17 @@ export function registerSecurityTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'find_security_path',
-    'Answer "which roles give access to this?" for a form, class, report, menu item or data entity. Forms/classes/reports are resolved through the menu items that open them. Returns every Role -> Duty -> Privilege -> entry point path found in the index, including roles that inherit access via sub-roles. For the content of one role, duty or privilege use get_security_object.',
     {
-      objectType: z.enum(['Form', 'Class', 'SSRSReport', 'MenuItemDisplay', 'MenuItemAction', 'MenuItemOutput', 'DataEntity']),
-      objectName: z.string(),
-      maxPaths: z.number().int().min(1).max(1000).default(100),
+      description: 'Answer "which roles give access to this?" for a form, class, report, menu item or data entity. Forms/classes/reports are resolved through the menu items that open them. Returns every Role -> Duty -> Privilege -> entry point path found in the index, including roles that inherit access via sub-roles. For the content of one role, duty or privilege use get_security_object.',
+      inputSchema: z.object({
+        objectType: z.enum(['Form', 'Class', 'SSRSReport', 'MenuItemDisplay', 'MenuItemAction', 'MenuItemOutput', 'DataEntity']),
+        objectName: z.string(),
+        maxPaths: z.number().int().min(1).max(1000).default(100),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ objectType, objectName, maxPaths }) => {
       const entryPoints = resolveEntryPoints(db, objectType, objectName);
       if (entryPoints.length === 0) {
@@ -169,27 +173,29 @@ export function registerSecurityTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'analyze_sod_conflicts',
-    'Check indexed roles against segregation-of-duties rules (duty pairs that must not be held together): your own rules, built-in presets (vendor master vs payment, PO create vs approve, GL journal create vs post...), or both. ' +
-      'Roles are flattened through sub-roles and extensions; all roles unless roles is given. AOT only, no user assignments. To compare two roles use diff_roles.',
     {
-      rules: z
-        .array(z.object({ name: z.string(), dutyA: z.string(), dutyB: z.string() }))
-        .min(1)
-        .max(200)
-        .optional()
-        .describe('Your own rules: pairs of duty names.'),
-      presets: z
-        .array(z.enum(['all', ...SOD_PRESET_IDS]))
-        .min(1)
-        .max(SOD_PRESET_IDS.length + 1)
-        .optional()
-        .describe(`Built-in presets, or "all": ${SOD_PRESETS.map((p) => `${p.id} (${p.title})`).join('; ')}. Each side is matched to indexed duties by name and label; the result lists the duties each side resolved to, and a side no indexed duty matches is reported, not guessed.`),
-      roles: z.array(z.string()).max(2000).optional(),
-      maxConflicts: z.number().int().min(1).max(2000).default(200),
+      description: 'Check indexed roles against segregation-of-duties rules (duty pairs that must not be held together): your own rules, built-in presets (vendor master vs payment, PO create vs approve, GL journal create vs post...), or both. ' +
+        'Roles are flattened through sub-roles and extensions; all roles unless roles is given. AOT only, no user assignments. To compare two roles use diff_roles.',
+      inputSchema: z.object({
+        rules: z
+          .array(z.object({ name: z.string(), dutyA: z.string(), dutyB: z.string() }))
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('Your own rules: pairs of duty names.'),
+        presets: z
+          .array(z.enum(['all', ...SOD_PRESET_IDS]))
+          .min(1)
+          .max(SOD_PRESET_IDS.length + 1)
+          .optional()
+          .describe(`Built-in presets, or "all": ${SOD_PRESETS.map((p) => `${p.id} (${p.title})`).join('; ')}. Each side is matched to indexed duties by name and label; the result lists the duties each side resolved to, and a side no indexed duty matches is reported, not guessed.`),
+        roles: z.array(z.string()).max(2000).optional(),
+        maxConflicts: z.number().int().min(1).max(2000).default(200),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ rules, presets, roles, maxConflicts }) => {
       if (!rules?.length && !presets?.length) return error('Give rules (pairs of duty names), presets (built-in conflict pairs, or "all"), or both.');
       const presetIds = presets?.includes('all') ? SOD_PRESET_IDS : (presets ?? []);
@@ -219,15 +225,17 @@ export function registerSecurityTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'diff_roles',
-    'Compare two security roles after flattening sub-roles, duties and extensions: duties and privileges only in A, only in B, and shared. For one role use get_security_object; for SoD rules analyze_sod_conflicts.',
     {
-      roleA: z.string(),
-      roleB: z.string(),
-      maxItems: z.number().int().min(1).max(1000).default(100),
+      description: 'Compare two security roles after flattening sub-roles, duties and extensions: duties and privileges only in A, only in B, and shared. For one role use get_security_object; for SoD rules analyze_sod_conflicts.',
+      inputSchema: z.object({
+        roleA: z.string(),
+        roleB: z.string(),
+        maxItems: z.number().int().min(1).max(1000).default(100),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ roleA, roleB, maxItems }) => {
       for (const role of [roleA, roleB]) {
         if (!getObjectByName(db, role, 'SecurityRole') && getRoleDefinition(db, role).extensions.length === 0) {
@@ -255,20 +263,22 @@ export function registerSecurityTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'convert_security_customizations',
-    'Convert a Security configuration export (XML with AxSecurityRole/AxSecurityDuty/AxSecurityPrivilege elements, from System administration > Security configuration) ' +
-      'into one AOT XML file per element (AxSecurityRole/<Name>.xml, ...), optionally prefixing/renaming elements and updating references to them. ' +
-      'Flags references that are neither in the export nor in the index. Returns file contents only; nothing is written. Approach from D365FOSecurityConverter (MIT).',
     {
-      xml: z.string().min(1).max(2_000_000).describe('Contents of the exported security configuration XML file.'),
-      prefix: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional().describe('Prefix for every exported element name, e.g. Contoso.'),
-      renames: z.record(z.string(), z.string()).optional().describe('Explicit old name -> new name map (wins over prefix).'),
-      include: z.array(z.string()).max(200).optional().describe('Only these element names.'),
-      includeDependencies: z.boolean().default(true).describe('With include: also convert exported elements they reference.'),
-      maxFiles: z.number().int().min(1).max(200).default(50),
+      description: 'Convert a Security configuration export (XML with AxSecurityRole/AxSecurityDuty/AxSecurityPrivilege elements, from System administration > Security configuration) ' +
+        'into one AOT XML file per element (AxSecurityRole/<Name>.xml, ...), optionally prefixing/renaming elements and updating references to them. ' +
+        'Flags references that are neither in the export nor in the index. Returns file contents only; nothing is written. Approach from D365FOSecurityConverter (MIT).',
+      inputSchema: z.object({
+        xml: z.string().min(1).max(2_000_000).describe('Contents of the exported security configuration XML file.'),
+        prefix: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional().describe('Prefix for every exported element name, e.g. Contoso.'),
+        renames: z.record(z.string(), z.string()).optional().describe('Explicit old name -> new name map (wins over prefix).'),
+        include: z.array(z.string()).max(200).optional().describe('Only these element names.'),
+        includeDependencies: z.boolean().default(true).describe('With include: also convert exported elements they reference.'),
+        maxFiles: z.number().int().min(1).max(200).default(50),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ xml, prefix, renames, include, includeDependencies, maxFiles }) => {
       let result;
       try {

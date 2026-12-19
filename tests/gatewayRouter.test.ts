@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
-import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import { ProtocolError, ProtocolErrorCode, SdkErrorCode, SdkError } from '@modelcontextprotocol/server';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { errorResult, jsonResult, parsePayload, warningsOf } from '../src/gateway/merge.js';
 import {
@@ -831,12 +832,12 @@ describe('forward-only tools', () => {
 
   it('says a refused call was refused, not that the server is down', async () => {
     const { ctx, upstream } = setup();
-    upstream.callTool.mockRejectedValue(new McpError(ErrorCode.InvalidParams, 'Tool nope not found'));
+    upstream.callTool.mockRejectedValue(new ProtocolError(ProtocolErrorCode.InvalidParams, 'Tool nope not found'));
     const refused = await executeToolCall('nope', {}, ctx);
     expect(refused.isError).toBe(true);
     expect(textOf(refused)).toBe('hosted server rejected the call: Tool nope not found');
 
-    upstream.callTool.mockRejectedValue(new McpError(ErrorCode.RequestTimeout, 'Request timed out'));
+    upstream.callTool.mockRejectedValue(new SdkError(SdkErrorCode.RequestTimeout, 'Request timed out'));
     const timedOut = await executeToolCall('get_index_stats', {}, ctx);
     expect(textOf(timedOut)).toMatch(/^hosted server unavailable: /);
   });
@@ -885,7 +886,7 @@ describe('never throws', () => {
 describe('computeSkewedTools', () => {
   const hostedTool = (name: string, properties: Record<string, object>): Tool => ({
     name,
-    inputSchema: { type: 'object', properties },
+    inputSchema: { type: 'object', properties: properties as NonNullable<Tool['inputSchema']['properties']> },
   });
 
   /** The properties the gateway itself advertises for a tool, which a hosted server of the same version advertises too. */

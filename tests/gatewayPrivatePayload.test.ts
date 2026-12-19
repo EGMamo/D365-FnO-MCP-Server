@@ -2,9 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/client';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import * as merge from '../src/gateway/merge.js';
 import { containsPrivatePayload, looksLikeOneLineXpp, looksLikeSource, privatePayloadReason } from '../src/gateway/merge.js';
@@ -88,6 +87,8 @@ function runtimeFor(upstream: Hosted, overrides: Partial<GatewayConfig> = {}): G
     catalog: new HostedCatalog(local),
     layered: null,
     openUpstream: () => upstream as unknown as UpstreamSession,
+    sharedUpstream: () => upstream as unknown as UpstreamSession,
+    returnSharedUpstream: () => undefined,
     releaseUpstream: () => undefined,
     hosted: () => ({ reachable: true, lastError: null }),
     closeUpstreams: async () => undefined,

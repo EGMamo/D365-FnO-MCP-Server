@@ -3,9 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import type { Tool } from '@modelcontextprotocol/client';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
 import { KNOWN_HOSTED_TOOL_NAMES } from '../src/gateway/surface.js';
@@ -84,6 +83,8 @@ async function listGatewaySurface(hostedTools: Tool[], config: GatewayConfig = g
     catalog: new HostedCatalog(local),
     layered: null,
     openUpstream: () => upstream as unknown as UpstreamSession,
+    sharedUpstream: () => upstream as unknown as UpstreamSession,
+    returnSharedUpstream: () => undefined,
     releaseUpstream: () => undefined,
     hosted: () => ({ reachable: true, lastError: null }),
     closeUpstreams: async () => undefined,

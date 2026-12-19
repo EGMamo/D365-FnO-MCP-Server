@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, type Mock } from 'vitest';
-import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { SdkErrorCode, SdkError } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { Database } from '../src/indexer/db.js';
 import { getTableExtensions } from '../src/indexer/db.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
@@ -76,7 +77,7 @@ function cannedUpstream(answer: CallToolResult | Error): FakeUpstream {
 
 const textResult = (text: string, isError = false): CallToolResult => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });
 
-const timeout = () => new McpError(ErrorCode.RequestTimeout, 'Request timed out');
+const timeout = () => new SdkError(SdkErrorCode.RequestTimeout, 'Request timed out');
 
 function contextFor(localDb: Database, upstream: UpstreamPort): RouteContext {
   const localIndex = localIndexOf(localDb);

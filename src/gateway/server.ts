@@ -1,17 +1,5 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import {
-  CallToolRequestSchema,
-  ErrorCode,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  McpError,
-  ReadResourceRequestSchema,
-  type CallToolResult,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { ZodError } from 'zod';
 import { startHttpServer, type RunningHttpServer, type SessionContext } from '../server/httpTransport.js';
 import { CLIENT_ENTRY_NAME, buildClientEntry, printClientEntry as printSharedClientEntry } from '../utils/clientEntry.js';
@@ -312,6 +300,11 @@ export class HostedCatalog {
   }
 }
 
+/** Hosted connections 2026-era requests share, one per declared SDK version; past this the least recently used closes. */
+export const MAX_SHARED_UPSTREAMS = 8;
+/** A shared hosted connection no 2026-era request used for this long is closed at the next request. */
+export const SHARED_UPSTREAM_IDLE_MS = 15 * 60 * 1000;
+
 /** The tools whose absence from the hosted list the surface check reports: the ones the gateway merges or routes by owner. */
 const SURFACE_ROUTED: readonly string[] = [...MERGE_TOOL_NAMES, ...OWNER_ROUTED_TOOL_NAMES];
 
@@ -332,12 +325,28 @@ export interface GatewayRuntime {
   readonly catalog: HostedCatalog;
   /** Opens the hosted connection of one downstream session; connects on first use. */
   openUpstream(clientSdkVersion?: string | null): UpstreamSession;
+  /**
+   * The hosted connection that 2026-era requests share: those clients keep no session, so one connection per
+   * declared SDK version serves them all. Created on first use, closed by `closeUpstreams`.
+   */
+  sharedUpstream(clientSdkVersion?: string | null): UpstreamSession;
+  /** Hands back a connection `sharedUpstream` lent; one evicted meanwhile closes once nothing borrows it. */
+  returnSharedUpstream(upstream: UpstreamSession): void;
   /** Starts closing a session's hosted connection; shutdown waits for it. */
   releaseUpstream(upstream: UpstreamSession): void;
   /** Hosted availability as the gateway last saw it: no failed refresh and no session that lost the hosted server. */
   hosted(): { reachable: boolean; lastError: string | null };
   /** Closes every hosted connection that is still open and waits for the closes to finish. */
   closeUpstreams(): Promise<void>;
+}
+
+/** A hosted connection 2026-era requests share, and how many of them are using it right now. */
+interface SharedUpstream {
+  upstream: UpstreamSession;
+  lastUsed: number;
+  borrowers: number;
+  /** Out of the cache: closes once `borrowers` reaches 0. */
+  retired: boolean;
 }
 
 /** The standard index under the custom one and the tool handlers over both. */
@@ -357,6 +366,10 @@ export function createGatewayRuntime(
 ): GatewayRuntime {
   const catalog = new HostedCatalog(local, layered !== null);
   const sessions = new Set<UpstreamSession>();
+  /** The shared connections of 2026-era requests by declared SDK version, least recently used first. */
+  const shared = new Map<string, SharedUpstream>();
+  /** Every shared connection still open, evicted ones included, by connection. */
+  const lent = new Map<UpstreamSession, SharedUpstream>();
   const closing = new Set<Promise<void>>();
 
   const hosted = (): { reachable: boolean; lastError: string | null } => {
@@ -378,9 +391,18 @@ export function createGatewayRuntime(
 
   const releaseUpstream = (upstream: UpstreamSession): void => {
     sessions.delete(upstream);
+    lent.delete(upstream);
+    for (const [version, entry] of shared) if (entry.upstream === upstream) shared.delete(version);
     const done = upstream.close().catch(() => undefined);
     closing.add(done);
     void done.then(() => closing.delete(done));
+  };
+
+  /** Takes a shared connection out of the cache; it closes now, or when the last request using it returns it. */
+  const retire = (key: string, entry: SharedUpstream): void => {
+    shared.delete(key);
+    entry.retired = true;
+    if (entry.borrowers === 0) releaseUpstream(entry.upstream);
   };
 
   return {
@@ -401,6 +423,40 @@ export function createGatewayRuntime(
       const upstream = connectTo(config, declarableVersion(clientSdkVersion) ?? declarableVersion(config.appVersion));
       sessions.add(upstream);
       return upstream;
+    },
+    sharedUpstream(clientSdkVersion) {
+      const version = declarableVersion(clientSdkVersion) ?? declarableVersion(config.appVersion);
+      const key = version ?? '';
+      const now = Date.now();
+      // Bounded: a version nobody declared for a while, or the least recently used past the cap, is closed,
+      // so clients that keep changing the declared version cannot pile up hosted sessions.
+      for (const [other, entry] of [...shared]) {
+        if (other !== key && entry.borrowers === 0 && now - entry.lastUsed > SHARED_UPSTREAM_IDLE_MS) retire(other, entry);
+      }
+      let entry = shared.get(key);
+      if (entry) {
+        shared.delete(key);
+      } else {
+        entry = { upstream: connectTo(config, version), lastUsed: now, borrowers: 0, retired: false };
+        sessions.add(entry.upstream);
+        lent.set(entry.upstream, entry);
+      }
+      entry.lastUsed = now;
+      entry.borrowers++;
+      shared.set(key, entry);
+      // A connection a request is still using is never cut off: it closes when that request hands it back.
+      for (const [other, oldest] of shared) {
+        if (shared.size <= MAX_SHARED_UPSTREAMS) break;
+        retire(other, oldest);
+      }
+      return entry.upstream;
+    },
+    returnSharedUpstream(upstream) {
+      const entry = lent.get(upstream);
+      if (!entry || entry.borrowers === 0) return;
+      entry.borrowers--;
+      entry.lastUsed = Date.now();
+      if (entry.retired && entry.borrowers === 0) releaseUpstream(upstream);
     },
     releaseUpstream,
     hosted,
@@ -497,10 +553,10 @@ function routeContext(runtime: GatewayRuntime, upstream: UpstreamPort): RouteCon
 }
 
 /** A failed hosted request as the MCP error the agent sees; a hosted protocol error keeps its code. */
-function relayError(error: unknown): McpError {
-  // The SDK prefixes every message with its code, once on each hop; one prefix is added again when this error is thrown.
-  if (error instanceof McpError) return new McpError(error.code, error.message.replace(/^(?:MCP error -?\d+: )+/, ''));
-  return new McpError(ErrorCode.InternalError, error instanceof UpstreamUnavailableError ? error.message : sanitizeReason(error));
+function relayError(error: unknown): ProtocolError {
+  // SDK v2 relays the hosted message verbatim (v1 prefixed it with "MCP error <code>: " on every hop).
+  if (error instanceof ProtocolError) return new ProtocolError(error.code, error.message, error.data);
+  return new ProtocolError(ProtocolErrorCode.InternalError, error instanceof UpstreamUnavailableError ? error.message : sanitizeReason(error));
 }
 
 /** A hosted list request; an unreachable hosted server yields an empty list rather than an error. */
@@ -517,8 +573,8 @@ async function relayList<T>(request: () => Promise<T>, empty: T): Promise<T> {
 function refusePrivatePayload(value: unknown): void {
   const reason = privatePayloadReason(value);
   if (reason !== null) {
-    throw new McpError(
-      ErrorCode.InvalidParams,
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
       reason === 'depth'
         ? 'Not sent to the hosted server: the request is nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content.'
         : 'Not sent to the hosted server: the request contains custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine.'
@@ -546,27 +602,37 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: instructionsFor(runtime.catalog) }
   );
 
+  // A 2026-era request lives for one call: it borrows the connection those clients share, and the HTTP layer
+  // tells them about list changes. A 2025-era session owns its connection and hears of changes itself.
+  const perRequest = context?.scope === 'request';
   let opened: UpstreamSession | null = null;
   const upstream = (): UpstreamSession => {
-    opened ??= runtime.openUpstream(context?.clientSdkVersion);
+    opened ??= perRequest ? runtime.sharedUpstream(context.clientSdkVersion) : runtime.openUpstream(context?.clientSdkVersion);
     return opened;
   };
-  // The list an agent was given may be the local fallback, so it is told to ask again once the hosted tools arrive.
-  const stopListening = runtime.catalog.onChange(() => {
-    if (server.getClientCapabilities() === undefined) return;
-    void server.sendToolListChanged().catch(() => undefined);
-  });
-  server.onclose = () => {
-    stopListening();
-    if (opened) runtime.releaseUpstream(opened);
-  };
+  if (perRequest) {
+    // The SDK closes a per-request server once its answer is sent: the borrowed connection goes back then.
+    server.onclose = () => {
+      if (opened) runtime.returnSharedUpstream(opened);
+    };
+  } else {
+    // The list an agent was given may be the local fallback, so it is told to ask again once the hosted tools arrive.
+    const stopListening = runtime.catalog.onChange(() => {
+      if (server.getClientCapabilities() === undefined) return;
+      void server.sendToolListChanged().catch(() => undefined);
+    });
+    server.onclose = () => {
+      stopListening();
+      if (opened) runtime.releaseUpstream(opened);
+    };
+  }
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler('tools/list', async () => {
     await runtime.catalog.refresh(upstream());
     return { tools: listedTools(runtime) };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler('tools/call', async (request) => {
     const session = upstream();
     // Keeps the hosted tool list, the skew check and the reported availability current for clients that rarely list tools.
     if (runtime.catalog.needsRefresh) void runtime.catalog.refresh(session);
@@ -576,22 +642,22 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     return addFileTargets(result, runtime.config.workspace);
   });
 
-  server.setRequestHandler(ListResourcesRequestSchema, async (request) => {
+  server.setRequestHandler('resources/list', async (request) => {
     const cursor = request.params?.cursor;
     return relayList(() => upstream().listResources(cursor ? { cursor } : undefined), { resources: [] });
   });
   // The hosted knowledge-base template is also listed as concrete resources, so none is offered here.
-  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler('resources/templates/list', async () => ({ resourceTemplates: [] }));
+  server.setRequestHandler('resources/read', async (request) => {
     refusePrivatePayload(request.params.uri);
     return relay(() => upstream().readResource({ uri: request.params.uri }));
   });
 
-  server.setRequestHandler(ListPromptsRequestSchema, async (request) => {
+  server.setRequestHandler('prompts/list', async (request) => {
     const cursor = request.params?.cursor;
     return relayList(() => upstream().listPrompts(cursor ? { cursor } : undefined), { prompts: [] });
   });
-  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+  server.setRequestHandler('prompts/get', async (request) => {
     refusePrivatePayload([request.params.name, request.params.arguments ?? {}]);
     return relay(() => upstream().getPrompt({ name: request.params.name, arguments: request.params.arguments }));
   });
@@ -617,10 +683,10 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
     { name: SERVER_NAME, version: VERSION },
     { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: runtime.standard ? LOCAL_STANDARD_INSTRUCTIONS : LOCAL_MODE_INSTRUCTIONS }
   );
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  server.setRequestHandler('tools/list', async () => ({
     tools: offeredTools(runtime.config, localModeTools(runtime)),
   }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler('tools/call', async (request) => {
     const context: RouteContext = {
       local: runtime.local,
       localIndex: runtime.localIndex,
@@ -636,14 +702,14 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
     const result = await executeToolCall(request.params.name, request.params.arguments, context);
     return addFileTargets(result, runtime.config.workspace);
   });
-  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [] }));
-  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
-  server.setRequestHandler(ReadResourceRequestSchema, async () => {
-    throw new McpError(ErrorCode.InvalidParams, 'This gateway runs in local mode and has no resources.');
+  server.setRequestHandler('resources/list', async () => ({ resources: [] }));
+  server.setRequestHandler('resources/templates/list', async () => ({ resourceTemplates: [] }));
+  server.setRequestHandler('resources/read', async () => {
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This gateway runs in local mode and has no resources.');
   });
-  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: [] }));
-  server.setRequestHandler(GetPromptRequestSchema, async () => {
-    throw new McpError(ErrorCode.InvalidParams, 'This gateway runs in local mode and has no prompts.');
+  server.setRequestHandler('prompts/list', async () => ({ prompts: [] }));
+  server.setRequestHandler('prompts/get', async () => {
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This gateway runs in local mode and has no prompts.');
   });
   return server;
 }
@@ -804,6 +870,8 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     localIndex.close();
     throw error;
   }
+  // 2026-era clients keep no session to notify; they hear of hosted list changes on their subscriptions/listen stream.
+  const stopNotifying = localMode ? () => undefined : runtime.catalog.onChange(() => http.notifyToolsChanged());
 
   let stopping: Promise<void> | null = null;
   const xrefImport = new AbortController();
@@ -811,6 +879,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       xrefImport.abort();
+      stopNotifying();
       http.closeAllSessions();
       const closed = new Promise<void>((resolve) => http.server.close(() => resolve()));
       http.server.closeAllConnections();

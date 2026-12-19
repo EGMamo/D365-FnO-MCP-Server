@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import * as dbUtils from '../../indexer/db.js';
 import type { Database } from '../../indexer/db.js';
 import { explainSearchHits } from '../../tools/impact.js';

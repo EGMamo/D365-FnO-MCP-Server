@@ -1,5 +1,5 @@
 import { loadObjectXml } from '../indexer/sourceFiles.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
@@ -603,31 +603,35 @@ async function analyzeBatchClass(db: Database, className: string): Promise<Batch
 }
 
 export function registerTelemetryTools(server: McpServer, db: Database) {
-  server.tool(
+  server.registerTool(
     'generate_kql_query',
-    'Generate a ready-to-run KQL query for D365 F&O telemetry (Application Insights customEvents/exceptions) or Commerce store monitoring (Log Analytics). ' +
-      'Scenarios cover batch failures, long-running tasks, throttling, thread availability, queue sizes, priorities, X++ exceptions, slow SQL and store health. ' +
-      'The query is returned for the user to run; nothing is executed. Based on Microsoft FastTrack FSCM Telemetry Samples (MIT).',
     {
-      scenario: z.enum(KQL_SCENARIO_NAMES).describe('Query scenario.'),
-      timespan: z.string().optional().describe('Look-back window such as 7d, 12h or 30m (default 7d). Ignored when startTime is given.'),
-      startTime: z.string().optional().describe('ISO 8601 start time.'),
-      endTime: z.string().optional().describe('ISO 8601 end time (default now).'),
-      environmentId: z.string().optional().describe('LCS/PPAC environment id to filter on.'),
-      batchJobIds: z.array(z.string()).max(50).optional().describe('Batch job RecIds.'),
-      className: z.string().optional().describe('Batch/X++ class name; checked against the index.'),
-      computer: z.string().optional().describe('Store machine name (Commerce scenarios).'),
+      description: 'Generate a ready-to-run KQL query for D365 F&O telemetry (Application Insights customEvents/exceptions) or Commerce store monitoring (Log Analytics). ' +
+        'Scenarios cover batch failures, long-running tasks, throttling, thread availability, queue sizes, priorities, X++ exceptions, slow SQL and store health. ' +
+        'The query is returned for the user to run; nothing is executed. Based on Microsoft FastTrack FSCM Telemetry Samples (MIT).',
+      inputSchema: z.object({
+        scenario: z.enum(KQL_SCENARIO_NAMES).describe('Query scenario.'),
+        timespan: z.string().optional().describe('Look-back window such as 7d, 12h or 30m (default 7d). Ignored when startTime is given.'),
+        startTime: z.string().optional().describe('ISO 8601 start time.'),
+        endTime: z.string().optional().describe('ISO 8601 end time (default now).'),
+        environmentId: z.string().optional().describe('LCS/PPAC environment id to filter on.'),
+        batchJobIds: z.array(z.string()).max(50).optional().describe('Batch job RecIds.'),
+        className: z.string().optional().describe('Batch/X++ class name; checked against the index.'),
+        computer: z.string().optional().describe('Store machine name (Commerce scenarios).'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => generateKqlQuery(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'analyze_batch_class',
-    'Analyze an indexed batch class: framework (RunBaseBatch / SysOperation controller, service or contract), inheritance, batch capability, ' +
-      'BatchRetryable status, pack/unpack versioning, idempotency and set-based hints, plus ready KQL queries for its batch telemetry.',
-    { className: z.string().min(1) },
-    READ_ONLY_TOOL,
+    {
+      description: 'Analyze an indexed batch class: framework (RunBaseBatch / SysOperation controller, service or contract), inheritance, batch capability, ' +
+        'BatchRetryable status, pack/unpack versioning, idempotency and set-based hints, plus ready KQL queries for its batch telemetry.',
+      inputSchema: z.object({ className: z.string().min(1) }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ className }) => {
       const analysis = await analyzeBatchClass(db, className);
       if (!analysis) return fail(`Class ${className} not found in the index.`);

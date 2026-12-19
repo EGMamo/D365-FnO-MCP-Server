@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { ErrorCode, McpError, ToolListChangedNotificationSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import { Client, InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/client';
+import type { Tool } from '@modelcontextprotocol/client';
 import { GatewayConfigError } from '../src/gateway/config.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
-import { createGatewayRuntime, createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
+import { MAX_SHARED_UPSTREAMS, SHARED_UPSTREAM_IDLE_MS, createGatewayRuntime, createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
 import { UpstreamUnavailableError, type UpstreamSession } from '../src/gateway/upstream.js';
 import { CLIENT_SDK_VERSION_HEADER } from '../src/indexer/appVersion.js';
 import type { GatewayConfig, LocalIndex, LocalTools, UpstreamPort } from '../src/gateway/types.js';
@@ -67,9 +66,11 @@ function fakeUpstream() {
 type FakeUpstream = ReturnType<typeof fakeUpstream>;
 
 /** A runtime whose hosted connections are fakes, so each relay can be driven without a network. */
-function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string | null | undefined)[]; released: unknown[] } {
+function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string | null | undefined)[]; shared: (string | null | undefined)[]; returned: unknown[]; released: unknown[] } {
   const { local, localIndex } = localSide();
   const opened: (string | null | undefined)[] = [];
+  const shared: (string | null | undefined)[] = [];
+  const returned: unknown[] = [];
   const released: unknown[] = [];
   return {
     config: baseConfig,
@@ -82,20 +83,29 @@ function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string
       opened.push(clientSdkVersion);
       return upstream as unknown as UpstreamSession;
     },
+    sharedUpstream(clientSdkVersion) {
+      shared.push(clientSdkVersion);
+      return upstream as unknown as UpstreamSession;
+    },
+    returnSharedUpstream(session) {
+      returned.push(session);
+    },
     releaseUpstream(session) {
       released.push(session);
     },
     hosted: () => ({ reachable: true, lastError: null }),
     closeUpstreams: async () => undefined,
     opened,
+    shared,
+    returned,
     released,
   };
 }
 
 const clients: Client[] = [];
 
-async function connect(runtime: GatewayRuntime, clientSdkVersion?: string | null): Promise<Client> {
-  const server = createGatewayServer(runtime, { clientSdkVersion });
+async function connect(runtime: GatewayRuntime, clientSdkVersion?: string | null, scope: 'session' | 'request' = 'session'): Promise<Client> {
+  const server = createGatewayServer(runtime, { clientSdkVersion, scope });
   const client = new Client({ name: 'relay-test', version: '0.0.0' });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -152,30 +162,27 @@ describe('gateway resource and prompt relay', () => {
     upstream.getPrompt.mockRejectedValue(down);
     const client = await connect(fakeRuntime(upstream));
 
-    // The test client adds one prefix of its own on top of the one the gateway sends.
     await expect(client.readResource({ uri: 'kb://hosted/a' })).rejects.toMatchObject({
-      code: ErrorCode.InternalError,
-      message: `MCP error ${ErrorCode.InternalError}: MCP error ${ErrorCode.InternalError}: ${down.message}`,
+      code: ProtocolErrorCode.InternalError,
+      message: down.message,
     });
-    await expect(client.getPrompt({ name: 'review' })).rejects.toMatchObject({ code: ErrorCode.InternalError });
+    await expect(client.getPrompt({ name: 'review' })).rejects.toMatchObject({ code: ProtocolErrorCode.InternalError });
   });
 
-  it('keeps the code of a hosted protocol error and adds its prefix only once', async () => {
+  it('keeps the code and the message of a hosted protocol error', async () => {
     const upstream = fakeUpstream();
-    // As the SDK client throws it after one hop: the message already carries the prefix.
-    upstream.readResource.mockRejectedValue(new McpError(ErrorCode.InvalidParams, 'Resource kb://nope not found'));
-    upstream.listResources.mockRejectedValue(new McpError(ErrorCode.MethodNotFound, 'Method not found'));
+    upstream.readResource.mockRejectedValue(new ProtocolError(ProtocolErrorCode.InvalidParams, 'Resource kb://nope not found'));
+    upstream.listResources.mockRejectedValue(new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Method not found'));
     const client = await connect(fakeRuntime(upstream));
 
     const error = await client.readResource({ uri: 'kb://nope' }).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(McpError);
-    expect((error as McpError).code).toBe(ErrorCode.InvalidParams);
-    // One prefix from the gateway and one from the test client; the hosted one is not repeated.
-    const prefix = `MCP error ${ErrorCode.InvalidParams}: `;
-    expect((error as McpError).message).toBe(`${prefix}${prefix}Resource kb://nope not found`);
+    expect(error).toBeInstanceOf(ProtocolError);
+    expect((error as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
+    // SDK v2 relays the message verbatim on every hop; v1 added an "MCP error <code>: " prefix on each.
+    expect((error as ProtocolError).message).toBe('Resource kb://nope not found');
 
     // A list relays a protocol error too: only an unreachable hosted server becomes an empty list.
-    await expect(client.listResources()).rejects.toMatchObject({ code: ErrorCode.MethodNotFound });
+    await expect(client.listResources()).rejects.toMatchObject({ code: ProtocolErrorCode.MethodNotFound });
   });
 
   it('strips secrets and paths from an unexpected hosted failure before the agent sees it', async () => {
@@ -183,8 +190,8 @@ describe('gateway resource and prompt relay', () => {
     upstream.getPrompt.mockRejectedValue(new Error(`boom at https://hosted.example/mcp with api_key=${HOSTED_KEY} in /srv/app/index.js`));
     const client = await connect(fakeRuntime(upstream));
 
-    const error = (await client.getPrompt({ name: 'review' }).catch((caught: unknown) => caught)) as McpError;
-    expect(error.code).toBe(ErrorCode.InternalError);
+    const error = (await client.getPrompt({ name: 'review' }).catch((caught: unknown) => caught)) as ProtocolError;
+    expect(error.code).toBe(ProtocolErrorCode.InternalError);
     expect(error.message).not.toContain(HOSTED_KEY);
     expect(error.message).not.toContain('hosted.example');
     expect(error.message).not.toContain('/srv/app');
@@ -221,10 +228,38 @@ describe('gateway session lifecycle', () => {
     const runtime = fakeRuntime(upstream);
     const client = await connect(runtime);
     const changed = vi.fn();
-    client.setNotificationHandler(ToolListChangedNotificationSchema, changed);
+    client.setNotificationHandler('notifications/tools/list_changed', changed);
 
     await runtime.catalog.refresh(upstream as unknown as UpstreamPort);
     await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('gateway 2026-era requests', () => {
+  it('borrow the shared hosted connection for their SDK version, hand it back when done and never release it', async () => {
+    const upstream = fakeUpstream();
+    const runtime = fakeRuntime(upstream);
+    const client = await connect(runtime, '10.0.2177.20', 'request');
+    await client.listPrompts();
+    await client.listResources();
+    expect(runtime.shared).toEqual(['10.0.2177.20']);
+    expect(runtime.opened).toEqual([]);
+
+    await client.close();
+    await vi.waitFor(() => expect(runtime.returned).toEqual([upstream]));
+    expect(runtime.released).toEqual([]);
+  });
+
+  it('leave list changes to the HTTP layer instead of each per-request server', async () => {
+    const upstream = fakeUpstream();
+    const runtime = fakeRuntime(upstream);
+    const client = await connect(runtime, null, 'request');
+    const changed = vi.fn();
+    client.setNotificationHandler('notifications/tools/list_changed', changed);
+
+    await runtime.catalog.refresh(upstream as unknown as UpstreamPort);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(changed).not.toHaveBeenCalled();
   });
 });
 
@@ -264,6 +299,75 @@ describe('gateway runtime connections', () => {
     expect(sentVersion(silent.openUpstream(undefined))).toBeUndefined();
     await runtime.closeUpstreams();
     await silent.closeUpstreams();
+  });
+
+  it('keeps one shared connection per declared SDK version for 2026-era requests and closes it on shutdown', async () => {
+    const { local, localIndex } = localSide();
+    const runtime = createGatewayRuntime(baseConfig, localIndex, local);
+    const first = runtime.sharedUpstream('10.0.2177.20');
+    expect(runtime.sharedUpstream(' 10.0.2177.20 ')).toBe(first);
+    const fallback = runtime.sharedUpstream(null);
+    expect(fallback).not.toBe(first);
+    // A version the hosted server cannot accept falls back to D365_APP_VERSION, so it shares that connection.
+    expect(runtime.sharedUpstream('10.0.\u00e9')).toBe(fallback);
+    const close = vi.spyOn(first, 'close');
+
+    await runtime.closeUpstreams();
+    expect(close).toHaveBeenCalledTimes(1);
+    // After shutdown a new request gets a fresh connection rather than the closed one.
+    expect(runtime.sharedUpstream('10.0.2177.20')).not.toBe(first);
+    await runtime.closeUpstreams();
+  });
+
+  it('closes shared connections that went unused or fell past the cap, so changing versions cannot pile them up', async () => {
+    vi.useFakeTimers();
+    try {
+      const { local, localIndex } = localSide();
+      const runtime = createGatewayRuntime(baseConfig, localIndex, local);
+      const borrow = (version: string): UpstreamSession => {
+        const upstream = runtime.sharedUpstream(version);
+        runtime.returnSharedUpstream(upstream);
+        return upstream;
+      };
+      const idle = borrow('10.0.1.1');
+      const closeIdle = vi.spyOn(idle, 'close');
+      vi.advanceTimersByTime(SHARED_UPSTREAM_IDLE_MS + 1);
+      const fresh = borrow('10.0.2.1');
+      expect(closeIdle).toHaveBeenCalledTimes(1);
+      expect(borrow('10.0.1.1')).not.toBe(idle);
+
+      const closes = [];
+      for (let build = 0; build < MAX_SHARED_UPSTREAMS; build++) {
+        vi.advanceTimersByTime(1);
+        closes.push(vi.spyOn(borrow(`10.0.3.${build}`), 'close'));
+      }
+      // fresh and the reopened 10.0.1.1 were the least recently used: both make way for the newer versions.
+      expect(closes.every((close) => close.mock.calls.length === 0)).toBe(true);
+      expect(borrow('10.0.2.1')).not.toBe(fresh);
+      await runtime.closeUpstreams();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never cuts off a shared connection a request is still using: it closes once handed back', async () => {
+    const { local, localIndex } = localSide();
+    const runtime = createGatewayRuntime(baseConfig, localIndex, local);
+    const busy = runtime.sharedUpstream('10.0.9.9');
+    const closeBusy = vi.spyOn(busy, 'close');
+    for (let build = 0; build < MAX_SHARED_UPSTREAMS; build++) runtime.returnSharedUpstream(runtime.sharedUpstream(`10.0.4.${build}`));
+    // Out of the cache, so the next request for that version gets a new connection, but still open for its call.
+    expect(closeBusy).not.toHaveBeenCalled();
+    const next = runtime.sharedUpstream('10.0.9.9');
+    expect(next).not.toBe(busy);
+    runtime.returnSharedUpstream(next);
+
+    runtime.returnSharedUpstream(busy);
+    expect(closeBusy).toHaveBeenCalledTimes(1);
+    // Handing it back twice changes nothing.
+    runtime.returnSharedUpstream(busy);
+    expect(closeBusy).toHaveBeenCalledTimes(1);
+    await runtime.closeUpstreams();
   });
 
   it('reports a lost session as the hosted state and closes every open connection on shutdown', async () => {

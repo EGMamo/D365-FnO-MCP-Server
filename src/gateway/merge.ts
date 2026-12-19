@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { explainSearchHits, type MatchReason } from '../tools/impact.js';
 import type { ResultSource } from './types.js';
 

@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { logger } from '../utils/logger.js';
 import { findEmbeddingModelDir, loadEmbedder, loadWorkerEmbedder, type Embedder } from './embedder.js';
 import { buildTopicVectors, PassageCache, passageCachePath, scoreQuery, type TopicVectors } from './semantic.js';

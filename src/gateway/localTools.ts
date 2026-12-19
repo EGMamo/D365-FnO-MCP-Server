@@ -1,5 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, CallToolResult, ToolAnnotations } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import { READ_ONLY_TOOL } from '../tools/annotations.js';
@@ -29,42 +28,44 @@ interface CapturedTool {
   handler: ToolHandler;
 }
 
-/** Same test the SDK uses to tell a zod raw shape from a ToolAnnotations object (an empty object is a shape). */
-function isRawShape(value: unknown): value is z.ZodRawShape {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const values = Object.values(value);
-  return values.length === 0 || values.some((item) => typeof item === 'object' && item !== null && '_zod' in item);
+/** What a register* function passes to McpServer.registerTool. Every tool here declares its input as a z.object. */
+interface ToolConfig {
+  description?: string;
+  inputSchema?: z.ZodObject;
+  annotations?: ToolAnnotations;
 }
 
 /** Collects the tools a register* function adds, in place of an McpServer. */
 function createToolCollector(): { server: McpServer; tools: Map<string, CapturedTool> } {
   const tools = new Map<string, CapturedTool>();
-  // Mirrors McpServer.tool(name, description?, shape?, annotations?, handler).
-  const tool = (name: string, ...rest: unknown[]) => {
+  // Mirrors McpServer.registerTool(name, config, handler).
+  const registerTool = (name: string, config: ToolConfig, handler: unknown) => {
     if (tools.has(name)) throw new Error(`Tool ${name} is already registered`);
-    const description = typeof rest[0] === 'string' ? (rest.shift() as string) : '';
-    const handler = rest.pop();
     if (typeof handler !== 'function') throw new Error(`Tool ${name} has no handler.`);
-    const shape = rest.find(isRawShape) ?? null;
+    const schema = config.inputSchema;
+    if (schema !== undefined && !(schema instanceof z.ZodObject)) throw new Error(`Tool ${name} does not declare its input as a z.object.`);
     // The gateway lists every local tool as read-only (asTool in server.ts), so one that says otherwise must not be captured.
-    const annotations = rest.find((item) => item !== shape && typeof item === 'object' && item !== null) as ToolAnnotations | undefined;
-    if (annotations?.readOnlyHint !== true) throw new Error(`Tool ${name} is not declared read-only, so the gateway cannot list it.`);
-    tools.set(name, { name, description, shape, schema: z.object(shape ?? {}), handler: handler as ToolHandler });
+    if (config.annotations?.readOnlyHint !== true) throw new Error(`Tool ${name} is not declared read-only, so the gateway cannot list it.`);
+    tools.set(name, {
+      name,
+      description: config.description ?? '',
+      shape: schema ? schema.shape : null,
+      schema: schema ?? z.object({}),
+      handler: handler as ToolHandler,
+    });
   };
-  return { server: { tool } as unknown as McpServer, tools };
+  return { server: { registerTool } as unknown as McpServer, tools };
 }
 
-/** Same call, with the same options, the SDK makes to describe a tool in tools/list. */
-function toInputSchema(shape: z.ZodRawShape | null): LocalToolDefinition['inputSchema'] {
-  if (!shape) return { type: 'object', properties: {} };
-  return z.toJSONSchema(z.object(shape), { target: 'draft-7', io: 'input' }) as LocalToolDefinition['inputSchema'];
+/** Same conversion, with the same options, the SDK makes to describe a tool in tools/list (JSON Schema 2020-12). */
+function toInputSchema(schema: z.ZodObject | null): LocalToolDefinition['inputSchema'] {
+  if (!schema) return { type: 'object', properties: {} };
+  return { type: 'object', ...schema['~standard'].jsonSchema.input({ target: 'draft-2020-12' }) } as LocalToolDefinition['inputSchema'];
 }
 
 /** The message text the SDK builds for invalid tool arguments, so local and hosted errors read alike. */
 function describeIssues(error: z.ZodError): string {
-  return error.issues
-    .map((issue) => (issue.path.length > 0 ? `${issue.message} at ${issue.path.join('.')}` : issue.message))
-    .join('\n');
+  return error.issues.map((issue) => (issue.path.length > 0 ? `${issue.path.map(String).join('.')}: ${issue.message}` : issue.message)).join(', ');
 }
 
 const failure = (text: string): CallToolResult => ({ content: [{ type: 'text', text }], isError: true });
@@ -104,24 +105,28 @@ export function captureLocalTools(db: Database, localIndex: LocalIndex, workspac
   });
 
   let statusExtras: () => Record<string, unknown> = () => ({});
-  server.tool(STATUS_TOOL, STATUS_DESCRIPTION, {}, READ_ONLY_TOOL, async () => ({
-    content: [
-      {
-        type: 'text' as const,
-        // The extras are free-form, so keep the custom directory out of them as well.
-        text: hideDirectory(
-          JSON.stringify({ localIndex: localIndex.status(), ...statusExtras() }),
-          localIndex.customDir,
-          '<customDir>'
-        ),
-      },
-    ],
-  }));
+  server.registerTool(
+    STATUS_TOOL,
+    { description: STATUS_DESCRIPTION, inputSchema: z.object({}), annotations: READ_ONLY_TOOL },
+    async () => ({
+      content: [
+        {
+          type: 'text' as const,
+          // The extras are free-form, so keep the custom directory out of them as well.
+          text: hideDirectory(
+            JSON.stringify({ localIndex: localIndex.status(), ...statusExtras() }),
+            localIndex.customDir,
+            '<customDir>'
+          ),
+        },
+      ],
+    })
+  );
 
-  const definitions: LocalToolDefinition[] = [...tools.values()].map(({ name, description, shape }) => ({
+  const definitions: LocalToolDefinition[] = [...tools.values()].map(({ name, description, shape, schema }) => ({
     name,
     description,
-    inputSchema: toInputSchema(shape),
+    inputSchema: toInputSchema(shape ? schema : null),
   }));
 
   const lookup = (name: string): CapturedTool => {
@@ -140,7 +145,7 @@ export function captureLocalTools(db: Database, localIndex: LocalIndex, workspac
         return failure(`Input validation error: Invalid arguments for tool ${name}: ${describeIssues(parsed.error)}`);
       }
       try {
-        // Tools with an input schema receive (args, extra); tools without one receive (extra).
+        // Tools with an input schema receive (args, ctx); tools without one receive (ctx).
         return await (captured.shape ? captured.handler(parsed.data, {}) : captured.handler({}));
       } catch (error) {
         return failure(error instanceof Error ? error.message : String(error));

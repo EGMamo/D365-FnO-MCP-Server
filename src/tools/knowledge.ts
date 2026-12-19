@@ -1,4 +1,4 @@
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -119,7 +119,7 @@ export function registerKnowledgeResources(server: McpServer, kbDir: string | nu
     return entry && content !== undefined ? { entry, content } : null;
   };
 
-  server.resource(
+  server.registerResource(
     'd365-knowledge-base',
     new ResourceTemplate(`${URI_SCHEME}://{slug}`, {
       list: () => ({
@@ -155,10 +155,12 @@ export function registerKnowledgeResources(server: McpServer, kbDir: string | nu
     }
   );
 
-  server.prompt(
+  server.registerPrompt(
     'd365_pattern_assistant',
-    'System prompt for D365 F&O work, optionally seeded with one knowledge base topic',
-    { topic: z.string().optional().describe('Knowledge base slug, e.g. 02-chain-of-command') },
+    {
+      description: 'System prompt for D365 F&O work, optionally seeded with one knowledge base topic',
+      argsSchema: z.object({ topic: z.string().optional().describe('Knowledge base slug, e.g. 02-chain-of-command') }),
+    },
     ({ topic }) => {
       let body: string;
 
@@ -200,22 +202,24 @@ export function registerTaskGuidanceTool(
   currentFilter: () => KnowledgeFilter | null,
   session: KnowledgeSession
 ): void {
-  server.tool(
+  server.registerTool(
     'get_task_guidance',
-    `Match a whole D365 F&O development request against the knowledge base before planning it. ${TASK_GUIDANCE_HINT} ` +
-      'Read the returned topics (d365kb:// URIs) and follow nextSteps before presenting code; for parts under "uncovered" use the index tools only and say the knowledge base has no guidance.',
     {
-      task: z
-        .string()
-        .trim()
-        .min(10, 'Describe the request in at least a few words.')
-        .max(4000)
-        .describe(
-          "The user's request in English, e.g. 'batch job that posts arrival journals and creates product receipts'. " +
-            'The knowledge base matches English text only, so translate a request written in another language first.'
-        ),
+      description: `Match a whole D365 F&O development request against the knowledge base before planning it. ${TASK_GUIDANCE_HINT} ` +
+        'Read the returned topics (d365kb:// URIs) and follow nextSteps before presenting code; for parts under "uncovered" use the index tools only and say the knowledge base has no guidance.',
+      inputSchema: z.object({
+        task: z
+          .string()
+          .trim()
+          .min(10, 'Describe the request in at least a few words.')
+          .max(4000)
+          .describe(
+            "The user's request in English, e.g. 'batch job that posts arrival journals and creates product receipts'. " +
+              'The knowledge base matches English text only, so translate a request written in another language first.'
+          ),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ task }) => {
       const filter = currentFilter();
       if (!filter) {

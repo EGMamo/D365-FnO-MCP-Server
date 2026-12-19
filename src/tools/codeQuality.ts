@@ -1,5 +1,5 @@
 import { loadObjectXml } from '../indexer/sourceFiles.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
@@ -626,53 +626,57 @@ export async function searchCode(db: Database, args: CodeSearchArgs): Promise<To
 }
 
 export function registerCodeQualityTools(server: McpServer, db: Database): void {
-  server.tool(
+  server.registerTool(
     'check_xpp_best_practices',
-    'Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. ' +
-      '17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). ' +
-      'Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.',
     {
-      objectName: z.string().min(1).optional().describe('Indexed element name.'),
-      objectType: z.enum(CODE_TYPES).optional().describe(`Element type (default: first match of ${CODE_TYPES.join(', ')}). A wrong type falls back to the type the element has.`),
-      source: z.string().optional().describe('Pasted X++ code or AOT element XML instead of an indexed object.'),
-      rules: z.array(z.string()).max(20).optional().describe(`Only these rule monikers: ${BP_RULES.map((r) => r.moniker).join(', ')}. WhereNotIndexed runs only when named here (it reads table indexes and is noisier).`),
-      minSeverity: z.enum(['Error', 'Warning', 'Info']).optional().describe('Lowest severity to report (default Info).'),
-      methods: z.array(z.string()).max(50).optional().describe('Only these methods.'),
+      description: 'Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. ' +
+        '17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). ' +
+        'Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.',
+      inputSchema: z.object({
+        objectName: z.string().min(1).optional().describe('Indexed element name.'),
+        objectType: z.enum(CODE_TYPES).optional().describe(`Element type (default: first match of ${CODE_TYPES.join(', ')}). A wrong type falls back to the type the element has.`),
+        source: z.string().optional().describe('Pasted X++ code or AOT element XML instead of an indexed object.'),
+        rules: z.array(z.string()).max(20).optional().describe(`Only these rule monikers: ${BP_RULES.map((r) => r.moniker).join(', ')}. WhereNotIndexed runs only when named here (it reads table indexes and is noisier).`),
+        minSeverity: z.enum(['Error', 'Warning', 'Info']).optional().describe('Lowest severity to report (default Info).'),
+        methods: z.array(z.string()).max(50).optional().describe('Only these methods.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => checkBestPractices(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'verify_xpp_names',
-    'Check draft X++ before showing it: lists types, Class::method, Enum::Value, fields and methods not in the index, ' +
-      'with the closest real names.',
     {
-      source: z.string().min(1).max(200_000).optional().describe('X++ code: methods or a whole class.'),
-      references: z
-        .array(
-          z
-            .object({
-              kind: z.enum(NAME_REF_KINDS),
-              owner: z.string().min(1).max(200).regex(NAME_PATTERN, 'owner must be one identifier'),
-              member: z.string().min(1).max(200).regex(NAME_PATTERN, 'member must be one identifier').optional(),
-              elementType: z.enum(ELEMENT_TYPES).optional(),
-            })
-            .refine((ref) => MEMBERLESS_KINDS.has(ref.kind) === (ref.member === undefined), {
-              message: 'member is required for method, staticMethod, field and enumValue, and not allowed otherwise',
-              path: ['member'],
-            })
-            .refine((ref) => ref.kind !== 'element' || ref.elementType !== undefined, {
-              message: 'elementType is required for kind element',
-              path: ['elementType'],
-            })
-        )
-        .min(1)
-        .max(500)
-        .optional()
-        .describe('Names instead of source, e.g. {kind:"method", owner:"SalesTable", member:"insert"}.'),
+      description: 'Check draft X++ before showing it: lists types, Class::method, Enum::Value, fields and methods not in the index, ' +
+        'with the closest real names.',
+      inputSchema: z.object({
+        source: z.string().min(1).max(200_000).optional().describe('X++ code: methods or a whole class.'),
+        references: z
+          .array(
+            z
+              .object({
+                kind: z.enum(NAME_REF_KINDS),
+                owner: z.string().min(1).max(200).regex(NAME_PATTERN, 'owner must be one identifier'),
+                member: z.string().min(1).max(200).regex(NAME_PATTERN, 'member must be one identifier').optional(),
+                elementType: z.enum(ELEMENT_TYPES).optional(),
+              })
+              .refine((ref) => MEMBERLESS_KINDS.has(ref.kind) === (ref.member === undefined), {
+                message: 'member is required for method, staticMethod, field and enumValue, and not allowed otherwise',
+                path: ['member'],
+              })
+              .refine((ref) => ref.kind !== 'element' || ref.elementType !== undefined, {
+                message: 'elementType is required for kind element',
+                path: ['elementType'],
+              })
+          )
+          .min(1)
+          .max(500)
+          .optional()
+          .describe('Names instead of source, e.g. {kind:"method", owner:"SalesTable", member:"insert"}.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ source, references }) => {
       if ((source === undefined) === (references === undefined)) {
         return { content: [{ type: 'text' as const, text: 'Pass either source or references.' }], isError: true };
@@ -682,67 +686,75 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_method_source',
-    'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form, data entity, view, map or query. ' +
-      'Omit methodName to list the element\'s methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); ' +
-      'name one with "<owner>.<method>", e.g. "CustTable.init", or pass owner. Finding code by text: search_code; field reads and writes: find_field_access.',
     {
-      objectName: z.string().min(1),
-      methodName: z.string().min(1).optional().describe('Method name; on forms "<owner>.<method>" also works. Omit to list the methods.'),
-      objectType: z.enum(CODE_TYPES).optional().describe('Element type to try first when names collide; a wrong type falls back to the type the element has.'),
-      owner: z.string().min(1).optional().describe('Forms only: "form", or the data source, "DataSource.Field" or control that owns the method.'),
-      maxChars: z.number().int().min(500).max(500_000).optional().describe('Maximum source characters to return (default 60000); truncation is reported.'),
+      description: 'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form, data entity, view, map or query. ' +
+        'Omit methodName to list the element\'s methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); ' +
+        'name one with "<owner>.<method>", e.g. "CustTable.init", or pass owner. Finding code by text: search_code; field reads and writes: find_field_access.',
+      inputSchema: z.object({
+        objectName: z.string().min(1),
+        methodName: z.string().min(1).optional().describe('Method name; on forms "<owner>.<method>" also works. Omit to list the methods.'),
+        objectType: z.enum(CODE_TYPES).optional().describe('Element type to try first when names collide; a wrong type falls back to the type the element has.'),
+        owner: z.string().min(1).optional().describe('Forms only: "form", or the data source, "DataSource.Field" or control that owns the method.'),
+        maxChars: z.number().int().min(500).max(500_000).optional().describe('Maximum source characters to return (default 60000); truncation is reported.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => getMethodSource(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'find_field_access',
-    'Find where a table field is read vs written across indexed X++ (classes, tables, forms, data entities, views, maps, queries): assignments, +=/-=, ' +
-      'setField(fieldNum()), update_recordset setting and insert_recordset targets are writes; everything else is a read. ' +
-      'Uses the TRUDUtilsD365 read/write heuristic (MIT); narrowed by the XRef snapshot when imported. Callers of a method: find_usages; a method body: get_method_source.',
     {
-      table: z.string().min(1),
-      field: z.string().min(1),
-      access: z.enum(['Read', 'Write']).optional().describe('Only reads or only writes.'),
-      objectType: z.enum(CODE_TYPES).optional().describe('Only scan this element type.'),
-      maxObjects: z.number().int().min(1).max(2000).optional().describe('Cap on objects scanned (default 200).'),
+      description: 'Find where a table field is read vs written across indexed X++ (classes, tables, forms, data entities, views, maps, queries): assignments, +=/-=, ' +
+        'setField(fieldNum()), update_recordset setting and insert_recordset targets are writes; everything else is a read. ' +
+        'Uses the TRUDUtilsD365 read/write heuristic (MIT); narrowed by the XRef snapshot when imported. Callers of a method: find_usages; a method body: get_method_source.',
+      inputSchema: z.object({
+        table: z.string().min(1),
+        field: z.string().min(1),
+        access: z.enum(['Read', 'Write']).optional().describe('Only reads or only writes.'),
+        objectType: z.enum(CODE_TYPES).optional().describe('Only scan this element type.'),
+        maxObjects: z.number().int().min(1).max(2000).optional().describe('Cap on objects scanned (default 200).'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => fieldAccessReport(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'search_code',
-    'Search the X++ method source of indexed classes, tables, forms, data entities, views, maps and queries for a text ' +
-      '(case-insensitive) or, with regex=true, a regular expression; returns object, type, method, line and the matching line. ' +
-      'Reads or writes of one table field: find_field_access; one method in full: get_method_source; its signature: get_method_signature.',
     {
-      query: z.string().min(3).max(200).refine((q) => !/[\r\n]/.test(q), 'One line of text.').describe('Text, or a regex with regex=true, matched per line.'),
-      regex: z.boolean().default(false).describe('Treat query as a regular expression (it must contain 3+ literal characters).'),
-      objectType: z.enum(CODE_TYPES).optional().describe('Only search this element type.'),
-      objectName: z.string().min(1).optional().describe('Only search this element.'),
-      limit: z.number().int().min(1).max(200).default(50).describe('Matching lines returned.'),
+      description: 'Search the X++ method source of indexed classes, tables, forms, data entities, views, maps and queries for a text ' +
+        '(case-insensitive) or, with regex=true, a regular expression; returns object, type, method, line and the matching line. ' +
+        'Reads or writes of one table field: find_field_access; one method in full: get_method_source; its signature: get_method_signature.',
+      inputSchema: z.object({
+        query: z.string().min(3).max(200).refine((q) => !/[\r\n]/.test(q), 'One line of text.').describe('Text, or a regex with regex=true, matched per line.'),
+        regex: z.boolean().default(false).describe('Treat query as a regular expression (it must contain 3+ literal characters).'),
+        objectType: z.enum(CODE_TYPES).optional().describe('Only search this element type.'),
+        objectName: z.string().min(1).optional().describe('Only search this element.'),
+        limit: z.number().int().min(1).max(200).default(50).describe('Matching lines returned.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => searchCode(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'get_bp_findings',
-    'Compiler best-practice findings imported with `index-bp` from xppbp XML logs (Visual Studio BP build or d365fo.tools Invoke-D365BestPractice); empty when none were imported. ' +
-      'Filter by element, type, rule moniker, severity or model; returns counts by severity, rule and element plus the findings. To check code now use check_xpp_best_practices.',
     {
-      element: z.string().optional().describe('Element name, e.g. CustTable.'),
-      elementType: z.string().optional().describe('Element type, e.g. Table, Class, Form.'),
-      moniker: z.string().optional().describe('Rule moniker (substring match), e.g. BPErrorLabelIsText.'),
-      severity: z.string().optional().describe('Error, Warning or Info.'),
-      model: z.string().optional(),
-      limit: z.number().int().min(1).max(500).optional(),
+      description: 'Compiler best-practice findings imported with `index-bp` from xppbp XML logs (Visual Studio BP build or d365fo.tools Invoke-D365BestPractice); empty when none were imported. ' +
+        'Filter by element, type, rule moniker, severity or model; returns counts by severity, rule and element plus the findings. To check code now use check_xpp_best_practices.',
+      inputSchema: z.object({
+        element: z.string().optional().describe('Element name, e.g. CustTable.'),
+        elementType: z.string().optional().describe('Element type, e.g. Table, Class, Form.'),
+        moniker: z.string().optional().describe('Rule moniker (substring match), e.g. BPErrorLabelIsText.'),
+        severity: z.string().optional().describe('Error, Warning or Info.'),
+        model: z.string().optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => {
       const status = bpSnapshotStatus(db);
       if (status.status !== 'imported') return ok(jsonText({ status }));

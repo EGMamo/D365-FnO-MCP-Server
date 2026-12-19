@@ -3,8 +3,7 @@
  * name a duty the index does not hold; a side no indexed duty matches is reported, not guessed.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { openDb, type Database } from '../src/indexer/db.js';
 import { expandPresets, SOD_PRESET_IDS, SOD_PRESETS } from '../src/security/sodPresets.js';
 import { registerSecurityTools } from '../src/tools/security.js';
@@ -13,7 +12,7 @@ let db: Database;
 
 function analyze(args: Record<string, unknown>) {
   let callback: ((a: Record<string, unknown>) => Promise<CallToolResult>) | undefined;
-  const server = { tool: (...a: unknown[]) => { if (a[0] === 'analyze_sod_conflicts') callback = a.at(-1) as typeof callback; } } as unknown as McpServer;
+  const server = { registerTool: (...a: unknown[]) => { if (a[0] === 'analyze_sod_conflicts') callback = a.at(-1) as typeof callback; } } as unknown as McpServer;
   registerSecurityTools(server, db);
   return callback!({ maxConflicts: 200, ...args });
 }

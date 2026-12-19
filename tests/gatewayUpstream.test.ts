@@ -2,8 +2,7 @@ import express, { type Request, type Response } from 'express';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { McpError } from '@modelcontextprotocol/sdk/types.js';
+import { McpServer, ProtocolError } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { createHttpApp, type SessionContext } from '../src/server/httpTransport.js';
 import {
@@ -48,22 +47,34 @@ function createStandIn(): McpServer {
     { name: 'hosted-standin', version: HOSTED_VERSION },
     { instructions: HOSTED_INSTRUCTIONS }
   );
-  server.tool('echo', 'Echoes the text.', { text: z.string() }, async ({ text }) => ({
-    content: [{ type: 'text' as const, text: `echo:${text}` }],
-  }));
-  server.tool('slow', 'Answers after a delay.', { ms: z.number() }, async ({ ms }) => {
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, ms).unref();
-    });
-    return { content: [{ type: 'text' as const, text: 'slow done' }] };
-  });
-  server.tool('explode', 'Always fails.', {}, async () => {
-    throw new Error('tool exploded');
-  });
-  server.resource('note', 'standin://note', async (uri) => ({
+  server.registerTool(
+    'echo',
+    { description: 'Echoes the text.', inputSchema: z.object({ text: z.string() }) },
+    async ({ text }) => ({
+      content: [{ type: 'text' as const, text: `echo:${text}` }],
+    })
+  );
+  server.registerTool(
+    'slow',
+    { description: 'Answers after a delay.', inputSchema: z.object({ ms: z.number() }) },
+    async ({ ms }) => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, ms).unref();
+      });
+      return { content: [{ type: 'text' as const, text: 'slow done' }] };
+    }
+  );
+  server.registerTool(
+    'explode',
+    { description: 'Always fails.', inputSchema: z.object({}) },
+    async () => {
+      throw new Error('tool exploded');
+    }
+  );
+  server.registerResource('note', 'standin://note', {}, async (uri) => ({
     contents: [{ uri: uri.href, mimeType: 'text/plain', text: 'note body' }],
   }));
-  server.prompt('greet', 'Greets someone.', { name: z.string() }, ({ name }) => ({
+  server.registerPrompt('greet', { description: 'Greets someone.', argsSchema: z.object({ name: z.string() }) }, ({ name }) => ({
     messages: [{ role: 'user' as const, content: { type: 'text' as const, text: `Hello ${name}` } }],
   }));
   return server;
@@ -288,22 +299,20 @@ describe('UpstreamSession requests', () => {
 
     const error = await upstream.callTool('echo', { text: 'x' }).catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(McpError);
+    expect(error).toBeInstanceOf(ProtocolError);
     expect(error).not.toBeInstanceOf(UpstreamUnavailableError);
-    expect((error as McpError).code).toBe(-32602);
+    expect((error as ProtocolError).code).toBe(-32602);
     expect(upstream.isAvailable()).toBe(true);
     hosted.setIntercept(null);
     expect(textOf(await upstream.callTool('echo', { text: 'ok' }))).toBe('echo:ok');
   });
 
-  it('returns a call to an unknown tool as the hosted server reports it', async () => {
+  it('rethrows a call to an unknown tool as the protocol error the hosted server answers with', async () => {
     const hosted = await startHosted();
     const upstream = makeUpstream(hosted.url);
 
-    const result = await upstream.callTool('no_such_tool', {});
-
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain('no_such_tool');
+    // SDK v2 answers an unknown tool with -32602, where v1 returned an isError result.
+    await expect(upstream.callTool('no_such_tool', {})).rejects.toMatchObject({ code: -32602, message: expect.stringContaining('no_such_tool') });
     expect(upstream.isAvailable()).toBe(true);
   });
 });
@@ -541,8 +550,8 @@ describe('UpstreamSession and the API key', () => {
     const protocol = makeUpstream(hosted.url);
     const protocolError = await protocol.callTool('echo', { text: 'x' }).catch((caught: unknown) => caught);
     failures.push(protocolError);
-    expect(protocolError).toBeInstanceOf(McpError);
-    expect((protocolError as McpError).code).toBe(-32602);
+    expect(protocolError).toBeInstanceOf(ProtocolError);
+    expect((protocolError as ProtocolError).code).toBe(-32602);
     expect(protocol.isAvailable()).toBe(true);
 
     // 4. Unreachable server and a timeout.

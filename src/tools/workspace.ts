@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { discoverVisualStudioWorkspace, selectVisualStudioProject } from '../workspace/visualStudio.js';
 import { resolveModelTarget } from '../workspace/models.js';
@@ -22,11 +22,13 @@ export interface WorkspaceToolOptions {
 }
 
 export function registerWorkspaceTools(server: McpServer, options: WorkspaceToolOptions): void {
-  server.tool(
+  server.registerTool(
     'get_visual_studio_workspace',
-    'Read-only server-configured .sln/.slnx project membership, literal model identity and capabilities. No live IDE/unsaved state, MSBuild evaluation or compiler execution.',
-    { projectName: z.string().optional(), solutionPath: z.string().optional() },
-    READ_ONLY_TOOL,
+    {
+      description: 'Read-only server-configured .sln/.slnx project membership, literal model identity and capabilities. No live IDE/unsaved state, MSBuild evaluation or compiler execution.',
+      inputSchema: z.object({ projectName: z.string().optional(), solutionPath: z.string().optional() }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ projectName, solutionPath }) => {
       const provenance = {
         workspace: { configuredPath: options.workspaceDir || null, source: 'D365_VISUAL_STUDIO_WORKSPACE_DIR' },
@@ -85,6 +87,6 @@ export function registerWorkspaceTools(server: McpServer, options: WorkspaceTool
       } catch (error) {
         return respond({ state: 'rejected', error: errorMessage(error) }, true);
       }
-    },
+    }
   );
 }

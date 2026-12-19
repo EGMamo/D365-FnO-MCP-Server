@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import type { Database } from '../../src/indexer/db.js';
 import {
   openDb,
@@ -23,12 +23,11 @@ type Handler = (args: Record<string, unknown>) => Promise<ToolResult>;
 
 /**
  * Minimal McpServer stand-in that records each registered tool's handler under its name. The
- * handler is the last argument because the description, input shape and annotations in between are
- * all optional.
+ * handler is the last argument of registerTool(name, config, handler).
  */
 export function fakeToolServer(handlers: Map<string, Handler>): McpServer {
   return {
-    tool: (...args: unknown[]) => {
+    registerTool: (...args: unknown[]) => {
       const name = args[0];
       const handler = args.at(-1);
       if (typeof name !== 'string' || typeof handler !== 'function') {

@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { NO_XREF_HINT, withoutMissHint } from '../../tools/missHints.js';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
