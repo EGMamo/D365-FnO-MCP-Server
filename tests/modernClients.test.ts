@@ -6,7 +6,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { z } from 'zod';
 import { createHttpApp, startHttpServer, type SessionContext } from '../src/server/httpTransport.js';
 import { CallerStateStore } from '../src/server/callerState.js';
-import { digestKey } from '../src/server/apiKeys.js';
+import { digestKey, type RegistryKeys } from '../src/server/apiKeys.js';
 
 const API_KEY = 'modern-api-key-1234567890-abcdefghijklmn';
 const SECOND_KEY = 'modern-second-key-0987654321-zyxwvutsrqp';
@@ -61,8 +61,8 @@ function options() {
   };
 }
 
-async function listen(contexts: (SessionContext | undefined)[]) {
-  const app = createHttpApp(factory(contexts), options());
+async function listen(contexts: (SessionContext | undefined)[], registryKeys?: RegistryKeys) {
+  const app = createHttpApp(factory(contexts), { ...options(), ...(registryKeys ? { registryKeys } : {}) });
   const server = await new Promise<Server>((resolve) => {
     const created = app.listen(0, '127.0.0.1', () => resolve(created));
   });
@@ -144,5 +144,25 @@ describe('2026-07-28 clients over HTTP', () => {
     await changed;
     await subscription.close();
     running.closeAllSessions();
+  });
+
+  it('ends the open subscription stream of a registry key once the key is revoked', async () => {
+    const registryKey = 'registry-modern-key-abcdef0123456789-abcdef';
+    let keys = new Map([[digestKey(registryKey), 'dev']]);
+    const listeners: (() => void)[] = [];
+    const { url } = await listen([], {
+      developerKeys: () => keys,
+      onChange: (listener) => {
+        listeners.push(listener);
+        return () => undefined;
+      },
+    });
+    const client = await connect(url, registryKey, true);
+    const subscription = await client.listen({ toolsListChanged: true });
+
+    keys = new Map();
+    for (const listener of listeners) listener();
+    expect(await subscription.closed).toBe('remote');
+    await expect(client.listTools()).rejects.toThrow();
   });
 });

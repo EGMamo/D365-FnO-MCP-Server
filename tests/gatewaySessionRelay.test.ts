@@ -3,7 +3,7 @@ import { Client, InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@mo
 import type { Tool } from '@modelcontextprotocol/client';
 import { GatewayConfigError } from '../src/gateway/config.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
-import { createGatewayRuntime, createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
+import { MAX_SHARED_UPSTREAMS, SHARED_UPSTREAM_IDLE_MS, createGatewayRuntime, createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
 import { UpstreamUnavailableError, type UpstreamSession } from '../src/gateway/upstream.js';
 import { CLIENT_SDK_VERSION_HEADER } from '../src/indexer/appVersion.js';
 import type { GatewayConfig, LocalIndex, LocalTools, UpstreamPort } from '../src/gateway/types.js';
@@ -312,6 +312,32 @@ describe('gateway runtime connections', () => {
     // After shutdown a new request gets a fresh connection rather than the closed one.
     expect(runtime.sharedUpstream('10.0.2177.20')).not.toBe(first);
     await runtime.closeUpstreams();
+  });
+
+  it('closes shared connections that went unused or fell past the cap, so changing versions cannot pile them up', async () => {
+    vi.useFakeTimers();
+    try {
+      const { local, localIndex } = localSide();
+      const runtime = createGatewayRuntime(baseConfig, localIndex, local);
+      const idle = runtime.sharedUpstream('10.0.1.1');
+      const closeIdle = vi.spyOn(idle, 'close');
+      vi.advanceTimersByTime(SHARED_UPSTREAM_IDLE_MS + 1);
+      const fresh = runtime.sharedUpstream('10.0.2.1');
+      expect(closeIdle).toHaveBeenCalledTimes(1);
+      expect(runtime.sharedUpstream('10.0.1.1')).not.toBe(idle);
+
+      const closes = [];
+      for (let build = 0; build < MAX_SHARED_UPSTREAMS; build++) {
+        vi.advanceTimersByTime(1);
+        closes.push(vi.spyOn(runtime.sharedUpstream(`10.0.3.${build}`), 'close'));
+      }
+      // fresh and the reopened 10.0.1.1 were the least recently used: both make way for the newer versions.
+      expect(closes.every((close) => close.mock.calls.length === 0)).toBe(true);
+      expect(runtime.sharedUpstream('10.0.2.1')).not.toBe(fresh);
+      await runtime.closeUpstreams();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reports a lost session as the hosted state and closes every open connection on shutdown', async () => {

@@ -300,6 +300,11 @@ export class HostedCatalog {
   }
 }
 
+/** Hosted connections 2026-era requests share, one per declared SDK version; past this the least recently used closes. */
+export const MAX_SHARED_UPSTREAMS = 8;
+/** A shared hosted connection no 2026-era request used for this long is closed at the next request. */
+export const SHARED_UPSTREAM_IDLE_MS = 15 * 60 * 1000;
+
 /** The tools whose absence from the hosted list the surface check reports: the ones the gateway merges or routes by owner. */
 const SURFACE_ROUTED: readonly string[] = [...MERGE_TOOL_NAMES, ...OWNER_ROUTED_TOOL_NAMES];
 
@@ -350,7 +355,8 @@ export function createGatewayRuntime(
 ): GatewayRuntime {
   const catalog = new HostedCatalog(local, layered !== null);
   const sessions = new Set<UpstreamSession>();
-  const shared = new Map<string, UpstreamSession>();
+  /** The shared connections of 2026-era requests by declared SDK version, least recently used first. */
+  const shared = new Map<string, { upstream: UpstreamSession; lastUsed: number }>();
   const closing = new Set<Promise<void>>();
 
   const hosted = (): { reachable: boolean; lastError: string | null } => {
@@ -372,7 +378,7 @@ export function createGatewayRuntime(
 
   const releaseUpstream = (upstream: UpstreamSession): void => {
     sessions.delete(upstream);
-    for (const [version, open] of shared) if (open === upstream) shared.delete(version);
+    for (const [version, entry] of shared) if (entry.upstream === upstream) shared.delete(version);
     const done = upstream.close().catch(() => undefined);
     closing.add(done);
     void done.then(() => closing.delete(done));
@@ -400,13 +406,23 @@ export function createGatewayRuntime(
     sharedUpstream(clientSdkVersion) {
       const version = declarableVersion(clientSdkVersion) ?? declarableVersion(config.appVersion);
       const key = version ?? '';
-      let upstream = shared.get(key);
-      if (!upstream) {
-        upstream = connectTo(config, version);
-        shared.set(key, upstream);
-        sessions.add(upstream);
+      const now = Date.now();
+      // Bounded: a version nobody declared for a while, or the least recently used past the cap, is closed,
+      // so clients that keep changing the declared version cannot pile up hosted sessions.
+      for (const [other, entry] of [...shared]) {
+        if (other !== key && now - entry.lastUsed > SHARED_UPSTREAM_IDLE_MS) releaseUpstream(entry.upstream);
       }
-      return upstream;
+      let entry = shared.get(key);
+      if (entry) {
+        shared.delete(key);
+      } else {
+        entry = { upstream: connectTo(config, version), lastUsed: now };
+        sessions.add(entry.upstream);
+      }
+      entry.lastUsed = now;
+      shared.set(key, entry);
+      while (shared.size > MAX_SHARED_UPSTREAMS) releaseUpstream(shared.values().next().value!.upstream);
+      return entry.upstream;
     },
     releaseUpstream,
     hosted,
