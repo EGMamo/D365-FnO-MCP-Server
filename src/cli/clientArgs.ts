@@ -1,4 +1,4 @@
-/** Help of the developer package (`d365-fno-mcp`): the five commands it has, nothing of the operator package. */
+/** Help of the developer package (`d365-fno-mcp`): the commands it has, nothing of the operator package. */
 export const CLIENT_HELP_TEXT = `d365-fno-mcp <command> [options]
 
 Commands:
@@ -12,6 +12,16 @@ Commands:
       --hosted-api-key-file <file>  File holding your developer key (hosted; preferred)
       --hosted-api-key <key>        Your developer key (hosted; visible in the process list, so prefer the file)
       --force               Replace an existing .env
+  install-guidance          Write the files AI clients read first, so they call the d365-fno tools: an instruction
+                            block in .github/copilot-instructions.md (or CLAUDE.md), the xpp-developer agent and
+                            the d365-xpp-code and d365-code-lookup skills. Only when you run it; a file it did not
+                            write is never replaced, and in an existing instruction file only its own block changes
+      --client <name>       copilot (Visual Studio 2026, VS Code, Copilot CLI; default), claude, or all
+      --repo <dir>          Repository root to write into (default: the current folder, which must be a git root)
+      --user                Write your personal files in the home folder instead (every repository)
+      --dry-run             List what would change, change nothing
+      --remove              Take the block and the files it wrote away again
+      --force               Replace or remove files it did not write
   gateway                   Start the local gateway on 127.0.0.1: your custom models are indexed here, and
                             merged with the hosted server's standard index when D365_HOSTED_MCP_URL is set
   doctor                    Check the gateway settings and the hosted server (exit 1 on failure)
