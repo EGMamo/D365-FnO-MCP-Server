@@ -59,12 +59,16 @@ async function connect(url, headers) {
 async function verifyAnswer(client, answer) {
   const code = extractXpp(answer).join('\n\n');
   if (!client || !code.trim()) return null;
-  const res = await client.callTool({ name: 'verify_xpp_names', arguments: { source: code } });
-  const text = (res.content ?? []).map((c) => c.text ?? '').join('');
   try {
-    return JSON.parse(text);
+    const res = await client.callTool({ name: 'verify_xpp_names', arguments: { source: code } });
+    if (res.isError) return null;
+    // The check is the first text block; a server can append others (a size note), which are not part of it.
+    const first = (res.content ?? []).find((c) => c.type === 'text');
+    const parsed = JSON.parse(first?.text ?? '');
+    // Anything that is not a check result means the names were not checked, never that none are missing.
+    return Array.isArray(parsed?.missing) ? parsed : null;
   } catch {
-    return { checked: 0, missing: [], note: text };
+    return null;
   }
 }
 
