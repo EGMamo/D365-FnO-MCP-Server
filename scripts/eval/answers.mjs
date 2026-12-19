@@ -115,15 +115,19 @@ function runClaude(dir, prompt, url, headers, flags) {
 
 async function main() {
   const flags = parseFlags(process.argv.slice(2));
-  const casesFile = flags.cases ?? path.join(root, 'evals', 'answers', 'cases.json');
-  let cases = JSON.parse(fs.readFileSync(casesFile, 'utf8')).cases;
+  const rescoreDir = typeof flags.rescore === 'string' ? path.resolve(flags.rescore) : null;
+  // A rescore reads the cases the run saved, so a run made with --cases <file> is scored against the same cases.
+  const savedCases = rescoreDir && !flags.cases ? path.join(rescoreDir, 'cases.json') : null;
+  const casesFile = savedCases && fs.existsSync(savedCases) ? savedCases : (flags.cases ?? path.join(root, 'evals', 'answers', 'cases.json'));
+  const allCases = JSON.parse(fs.readFileSync(casesFile, 'utf8')).cases;
+  let cases = allCases;
   if (typeof flags.case === 'string') {
     const wanted = new Set(flags.case.split(','));
     cases = cases.filter((c) => wanted.has(c.id));
     if (cases.length === 0) fail(`no case named ${flags.case}`);
   }
   const headers = headersFrom(flags);
-  const rescore = typeof flags.rescore === 'string' ? path.resolve(flags.rescore) : null;
+  const rescore = rescoreDir;
   let meta;
   if (rescore) {
     meta = JSON.parse(fs.readFileSync(path.join(rescore, 'meta.json'), 'utf8'));
@@ -153,6 +157,7 @@ async function main() {
     meta.guidances = guidances;
     meta.repeat = repeat;
     fs.writeFileSync(path.join(outDir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
+    fs.writeFileSync(path.join(outDir, 'cases.json'), `${JSON.stringify({ cases: allCases }, null, 2)}\n`);
   }
   const parse = meta.client === 'claude' ? parseClaudeStreamJson : parseCopilotJsonl;
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'eval-answers-'));
@@ -181,6 +186,7 @@ async function main() {
     }
   }
   await server?.close();
+  if (rows.length === 0) fail(rescore ? `no saved output in ${rescore} matches the cases; the reports were left as they were` : 'no case ran');
   fs.rmSync(base, { recursive: true, force: true });
   fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify({ meta, rows }, null, 2)}\n`);
   const md = renderMarkdown(rows, meta);
