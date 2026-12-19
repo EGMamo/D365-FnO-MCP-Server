@@ -88,6 +88,7 @@ function runtimeFor(upstream: Hosted, overrides: Partial<GatewayConfig> = {}): G
     layered: null,
     openUpstream: () => upstream as unknown as UpstreamSession,
     sharedUpstream: () => upstream as unknown as UpstreamSession,
+    returnSharedUpstream: () => undefined,
     releaseUpstream: () => undefined,
     hosted: () => ({ reachable: true, lastError: null }),
     closeUpstreams: async () => undefined,

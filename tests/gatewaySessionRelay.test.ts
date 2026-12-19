@@ -66,10 +66,11 @@ function fakeUpstream() {
 type FakeUpstream = ReturnType<typeof fakeUpstream>;
 
 /** A runtime whose hosted connections are fakes, so each relay can be driven without a network. */
-function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string | null | undefined)[]; shared: (string | null | undefined)[]; released: unknown[] } {
+function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string | null | undefined)[]; shared: (string | null | undefined)[]; returned: unknown[]; released: unknown[] } {
   const { local, localIndex } = localSide();
   const opened: (string | null | undefined)[] = [];
   const shared: (string | null | undefined)[] = [];
+  const returned: unknown[] = [];
   const released: unknown[] = [];
   return {
     config: baseConfig,
@@ -86,6 +87,9 @@ function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string
       shared.push(clientSdkVersion);
       return upstream as unknown as UpstreamSession;
     },
+    returnSharedUpstream(session) {
+      returned.push(session);
+    },
     releaseUpstream(session) {
       released.push(session);
     },
@@ -93,6 +97,7 @@ function fakeRuntime(upstream: FakeUpstream): GatewayRuntime & { opened: (string
     closeUpstreams: async () => undefined,
     opened,
     shared,
+    returned,
     released,
   };
 }
@@ -231,7 +236,7 @@ describe('gateway session lifecycle', () => {
 });
 
 describe('gateway 2026-era requests', () => {
-  it('borrow the shared hosted connection for their SDK version and never release it', async () => {
+  it('borrow the shared hosted connection for their SDK version, hand it back when done and never release it', async () => {
     const upstream = fakeUpstream();
     const runtime = fakeRuntime(upstream);
     const client = await connect(runtime, '10.0.2177.20', 'request');
@@ -241,7 +246,7 @@ describe('gateway 2026-era requests', () => {
     expect(runtime.opened).toEqual([]);
 
     await client.close();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.waitFor(() => expect(runtime.returned).toEqual([upstream]));
     expect(runtime.released).toEqual([]);
   });
 
@@ -319,25 +324,50 @@ describe('gateway runtime connections', () => {
     try {
       const { local, localIndex } = localSide();
       const runtime = createGatewayRuntime(baseConfig, localIndex, local);
-      const idle = runtime.sharedUpstream('10.0.1.1');
+      const borrow = (version: string): UpstreamSession => {
+        const upstream = runtime.sharedUpstream(version);
+        runtime.returnSharedUpstream(upstream);
+        return upstream;
+      };
+      const idle = borrow('10.0.1.1');
       const closeIdle = vi.spyOn(idle, 'close');
       vi.advanceTimersByTime(SHARED_UPSTREAM_IDLE_MS + 1);
-      const fresh = runtime.sharedUpstream('10.0.2.1');
+      const fresh = borrow('10.0.2.1');
       expect(closeIdle).toHaveBeenCalledTimes(1);
-      expect(runtime.sharedUpstream('10.0.1.1')).not.toBe(idle);
+      expect(borrow('10.0.1.1')).not.toBe(idle);
 
       const closes = [];
       for (let build = 0; build < MAX_SHARED_UPSTREAMS; build++) {
         vi.advanceTimersByTime(1);
-        closes.push(vi.spyOn(runtime.sharedUpstream(`10.0.3.${build}`), 'close'));
+        closes.push(vi.spyOn(borrow(`10.0.3.${build}`), 'close'));
       }
       // fresh and the reopened 10.0.1.1 were the least recently used: both make way for the newer versions.
       expect(closes.every((close) => close.mock.calls.length === 0)).toBe(true);
-      expect(runtime.sharedUpstream('10.0.2.1')).not.toBe(fresh);
+      expect(borrow('10.0.2.1')).not.toBe(fresh);
       await runtime.closeUpstreams();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('never cuts off a shared connection a request is still using: it closes once handed back', async () => {
+    const { local, localIndex } = localSide();
+    const runtime = createGatewayRuntime(baseConfig, localIndex, local);
+    const busy = runtime.sharedUpstream('10.0.9.9');
+    const closeBusy = vi.spyOn(busy, 'close');
+    for (let build = 0; build < MAX_SHARED_UPSTREAMS; build++) runtime.returnSharedUpstream(runtime.sharedUpstream(`10.0.4.${build}`));
+    // Out of the cache, so the next request for that version gets a new connection, but still open for its call.
+    expect(closeBusy).not.toHaveBeenCalled();
+    const next = runtime.sharedUpstream('10.0.9.9');
+    expect(next).not.toBe(busy);
+    runtime.returnSharedUpstream(next);
+
+    runtime.returnSharedUpstream(busy);
+    expect(closeBusy).toHaveBeenCalledTimes(1);
+    // Handing it back twice changes nothing.
+    runtime.returnSharedUpstream(busy);
+    expect(closeBusy).toHaveBeenCalledTimes(1);
+    await runtime.closeUpstreams();
   });
 
   it('reports a lost session as the hosted state and closes every open connection on shutdown', async () => {

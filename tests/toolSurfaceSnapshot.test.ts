@@ -84,6 +84,7 @@ async function listGatewaySurface(hostedTools: Tool[], config: GatewayConfig = g
     layered: null,
     openUpstream: () => upstream as unknown as UpstreamSession,
     sharedUpstream: () => upstream as unknown as UpstreamSession,
+    returnSharedUpstream: () => undefined,
     releaseUpstream: () => undefined,
     hosted: () => ({ reachable: true, lastError: null }),
     closeUpstreams: async () => undefined,

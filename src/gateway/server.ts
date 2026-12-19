@@ -330,12 +330,23 @@ export interface GatewayRuntime {
    * declared SDK version serves them all. Created on first use, closed by `closeUpstreams`.
    */
   sharedUpstream(clientSdkVersion?: string | null): UpstreamSession;
+  /** Hands back a connection `sharedUpstream` lent; one evicted meanwhile closes once nothing borrows it. */
+  returnSharedUpstream(upstream: UpstreamSession): void;
   /** Starts closing a session's hosted connection; shutdown waits for it. */
   releaseUpstream(upstream: UpstreamSession): void;
   /** Hosted availability as the gateway last saw it: no failed refresh and no session that lost the hosted server. */
   hosted(): { reachable: boolean; lastError: string | null };
   /** Closes every hosted connection that is still open and waits for the closes to finish. */
   closeUpstreams(): Promise<void>;
+}
+
+/** A hosted connection 2026-era requests share, and how many of them are using it right now. */
+interface SharedUpstream {
+  upstream: UpstreamSession;
+  lastUsed: number;
+  borrowers: number;
+  /** Out of the cache: closes once `borrowers` reaches 0. */
+  retired: boolean;
 }
 
 /** The standard index under the custom one and the tool handlers over both. */
@@ -356,7 +367,9 @@ export function createGatewayRuntime(
   const catalog = new HostedCatalog(local, layered !== null);
   const sessions = new Set<UpstreamSession>();
   /** The shared connections of 2026-era requests by declared SDK version, least recently used first. */
-  const shared = new Map<string, { upstream: UpstreamSession; lastUsed: number }>();
+  const shared = new Map<string, SharedUpstream>();
+  /** Every shared connection still open, evicted ones included, by connection. */
+  const lent = new Map<UpstreamSession, SharedUpstream>();
   const closing = new Set<Promise<void>>();
 
   const hosted = (): { reachable: boolean; lastError: string | null } => {
@@ -378,10 +391,18 @@ export function createGatewayRuntime(
 
   const releaseUpstream = (upstream: UpstreamSession): void => {
     sessions.delete(upstream);
+    lent.delete(upstream);
     for (const [version, entry] of shared) if (entry.upstream === upstream) shared.delete(version);
     const done = upstream.close().catch(() => undefined);
     closing.add(done);
     void done.then(() => closing.delete(done));
+  };
+
+  /** Takes a shared connection out of the cache; it closes now, or when the last request using it returns it. */
+  const retire = (key: string, entry: SharedUpstream): void => {
+    shared.delete(key);
+    entry.retired = true;
+    if (entry.borrowers === 0) releaseUpstream(entry.upstream);
   };
 
   return {
@@ -410,19 +431,32 @@ export function createGatewayRuntime(
       // Bounded: a version nobody declared for a while, or the least recently used past the cap, is closed,
       // so clients that keep changing the declared version cannot pile up hosted sessions.
       for (const [other, entry] of [...shared]) {
-        if (other !== key && now - entry.lastUsed > SHARED_UPSTREAM_IDLE_MS) releaseUpstream(entry.upstream);
+        if (other !== key && entry.borrowers === 0 && now - entry.lastUsed > SHARED_UPSTREAM_IDLE_MS) retire(other, entry);
       }
       let entry = shared.get(key);
       if (entry) {
         shared.delete(key);
       } else {
-        entry = { upstream: connectTo(config, version), lastUsed: now };
+        entry = { upstream: connectTo(config, version), lastUsed: now, borrowers: 0, retired: false };
         sessions.add(entry.upstream);
+        lent.set(entry.upstream, entry);
       }
       entry.lastUsed = now;
+      entry.borrowers++;
       shared.set(key, entry);
-      while (shared.size > MAX_SHARED_UPSTREAMS) releaseUpstream(shared.values().next().value!.upstream);
+      // A connection a request is still using is never cut off: it closes when that request hands it back.
+      for (const [other, oldest] of shared) {
+        if (shared.size <= MAX_SHARED_UPSTREAMS) break;
+        retire(other, oldest);
+      }
       return entry.upstream;
+    },
+    returnSharedUpstream(upstream) {
+      const entry = lent.get(upstream);
+      if (!entry || entry.borrowers === 0) return;
+      entry.borrowers--;
+      entry.lastUsed = Date.now();
+      if (entry.retired && entry.borrowers === 0) releaseUpstream(upstream);
     },
     releaseUpstream,
     hosted,
@@ -576,7 +610,12 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     opened ??= perRequest ? runtime.sharedUpstream(context.clientSdkVersion) : runtime.openUpstream(context?.clientSdkVersion);
     return opened;
   };
-  if (!perRequest) {
+  if (perRequest) {
+    // The SDK closes a per-request server once its answer is sent: the borrowed connection goes back then.
+    server.onclose = () => {
+      if (opened) runtime.returnSharedUpstream(opened);
+    };
+  } else {
     // The list an agent was given may be the local fallback, so it is told to ask again once the hosted tools arrive.
     const stopListening = runtime.catalog.onChange(() => {
       if (server.getClientCapabilities() === undefined) return;
