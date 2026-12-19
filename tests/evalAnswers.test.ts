@@ -1,0 +1,99 @@
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error plain ESM script without type declarations
+import { extractXpp, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, skillsUsed } from '../scripts/eval/answers-lib.mjs';
+
+interface Call { name: string; args: unknown; d365Tool: string | null }
+interface Run { toolCalls: Call[]; answer: string; exitCode: number | null; errors: string[] }
+
+const ANSWER = 'Use SalesTable.initFromCustTable.\n\n```xpp\nttsbegin;\nsalesTable.initValue();\nsalesTable.insert();\nttscommit;\n```\n\n```json\n{"a":1}\n```';
+
+const copilotLines = [
+  { type: 'session.start', data: { sessionId: 's' } },
+  { type: 'tool.execution_start', data: { toolCallId: '1', toolName: 'skill', arguments: { skill: 'd365-xpp-code' } } },
+  { type: 'tool.execution_start', data: { toolCallId: '2', toolName: 'd365-fno-get_task_guidance', arguments: { task: 'x' }, mcpServerName: 'd365-fno', mcpToolName: 'get_task_guidance' } },
+  { type: 'tool.execution_start', data: { toolCallId: '3', toolName: 'view', arguments: {} } },
+  { type: 'assistant.message', data: { content: 'sub', parentToolCallId: '9' } },
+  { type: 'assistant.message', data: { content: ANSWER } },
+  { type: 'result', sessionId: 's', exitCode: 0 },
+].map((l) => JSON.stringify(l)).join('\n');
+
+describe('eval:answers parsing', () => {
+  it('reads a Copilot CLI JSONL run', () => {
+    const run = parseCopilotJsonl(`noise\n${copilotLines}\n`) as Run;
+    expect(run.toolCalls.map((c) => c.d365Tool)).toEqual([null, 'get_task_guidance', null]);
+    expect(run.answer).toBe(ANSWER);
+    expect(run.exitCode).toBe(0);
+    expect(skillsUsed(run.toolCalls)).toEqual(['d365-xpp-code']);
+  });
+
+  it('reads a Claude Code stream-json run', () => {
+    const text = [
+      { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__d365-fno__search_symbols', input: { query: 'SalesTable' } }, { type: 'text', text: 'hi' }] } },
+      { type: 'assistant', parent_tool_use_id: 'x', message: { content: [{ type: 'tool_use', name: 'mcp__d365-fno__get_table_schema', input: {} }] } },
+      { type: 'result', result: ANSWER, is_error: false },
+    ].map((l) => JSON.stringify(l)).join('\n');
+    const run = parseClaudeStreamJson(text) as Run;
+    expect(run.toolCalls.map((c) => c.d365Tool)).toEqual(['search_symbols']);
+    expect(run.answer).toBe(ANSWER);
+  });
+
+  it('finds the X++ blocks only', () => {
+    expect(extractXpp(ANSWER)).toEqual(['ttsbegin;\nsalesTable.initValue();\nsalesTable.insert();\nttscommit;\n']);
+    expect(extractXpp('```csharp\nvar x = 1;\n```')).toEqual([]);
+    expect(extractXpp('```\nSalesTable::find(id);\n```')).toHaveLength(1);
+  });
+});
+
+describe('eval:answers scoring', () => {
+  const testCase = { id: 'c', minD365Calls: 1, anyTool: ['get_task_guidance'], mention: [['initFromCustTable'], ['NumberSeq', 'SalesTable']] };
+  it('passes a grounded answer', () => {
+    const run = parseCopilotJsonl(copilotLines) as Run;
+    const row = scoreRun(testCase, run, { checked: 3, missing: [] });
+    expect(row.pass).toBe(true);
+    expect(row.d365Calls).toEqual(['get_task_guidance']);
+    expect(renderMarkdown([{ ...row, guidance: 'repo' }], { client: 'copilot', url: 'u', started: 't' })).toContain('| c | repo | yes | 1 (get_task_guidance) | d365-xpp-code | - | 0 |');
+  });
+  it('fails on no calls, a missing mention or an invented name', () => {
+    const run: Run = { toolCalls: [], answer: 'Use SalesTable.createOrder', exitCode: 0, errors: [] };
+    const row = scoreRun(testCase, run, { checked: 1, missing: [{ text: 'SalesTable.createOrder()' }] });
+    expect(row.pass).toBe(false);
+    expect(row.checks).toMatchObject({ enoughCalls: false, rightTool: false, mentions: false, noInventedNames: false });
+    expect(row.mentionsMissing).toEqual(['initFromCustTable']);
+    expect(row.namesMissing).toEqual(['SalesTable.createOrder()']);
+  });
+});
+
+describe('eval:answers cases', () => {
+  it('are well formed', () => {
+    const { cases } = JSON.parse(fs.readFileSync('evals/answers/cases.json', 'utf8')) as { cases: Array<{ id: string; prompt: string; mention: string[][] }> };
+    expect(cases.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(cases.map((c) => c.id)).size).toBe(cases.length);
+    for (const c of cases) {
+      expect(c.prompt.length).toBeGreaterThan(20);
+      expect(c.mention.every((g) => g.length > 0)).toBe(true);
+    }
+  });
+});
+
+describe('eval:answers without a name check', () => {
+  it('does not pass X++ whose names were not checked', () => {
+    const run = { toolCalls: [{ name: 'x', args: {}, d365Tool: 'get_task_guidance' }], answer: ANSWER, exitCode: 0, errors: [] };
+    const row = scoreRun({ id: 'c', mention: [] }, run, null);
+    expect(row.namesUnchecked).toBe(true);
+    expect(row.checks.noInventedNames).toBe(false);
+    expect(renderMarkdown([{ ...row, guidance: 'repo' }], { client: 'c', url: 'u', started: 't' })).toContain('| not checked |');
+    expect(scoreRun({ id: 'c', mention: [] }, { ...run, answer: 'No code.' }, null).checks.noInventedNames).toBe(true);
+  });
+});
+
+describe('eval:answers client failures', () => {
+  it('does not pass a run that ended in an error or never finished', () => {
+    const base = { toolCalls: [{ name: 'x', args: {}, d365Tool: 'get_task_guidance' }], answer: 'No code here.', exitCode: 0, errors: [] as string[] };
+    const testCase = { id: 'c', mention: [] };
+    expect(scoreRun(testCase, base, null).pass).toBe(true);
+    expect(scoreRun(testCase, { ...base, errors: ['rate limited'] }, null).checks.completed).toBe(false);
+    expect(scoreRun(testCase, { ...base, exitCode: 1 }, null).pass).toBe(false);
+    expect(scoreRun(testCase, { ...base, exitCode: null }, null).pass).toBe(false);
+  });
+});

@@ -55,7 +55,7 @@ const pkg = {
   description: 'Developer package of the D365 FnO MCP server: setup, the local gateway (custom models, with or without a hosted server) and doctor.',
   type: rootPkg.type,
   bin: { 'd365-fno-mcp': 'src/clientIndex.js' },
-  files: ['src', 'agents/claude-code', 'agents/github-copilot', 'README.md', 'LICENSE'],
+  files: ['src', 'agents/claude-code', 'agents/github-copilot', 'agents/skills', 'README.md', 'LICENSE'],
   engines: rootPkg.engines,
   license: rootPkg.license,
   repository: rootPkg.repository,
@@ -65,7 +65,7 @@ fs.writeFileSync(path.join(out, 'package.json'), `${JSON.stringify(pkg, null, 2)
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(out, 'LICENSE'));
 fs.copyFileSync(path.join(root, 'docs', 'client-readme.md'), path.join(out, 'README.md'));
 // The built agent definitions only; agents/source is the input of npm run build:agents.
-for (const folder of ['claude-code', 'github-copilot']) {
+for (const folder of ['claude-code', 'github-copilot', 'skills']) {
   fs.cpSync(path.join(root, 'agents', folder), path.join(out, 'agents', folder), { recursive: true });
 }
 fs.chmodSync(entry, 0o755);
