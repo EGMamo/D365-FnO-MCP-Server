@@ -3,33 +3,33 @@
   "full": {
     "tools": 67,
     "descriptionChars": 19198,
-    "schemaChars": 33141,
+    "schemaChars": 33476,
     "descriptionTokens": 4800,
-    "schemaTokens": 8286,
-    "totalTokens": 13085
+    "schemaTokens": 8369,
+    "totalTokens": 13169
   },
   "core": {
     "tools": 31,
     "descriptionChars": 9264,
-    "schemaChars": 15304,
+    "schemaChars": 15459,
     "descriptionTokens": 2316,
-    "schemaTokens": 3826,
-    "totalTokens": 6142
+    "schemaTokens": 3865,
+    "totalTokens": 6181
   },
   "gateway": {
     "tools": 68,
     "descriptionChars": 19413,
-    "schemaChars": 33226,
+    "schemaChars": 33566,
     "descriptionTokens": 4854,
-    "schemaTokens": 8307,
-    "totalTokens": 13160
+    "schemaTokens": 8392,
+    "totalTokens": 13245
   },
   "gatewayCore": {
     "tools": 32,
     "descriptionChars": 9479,
-    "schemaChars": 15389,
+    "schemaChars": 15549,
     "descriptionTokens": 2370,
-    "schemaTokens": 3848,
-    "totalTokens": 6217
+    "schemaTokens": 3888,
+    "totalTokens": 6257
   }
 }

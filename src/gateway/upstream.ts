@@ -1,16 +1,5 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import {
-  CallToolResultSchema,
-  ErrorCode,
-  McpError,
-  type CallToolResult,
-  type GetPromptResult,
-  type ListPromptsResult,
-  type ListResourcesResult,
-  type ReadResourceResult,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+import { Client, StreamableHTTPClientTransport, ProtocolError, SdkErrorCode, SdkError, SdkHttpError } from '@modelcontextprotocol/client';
+import type { CallToolResult, GetPromptResult, ListPromptsResult, ListResourcesResult, ReadResourceResult, Tool } from '@modelcontextprotocol/client';
 import { z } from 'zod';
 import { CLIENT_SDK_VERSION_HEADER } from '../indexer/appVersion.js';
 import { logger } from '../utils/logger.js';
@@ -91,12 +80,13 @@ function networkCode(error: unknown): string | null {
 }
 
 /** The server answered with a JSON-RPC error (unknown tool, bad params), so it is reachable. */
-function isProtocolError(error: unknown): error is McpError {
-  return error instanceof McpError && error.code !== ErrorCode.RequestTimeout && error.code !== ErrorCode.ConnectionClosed;
+function isProtocolError(error: unknown): error is ProtocolError {
+  // Timeouts and closed connections are SdkError, raised on this side; a ProtocolError always came over the wire.
+  return error instanceof ProtocolError;
 }
 
 function isConnectionClosed(error: unknown): boolean {
-  return error instanceof McpError && error.code === ErrorCode.ConnectionClosed;
+  return error instanceof SdkError && error.code === SdkErrorCode.ConnectionClosed;
 }
 
 async function closeQuietly(client: Client): Promise<void> {
@@ -188,9 +178,7 @@ export class UpstreamSession implements UpstreamPort {
    * tool, invalid params) is rethrown as McpError.
    */
   async callTool(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
-    // The SDK types every callTool result as CallToolResult | legacy { toolResult }; the schema passed here rules the legacy shape out.
-    const call = (client: Client) => client.callTool({ name, arguments: args }, CallToolResultSchema, this.requestOptions());
-    return this.run(call) as Promise<CallToolResult>;
+    return this.run((client) => client.callTool({ name, arguments: args }, this.requestOptions()));
   }
 
   async listResources(params?: { cursor?: string }): Promise<ListResourcesResult> {
@@ -262,7 +250,7 @@ export class UpstreamSession implements UpstreamPort {
   /** The hosted session no longer exists: HTTP 404 on a request that carried its id, or a connection another request already replaced. */
   private sessionLost(error: unknown, live: Live): boolean {
     if (live.dropped && isConnectionClosed(error)) return true;
-    return error instanceof StreamableHTTPError && error.code === 404 && live.transport.sessionId !== undefined;
+    return error instanceof SdkHttpError && error.status === 404 && live.transport.sessionId !== undefined;
   }
 
   private live(): Promise<Live> {
@@ -355,25 +343,25 @@ export class UpstreamSession implements UpstreamPort {
   /** Maps whatever the SDK or fetch threw to a message built only from the host and a fixed reason. */
   private unavailable(error: unknown): UpstreamUnavailableError {
     const where = `The hosted MCP server at ${this.host}`;
-    if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
+    if (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout) {
       return new UpstreamUnavailableError(`${where} did not respond within ${this.timeoutMs} ms.`);
     }
     if (isConnectionClosed(error)) {
       return new UpstreamUnavailableError(`${where} closed the connection.`);
     }
-    if (error instanceof StreamableHTTPError && typeof error.code === 'number' && error.code > 0) {
-      if (error.code === 401 || error.code === 403) {
+    if (error instanceof SdkHttpError && typeof error.status === 'number' && error.status > 0) {
+      if (error.status === 401 || error.status === 403) {
         return new UpstreamUnavailableError(
-          `${where} rejected the API key (HTTP ${error.code}). It may have been revoked: ask your operator for a new key, then run setup again.`
+          `${where} rejected the API key (HTTP ${error.status}). It may have been revoked: ask your operator for a new key, then run setup again.`
         );
       }
-      if (error.code === 429) {
+      if (error.status === 429) {
         return new UpstreamUnavailableError(`${where} is limiting requests from this machine (HTTP 429); retry shortly.`);
       }
-      if (error.code === 503) {
+      if (error.status === 503) {
         return new UpstreamUnavailableError(`${where} is starting or at capacity (HTTP 503); retry shortly.`);
       }
-      return new UpstreamUnavailableError(`${where} answered with HTTP ${error.code}.`);
+      return new UpstreamUnavailableError(`${where} answered with HTTP ${error.status}.`);
     }
     const code = networkCode(error);
     if (code) return new UpstreamUnavailableError(`${where} is unreachable (${code}).`);
@@ -384,9 +372,9 @@ export class UpstreamSession implements UpstreamPort {
   }
 
   /** A protocol error is server-supplied text; make sure it cannot hand the key back. */
-  private scrub(error: McpError): McpError {
+  private scrub(error: ProtocolError): ProtocolError {
     if (!error.message.includes(this.apiKey)) return error;
-    return new McpError(error.code, this.redact(error.message.replace(/^MCP error -?\d+: /, '')));
+    return new ProtocolError(error.code, this.redact(error.message), error.data);
   }
 
   private redact(text: string): string {

@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
 import { capLists, type TruncationInfo } from '../../tools/bounds.js';

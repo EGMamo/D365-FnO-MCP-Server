@@ -7,8 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { KnowledgeFilter } from '../src/knowledge/filter.js';
 import { resetRuntimeTuning } from '../src/runtimeTuning.js';
 import { enforceResultBudget, jsonResult, jsonText, registerWithResultBudget, takeJsonPayload } from '../src/tools/result.js';
@@ -117,9 +116,13 @@ describe('enforceResultBudget', () => {
 
   it('caps every tool registered inside registerWithResultBudget at D365_MAX_RESULT_BYTES (default 256 KiB)', async () => {
     const callbacks: ((...args: unknown[]) => Promise<CallToolResult>)[] = [];
-    const server = { tool: (...args: unknown[]) => void callbacks.push(args.at(-1) as (typeof callbacks)[number]) } as unknown as McpServer;
+    const server = { registerTool: (...args: unknown[]) => void callbacks.push(args.at(-1) as (typeof callbacks)[number]) } as unknown as McpServer;
     registerWithResultBudget(server, () => {
-      server.tool('big', 'A big result.', async () => jsonResult(Array.from({ length: 50_000 }, (_, i) => ({ i, pad: 'p'.repeat(10) }))));
+      server.registerTool(
+        'big',
+        { description: 'A big result.' },
+        async () => jsonResult(Array.from({ length: 50_000 }, (_, i) => ({ i, pad: 'p'.repeat(10) })))
+      );
     });
     const result = await callbacks[0]({});
     expect(size(result)).toBeLessThanOrEqual(256 * 1024);

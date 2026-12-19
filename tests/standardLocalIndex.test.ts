@@ -265,8 +265,8 @@ describe('index-standard command', () => {
 
 describe('gateway over a standard local index without raw XML', () => {
   it('reads the full XML of a standard object from the SDK folder', async () => {
-    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
-    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    const { Client } = await import('@modelcontextprotocol/client');
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
     const { loadGatewayConfig } = await import('../src/gateway/config.js');
     const { launchGateway } = await import('../src/gateway/server.js');
     const { createServer } = await import('node:net');

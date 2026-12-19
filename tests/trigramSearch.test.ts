@@ -7,8 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { getMeta, INDEX_SCHEMA_VERSION, likeContains, META_KEYS, openDb, openDbReadOnly, searchSymbols, type Database } from '../src/indexer/db.js';
 import { snapshotIndex } from '../src/indexer/indexSnapshot.js';
@@ -83,7 +82,7 @@ function expectSameAnswers(handle: Database): void {
 function searchLabelsTool(handle: Database) {
   let callback: ((args: Record<string, unknown>) => Promise<CallToolResult>) | undefined;
   const server = {
-    tool: (...args: unknown[]) => {
+    registerTool: (...args: unknown[]) => {
       if (args[0] === 'search_labels') callback = args.at(-1) as typeof callback;
     },
   } as unknown as McpServer;

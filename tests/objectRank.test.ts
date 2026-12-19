@@ -8,8 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { META_KEYS, openDb, type Database } from '../src/indexer/db.js';
 import { objectRankReady, objectRanks, rankExplanation } from '../src/indexer/objectRank.js';
@@ -24,7 +23,7 @@ let db: Database;
 
 function searchSymbols(handle: Database) {
   let callback: ((args: Record<string, unknown>) => Promise<CallToolResult>) | undefined;
-  const server = { tool: (...args: unknown[]) => { if (args[0] === 'search_symbols') callback = args.at(-1) as typeof callback; } } as unknown as McpServer;
+  const server = { registerTool: (...args: unknown[]) => { if (args[0] === 'search_symbols') callback = args.at(-1) as typeof callback; } } as unknown as McpServer;
   registerMetadataTools(server, handle, { sourceFilesAvailable: false });
   return async (args: Record<string, unknown>) => {
     const result = await callback!({ limit: 20, explain: false, ...args });

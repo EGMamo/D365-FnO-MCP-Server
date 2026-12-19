@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, CallToolResult } from '@modelcontextprotocol/server';
 import { GENERATED_FILES_KEY, readGeneratedFiles } from '../tools/generatedFiles.js';
 import { resolveModelTarget } from './models.js';
 import { childDirectory, errorMessage, safeSegment } from './safety.js';
@@ -107,7 +106,7 @@ export function addFileTargets(result: CallToolResult, options: FileTargetOption
 type ToolCallback = (...args: unknown[]) => CallToolResult | Promise<CallToolResult>;
 
 /**
- * Runs `register` with `server.tool` patched so that every result of the tools it registers gets
+ * Runs `register` with `server.registerTool` patched so that every result of the tools it registers gets
  * file targets (see `addFileTargets`). Used by local `serve`; the gateway adds them per call.
  */
 export function registerWithFileTargets(server: McpServer, options: FileTargetOptions, register: () => void): void {
@@ -115,7 +114,7 @@ export function registerWithFileTargets(server: McpServer, options: FileTargetOp
     register();
     return;
   }
-  const original = server.tool.bind(server) as (...args: unknown[]) => unknown;
+  const original = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
   const patched = (...args: unknown[]) => {
     const last = args.length - 1;
     const callback = args[last];
@@ -125,10 +124,10 @@ export function registerWithFileTargets(server: McpServer, options: FileTargetOp
     }
     return original(...args);
   };
-  (server as unknown as { tool: typeof patched }).tool = patched;
+  (server as unknown as { registerTool: typeof patched }).registerTool = patched;
   try {
     register();
   } finally {
-    (server as unknown as { tool: typeof original }).tool = original;
+    (server as unknown as { registerTool: typeof original }).registerTool = original;
   }
 }

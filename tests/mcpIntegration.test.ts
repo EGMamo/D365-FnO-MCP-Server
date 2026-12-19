@@ -7,8 +7,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createArtifactBundle } from '../src/indexer/artifactBundle.js';
 import { promoteArtifactBundle } from '../src/indexer/artifactPointers.js';
 import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../src/indexer/capabilityCoverage.js';
@@ -72,9 +71,10 @@ afterEach(async () => {
 async function connect(
   transport: 'http',
   baseEnv: Record<string, string> = environment,
-  extraHeaders: Record<string, string> = {}
+  extraHeaders: Record<string, string> = {},
+  clientOptions: ConstructorParameters<typeof Client>[1] = {}
 ): Promise<Client> {
-  const client = new Client({ name: 'd365-integration-test', version: '1.0.0' });
+  const client = new Client({ name: 'd365-integration-test', version: '1.0.0' }, clientOptions);
   clients.push(client);
   const env = { ...baseEnv, MCP_TRANSPORT: transport };
   {
@@ -154,9 +154,10 @@ describe('compiled MCP server over http', () => {
     await expect(client.callTool({
       name: 'search_symbols', arguments: { query: '   ' },
     })).resolves.toMatchObject({ isError: true });
+    // A tool the server does not register is a protocol error (-32602) under SDK v2.
     await expect(client.callTool({
       name: 'write_table_extension', arguments: {},
-    })).resolves.toMatchObject({ isError: true });
+    })).rejects.toMatchObject({ code: -32602 });
     expect(await client.callTool({
       name: 'get_visual_studio_workspace', arguments: {},
     })).toMatchObject({ isError: true });
@@ -167,7 +168,7 @@ describe('compiled MCP server over http', () => {
     const tools = (await client.listTools()).tools.map((tool) => tool.name);
     expect(tools.sort()).toEqual([...CORE_TOOL_NAMES].sort());
     expect(await search(client, 'AlreadyIndexed')).toHaveLength(1);
-    await expect(client.callTool({ name: 'generate_kql_query', arguments: { scenario: 'batch-failures' } })).resolves.toMatchObject({ isError: true });
+    await expect(client.callTool({ name: 'generate_kql_query', arguments: { scenario: 'batch-failures' } })).rejects.toMatchObject({ code: -32602 });
   }, 30_000);
 
   it('passes index tool results through the knowledge filter', async () => {
@@ -186,7 +187,20 @@ describe('compiled MCP server over http', () => {
     expect(unfiltered.content).toHaveLength(1);
   }, 30_000);
 
-  it('previews and applies a synthetic supported offline project through the real protocol', async () => {
+  it('serves a 2026-07-28 client statelessly next to 2025-era sessions', async () => {
+    const client = await connect('http', environment, {}, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+    expect(client.getProtocolEra()).toBe('modern');
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain('search_symbols');
+    expect(await search(client, 'AlreadyIndexed')).toHaveLength(1);
+    const unknown = client.callTool({ name: 'no_such_tool', arguments: {} });
+    await expect(unknown).rejects.toMatchObject({ code: -32602 });
+  }, 30_000);
+
+  // A 2026-07-28 client has no session; the preview must still be there when its next request applies it.
+  it.each([
+    ['a 2025-era session', {}],
+    ['2026-07-28 requests', { versionNegotiation: { mode: { pin: '2026-07-28' } } }],
+  ] as const)('previews and applies a synthetic supported offline project through the real protocol (%s)', async (_era, clientOptions) => {
     const workspace = path.join(root, 'workspace');
     const metadata = path.join(root, 'metadata');
     const modelDir = path.join(metadata, 'MyPackage', 'My Model');
@@ -210,7 +224,7 @@ describe('compiled MCP server over http', () => {
       file_path: path.join(root, 'ExampleTable.xml'), raw_xml: null, file_mtime: 1,
     });
     db.close();
-    const client = await connect('http');
+    const client = await connect('http', environment, {}, clientOptions);
     const beforeMetadata = treeSnapshot(metadata);
     const beforeProject = fs.readFileSync(path.join(workspace, 'MyProject.rnrproj'));
     const preview = await client.callTool({

@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
@@ -275,35 +275,39 @@ function checkFeatureImpact(db: Database, args: CheckFeatureImpactArgs): ToolRes
 }
 
 export function registerReleasePlanTools(server: McpServer, db: Database): void {
-  server.tool(
+  server.registerTool(
     'search_release_plans',
-    'Search Microsoft release plans (Dynamics 365 Finance, SCM, Commerce, Project Operations, HR) imported with ' +
-      '`index-release-plans`. Filter by keywords, product, release wave (e.g. "2025 release wave 2") or status as of today. ' +
-      'Pass planId for the full feature description.',
     {
-      query: z.string().optional().describe('Keywords; every word must appear in the name, area or description.'),
-      product: z.string().optional().describe('Product name fragment, e.g. "Supply Chain".'),
-      wave: z.string().optional().describe('Release wave fragment, e.g. "2026 release wave 1".'),
-      status: z.enum(['ga', 'public_preview', 'early_access', 'planned', 'any']).default('any'),
-      planId: z.string().optional().describe('Release Plan ID for full details.'),
-      limit: z.number().int().min(1).max(100).default(20),
+      description: 'Search Microsoft release plans (Dynamics 365 Finance, SCM, Commerce, Project Operations, HR) imported with ' +
+        '`index-release-plans`. Filter by keywords, product, release wave (e.g. "2025 release wave 2") or status as of today. ' +
+        'Pass planId for the full feature description.',
+      inputSchema: z.object({
+        query: z.string().optional().describe('Keywords; every word must appear in the name, area or description.'),
+        product: z.string().optional().describe('Product name fragment, e.g. "Supply Chain".'),
+        wave: z.string().optional().describe('Release wave fragment, e.g. "2026 release wave 1".'),
+        status: z.enum(['ga', 'public_preview', 'early_access', 'planned', 'any']).default('any'),
+        planId: z.string().optional().describe('Release Plan ID for full details.'),
+        limit: z.number().int().min(1).max(100).default(20),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => searchReleasePlans(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'check_feature_impact',
-    'Map a release plan feature (planId) or AOT name fragments (terms) to indexed objects, and with packages list ' +
-      'your objects that match or reference them (extensions, usages). Keyword heuristic to prioritize regression testing.',
     {
-      planId: z.string().optional().describe('Release Plan ID from search_release_plans.'),
-      terms: z.array(z.string()).max(10).optional().describe('AOT name fragments, e.g. ["VendInvoice", "Tax"]. Overrides terms derived from the feature.'),
-      packages: z.array(z.string()).max(20).optional().describe('Your custom/ISV packages to check for affected customizations.'),
-      types: z.array(z.string()).max(20).optional().describe('AOT object types to consider (default: tables, classes, forms, data entities, queries, enums, EDTs, menu items, privileges).'),
-      limit: z.number().int().min(1).max(200).default(30),
+      description: 'Map a release plan feature (planId) or AOT name fragments (terms) to indexed objects, and with packages list ' +
+        'your objects that match or reference them (extensions, usages). Keyword heuristic to prioritize regression testing.',
+      inputSchema: z.object({
+        planId: z.string().optional().describe('Release Plan ID from search_release_plans.'),
+        terms: z.array(z.string()).max(10).optional().describe('AOT name fragments, e.g. ["VendInvoice", "Tax"]. Overrides terms derived from the feature.'),
+        packages: z.array(z.string()).max(20).optional().describe('Your custom/ISV packages to check for affected customizations.'),
+        types: z.array(z.string()).max(20).optional().describe('AOT object types to consider (default: tables, classes, forms, data entities, queries, enums, EDTs, menu items, privileges).'),
+        limit: z.number().int().min(1).max(200).default(30),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => checkFeatureImpact(db, args)
   );
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { Tool } from '@modelcontextprotocol/server';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { HostedCatalog } from '../src/gateway/server.js';
 import { UpstreamUnavailableError, HOSTED_RETRY_MS } from '../src/gateway/upstream.js';
