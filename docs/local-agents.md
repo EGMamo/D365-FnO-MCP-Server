@@ -131,7 +131,46 @@ analysis is as limited as it is against any hosted server. Custom names that an 
 tool arguments can reach the hosted server; read the gateway's
 [privacy section](hybrid-gateway.md#privacy) and consider `D365_GATEWAY_PRIVATE_PREFIXES`.
 
-## 3. Copy the agents
+## 3. Install the guidance (recommended)
+
+A client only answers from the index when it calls the tools, and server instructions alone do not make it: GitHub
+Copilot CLI drops them unless started with `--allow-all-mcp-server-instructions`, VS Code does not list them as
+supported, and Visual Studio starts MCP tools disabled. Every client does read its instruction file and its skills.
+`install-guidance` writes them, and only when you run it:
+
+```bash
+# from the root of your X++ repository
+d365-fno-mcp install-guidance                 # Visual Studio 2026, VS Code, Copilot CLI
+d365-fno-mcp install-guidance --client all    # and Claude Code
+d365-fno-mcp install-guidance --user          # personal files in your home folder, for every repository
+d365-fno-mcp install-guidance --dry-run       # list what would change
+d365-fno-mcp install-guidance --remove        # take it all away again
+```
+
+(`d365-fno-mcp-server install-guidance` in the operator package.) It writes:
+
+| What | Copilot (`--client copilot`) | Claude Code (`--client claude`) | Personal (`--user`) |
+| --- | --- | --- | --- |
+| Always-on instructions: call the d365-fno tools first, which tool answers what | a block in `.github/copilot-instructions.md` | a block in `CLAUDE.md` | `~/.copilot/copilot-instructions.md`, `~/.claude/CLAUDE.md` |
+| The `xpp-developer` agent | `.github/agents/xpp-developer.agent.md` | `.claude/agents/xpp-developer.md` | `~/.copilot/agents`, `~/.github/agents` (Visual Studio), `~/.claude/agents` |
+| Skills `d365-xpp-code` (writing X++ for a business process) and `d365-code-lookup` (questions about existing code) | `.github/skills/<name>/SKILL.md` | `.claude/skills/<name>/SKILL.md` | `~/.copilot/skills`, `~/.claude/skills` |
+
+In an instruction file that already exists it adds or replaces only its own block between the
+`BEGIN/END d365-fno-mcp guidance` markers. It never replaces or removes a file it did not write unless you pass
+`--force`, and exits with 2 when it skipped one. Without `--repo` it writes only into the root of a git repository.
+Run it again after an upgrade to update the files, and commit them so the team gets them.
+
+The installed Copilot agent has no `tools` list, so every enabled tool is available to it: Visual Studio names tools
+differently from VS Code and Copilot CLI, and a list written for one can leave the agent without the d365-fno tools in
+the other. The files in `agents/github-copilot/` keep their lists for a manual copy (below).
+
+Visual Studio 2026 reads custom agents from 18.4 and skills from 18.5. In Copilot Chat, use agent mode, open the
+**Tools** panel and enable the d365-fno tools: they start disabled, and the instructions tell the model to say so
+when it has no d365-fno tools instead of answering from memory.
+
+To check how well a client answers with and without the guidance, run [`npm run eval:answers`](../evals/answers/README.md).
+
+## 4. Or copy the agents by hand
 
 | Client | Shared with the repo | Just for you |
 | --- | --- | --- |
@@ -151,7 +190,7 @@ If your Visual Studio version doesn't support custom agent files yet, paste the 
 `agents/source/xpp-developer.md` (the part after the front matter) into
 `.github/copilot-instructions.md`.
 
-## 4. Use them
+## 5. Use them
 
 - **VS Code**: open Chat, choose the agent from the agent picker, and ask. For example, "What
   extends SalesTable and who calls its validateWrite?"

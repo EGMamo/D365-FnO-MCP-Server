@@ -171,6 +171,16 @@ Commands:
                             takes --subscription-id, --location, --resource-group, --cost-profile, --alert-email,
                             --repository and --developer-name
       --force               Replace an existing .env
+  install-guidance          Write the files AI clients read first, so they call the d365-fno tools: an instruction
+                            block in .github/copilot-instructions.md (or CLAUDE.md), the xpp-developer agent and
+                            the d365-xpp-code and d365-code-lookup skills. Only when you run it; a file it did not
+                            write is never replaced, and in an existing instruction file only its own block changes
+      --client <name>       copilot (Visual Studio 2026, VS Code, Copilot CLI; default), claude, or all
+      --repo <dir>          Repository root to write into (default: the current folder, which must be a git root)
+      --user                Write your personal files in the home folder instead (every repository)
+      --dry-run             List what would change, change nothing
+      --remove              Take the block and the files it wrote away again
+      --force               Replace or remove files it did not write
   keys new <name>           Create a developer key on a hosted server, shown once, and print the command the
                             developer runs. Uses the server's admin key (D365_MCP_ADMIN_KEY or --admin-key-file)
       --server <url>        The hosted server, for example https://<your-app>.azurewebsites.net
