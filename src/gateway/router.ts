@@ -1,4 +1,5 @@
-import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import { ProtocolError } from '@modelcontextprotocol/server';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { ZodError } from 'zod';
 import { getObjectHeader, prepareCached } from '../indexer/db.js';
 import { CODE_TYPES } from '../tools/codeQuality.js';
@@ -324,8 +325,7 @@ function failureReason(error: unknown): string {
 }
 
 /** The hosted server answered but refused the call (unknown tool, invalid params): it is reachable. */
-const isRefusal = (error: unknown): boolean =>
-  error instanceof McpError && error.code !== ErrorCode.RequestTimeout && error.code !== ErrorCode.ConnectionClosed;
+const isRefusal = (error: unknown): boolean => error instanceof ProtocolError;
 
 /** The answer to a tool only the hosted server can give, in local mode. */
 const localModeToolError = (name: string): string =>
@@ -379,9 +379,7 @@ const argsOf = (rawArgs: Record<string, unknown> | undefined): Record<string, un
 
 /** The text the SDK builds for invalid tool arguments, so a local rejection reads like a hosted one. */
 function describeIssues(name: string, error: ZodError): string {
-  const issues = error.issues
-    .map((issue) => (issue.path.length > 0 ? `${issue.message} at ${issue.path.join('.')}` : issue.message))
-    .join('\n');
+  const issues = error.issues.map((issue) => (issue.path.length > 0 ? `${issue.path.map(String).join('.')}: ${issue.message}` : issue.message)).join(', ');
   return `Input validation error: Invalid arguments for tool ${name}: ${issues}`;
 }
 

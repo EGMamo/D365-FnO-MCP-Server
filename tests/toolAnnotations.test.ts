@@ -4,10 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
+import type { Tool } from '@modelcontextprotocol/server';
+import { Client } from '@modelcontextprotocol/client';
 import { openDb, type Database } from '../src/indexer/db.js';
 import { KnowledgeSession } from '../src/knowledge/filter.js';
 import { registerWithKnowledgeFilter } from '../src/knowledge/toolWrapper.js';
@@ -51,8 +50,8 @@ const WRITER_TOOLS = Object.keys(WRITER_HINTS);
 const GATEWAY_ONLY_FILE = 'src/gateway/localTools.ts';
 
 /**
- * These wrap server.tool and hand every argument, annotations included, on to the original. They
- * are the only places allowed to touch server.tool without calling it; the server below is built
+ * These wrap server.registerTool and hand every argument, annotations included, on to the original. They
+ * are the only places allowed to touch server.registerTool without calling it; the server below is built
  * through both, so a wrapper that dropped the annotations fails the runtime checks.
  */
 const TOOL_WRAPPERS = new Set(['src/knowledge/toolWrapper.ts', 'src/workspace/fileTargets.ts', 'src/tools/profiles.ts',
@@ -88,7 +87,7 @@ function stringConstants(source: ts.SourceFile): Map<string, string> {
   return constants;
 }
 
-/** The member a node reads, for `x.tool` and `x['tool']`. */
+/** The member a node reads, for `x.registerTool` and `x['registerTool']`. */
 function memberName(node: ts.Node): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
   if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
@@ -118,10 +117,20 @@ function isAnnotations(argument: ts.Expression | undefined): boolean {
   );
 }
 
+/** The `annotations` member of a registerTool config written as an object literal; undefined when it has none. */
+function annotationsOf(config: ts.Expression | undefined): ts.Expression | undefined {
+  const node = config && unwrap(config);
+  if (!node || !ts.isObjectLiteralExpression(node)) return undefined;
+  const property = node.properties.find(
+    (item) => ts.isPropertyAssignment(item) && ts.isIdentifier(item.name) && item.name.text === 'annotations'
+  );
+  return property && ts.isPropertyAssignment(property) ? property.initializer : undefined;
+}
+
 /**
- * Every `<x>.tool(...)` call under src. The annotations of tool(name, description?, shape?,
- * annotations?, handler) sit right before the handler, so that is the argument read. Anything the
- * scan cannot read as a plain registration is reported as a problem instead of being skipped.
+ * Every `<x>.registerTool(...)` call under src. The annotations of registerTool(name, config, handler)
+ * are read from the config object literal. Anything the scan cannot read as a plain registration is
+ * reported as a problem instead of being skipped.
  */
 function scanSources(): { registrations: Registration[]; problems: string[] } {
   const registrations: Registration[] = [];
@@ -135,24 +144,24 @@ function scanSources(): { registrations: Registration[]; problems: string[] } {
 
     const visit = (node: ts.Node): void => {
       const member = memberName(node);
-      if (member === 'registerTool') {
-        problems.push(`${at(node)}: registerTool takes annotations in a config object, which this guard does not read; use tool(...)`);
-      } else if (member === 'tool' && !TOOL_WRAPPERS.has(file)) {
+      if (member === 'tool') {
+        problems.push(`${at(node)}: server.tool is the SDK v1 API; register tools with registerTool(name, config, handler)`);
+      } else if (member === 'registerTool' && !TOOL_WRAPPERS.has(file)) {
         const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
         if (!called) {
-          problems.push(`${at(node)}: server.tool is referenced without being called, so its registrations cannot be checked`);
+          problems.push(`${at(node)}: server.registerTool is referenced without being called, so its registrations cannot be checked`);
         }
       }
 
-      if (ts.isCallExpression(node) && memberName(node.expression) === 'tool') {
+      if (ts.isCallExpression(node) && memberName(node.expression) === 'registerTool') {
         const [first] = node.arguments;
         const name = first && (ts.isStringLiteralLike(first) ? first.text : ts.isIdentifier(first) ? constants.get(first.text) : undefined);
         if (name === undefined) {
           problems.push(`${at(node)}: the tool name is neither a string literal nor a string const in this file`);
         } else {
           registrations.push({ file, line: line(node), name });
-          if (!isAnnotations(node.arguments.at(-2))) {
-            problems.push(`${at(node)} ${name}: no annotations argument before the handler (pass READ_ONLY_TOOL, or a literal with readOnlyHint)`);
+          if (!isAnnotations(annotationsOf(node.arguments[1]))) {
+            problems.push(`${at(node)} ${name}: no annotations in the config object (pass READ_ONLY_TOOL, or a literal with readOnlyHint)`);
           }
         }
       }
@@ -239,7 +248,7 @@ describe('tool registrations in the source', () => {
     expect(scan.registrations).not.toHaveLength(0);
   });
 
-  it('passes annotations at every one, and registers tools only through a direct .tool(...) call', () => {
+  it('passes annotations at every one, and registers tools only through a direct .registerTool(...) call', () => {
     expect(scan.problems).toEqual([]);
   });
 });

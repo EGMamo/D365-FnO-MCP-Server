@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../src/indexer/db.js';
 import { openDb } from '../src/indexer/db.js';
@@ -242,18 +242,11 @@ const SKIPPED: Record<string, string> = {};
 function collectTools(db: Database): Map<string, Handler> {
   const handlers = new Map<string, Handler>();
   const server = {
-    tool: (name: string, ...rest: unknown[]) => {
-      const handler = rest.at(-1);
+    registerTool: (name: string, config: { inputSchema?: z.ZodObject; annotations?: { readOnlyHint?: boolean } }, handler: unknown) => {
       if (typeof handler !== 'function') throw new Error(`Tool ${name} has no handler.`);
-      const annotations = rest.find(
-        (item) => typeof item === 'object' && item !== null && 'readOnlyHint' in item
-      ) as { readOnlyHint?: boolean } | undefined;
-      if (annotations?.readOnlyHint !== true) return;
-      // Apply the tool's zod shape as the SDK would, so defaults are filled in and bad cases fail loudly.
-      const shape = rest.find(
-        (item) => typeof item === 'object' && item !== null && Object.values(item).some((v) => typeof v === 'object' && v !== null && '_zod' in v)
-      ) as z.ZodRawShape | undefined;
-      const schema = shape ? z.object(shape) : null;
+      if (config.annotations?.readOnlyHint !== true) return;
+      // Apply the tool's input schema as the SDK would, so defaults are filled in and bad cases fail loudly.
+      const schema = config.inputSchema ?? null;
       handlers.set(name, (args, extra) =>
         schema ? (handler as Handler)(schema.parse(args), extra) : (handler as (extra: unknown) => Promise<ToolResult>)(extra)
       );

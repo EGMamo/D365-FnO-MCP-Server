@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import { resolveAnyObject, validateNaming } from '../validation/grounding.js';
@@ -149,12 +149,14 @@ export function registerWriterTools(server: McpServer, db: Database, options: Wr
     return { change, binding, targetInfo };
   }
 
-  server.tool(
+  server.registerTool(
     'write_table_extension',
-    'Prepare/preview a grounded table extension. NEVER writes files. Returns a short-lived, session/target-bound change ID for apply_table_extension_change; raw project edits require explicit offline/unloaded acknowledgement.',
-    previewSchema,
-    // Only parks a pending change in this session's memory, nothing on disk; every call mints a new id and takes a pending slot.
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    {
+      description: 'Prepare/preview a grounded table extension. NEVER writes files. Returns a short-lived, session/target-bound change ID for apply_table_extension_change; raw project edits require explicit offline/unloaded acknowledgement.',
+      inputSchema: z.object(previewSchema),
+      // Only parks a pending change in this session's memory, nothing on disk; every call mints a new id and takes a pending slot.
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
     async (args) => {
       try {
         for (const [id, entry] of pending) if (entry.expiresAt <= Date.now()) pending.delete(id);
@@ -192,15 +194,17 @@ export function registerWriterTools(server: McpServer, db: Database, options: Wr
       } catch (error) {
         return result({ state: 'rejected', written: false, error: errorMessage(error) }, true);
       }
-    },
+    }
   );
 
-  server.tool(
+  server.registerTool(
     'apply_table_extension_change',
-    'Apply an unexpired change ID from this server session, after checking exact target/project/descriptor bytes. Acknowledge the project is saved and unloaded/closed and other writers/builds are stopped. No live Visual Studio awareness.',
-    { changeId: z.string().uuid(), acknowledgeOfflineProject: z.boolean() },
-    // Creates the extension file (exclusively) and replaces the .rnrproj with an edited copy; the old project file is held only in a journal that is deleted once the apply succeeds. The change id is spent on first use, so a retry is rejected rather than repeating the first outcome.
-    { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    {
+      description: 'Apply an unexpired change ID from this server session, after checking exact target/project/descriptor bytes. Acknowledge the project is saved and unloaded/closed and other writers/builds are stopped. No live Visual Studio awareness.',
+      inputSchema: z.object({ changeId: z.string().uuid(), acknowledgeOfflineProject: z.boolean() }),
+      // Creates the extension file (exclusively) and replaces the .rnrproj with an edited copy; the old project file is held only in a journal that is deleted once the apply succeeds. The change id is spent on first use, so a retry is rejected rather than repeating the first outcome.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    },
     async ({ changeId, acknowledgeOfflineProject }) => {
       const prepared = pending.get(changeId);
       if (!prepared) return result({ state: 'rejected', written: false, error: 'Unknown/consumed change ID for this server session.' }, true);
@@ -221,6 +225,6 @@ export function registerWriterTools(server: McpServer, db: Database, options: Wr
         if (current.binding !== prepared.binding) throw new Error('Stale preview: target, project, descriptor, or grounded XML changed.');
       });
       return result({ ...outcome, changeId, path: prepared.change.targetPath, limitations: offlineWriteLimitations }, outcome.state !== 'applied');
-    },
+    }
   );
 }

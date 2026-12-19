@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { ErrorCode, McpError, ToolListChangedNotificationSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import { Client, InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/client';
+import type { Tool } from '@modelcontextprotocol/client';
 import { GatewayConfigError } from '../src/gateway/config.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { createGatewayRuntime, createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
@@ -152,30 +151,27 @@ describe('gateway resource and prompt relay', () => {
     upstream.getPrompt.mockRejectedValue(down);
     const client = await connect(fakeRuntime(upstream));
 
-    // The test client adds one prefix of its own on top of the one the gateway sends.
     await expect(client.readResource({ uri: 'kb://hosted/a' })).rejects.toMatchObject({
-      code: ErrorCode.InternalError,
-      message: `MCP error ${ErrorCode.InternalError}: MCP error ${ErrorCode.InternalError}: ${down.message}`,
+      code: ProtocolErrorCode.InternalError,
+      message: down.message,
     });
-    await expect(client.getPrompt({ name: 'review' })).rejects.toMatchObject({ code: ErrorCode.InternalError });
+    await expect(client.getPrompt({ name: 'review' })).rejects.toMatchObject({ code: ProtocolErrorCode.InternalError });
   });
 
-  it('keeps the code of a hosted protocol error and adds its prefix only once', async () => {
+  it('keeps the code and the message of a hosted protocol error', async () => {
     const upstream = fakeUpstream();
-    // As the SDK client throws it after one hop: the message already carries the prefix.
-    upstream.readResource.mockRejectedValue(new McpError(ErrorCode.InvalidParams, 'Resource kb://nope not found'));
-    upstream.listResources.mockRejectedValue(new McpError(ErrorCode.MethodNotFound, 'Method not found'));
+    upstream.readResource.mockRejectedValue(new ProtocolError(ProtocolErrorCode.InvalidParams, 'Resource kb://nope not found'));
+    upstream.listResources.mockRejectedValue(new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Method not found'));
     const client = await connect(fakeRuntime(upstream));
 
     const error = await client.readResource({ uri: 'kb://nope' }).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(McpError);
-    expect((error as McpError).code).toBe(ErrorCode.InvalidParams);
-    // One prefix from the gateway and one from the test client; the hosted one is not repeated.
-    const prefix = `MCP error ${ErrorCode.InvalidParams}: `;
-    expect((error as McpError).message).toBe(`${prefix}${prefix}Resource kb://nope not found`);
+    expect(error).toBeInstanceOf(ProtocolError);
+    expect((error as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
+    // SDK v2 relays the message verbatim on every hop; v1 added an "MCP error <code>: " prefix on each.
+    expect((error as ProtocolError).message).toBe('Resource kb://nope not found');
 
     // A list relays a protocol error too: only an unreachable hosted server becomes an empty list.
-    await expect(client.listResources()).rejects.toMatchObject({ code: ErrorCode.MethodNotFound });
+    await expect(client.listResources()).rejects.toMatchObject({ code: ProtocolErrorCode.MethodNotFound });
   });
 
   it('strips secrets and paths from an unexpected hosted failure before the agent sees it', async () => {
@@ -183,8 +179,8 @@ describe('gateway resource and prompt relay', () => {
     upstream.getPrompt.mockRejectedValue(new Error(`boom at https://hosted.example/mcp with api_key=${HOSTED_KEY} in /srv/app/index.js`));
     const client = await connect(fakeRuntime(upstream));
 
-    const error = (await client.getPrompt({ name: 'review' }).catch((caught: unknown) => caught)) as McpError;
-    expect(error.code).toBe(ErrorCode.InternalError);
+    const error = (await client.getPrompt({ name: 'review' }).catch((caught: unknown) => caught)) as ProtocolError;
+    expect(error.code).toBe(ProtocolErrorCode.InternalError);
     expect(error.message).not.toContain(HOSTED_KEY);
     expect(error.message).not.toContain('hosted.example');
     expect(error.message).not.toContain('/srv/app');
@@ -221,7 +217,7 @@ describe('gateway session lifecycle', () => {
     const runtime = fakeRuntime(upstream);
     const client = await connect(runtime);
     const changed = vi.fn();
-    client.setNotificationHandler(ToolListChangedNotificationSchema, changed);
+    client.setNotificationHandler('notifications/tools/list_changed', changed);
 
     await runtime.catalog.refresh(upstream as unknown as UpstreamPort);
     await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));

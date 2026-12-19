@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { openDb } from '../src/indexer/db.js';
 import { CUSTOM_ID_OFFSET, LAYERED_TABLES, openLayeredIndex, type LayeredIndex } from '../src/gateway/layeredIndex.js';

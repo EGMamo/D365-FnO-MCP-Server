@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import fsSync from 'fs';
 import path from 'path';
 import { config, VERSION } from '../config.js';

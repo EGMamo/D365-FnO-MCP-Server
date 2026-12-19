@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import type { Database } from '../indexer/db.js';
 import { z } from 'zod';
 import * as dbUtils from '../indexer/db.js';
@@ -72,40 +72,44 @@ export interface MetadataToolOptions {
 const SIGNATURE_TYPES = ['Class', 'Table', 'View', 'Map'];
 
 export function registerMetadataTools(server: McpServer, db: Database, options: MetadataToolOptions = {}) {
-  server.tool(
+  server.registerTool(
     'get_usage_snapshot_status',
-    'Inspect compiler usage import provenance and completeness. Check this before interpreting empty find_usages results as no usages. Static references are not runtime execution counts.',
-    {},
-    READ_ONLY_TOOL,
+    {
+      description: 'Inspect compiler usage import provenance and completeness. Check this before interpreting empty find_usages results as no usages. Static references are not runtime execution counts.',
+      inputSchema: z.object({}),
+      annotations: READ_ONLY_TOOL,
+    },
     async () => ({ content: [{ type: 'text' as const, text: jsonText(getUsageSnapshotStatus(db)) }] })
   );
-  server.tool(
+  server.registerTool(
     'search_symbols',
-    'Search indexed AOT metadata for an object name or term; start here when you half know a name. Prefix full-text over names, types and packages, exact names first, then substring name matching; then objects with a field or method containing it (rows name the member); then the business glossary ("open PO"; rows name the glossaryTerm); last, misspelt or abbreviated names (fuzzy). A dotted query Object.member (CustTable.insert, SalesTable.SalesId) lists the fields and methods of that object and its extensions, member exact or by prefix; add * for a prefix on either part (Cust*.ins*, CustTable.*). type narrows results. Open a match with its typed get_* tool; to page through one type or package use list_objects.',
     {
-      query: z
-        .string()
-        .trim()
-        .min(1, 'Enter a name or search term.')
-        .max(200, 'Search terms must be 200 characters or fewer.')
-        .describe('A non-empty object name or search term, e.g. CustTable or SalesLine.'),
-      type: z
-        .enum(INDEXED_OBJECT_TYPES)
-        .optional()
-        .describe('Optional AOT object type filter, e.g. Table or Class.'),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(100)
-        .default(20)
-        .describe('Maximum matching objects to return (1-100; default 20).'),
-      explain: z
-        .boolean()
-        .default(false)
-        .describe('When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does, plus an advisory score and why (declared references, compiled usages, core package); the order does not change.'),
+      description: 'Search indexed AOT metadata for an object name or term; start here when you half know a name. Prefix full-text over names, types and packages, exact names first, then substring name matching; then objects with a field or method containing it (rows name the member); then the business glossary ("open PO"; rows name the glossaryTerm); last, misspelt or abbreviated names (fuzzy). A dotted query Object.member (CustTable.insert, SalesTable.SalesId) lists the fields and methods of that object and its extensions, member exact or by prefix; add * for a prefix on either part (Cust*.ins*, CustTable.*). type narrows results. Open a match with its typed get_* tool; to page through one type or package use list_objects.',
+      inputSchema: z.object({
+        query: z
+          .string()
+          .trim()
+          .min(1, 'Enter a name or search term.')
+          .max(200, 'Search terms must be 200 characters or fewer.')
+          .describe('A non-empty object name or search term, e.g. CustTable or SalesLine.'),
+        type: z
+          .enum(INDEXED_OBJECT_TYPES)
+          .optional()
+          .describe('Optional AOT object type filter, e.g. Table or Class.'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .default(20)
+          .describe('Maximum matching objects to return (1-100; default 20).'),
+        explain: z
+          .boolean()
+          .default(false)
+          .describe('When true, each result states why it matched (exact, prefix, substring or token) and why it ranks where it does, plus an advisory score and why (declared references, compiled usages, core package); the order does not change.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ query, type, limit, explain }) => {
       const results = dbUtils.searchSymbols(db, query, type, limit);
       if (explain) {
@@ -128,12 +132,14 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_table_schema',
-    'Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). ' +
-      'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.',
-    { tableName: z.string(), xrefLimit: z.number().int().min(1).max(500).default(100), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') },
-    READ_ONLY_TOOL,
+    {
+      description: 'Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). ' +
+        'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.',
+      inputSchema: z.object({ tableName: z.string(), xrefLimit: z.number().int().min(1).max(500).default(100), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ tableName, xrefLimit, maxItems = DEFAULT_MAX_ITEMS }) => {
       const obj = dbUtils.getObjectByName(db, tableName, 'Table');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Table', tableName, 'Table') }] };
@@ -142,11 +148,13 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_class_hierarchy',
-    'Class inheritance: the direct subclasses of an indexed class (classes that extend it). For its method bodies use get_method_source; for Chain of Command wrappers use find_extensions.',
-    { className: z.string(), childLimit: z.number().int().min(1).max(500).default(100) },
-    READ_ONLY_TOOL,
+    {
+      description: 'Class inheritance: the direct subclasses of an indexed class (classes that extend it). For its method bodies use get_method_source; for Chain of Command wrappers use find_extensions.',
+      inputSchema: z.object({ className: z.string(), childLimit: z.number().int().min(1).max(500).default(100) }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ className, childLimit }) => {
       const obj = dbUtils.getObjectByName(db, className, 'Class');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Class', className, 'Class') }] };
@@ -155,11 +163,13 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_method_signature',
-    'Signature of a class, table, view or map method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.',
-    { className: z.string(), methodName: z.string() },
-    READ_ONLY_TOOL,
+    {
+      description: 'Signature of a class, table, view or map method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.',
+      inputSchema: z.object({ className: z.string(), methodName: z.string() }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ className, methodName }) => {
       const obj = SIGNATURE_TYPES.reduce<ReturnType<typeof dbUtils.getObjectByName>>(
         (found, type) => found ?? dbUtils.getObjectByName(db, className, type),
@@ -177,34 +187,38 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'find_extensions',
-    'Chain of Command classes, wrapper methods and event handlers for a class, table, form or entity, read from class source at index time ' +
-      '(no compiler XRef needed). kind is coc (an [ExtensionOf] class; a row with targetMember is a method that calls next), pre, post, ' +
-      'delegate ([SubscribesTo]), data (DataEventHandler) or form, formDataSource, formDataField, formControl. Use member for one method ' +
-      'or delegate, element for a form data source or control.',
     {
-      name: z.string().min(1).max(200).describe('The extended object: class, table, form, data entity, view or map.'),
-      type: z.enum(['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map']).optional(),
-      member: z.string().min(1).max(200).optional().describe('Method or delegate that is wrapped or handled, e.g. insert or validateWrite.'),
-      element: z.string().min(1).max(200).optional().describe('Form data source, DataSource.Field, or control name.'),
-      limit: z.number().int().min(1).max(500).default(100),
+      description: 'Chain of Command classes, wrapper methods and event handlers for a class, table, form or entity, read from class source at index time ' +
+        '(no compiler XRef needed). kind is coc (an [ExtensionOf] class; a row with targetMember is a method that calls next), pre, post, ' +
+        'delegate ([SubscribesTo]), data (DataEventHandler) or form, formDataSource, formDataField, formControl. Use member for one method ' +
+        'or delegate, element for a form data source or control.',
+      inputSchema: z.object({
+        name: z.string().min(1).max(200).describe('The extended object: class, table, form, data entity, view or map.'),
+        type: z.enum(['Class', 'Table', 'Form', 'DataEntity', 'View', 'Map']).optional(),
+        member: z.string().min(1).max(200).optional().describe('Method or delegate that is wrapped or handled, e.g. insert or validateWrite.'),
+        element: z.string().min(1).max(200).optional().describe('Form data source, DataSource.Field, or control name.'),
+        limit: z.number().int().min(1).max(500).default(100),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ name, type, member, element, limit }) => ({
       content: [{ type: 'text', text: jsonText(findExtensions(db, { name, type, member, element, limit })) }],
     })
   );
 
-  server.tool(
+  server.registerTool(
     'find_references',
-    'Declared metadata links of an AOT object, one level deep (relations, extends, EDT and data source use, extensions; capped at 500). Use it for what is linked to X. Not compiler call sites: use find_usages; for dependents walked transitively use analyze_impact.',
     {
-      name: z.string(),
-      type: z.enum(['Table', 'Class', 'Enum', 'Form', 'Edt']).optional(),
-      limit: z.number().int().min(1).max(500).default(100),
+      description: 'Declared metadata links of an AOT object, one level deep (relations, extends, EDT and data source use, extensions; capped at 500). Use it for what is linked to X. Not compiler call sites: use find_usages; for dependents walked transitively use analyze_impact.',
+      inputSchema: z.object({
+        name: z.string(),
+        type: z.enum(['Table', 'Class', 'Enum', 'Form', 'Edt']).optional(),
+        limit: z.number().int().min(1).max(500).default(100),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ name, type, limit }) => {
       let xrefs: dbUtils.Xref[] = [];
       if (type) {
@@ -221,16 +235,18 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'analyze_impact',
-    'What breaks if an AOT object changes: every declared dependent walked transitively (extensions, subclasses, data sources, EDT use, ...), grouped by depth with the linking relationship. Bounded by maxDepth and limit; truncated=true means more exist. For one level use find_references; for compiler call sites find_usages.',
     {
-      name: z.string(),
-      type: z.enum(INDEXED_OBJECT_TYPES),
-      maxDepth: z.number().int().min(1).max(4).default(2).describe('How many dependency levels to follow (1-4; default 2).'),
-      limit: z.number().int().min(1).max(500).default(200).describe('Maximum dependents to return (1-500; default 200).'),
+      description: 'What breaks if an AOT object changes: every declared dependent walked transitively (extensions, subclasses, data sources, EDT use, ...), grouped by depth with the linking relationship. Bounded by maxDepth and limit; truncated=true means more exist. For one level use find_references; for compiler call sites find_usages.',
+      inputSchema: z.object({
+        name: z.string(),
+        type: z.enum(INDEXED_OBJECT_TYPES),
+        maxDepth: z.number().int().min(1).max(4).default(2).describe('How many dependency levels to follow (1-4; default 2).'),
+        limit: z.number().int().min(1).max(500).default(200).describe('Maximum dependents to return (1-500; default 200).'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ name, type, maxDepth = 2, limit = 200 }) => {
       const result = analyzeImpact(db, name, type, maxDepth, limit);
       if (!result) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, `Object (${type})`, name, type) }] };
@@ -238,16 +254,18 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'find_usages',
-    'Compiler call sites of an object or one method, from the imported DynamicsXrefDB snapshot: who calls, reads or writes it. An empty result may mean no snapshot: check get_usage_snapshot_status. For declared metadata links use find_references; for transitive dependents analyze_impact; for reads vs writes of one field find_field_access.',
     {
-      name: z.string(),
-      type: z.enum(['Table', 'Class', 'Enum', 'Form', 'Query', 'DataEntity', 'Edt']).optional(),
-      method: z.string().optional(),
-      limit: z.number().int().min(1).max(500).default(100),
+      description: 'Compiler call sites of an object or one method, from the imported DynamicsXrefDB snapshot: who calls, reads or writes it. An empty result may mean no snapshot: check get_usage_snapshot_status. For declared metadata links use find_references; for transitive dependents analyze_impact; for reads vs writes of one field find_field_access.',
+      inputSchema: z.object({
+        name: z.string(),
+        type: z.enum(['Table', 'Class', 'Enum', 'Form', 'Query', 'DataEntity', 'Edt']).optional(),
+        method: z.string().optional(),
+        limit: z.number().int().min(1).max(500).default(100),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ name, type, method, limit }) => {
       const usages = findUsageRefs(db, name, type, method, limit);
       const content = [{ type: 'text' as const, text: jsonText(usages) }];
@@ -259,12 +277,14 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_enum_values',
-    'Enum details: label, whether it is extensible, and each value with its name, integer value and label. Use it to check MyEnum::Value names before writing X++. ' +
-      'To find code that reads or compares a field of this enum type, use find_field_access on the table field; for raw XML get_element_xml.',
-    { enumName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list; a clipped list is reported under "truncated".') },
-    READ_ONLY_TOOL,
+    {
+      description: 'Enum details: label, whether it is extensible, and each value with its name, integer value and label. Use it to check MyEnum::Value names before writing X++. ' +
+        'To find code that reads or compares a field of this enum type, use find_field_access on the table field; for raw XML get_element_xml.',
+      inputSchema: z.object({ enumName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list; a clipped list is reported under "truncated".') }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ enumName, maxItems = DEFAULT_MAX_ITEMS }) => {
       const obj = dbUtils.getObjectByName(db, enumName, 'Enum');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Enum', enumName, 'Enum') }] };
@@ -279,11 +299,13 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_edt_details',
-    'Extended Data Type details: the type it extends, base type, label, help text and string size. For raw XML use get_element_xml.',
-    { edtName: z.string() },
-    READ_ONLY_TOOL,
+    {
+      description: 'Extended Data Type details: the type it extends, base type, label, help text and string size. For raw XML use get_element_xml.',
+      inputSchema: z.object({ edtName: z.string() }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ edtName }) => {
       const obj = dbUtils.getObjectByName(db, edtName, 'Edt');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Edt', edtName, 'Edt') }] };
@@ -300,11 +322,13 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_form_datasources',
-    'Data sources and controls of one indexed form. For a query use get_query_datasources; for form methods get_method_source; raw XML get_element_xml.',
-    { formName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') },
-    READ_ONLY_TOOL,
+    {
+      description: 'Data sources and controls of one indexed form. For a query use get_query_datasources; for form methods get_method_source; raw XML get_element_xml.',
+      inputSchema: z.object({ formName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ formName, maxItems = DEFAULT_MAX_ITEMS }) => {
       const obj = dbUtils.getObjectByName(db, formName, 'Form');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Form', formName, 'Form') }] };
@@ -320,11 +344,13 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_query_datasources',
-    'Data sources of one indexed query. For a form use get_form_datasources; raw XML get_element_xml.',
-    { queryName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list; a clipped list is reported under "truncated".') },
-    READ_ONLY_TOOL,
+    {
+      description: 'Data sources of one indexed query. For a form use get_form_datasources; raw XML get_element_xml.',
+      inputSchema: z.object({ queryName: z.string(), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list; a clipped list is reported under "truncated".') }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ queryName, maxItems = DEFAULT_MAX_ITEMS }) => {
       const obj = dbUtils.getObjectByName(db, queryName, 'Query');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Query', queryName, 'Query') }] };
@@ -338,16 +364,18 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_data_entity_details',
-    'Shape of one data entity: fields and data sources. Optional: includeRelationships adds direct neighbours, includeBusinessTerms its labels and glossary terms. To walk related entities use get_entity_relationships; for OData exposure, keys and granting roles use check_entity_odata_readiness.',
     {
-      entityName: z.string(),
-      maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".'),
-      includeRelationships: z.boolean().default(false).describe('Add a relationships section: direct neighbour entities with kind and join fields.'),
-      includeBusinessTerms: z.boolean().default(false).describe('Add a businessTerms section: entity and root table labels and the curated glossary terms that name it.'),
+      description: 'Shape of one data entity: fields and data sources. Optional: includeRelationships adds direct neighbours, includeBusinessTerms its labels and glossary terms. To walk related entities use get_entity_relationships; for OData exposure, keys and granting roles use check_entity_odata_readiness.',
+      inputSchema: z.object({
+        entityName: z.string(),
+        maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".'),
+        includeRelationships: z.boolean().default(false).describe('Add a relationships section: direct neighbour entities with kind and join fields.'),
+        includeBusinessTerms: z.boolean().default(false).describe('Add a businessTerms section: entity and root table labels and the curated glossary terms that name it.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ entityName, maxItems = DEFAULT_MAX_ITEMS, includeRelationships = false, includeBusinessTerms = false }) => {
       const obj = dbUtils.getObjectByName(db, entityName, 'DataEntity');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'DataEntity', entityName, 'DataEntity') }] };
@@ -369,15 +397,17 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_element_xml',
-    'Raw AOT XML of any indexed object, extensions included (TableExtension, FormExtension, ...), without reading PackagesLocalDirectory. XML is large: prefer the typed get_* tool (get_table_schema, get_method_source, ...) and come here only for what it lacks. Capped at maxChars (default 100000); truncation reports the full length.',
     {
-      name: z.string(),
-      type: z.enum(INDEXED_OBJECT_TYPES),
-      maxChars: z.number().int().min(1000).max(2_000_000).default(100_000).describe('Maximum characters of XML to return.'),
+      description: 'Raw AOT XML of any indexed object, extensions included (TableExtension, FormExtension, ...), without reading PackagesLocalDirectory. XML is large: prefer the typed get_* tool (get_table_schema, get_method_source, ...) and come here only for what it lacks. Capped at maxChars (default 100000); truncation reports the full length.',
+      inputSchema: z.object({
+        name: z.string(),
+        type: z.enum(INDEXED_OBJECT_TYPES),
+        maxChars: z.number().int().min(1000).max(2_000_000).default(100_000).describe('Maximum characters of XML to return.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ name, type, maxChars = 100_000 }) => {
       const obj = dbUtils.getObjectByName(db, name, type);
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, `Object (${type})`, name, type) }] };
@@ -409,52 +439,60 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'list_objects',
-    'Page through indexed objects by type and/or package, with no name matching (e.g. every TableExtension in one package). To find objects by name use search_symbols; for the package names use list_packages.',
     {
-      type: z.enum(INDEXED_OBJECT_TYPES).optional(),
-      package: z.string().optional(),
-      offset: z.number().int().min(0).default(0),
-      limit: z.number().int().min(1).max(500).default(50),
+      description: 'Page through indexed objects by type and/or package, with no name matching (e.g. every TableExtension in one package). To find objects by name use search_symbols; for the package names use list_packages.',
+      inputSchema: z.object({
+        type: z.enum(INDEXED_OBJECT_TYPES).optional(),
+        package: z.string().optional(),
+        offset: z.number().int().min(0).default(0),
+        limit: z.number().int().min(1).max(500).default(50),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ type, package: pkg, offset, limit }) => {
       const results = dbUtils.getAllObjects(db, type, pkg, offset, limit);
       return { content: [{ type: 'text', text: jsonText(results) }] };
     }
   );
 
-  server.tool(
+  server.registerTool(
     'list_packages',
-    'Every indexed package with its object count. Use it to check a package is indexed or to pick a list_objects filter. For models use list_models.',
-    {},
-    READ_ONLY_TOOL,
+    {
+      description: 'Every indexed package with its object count. Use it to check a package is indexed or to pick a list_objects filter. For models use list_models.',
+      inputSchema: z.object({}),
+      annotations: READ_ONLY_TOOL,
+    },
     async () => {
       const results = dbUtils.listPackages(db);
       return { content: [{ type: 'text', text: jsonText(results) }] };
     }
   );
 
-  server.tool(
+  server.registerTool(
     'list_models',
-    'Every indexed model with its object count. Use it to check a model is indexed. For packages use list_packages.',
-    {},
-    READ_ONLY_TOOL,
+    {
+      description: 'Every indexed model with its object count. Use it to check a model is indexed. For packages use list_packages.',
+      inputSchema: z.object({}),
+      annotations: READ_ONLY_TOOL,
+    },
     async () => {
       const results = dbUtils.listModels(db);
       return { content: [{ type: 'text', text: jsonText(results) }] };
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_index_staleness',
-    'List indexed objects whose source file changed on disk or no longer exists (examines up to 1000 rows). A server without source files reports the snapshot build time instead.',
     {
-      limit: z.number().int().min(1).max(100).default(100),
-      maxScan: z.number().int().min(1).max(5000).default(1000),
+      description: 'List indexed objects whose source file changed on disk or no longer exists (examines up to 1000 rows). A server without source files reports the snapshot build time instead.',
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(100).default(100),
+        maxScan: z.number().int().min(1).max(5000).default(1000),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ limit, maxScan }) => {
       if (options.sourceFilesAvailable === false) {
         const report = {
@@ -470,11 +508,13 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     }
   );
 
-  server.tool(
+  server.registerTool(
     'get_index_stats',
-    'Index health: object counts by type, labels, build time, versions, usage snapshot status (and the served bundle when hosted). Call it before concluding an object does not exist; for changed source files use get_index_staleness.',
-    {},
-    READ_ONLY_TOOL,
+    {
+      description: 'Index health: object counts by type, labels, build time, versions, usage snapshot status (and the served bundle when hosted). Call it before concluding an object does not exist; for changed source files use get_index_staleness.',
+      inputSchema: z.object({}),
+      annotations: READ_ONLY_TOOL,
+    },
     async () => {
       const stats = getIndexStats(db, { configuredApplicationVersion: options.configuredApplicationVersion });
       const body = options.artifact ? { ...stats, artifact: options.artifact } : stats;

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, type Mock } from 'vitest';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { parsePayload, warningsOf } from '../src/gateway/merge.js';
 import { searchStrategies } from '../src/gateway/strategies/search.js';

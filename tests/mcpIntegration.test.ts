@@ -7,8 +7,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createArtifactBundle } from '../src/indexer/artifactBundle.js';
 import { promoteArtifactBundle } from '../src/indexer/artifactPointers.js';
 import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../src/indexer/capabilityCoverage.js';
@@ -154,9 +153,10 @@ describe('compiled MCP server over http', () => {
     await expect(client.callTool({
       name: 'search_symbols', arguments: { query: '   ' },
     })).resolves.toMatchObject({ isError: true });
+    // A tool the server does not register is a protocol error (-32602) under SDK v2.
     await expect(client.callTool({
       name: 'write_table_extension', arguments: {},
-    })).resolves.toMatchObject({ isError: true });
+    })).rejects.toMatchObject({ code: -32602 });
     expect(await client.callTool({
       name: 'get_visual_studio_workspace', arguments: {},
     })).toMatchObject({ isError: true });
@@ -167,7 +167,7 @@ describe('compiled MCP server over http', () => {
     const tools = (await client.listTools()).tools.map((tool) => tool.name);
     expect(tools.sort()).toEqual([...CORE_TOOL_NAMES].sort());
     expect(await search(client, 'AlreadyIndexed')).toHaveLength(1);
-    await expect(client.callTool({ name: 'generate_kql_query', arguments: { scenario: 'batch-failures' } })).resolves.toMatchObject({ isError: true });
+    await expect(client.callTool({ name: 'generate_kql_query', arguments: { scenario: 'batch-failures' } })).rejects.toMatchObject({ code: -32602 });
   }, 30_000);
 
   it('passes index tool results through the knowledge filter', async () => {

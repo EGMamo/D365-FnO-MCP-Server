@@ -7,7 +7,7 @@
       "parameters": {
         "type": "object",
         "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -86,7 +86,7 @@
         "required": [
           "query"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -118,7 +118,7 @@
         "required": [
           "tableName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -143,7 +143,7 @@
         "required": [
           "className"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -166,7 +166,7 @@
           "className",
           "methodName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -217,7 +217,7 @@
         "required": [
           "name"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -252,7 +252,7 @@
         "required": [
           "name"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -330,7 +330,7 @@
           "name",
           "type"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -370,7 +370,7 @@
         "required": [
           "name"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -396,7 +396,7 @@
         "required": [
           "enumName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -415,7 +415,7 @@
         "required": [
           "edtName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -441,7 +441,7 @@
         "required": [
           "formName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -467,7 +467,7 @@
         "required": [
           "queryName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -503,7 +503,7 @@
         "required": [
           "entityName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -574,7 +574,7 @@
           "name",
           "type"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -646,7 +646,7 @@
             "maximum": 500
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -658,7 +658,7 @@
       "parameters": {
         "type": "object",
         "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -670,7 +670,7 @@
       "parameters": {
         "type": "object",
         "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -695,7 +695,7 @@
             "maximum": 5000
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -707,7 +707,7 @@
       "parameters": {
         "type": "object",
         "properties": {},
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -726,7 +726,7 @@
         "required": [
           "labelId"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -754,7 +754,7 @@
         "required": [
           "query"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -777,7 +777,7 @@
         "required": [
           "labelId"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -805,7 +805,7 @@
         "required": [
           "query"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -846,7 +846,7 @@
         "required": [
           "text"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -891,7 +891,7 @@
         "required": [
           "entity"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -924,7 +924,7 @@
         "required": [
           "term"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -959,7 +959,7 @@
             "maximum": 50
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -982,7 +982,7 @@
             "maximum": 500
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1020,7 +1020,7 @@
             "maximum": 200
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1060,7 +1060,7 @@
             "maximum": 200
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1096,7 +1096,7 @@
             "maximum": 200
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1130,7 +1130,7 @@
         "required": [
           "keyword"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1199,7 +1199,7 @@
         "required": [
           "scenario"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1219,7 +1219,7 @@
         "required": [
           "className"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1279,7 +1279,7 @@
             }
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1354,7 +1354,7 @@
             }
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1403,7 +1403,7 @@
         "required": [
           "objectName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1455,7 +1455,7 @@
           "table",
           "field"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1507,7 +1507,7 @@
         "required": [
           "query"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1544,7 +1544,7 @@
             "maximum": 500
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1590,7 +1590,7 @@
             "maximum": 100
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1637,7 +1637,7 @@
             "maximum": 200
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1668,7 +1668,7 @@
         "required": [
           "query"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1703,7 +1703,7 @@
             "maximum": 50000
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1741,7 +1741,7 @@
           "type",
           "name"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1779,7 +1779,7 @@
           "objectType",
           "objectName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1852,7 +1852,7 @@
             "maximum": 2000
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1881,7 +1881,7 @@
           "roleA",
           "roleB"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1937,7 +1937,7 @@
         "required": [
           "xml"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -1966,7 +1966,7 @@
         "required": [
           "entityName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2029,7 +2029,7 @@
           "table",
           "entityName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2101,7 +2101,7 @@
           "name",
           "targets"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2143,7 +2143,7 @@
           "roleName",
           "entities"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2202,7 +2202,7 @@
           "entityName",
           "actionName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2247,7 +2247,7 @@
           "extensionName",
           "methods"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2334,7 +2334,7 @@
           "targetTable",
           "extensionName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2390,7 +2390,7 @@
           "targetType",
           "targetName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2430,7 +2430,7 @@
           "scope",
           "event"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2453,7 +2453,7 @@
           "targetClass",
           "extensionName"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2488,7 +2488,7 @@
         "required": [
           "className"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2514,7 +2514,7 @@
           "className",
           "description"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2540,7 +2540,7 @@
           "baseName",
           "description"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2562,7 +2562,7 @@
         "required": [
           "task"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2640,7 +2640,7 @@
           "extensionName",
           "fields"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2665,7 +2665,7 @@
           "changeId",
           "acknowledgeOfflineProject"
         ],
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   },
@@ -2684,7 +2684,7 @@
             "type": "string"
           }
         },
-        "$schema": "http://json-schema.org/draft-07/schema#"
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
   }

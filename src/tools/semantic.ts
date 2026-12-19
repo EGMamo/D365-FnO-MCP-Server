@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import { getEntityRelationships, resolveBusinessTerm } from '../indexer/semantic.js';
@@ -12,35 +12,39 @@ const text = (value: unknown, isError = false) => ({
 
 /** The semantic layer: entity relationships and business-term resolution, both derived from the index. */
 export function registerSemanticTools(server: McpServer, db: Database): void {
-  server.tool(
+  server.registerTool(
     'get_entity_relationships',
-    'Neighbours of a data entity, with the kind of link (header-lines, lines-header, lookup, extends...), cardinality and join fields. Combines relations declared on the entity (OData navigation), relations declared on its root table and table extensions (mapped to the entities over the related table), table inheritance, and how its own data sources join. Accepts the AOT, public entity or collection name. For the entity fields use get_data_entity_details; for OData exposure check_entity_odata_readiness.',
     {
-      entity: z.string().min(1).max(200),
-      depth: z.number().int().min(1).max(3).default(1).describe('Hops to follow from the entity. Default 1.'),
-      includeIncoming: z
-        .boolean()
-        .default(false)
-        .describe('Also list lookups from other tables to this one (can be many). Incoming compositions (lines) are always listed.'),
-      limit: z.number().int().min(1).max(500).default(50),
-      language: z.string().max(20).default('en-US').describe('Language of the label texts returned.'),
+      description: 'Neighbours of a data entity, with the kind of link (header-lines, lines-header, lookup, extends...), cardinality and join fields. Combines relations declared on the entity (OData navigation), relations declared on its root table and table extensions (mapped to the entities over the related table), table inheritance, and how its own data sources join. Accepts the AOT, public entity or collection name. For the entity fields use get_data_entity_details; for OData exposure check_entity_odata_readiness.',
+      inputSchema: z.object({
+        entity: z.string().min(1).max(200),
+        depth: z.number().int().min(1).max(3).default(1).describe('Hops to follow from the entity. Default 1.'),
+        includeIncoming: z
+          .boolean()
+          .default(false)
+          .describe('Also list lookups from other tables to this one (can be many). Incoming compositions (lines) are always listed.'),
+        limit: z.number().int().min(1).max(500).default(50),
+        language: z.string().max(20).default('en-US').describe('Language of the label texts returned.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ entity, depth, includeIncoming, limit, language }) => {
       const result = getEntityRelationships(db, entity, { depth, includeIncoming, limit, language });
       return 'error' in result ? text(result.error, true) : text(result);
     }
   );
 
-  server.tool(
+  server.registerTool(
     'resolve_business_term',
-    "Map a plain business term ('customer', 'sales order', 'on-hand') to the data entities, tables, fields and enums it most likely means, ranked, with the reason for each match (label, name, public name, backing table) and a confidence. Matches labels in one language and object names; nothing is guessed",
     {
-      term: z.string().min(2).max(100),
-      language: z.string().max(20).default('en-US'),
-      limit: z.number().int().min(1).max(100).default(10).describe('Results per section.'),
+      description: "Map a plain business term ('customer', 'sales order', 'on-hand') to the data entities, tables, fields and enums it most likely means, ranked, with the reason for each match (label, name, public name, backing table) and a confidence. Matches labels in one language and object names; nothing is guessed",
+      inputSchema: z.object({
+        term: z.string().min(2).max(100),
+        language: z.string().max(20).default('en-US'),
+        limit: z.number().int().min(1).max(100).default(10).describe('Results per section.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ term, language, limit }) => text(resolveBusinessTerm(db, term, { language, limit }))
   );
 }

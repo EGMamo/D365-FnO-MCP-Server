@@ -8,7 +8,7 @@ import {
   readKnowledgeEntry,
   registerKnowledgeResources,
 } from '../src/tools/knowledge.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 describe('knowledge base', () => {
   it('locates the resources folder', () => {
@@ -35,11 +35,11 @@ describe('knowledge base', () => {
       null;
 
     const fakeServer = {
-      resource: (name: string, template: { listCallback?: () => unknown }) => {
+      registerResource: (name: string, template: { listCallback?: () => unknown }) => {
         resourceName = name;
         listResult = template.listCallback?.();
       },
-      prompt: (_name: string, _desc: string, _schema: unknown, cb: typeof promptCb) => {
+      registerPrompt: (_name: string, _config: unknown, cb: typeof promptCb) => {
         promptCb = cb;
       },
     } as unknown as McpServer;
@@ -64,10 +64,10 @@ describe('knowledge base', () => {
       fs.writeFileSync(path.join(kbDir, '01-cached.md'), '# Cached topic\n\nBody text.\n');
       let readCallback: ((uri: URL, variables: { slug: string }) => Promise<{ contents: { text: string }[] }>) | null = null;
       const fakeServer = {
-        resource: (_name: string, _template: unknown, _meta: unknown, cb: typeof readCallback) => {
+        registerResource: (_name: string, _template: unknown, _meta: unknown, cb: typeof readCallback) => {
           readCallback = cb;
         },
-        prompt: () => undefined,
+        registerPrompt: () => undefined,
       } as unknown as McpServer;
       registerKnowledgeResources(fakeServer, kbDir);
       fs.rmSync(path.join(kbDir, '01-cached.md'));

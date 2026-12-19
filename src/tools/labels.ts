@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import type { Database } from '../indexer/db.js';
 import { z } from 'zod';
 import { resolveLabel, resolveLabelByLanguage, searchLabelsFts } from '../indexer/db.js';
@@ -8,11 +8,13 @@ import { findMessageSource } from '../indexer/messageSource.js';
 import { jsonText } from './result.js';
 
 export function registerLabelsTools(server: McpServer, db: Database) {
-  server.tool(
+  server.registerTool(
     'resolve_label',
-    'Text of one label ID (@SYS12345, @File:Id, with or without @), en-US preferred. Use it when you have the ID. For another language use resolve_label_by_language; to find an ID from text use search_labels_fts.',
-    { labelId: z.string() },
-    READ_ONLY_TOOL,
+    {
+      description: 'Text of one label ID (@SYS12345, @File:Id, with or without @), en-US preferred. Use it when you have the ID. For another language use resolve_label_by_language; to find an ID from text use search_labels_fts.',
+      inputSchema: z.object({ labelId: z.string() }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ labelId }) => {
       const label = resolveLabel(db, labelId);
 
@@ -24,11 +26,13 @@ export function registerLabelsTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'search_labels',
-    'Substring search in label text (inside words), optionally one language. Indexed for D365_INDEX_SEARCH_LANGUAGES (default en-US); other languages and older bundles scan all rows. Whole words: search_labels_fts; a runtime message: find_message_source.',
-    { query: z.string(), language: z.string().optional(), limit: z.number().int().min(1).max(500).default(20) },
-    READ_ONLY_TOOL,
+    {
+      description: 'Substring search in label text (inside words), optionally one language. Indexed for D365_INDEX_SEARCH_LANGUAGES (default en-US); other languages and older bundles scan all rows. Whole words: search_labels_fts; a runtime message: find_message_source.',
+      inputSchema: z.object({ query: z.string(), language: z.string().optional(), limit: z.number().int().min(1).max(500).default(20) }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ query, language, limit }) => {
       // The trigram index answers what it covers; the rest is the LIKE scan this tool always ran (src/indexer/trigram.ts).
       const labels = searchLabelsSubstring(db, query, language, limit);
@@ -36,11 +40,13 @@ export function registerLabelsTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'resolve_label_by_language',
-    'Text of one label ID in one language (default en-US); says not found when that language lacks it. For the default text use resolve_label; to find an ID from text use search_labels_fts.',
-    { labelId: z.string(), language: z.string().default('en-US') },
-    READ_ONLY_TOOL,
+    {
+      description: 'Text of one label ID in one language (default en-US); says not found when that language lacks it. For the default text use resolve_label; to find an ID from text use search_labels_fts.',
+      inputSchema: z.object({ labelId: z.string(), language: z.string().default('en-US') }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ labelId, language }) => {
       const label = resolveLabelByLanguage(db, labelId, language);
       if (!label) {
@@ -50,30 +56,34 @@ export function registerLabelsTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'search_labels_fts',
-    'Whole-word full-text search over label text, optionally in one language; returns label IDs with text. Use it to find the label of a caption or word. Inside words: search_labels; a pasted runtime message: find_message_source; a known ID: resolve_label.',
-    { query: z.string(), language: z.string().optional(), limit: z.number().int().min(1).max(500).default(20) },
-    READ_ONLY_TOOL,
+    {
+      description: 'Whole-word full-text search over label text, optionally in one language; returns label IDs with text. Use it to find the label of a caption or word. Inside words: search_labels; a pasted runtime message: find_message_source; a known ID: resolve_label.',
+      inputSchema: z.object({ query: z.string(), language: z.string().optional(), limit: z.number().int().min(1).max(500).default(20) }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ query, language, limit }) => {
       const labels = searchLabelsFts(db, query, language, limit);
       return { content: [{ type: 'text', text: jsonText(labels) }] };
     }
   );
 
-  server.tool(
+  server.registerTool(
     'find_message_source',
-    'Trace a runtime message (infolog line, error dialog text) to the labels that produce it and the code that uses them. ' +
-      'Paste the message as shown, with its filled-in values: %1..%9 in a label match any text. Each match says how well it fits ' +
-      '(exact, contained in a longer message, or partial word overlap), what each placeholder stood for, and where the label is ' +
-      'used: methods that reference it (@File:Id or @SYS123) and fields, enum values or objects labelled with it. For a known label ID use resolve_label.',
     {
-      text: z.string().min(3).max(2000).describe('The message text, as the user saw it.'),
-      language: z.string().max(20).optional().describe('Label language to search, e.g. en-US or de. Default: all languages.'),
-      limit: z.number().int().min(1).max(50).default(5).describe('Labels to return.'),
-      usageLimit: z.number().int().min(1).max(200).default(20).describe('Usages listed per label.'),
+      description: 'Trace a runtime message (infolog line, error dialog text) to the labels that produce it and the code that uses them. ' +
+        'Paste the message as shown, with its filled-in values: %1..%9 in a label match any text. Each match says how well it fits ' +
+        '(exact, contained in a longer message, or partial word overlap), what each placeholder stood for, and where the label is ' +
+        'used: methods that reference it (@File:Id or @SYS123) and fields, enum values or objects labelled with it. For a known label ID use resolve_label.',
+      inputSchema: z.object({
+        text: z.string().min(3).max(2000).describe('The message text, as the user saw it.'),
+        language: z.string().max(20).optional().describe('Label language to search, e.g. en-US or de. Default: all languages.'),
+        limit: z.number().int().min(1).max(50).default(5).describe('Labels to return.'),
+        usageLimit: z.number().int().min(1).max(200).default(20).describe('Usages listed per label.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ text, language, limit, usageLimit }) => ({
       content: [{ type: 'text', text: jsonText(findMessageSource(db, { text, language, limit, usageLimit })) }],
     })

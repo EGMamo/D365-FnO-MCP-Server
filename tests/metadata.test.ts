@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'node:os';
 import { openDb, openDbReadOnly, setMeta, META_KEYS } from '../src/indexer/db.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import type { ArtifactDescription } from '../src/server/serverStatus.js';
 import { registerMetadataTools, type MetadataToolOptions } from '../src/tools/metadata.js';
 import { READ_ONLY_TOOL } from '../src/tools/annotations.js';
@@ -180,13 +180,17 @@ describe('get_index_stats', () => {
       // The shared harness keeps only handlers, so record the whole registration here.
       const registration = (options: MetadataToolOptions): unknown[] | undefined => {
         const calls: unknown[][] = [];
-        const recorder = { tool: (...args: unknown[]) => void calls.push(args) } as unknown as McpServer;
+        const recorder = { registerTool: (...args: unknown[]) => void calls.push(args) } as unknown as McpServer;
         registerMetadataTools(recorder, stamped, options);
         return calls.find((args) => args[0] === 'get_index_stats');
       };
-      const unchanged = registration({})?.slice(0, 4);
+      const describe = (options: MetadataToolOptions) => {
+        const [name, config] = registration(options) as [string, { description: string; inputSchema: { shape: object }; annotations: object }];
+        return [name, config.description, config.inputSchema.shape, config.annotations];
+      };
+      const unchanged = describe({});
       expect(unchanged).toEqual(['get_index_stats', expect.stringMatching(/^Index health: /), {}, READ_ONLY_TOOL]);
-      expect(registration({ artifact, configuredApplicationVersion: '10.0.2500.1' })?.slice(0, 4)).toEqual(unchanged);
+      expect(describe({ artifact, configuredApplicationVersion: '10.0.2500.1' })).toEqual(unchanged);
     });
   });
 });

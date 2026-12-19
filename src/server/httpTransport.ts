@@ -1,5 +1,5 @@
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { Transport } from '@modelcontextprotocol/server';
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import express, { type Express, type NextFunction, type Request, type Response, type Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
@@ -104,7 +104,7 @@ interface JsonRpcErrorBody {
 }
 
 interface SessionEntry {
-  transport: StreamableHTTPServerTransport;
+  transport: NodeStreamableHTTPServerTransport;
   server: ConnectableServer;
   lastActivity: number;
   /** False while the initialize handshake is still in flight (slot reserved). */
@@ -513,7 +513,7 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
       }
 
       const newSessionId = randomUUID();
-      const transport = new StreamableHTTPServerTransport({
+      const transport = new NodeStreamableHTTPServerTransport({
         sessionIdGenerator: () => newSessionId,
         onsessioninitialized: (sid: string) => {
           const entry = sessions.get(sid);

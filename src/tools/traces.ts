@@ -1,5 +1,5 @@
 import { loadObjectXml } from '../indexer/sourceFiles.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import { parseAxTableKeys } from '../indexer/parser.js';
@@ -289,53 +289,63 @@ function searchTrace(db: Database, scope: Scope & { keyword: string; limit?: num
 export function registerTraceTools(server: McpServer, db: Database): void {
   const limit = z.number().int().min(1).max(200).default(25);
 
-  server.tool(
+  server.registerTool(
     'list_trace_sessions',
-    'List imported Trace Parser (AxTrace) captures and their sessions, slowest first, with total/database time and call counts. Start here before the other trace tools.',
-    { source: scopeShape.source, limit: z.number().int().min(1).max(500).default(50) },
-    READ_ONLY_TOOL,
+    {
+      description: 'List imported Trace Parser (AxTrace) captures and their sessions, slowest first, with total/database time and call counts. Start here before the other trace tools.',
+      inputSchema: z.object({ source: scopeShape.source, limit: z.number().int().min(1).max(500).default(50) }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ source, limit }) => listTraceSessions(db, source, limit)
   );
 
-  server.tool(
+  server.registerTool(
     'find_n_plus_one',
-    `Find N+1 query patterns in imported traces: a single call of a method that issued many cheap database round-trips (defaults: >= ${N_PLUS_ONE_MIN_CALLS} calls averaging < ${N_PLUS_ONE_MAX_AVG_MS} ms, as in the FastTrack Trace Parser views). Each finding is mapped to the indexed AOT class/table method.`,
     {
-      ...scopeShape,
-      minCalls: z.number().int().min(1).default(N_PLUS_ONE_MIN_CALLS),
-      maxAvgMs: z.number().positive().default(N_PLUS_ONE_MAX_AVG_MS),
-      limit,
+      description: `Find N+1 query patterns in imported traces: a single call of a method that issued many cheap database round-trips (defaults: >= ${N_PLUS_ONE_MIN_CALLS} calls averaging < ${N_PLUS_ONE_MAX_AVG_MS} ms, as in the FastTrack Trace Parser views). Each finding is mapped to the indexed AOT class/table method.`,
+      inputSchema: z.object({
+        ...scopeShape,
+        minCalls: z.number().int().min(1).default(N_PLUS_ONE_MIN_CALLS),
+        maxAvgMs: z.number().positive().default(N_PLUS_ONE_MAX_AVG_MS),
+        limit,
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => findNPlusOne(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'find_slow_sql',
-    `Find slow SQL statements in imported traces (default: an execution >= ${SLOW_SQL_MIN_MS} ms; metric=total ranks by summed time instead). Each statement comes with the X++ method that issued it and the AOT tables it touches, including their indexes, so missing index coverage can be checked.`,
     {
-      ...scopeShape,
-      minMs: z.number().min(0).default(SLOW_SQL_MIN_MS),
-      metric: z.enum(['max', 'total']).default('max'),
-      limit,
+      description: `Find slow SQL statements in imported traces (default: an execution >= ${SLOW_SQL_MIN_MS} ms; metric=total ranks by summed time instead). Each statement comes with the X++ method that issued it and the AOT tables it touches, including their indexes, so missing index coverage can be checked.`,
+      inputSchema: z.object({
+        ...scopeShape,
+        minMs: z.number().min(0).default(SLOW_SQL_MIN_MS),
+        metric: z.enum(['max', 'total']).default('max'),
+        limit,
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => findSlowSql(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'get_top_methods',
-    'Rank X++ methods in imported traces by exclusive (own) time, inclusive time or database time, mapped to indexed AOT objects.',
-    { ...scopeShape, orderBy: z.enum(['exclusive', 'inclusive', 'db']).default('exclusive'), limit },
-    READ_ONLY_TOOL,
+    {
+      description: 'Rank X++ methods in imported traces by exclusive (own) time, inclusive time or database time, mapped to indexed AOT objects.',
+      inputSchema: z.object({ ...scopeShape, orderBy: z.enum(['exclusive', 'inclusive', 'db']).default('exclusive'), limit }),
+      annotations: READ_ONLY_TOOL,
+    },
     async (args) => getTopMethods(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'search_trace',
-    'Search imported traces for a method name, table name or SQL fragment (case-insensitive substring).',
-    { ...scopeShape, keyword: z.string().min(1), limit },
-    READ_ONLY_TOOL,
+    {
+      description: 'Search imported traces for a method name, table name or SQL fragment (case-insensitive substring).',
+      inputSchema: z.object({ ...scopeShape, keyword: z.string().min(1), limit }),
+      annotations: READ_ONLY_TOOL,
+    },
     async (args) => searchTrace(db, args)
   );
 }
