@@ -6,7 +6,7 @@ import { CLIENT_HELP_TEXT } from './cli/clientArgs.js';
 import { VERSION } from './version.js';
 
 /**
- * Entry point of the developer package (`d365-fno-mcp`): setup, gateway, doctor, help and version only. It
+ * Entry point of the developer package (`d365-fno-mcp`): setup, install-guidance, gateway, doctor, help and version only. It
  * imports nothing of the server, the key administration or the deploy walkthrough; tests/packageBoundary.test.ts
  * keeps it that way.
  */
@@ -35,6 +35,15 @@ export async function runClient(argv: string[]): Promise<{ code: number; keepAli
       }
       return { code: await setupCommand({ ...parsed.options, edition: { bin: DEVELOPER_BIN } }) };
     }
+    case 'install-guidance': {
+      const { guidanceCommand, parseGuidanceFlags } = await import('./cli/guidance.js');
+      const parsed = parseGuidanceFlags(flags);
+      if ('error' in parsed) {
+        console.error(parsed.error);
+        return { code: 1 };
+      }
+      return { code: await guidanceCommand(parsed) };
+    }
     case 'gateway': {
       const { startGateway } = await import('./gateway/server.js');
       return { code: await startGateway(process.env), keepAlive: true };
@@ -44,7 +53,7 @@ export async function runClient(argv: string[]): Promise<{ code: number; keepAli
       return { code: await doctorCommand(process.env, { bin: 'd365-fno-mcp', edition: 'developer' }) };
     }
     default:
-      console.error(`Unknown command: ${command}. The developer package has setup, gateway, doctor, help and version; the server commands are in the operator package (d365-fno-mcp-server).\n`);
+      console.error(`Unknown command: ${command}. The developer package has setup, install-guidance, gateway, doctor, help and version; the server commands are in the operator package (d365-fno-mcp-server).\n`);
       console.error(CLIENT_HELP_TEXT);
       return { code: 1 };
   }

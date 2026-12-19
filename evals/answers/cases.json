@@ -1,0 +1,34 @@
+{
+  "about": "Plain-language questions a D365 F&O developer asks an AI client, and what a grounded answer contains. Used by npm run eval:answers. A mention group passes when the answer contains any of its strings (case-insensitive). Names are for the standard application (10.0.4x); keep them to what the standard index confirms.",
+  "cases": [
+    {
+      "id": "sales-order-create",
+      "prompt": "I'm a D365 Finance and Operations developer. How can I create a sales order using code? It should take a customer, a delivery date and an address to deliver to.",
+      "minD365Calls": 3,
+      "mention": [
+        ["SalesTable"],
+        ["initFromCustTable"],
+        ["ShippingDateRequested"],
+        ["DeliveryPostalAddress"],
+        ["NumberSeq", "numRefSalesId", "SalesAutoCreate"]
+      ]
+    },
+    {
+      "id": "sales-order-confirm-packing-slip",
+      "prompt": "In D365 F&O X++, how do I confirm an existing sales order and then post its packing slip from code?",
+      "minD365Calls": 3,
+      "mention": [
+        ["SalesFormLetter"],
+        ["DocumentStatus::Confirmation"],
+        ["DocumentStatus::PackingSlip"]
+      ]
+    },
+    {
+      "id": "field-writers",
+      "prompt": "Which standard X++ code writes the field ShippingDateRequested on the SalesTable table in D365 F&O?",
+      "minD365Calls": 1,
+      "anyTool": ["find_field_access", "search_code"],
+      "mention": [["ShippingDateRequested"], ["SalesTable"]]
+    }
+  ]
+}

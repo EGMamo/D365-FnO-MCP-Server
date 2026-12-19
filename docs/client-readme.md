@@ -21,5 +21,13 @@ Then start the gateway and register the client entry it prints:
 npx d365-fno-mcp gateway
 ```
 
-Commands: `setup`, `gateway`, `doctor`, `help`, `version`. Developer keys are issued by your operator; this package
+So that your AI client calls the gateway's tools instead of answering X++ from memory, write the instruction file,
+agent and skills it reads, from the root of your X++ repository (only when you run it; see
+[local agents](https://github.com/EGMamo/D365-FnO-MCP-Server/blob/master/docs/local-agents.md)):
+
+```bash
+npx d365-fno-mcp install-guidance            # Visual Studio 2026, VS Code, Copilot CLI; --client all adds Claude Code
+```
+
+Commands: `setup`, `install-guidance`, `gateway`, `doctor`, `help`, `version`. Developer keys are issued by your operator; this package
 cannot create them.
