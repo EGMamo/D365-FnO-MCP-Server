@@ -33,6 +33,8 @@ enable the d365-fno server in the tools picker.
 
 ## Answer
 
+- When a result says it is truncated or capped (`find_field_access` scans 200 objects unless you raise
+  `maxObjects`), raise the limit and ask again, or say the list is partial.
 - If a lookup finds nothing, say so and give the closest matches `search_symbols` returns. Never invent an
   object, field, method or label.
 - If the answer depends on recent edits, check `get_index_stats` (or `local_index_status` on a gateway) and say

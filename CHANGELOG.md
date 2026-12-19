@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `evals/answers/cases.json`, with and without the guidance, and scores each answer: d365-fno calls made, the classes
   and methods a grounded answer names, and invented names in its X++ (checked with `verify_xpp_names`). Raw output is
   kept so a run can be scored again with `--rescore`.
+- `verify_xpp_names` lists system enums the index has no element for (`NoYes`, `SortOrder`, `DialogButton` and a few
+  more) as not checked instead of missing. Found by `eval:answers` on the real 10.0.2790.105 index: every correct
+  "confirm and post a packing slip" answer uses `NoYes::No`, and the tool told the model to remove it.
 - `verify_xpp_names`: checks a draft of X++ for invented names before it is shown. It reads every type, `new X`,
   `Class::method`, `Enum::Value`, `tableNum`/`fieldNum`/`methodStr`-style name and member of a declared variable,
   looks each up in the index (base classes, CoC extensions, table and enum extensions and system fields count), and

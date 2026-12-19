@@ -26,9 +26,12 @@ memory.
    Command classes and event handlers that already exist. Never suggest overlayering.
 5. Before you change a method or field, run `find_usages` or `find_references`, and `find_field_access` for a
    table field, and say who depends on it.
-6. Draft the code. Then run `verify_xpp_names` on the whole draft and replace every name it lists as missing with
-   one it suggests or one you confirm with `search_symbols`. Run `check_xpp_best_practices` on the draft (pass it
-   in `source`) and fix what it reports.
+6. Draft the code. Then run `verify_xpp_names` on the final code exactly as you will show it (all of it, not a
+   shortened snippet or a list of names) and replace every name it lists as missing with one it suggests or one you
+   confirm with `search_symbols`. If you change the code afterwards, run it again. Run `check_xpp_best_practices` on
+   the same code (pass it in `source`) and fix what it reports.
+7. Never invent a label ID. Find a real one with `search_labels_fts` or `resolve_label`, or use a plain string and
+   say a label is still needed.
 
 ## Answer
 

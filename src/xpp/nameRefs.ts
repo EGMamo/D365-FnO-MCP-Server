@@ -69,7 +69,10 @@ export const KERNEL_TYPES = new Set(
     'formdatasourceeventtype formdatasourceeventargs formcontroleventtype formcontroleventargs types tablegroupall xformrun ' +
     'formstringcontrol formintcontrol formint64control formrealcontrol formdatecontrol formdatetimecontrol formcheckboxcontrol ' +
     'formcomboboxcontrol formbuttoncontrol formcommandbuttoncontrol formmenubuttoncontrol formgroupcontrol formtabpagecontrol ' +
-    'formgridcontrol formreferencegroupcontrol formsegmentedentrycontrol formdataobject formobjectset'
+    'formgridcontrol formreferencegroupcontrol formsegmentedentrycontrol formdataobject formobjectset ' +
+    // System enums: the real 10.0.2790.105 index has no NoYes, yet every confirm/post answer uses NoYes::No. A name the
+    // index does have is still checked against it, because the index lookup comes before this list.
+    'noyes dialogbutton dialogboxtype sortorder joinmode fieldgroupextendedfieldtype querytype dbbackend'
   ).split(/\s+/)
 );
 
