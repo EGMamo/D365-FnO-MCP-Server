@@ -86,3 +86,14 @@ describe('eval:answers without a name check', () => {
     expect(scoreRun({ id: 'c', mention: [] }, { ...run, answer: 'No code.' }, null).checks.noInventedNames).toBe(true);
   });
 });
+
+describe('eval:answers client failures', () => {
+  it('does not pass a run that ended in an error or never finished', () => {
+    const base = { toolCalls: [{ name: 'x', args: {}, d365Tool: 'get_task_guidance' }], answer: 'No code here.', exitCode: 0, errors: [] as string[] };
+    const testCase = { id: 'c', mention: [] };
+    expect(scoreRun(testCase, base, null).pass).toBe(true);
+    expect(scoreRun(testCase, { ...base, errors: ['rate limited'] }, null).checks.completed).toBe(false);
+    expect(scoreRun(testCase, { ...base, exitCode: 1 }, null).pass).toBe(false);
+    expect(scoreRun(testCase, { ...base, exitCode: null }, null).pass).toBe(false);
+  });
+});

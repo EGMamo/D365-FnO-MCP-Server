@@ -104,7 +104,7 @@ export function extractXpp(answer) {
 
 /**
  * Scores one run against its case. `verified` is verify_xpp_names' answer for the answer's X++ (null when there was
- * no code or no server to ask; an answer with X++ and no check fails noInventedNames). A run passes when it called enough d365-fno tools (and one of `anyTool` when the
+ * no code or no server to ask; an answer with X++ and no check fails noInventedNames). A run passes when the client completed without an error, called enough d365-fno tools (and one of `anyTool` when the
  * case names some), mentioned every group, and its code used no name the index lacks.
  */
 export function scoreRun(testCase, run, verified) {
@@ -116,6 +116,8 @@ export function scoreRun(testCase, run, verified) {
   // X++ whose names could not be checked (no server) never counts as grounded.
   const namesUnchecked = xppBlocks > 0 && !verified;
   const checks = {
+    // The client ran to the end: a result line with exit code 0 and no session error.
+    completed: run.exitCode === 0 && run.errors.length === 0,
     answered: run.answer.trim().length > 0,
     enoughCalls: d365Calls.length >= (testCase.minD365Calls ?? 1),
     rightTool: !testCase.anyTool || testCase.anyTool.some((t) => d365Calls.includes(t)),
