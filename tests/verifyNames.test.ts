@@ -135,6 +135,12 @@ describe('verifyXppNames', () => {
     expect(result.note).toMatch(/do not present code/);
   });
 
+  it('leaves system enums such as NoYes unchecked instead of missing', () => {
+    const result = verifyXppNames(db, 'void f(GoldCustTable _t) { if (_t.RecId && NoYes::No == NoYes::Yes) { SortOrder o = SortOrder::Ascending; } }');
+    expect(result.missing.map((n) => n.text)).toEqual([]);
+    expect(result.notChecked.map((n) => n.text)).toEqual(expect.arrayContaining(['NoYes::No', 'NoYes::Yes', 'SortOrder::Ascending']));
+  });
+
   it('checks names passed as parts', () => {
     const result = verifyNameRefs(db, [
       { kind: 'method', owner: 'GoldCustTable', member: 'validateWrite' },
