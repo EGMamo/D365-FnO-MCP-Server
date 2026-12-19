@@ -17,7 +17,7 @@ const toolsDir = path.resolve('src/tools');
 const registeredTools = new Set(
   fs.readdirSync(toolsDir)
     .filter((f) => f.endsWith('.ts'))
-    .flatMap((f) => [...fs.readFileSync(path.join(toolsDir, f), 'utf8').matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
+    .flatMap((f) => [...fs.readFileSync(path.join(toolsDir, f), 'utf8').matchAll(/server\.registerTool\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
 );
 const learnTools = new Set(['microsoft_docs_search', 'microsoft_docs_fetch', 'microsoft_code_sample_search']);
 

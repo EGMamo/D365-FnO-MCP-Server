@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 /**
  * Which tools a session lists. `full` (the default) is every tool the server registers, unchanged.
@@ -90,7 +90,7 @@ export function inToolProfile(profile: ToolProfile, name: string): boolean {
 }
 
 /**
- * Runs `register` with `server.tool` patched so that a tool outside `profile` is not registered at all
+ * Runs `register` with `server.registerTool` patched so that a tool outside `profile` is not registered at all
  * (a client cannot list or call it), and a core tool gets its core description (describeForProfile). With `full` nothing is patched. Wrap the whole registration in it,
  * outermost, so the other registration wrappers bind to the patched function.
  */
@@ -99,18 +99,18 @@ export function registerWithToolProfile(server: McpServer, profile: ToolProfile,
     register();
     return;
   }
-  const original = server.tool.bind(server) as (...args: unknown[]) => unknown;
+  const original = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
   const patched = (...args: unknown[]) => {
-    const [name, description] = args;
+    const [name, config] = args as [unknown, { description?: unknown } | undefined];
     if (typeof name !== 'string') return original(...args);
     if (!CORE.has(name)) return undefined;
-    if (typeof description === 'string') args[1] = describeForProfile(profile, name, description);
+    if (typeof config?.description === 'string') args[1] = { ...config, description: describeForProfile(profile, name, config.description) };
     return original(...args);
   };
-  (server as unknown as { tool: typeof patched }).tool = patched;
+  (server as unknown as { registerTool: typeof patched }).registerTool = patched;
   try {
     register();
   } finally {
-    (server as unknown as { tool: typeof original }).tool = original;
+    (server as unknown as { registerTool: typeof original }).registerTool = original;
   }
 }

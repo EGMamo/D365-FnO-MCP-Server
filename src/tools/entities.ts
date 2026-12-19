@@ -1,5 +1,5 @@
 import { loadObjectXml } from '../indexer/sourceFiles.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
@@ -714,87 +714,97 @@ function generateODataActionXpp(db: Database, spec: ODataActionSpec): ToolResult
 }
 
 export function registerEntityTools(server: McpServer, db: Database) {
-  server.tool(
+  server.registerTool(
     'check_entity_odata_readiness',
-    'Check whether a data entity can be called through OData (/data) by integrations, Power Platform or AI agents: public names, keys, read-only flag, unsupported field types, backing tables and which privileges/roles grant it. Optional sections: includeRelationships adds the direct neighbours (declared entity relations are the OData navigation properties), includeBusinessTerms the business terms it answers to. For the full field list use get_data_entity_details.',
     {
-      entityName: z.string(),
-      includeRelationships: z
-        .boolean()
-        .default(false)
-        .describe('Add a relationships section: direct neighbours with kind and join fields; entity-relation edges are navigation properties.'),
-      includeBusinessTerms: z.boolean().default(false).describe('Add a businessTerms section: labels and curated glossary terms that name the entity.'),
+      description: 'Check whether a data entity can be called through OData (/data) by integrations, Power Platform or AI agents: public names, keys, read-only flag, unsupported field types, backing tables and which privileges/roles grant it. Optional sections: includeRelationships adds the direct neighbours (declared entity relations are the OData navigation properties), includeBusinessTerms the business terms it answers to. For the full field list use get_data_entity_details.',
+      inputSchema: z.object({
+        entityName: z.string(),
+        includeRelationships: z
+          .boolean()
+          .default(false)
+          .describe('Add a relationships section: direct neighbours with kind and join fields; entity-relation edges are navigation properties.'),
+        includeBusinessTerms: z.boolean().default(false).describe('Add a businessTerms section: labels and curated glossary terms that name the entity.'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ entityName, includeRelationships = false, includeBusinessTerms = false }) =>
       checkEntityODataReadiness(db, entityName, { relationships: includeRelationships, businessTerms: includeBusinessTerms })
   );
 
-  server.tool(
+  server.registerTool(
     'create_data_entity',
-    'Generate AxDataEntityView XML for a table (grounded: fields, natural key from the table indexes, unique OData names). Read-only by default, suited to exposing data to AI agents. Preview only; nothing is written',
     {
-      table: z.string(),
-      entityName: z.string(),
-      fields: z.array(z.string()).max(1000).optional().describe('Table fields to map. Default: all non-container fields, including inherited ones.'),
-      keyFields: z.array(z.string()).max(50).optional().describe('Entity key. Default: the table replacement key, alternate key, or first unique index.'),
-      publicEntityName: z.string().optional(),
-      publicCollectionName: z.string().optional(),
-      readOnly: z.boolean().default(true),
-      entityCategory: z.enum(['Master', 'Reference', 'Document', 'Transaction', 'Parameter']).default('Master'),
-      label: z.string().optional(),
+      description: 'Generate AxDataEntityView XML for a table (grounded: fields, natural key from the table indexes, unique OData names). Read-only by default, suited to exposing data to AI agents. Preview only; nothing is written',
+      inputSchema: z.object({
+        table: z.string(),
+        entityName: z.string(),
+        fields: z.array(z.string()).max(1000).optional().describe('Table fields to map. Default: all non-container fields, including inherited ones.'),
+        keyFields: z.array(z.string()).max(50).optional().describe('Entity key. Default: the table replacement key, alternate key, or first unique index.'),
+        publicEntityName: z.string().optional(),
+        publicCollectionName: z.string().optional(),
+        readOnly: z.boolean().default(true),
+        entityCategory: z.enum(['Master', 'Reference', 'Document', 'Transaction', 'Parameter']).default('Master'),
+        label: z.string().optional(),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => generateDataEntityXml(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'create_security_privilege',
-    'Generate AxSecurityPrivilege XML granting menu items and/or data entities (grounded: targets must exist, name must be new). access=view grants Read (Invoke for action menu items); maintain grants Read/Update/Create/Delete. Preview only',
     {
-      name: z.string(),
-      label: z.string().optional(),
-      targets: z.array(
-        z.object({
-          type: z.enum(SECURABLE_TYPES),
-          name: z.string(),
-          access: z.enum(['view', 'maintain']).default('view'),
-          grants: z.array(z.enum(GRANT_ORDER)).optional().describe('Explicit grant levels; overrides access.'),
-        })
-      ).min(1).max(500),
+      description: 'Generate AxSecurityPrivilege XML granting menu items and/or data entities (grounded: targets must exist, name must be new). access=view grants Read (Invoke for action menu items); maintain grants Read/Update/Create/Delete. Preview only',
+      inputSchema: z.object({
+        name: z.string(),
+        label: z.string().optional(),
+        targets: z.array(
+          z.object({
+            type: z.enum(SECURABLE_TYPES),
+            name: z.string(),
+            access: z.enum(['view', 'maintain']).default('view'),
+            grants: z.array(z.enum(GRANT_ORDER)).optional().describe('Explicit grant levels; overrides access.'),
+          })
+        ).min(1).max(500),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => generateSecurityPrivilegeXml(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'create_readonly_role_for_entities',
-    'Generate a privilege (Read on each entity), a duty and a role that give read-only access to a list of data entities, e.g. for an AI agent or reporting service account. Preview only',
     {
-      roleName: z.string(),
-      entities: z.array(z.string()).min(1).max(500),
-      label: z.string().optional(),
-      description: z.string().optional(),
-      privilegeName: z.string().optional().describe('Default: <roleName>View'),
-      dutyName: z.string().optional().describe('Default: <roleName>Inquire'),
+      description: 'Generate a privilege (Read on each entity), a duty and a role that give read-only access to a list of data entities, e.g. for an AI agent or reporting service account. Preview only',
+      inputSchema: z.object({
+        roleName: z.string(),
+        entities: z.array(z.string()).min(1).max(500),
+        label: z.string().optional(),
+        description: z.string().optional(),
+        privilegeName: z.string().optional().describe('Default: <roleName>View'),
+        dutyName: z.string().optional().describe('Default: <roleName>Inquire'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => generateReadOnlyRoleXml(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'create_odata_action',
-    'Generate an X++ extension of a data entity with a [SysODataActionAttribute] method, so integrations and AI agents can call business logic through OData (grounded: entity, EDT/enum parameter types). Preview only',
     {
-      entityName: z.string(),
-      actionName: z.string(),
-      instance: z.boolean().default(false).describe('true: bound to one record (this); false: static, bound to the entity set.'),
-      parameters: z.array(z.object({ name: z.string(), type: z.string().describe('X++ primitive (str, int, int64, real, boolean, date, utcdatetime, guid) or an EDT/enum name') })).max(100).optional(),
-      returnType: z.string().optional().describe('Default: void'),
-      extensionName: z.string().optional().describe('Default: <entityName>_Extension'),
-      description: z.string().optional(),
+      description: 'Generate an X++ extension of a data entity with a [SysODataActionAttribute] method, so integrations and AI agents can call business logic through OData (grounded: entity, EDT/enum parameter types). Preview only',
+      inputSchema: z.object({
+        entityName: z.string(),
+        actionName: z.string(),
+        instance: z.boolean().default(false).describe('true: bound to one record (this); false: static, bound to the entity set.'),
+        parameters: z.array(z.object({ name: z.string(), type: z.string().describe('X++ primitive (str, int, int64, real, boolean, date, utcdatetime, guid) or an EDT/enum name') })).max(100).optional(),
+        returnType: z.string().optional().describe('Default: void'),
+        extensionName: z.string().optional().describe('Default: <entityName>_Extension'),
+        description: z.string().optional(),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => generateODataActionXpp(db, args)
   );
 }

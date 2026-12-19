@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import path from 'node:path';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { createHttpApp, type SessionContext } from '../src/server/httpTransport.js';
 import {
   buildSessionInstructions,

@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import type { Database } from '../indexer/db.js';
 import { z } from 'zod';
 import {
@@ -249,21 +249,23 @@ function lowerFirst(value: string): string {
 }
 
 export function registerGeneratorTools(server: McpServer, db: Database) {
-  server.tool(
+  server.registerTool(
     'create_coc_extension',
-    'Draft a Chain of Command [ExtensionOf] class wrapping existing methods of an indexed class, table or form with next() calls; each method must exist and not be private. Nothing is written. Check signatures (get_method_source) and existing wrappers (find_extensions) first. Empty extension: create_class_extension; events: create_event_handler.',
     {
-      targetClass: z.string(),
-      extensionName: z.string(),
-      methods: z.array(
-        z.object({
-          name: z.string(),
-          params: z.string().optional(),
-          returnType: z.string().optional(),
-        })
-      ).max(200),
+      description: 'Draft a Chain of Command [ExtensionOf] class wrapping existing methods of an indexed class, table or form with next() calls; each method must exist and not be private. Nothing is written. Check signatures (get_method_source) and existing wrappers (find_extensions) first. Empty extension: create_class_extension; events: create_event_handler.',
+      inputSchema: z.object({
+        targetClass: z.string(),
+        extensionName: z.string(),
+        methods: z.array(
+          z.object({
+            name: z.string(),
+            params: z.string().optional(),
+            returnType: z.string().optional(),
+          })
+        ).max(200),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ targetClass, extensionName, methods }) => {
       const naming = validateNaming(extensionName);
       if (!naming.ok) return fail(`Invalid extension name: ${naming.error}`);
@@ -389,40 +391,42 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'create_table_extension',
-    'Draft AxTableExtension XML adding fields, indexes and properties to an indexed table; each field EDT must exist in the index. Nothing is written. Check the table (get_table_schema) and EDTs (get_edt_details) first. To save it use write_table_extension (write tools only); for methods create_coc_extension.',
     {
-      targetTable: z.string(),
-      extensionName: z.string(),
-      fields: z
-        .array(
-          z.object({
-            name: z.string(),
-            edt: z.string().min(1),
-            label: z.string().optional(),
-            mandatory: z.boolean().optional(),
-            allowEdit: z.boolean().optional(),
+      description: 'Draft AxTableExtension XML adding fields, indexes and properties to an indexed table; each field EDT must exist in the index. Nothing is written. Check the table (get_table_schema) and EDTs (get_edt_details) first. To save it use write_table_extension (write tools only); for methods create_coc_extension.',
+      inputSchema: z.object({
+        targetTable: z.string(),
+        extensionName: z.string(),
+        fields: z
+          .array(
+            z.object({
+              name: z.string(),
+              edt: z.string().min(1),
+              label: z.string().optional(),
+              mandatory: z.boolean().optional(),
+              allowEdit: z.boolean().optional(),
+            })
+          )
+          .optional(),
+        indexes: z
+          .array(
+            z.object({
+              name: z.string(),
+              fields: z.array(z.string()).max(1000),
+              allowDuplicates: z.boolean().optional(),
+            })
+          )
+          .optional(),
+        properties: z
+          .object({
+            labelId: z.string().optional(),
+            saveDataPerCompany: z.boolean().optional(),
           })
-        )
-        .optional(),
-      indexes: z
-        .array(
-          z.object({
-            name: z.string(),
-            fields: z.array(z.string()).max(1000),
-            allowDuplicates: z.boolean().optional(),
-          })
-        )
-        .optional(),
-      properties: z
-        .object({
-          labelId: z.string().optional(),
-          saveDataPerCompany: z.boolean().optional(),
-        })
-        .optional(),
+          .optional(),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ targetTable, extensionName, fields, indexes, properties }) => {
       const result = generateTableExtensionXml(db, { targetTable, extensionName, fields, indexes, properties });
       if (result.isError) return result;
@@ -434,18 +438,20 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'create_event_handler',
-    'Create an X++ event handler class, grounded against the index. kind "data" subscribes to a table data event (Inserting, Inserted, Updating, Updated, Deleting, Deleted); kind "pre" or "post" subscribes to an existing Class or Table method (the method must exist in the index). For form events use create_form_event_handler.',
     {
-      handlerClass: z.string(),
-      kind: z.enum(['data', 'pre', 'post']),
-      targetType: z.enum(['Table', 'Class']),
-      targetName: z.string(),
-      event: z.enum(DATA_EVENTS).optional().describe('Required when kind is "data".'),
-      methodName: z.string().optional().describe('Required when kind is "pre" or "post".'),
+      description: 'Create an X++ event handler class, grounded against the index. kind "data" subscribes to a table data event (Inserting, Inserted, Updating, Updated, Deleting, Deleted); kind "pre" or "post" subscribes to an existing Class or Table method (the method must exist in the index). For form events use create_form_event_handler.',
+      inputSchema: z.object({
+        handlerClass: z.string(),
+        kind: z.enum(['data', 'pre', 'post']),
+        targetType: z.enum(['Table', 'Class']),
+        targetName: z.string(),
+        event: z.enum(DATA_EVENTS).optional().describe('Required when kind is "data".'),
+        methodName: z.string().optional().describe('Required when kind is "pre" or "post".'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ handlerClass, kind, targetType, targetName, event, methodName }) => {
       const naming = validateNaming(handlerClass);
       if (!naming.ok) return fail(`Invalid handler class name: ${naming.error}`);
@@ -503,17 +509,19 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'create_form_event_handler',
-    'Create an X++ form event handler class, grounded against the index: a form event (Initialized, PostRun, Closing, Closed), a form data source event (Initialized, Activated, Written, Writing, Deleted, Deleting) or a form control event (Clicked, Modified). The form, data source or control must exist in the indexed form.',
     {
-      handlerClass: z.string(),
-      formName: z.string(),
-      scope: z.enum(['form', 'datasource', 'control']),
-      event: z.string(),
-      elementName: z.string().optional().describe('Data source or control name; required unless scope is "form".'),
+      description: 'Create an X++ form event handler class, grounded against the index: a form event (Initialized, PostRun, Closing, Closed), a form data source event (Initialized, Activated, Written, Writing, Deleted, Deleting) or a form control event (Clicked, Modified). The form, data source or control must exist in the indexed form.',
+      inputSchema: z.object({
+        handlerClass: z.string(),
+        formName: z.string(),
+        scope: z.enum(['form', 'datasource', 'control']),
+        event: z.string(),
+        elementName: z.string().optional().describe('Data source or control name; required unless scope is "form".'),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ handlerClass, formName, scope, event, elementName }) => {
       const naming = validateNaming(handlerClass);
       if (!naming.ok) return fail(`Invalid handler class name: ${naming.error}`);
@@ -564,11 +572,13 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'create_class_extension',
-    'Draft an empty [ExtensionOf] class for an indexed class, table or form, to add your own methods to. Nothing is written. To wrap named methods with next() use create_coc_extension; to subscribe to events use create_event_handler or create_form_event_handler.',
-    { targetClass: z.string(), extensionName: z.string() },
-    READ_ONLY_TOOL,
+    {
+      description: 'Draft an empty [ExtensionOf] class for an indexed class, table or form, to add your own methods to. Nothing is written. To wrap named methods with next() use create_coc_extension; to subscribe to events use create_event_handler or create_form_event_handler.',
+      inputSchema: z.object({ targetClass: z.string(), extensionName: z.string() }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ targetClass, extensionName }) => {
       const naming = validateNaming(extensionName);
       if (!naming.ok) return fail(`Invalid extension name: ${naming.error}`);
@@ -590,17 +600,19 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'generate_xpp_class',
-    'Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation (legacy RunBase: create_runbase_batch); extending a class: create_coc_extension.',
     {
-      className: z.string(),
-      extends: z.string().optional(),
-      implements: z.array(z.string()).max(50).optional(),
-      isAbstract: z.boolean().optional(),
-      description: z.string().optional(),
+      description: 'Draft a new plain X++ class (optional extends, implements, abstract, summary); the base class and interfaces must exist in the index. Nothing is written. Check the name is free with search_symbols. Batch job: create_sys_operation (legacy RunBase: create_runbase_batch); extending a class: create_coc_extension.',
+      inputSchema: z.object({
+        className: z.string(),
+        extends: z.string().optional(),
+        implements: z.array(z.string()).max(50).optional(),
+        isAbstract: z.boolean().optional(),
+        description: z.string().optional(),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async ({ className, extends: ext, implements: impl, isAbstract, description }) => {
       const naming = validateNaming(className);
       if (!naming.ok) return fail(`Invalid class name: ${naming.error}`);
@@ -627,11 +639,13 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'create_runbase_batch',
-    'Draft a legacy RunBaseBatch class (pack/unpack, run, main). Nothing is written and the name is not checked: run search_symbols first. Prefer create_sys_operation for new batch jobs; use this only where the code base requires RunBaseBatch.',
-    { className: z.string(), description: z.string(), menuItemName: z.string().optional() },
-    READ_ONLY_TOOL,
+    {
+      description: 'Draft a legacy RunBaseBatch class (pack/unpack, run, main). Nothing is written and the name is not checked: run search_symbols first. Prefer create_sys_operation for new batch jobs; use this only where the code base requires RunBaseBatch.',
+      inputSchema: z.object({ className: z.string(), description: z.string(), menuItemName: z.string().optional() }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ className, description, menuItemName }) => {
       const naming = validateNaming(className);
       if (!naming.ok) return fail(`Invalid class name: ${naming.error}`);
@@ -682,11 +696,13 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     'create_sys_operation',
-    'Draft the SysOperation classes for a batch or service operation: <baseName>Contract, Service, Controller and UIBuilder. The recommended pattern for new batch jobs (create_runbase_batch is the legacy one). Nothing is written and names are not checked: run search_symbols on baseName first.',
-    { baseName: z.string(), description: z.string(), menuItemName: z.string().optional() },
-    READ_ONLY_TOOL,
+    {
+      description: 'Draft the SysOperation classes for a batch or service operation: <baseName>Contract, Service, Controller and UIBuilder. The recommended pattern for new batch jobs (create_runbase_batch is the legacy one). Nothing is written and names are not checked: run search_symbols on baseName first.',
+      inputSchema: z.object({ baseName: z.string(), description: z.string(), menuItemName: z.string().optional() }),
+      annotations: READ_ONLY_TOOL,
+    },
     async ({ baseName, description, menuItemName }) => {
       const naming = validateNaming(baseName);
       if (!naming.ok) return fail(`Invalid base name: ${naming.error}`);

@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import {
   checkGateway, checkVisualStudioIntegration, doctorCommand, nextStep, runChecks, type CheckResult,
 } from '../src/cli/doctor.js';
@@ -533,7 +533,11 @@ async function startHostedStandIn(
   const app = createHttpApp(
     () => {
       const server = new McpServer({ name: 'hosted-standin', version });
-      server.tool('echo', 'Echoes.', async () => ({ content: [{ type: 'text' as const, text: 'echo' }] }));
+      server.registerTool(
+        'echo',
+        { description: 'Echoes.' },
+        async () => ({ content: [{ type: 'text' as const, text: 'echo' }] })
+      );
       return server;
     },
     {

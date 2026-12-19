@@ -1,5 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, CallToolResult } from '@modelcontextprotocol/server';
 import { runtimeTuning } from '../runtimeTuning.js';
 
 /**
@@ -201,12 +200,12 @@ export function enforceResultBudget(result: CallToolResult, limit: number = runt
 type ToolCallback = (...args: unknown[]) => CallToolResult | Promise<CallToolResult>;
 
 /**
- * Runs `register` with `server.tool` patched so every tool it registers has its result capped by
+ * Runs `register` with `server.registerTool` patched so every tool it registers has its result capped by
  * enforceResultBudget. Wrap it around the other result wrappers (the knowledge filter), so the limit applies to the
  * final result.
  */
 export function registerWithResultBudget(server: McpServer, register: () => void): void {
-  const original = server.tool.bind(server) as (...args: unknown[]) => unknown;
+  const original = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
   const patched = (...args: unknown[]) => {
     const last = args.length - 1;
     const callback = args[last];
@@ -215,10 +214,10 @@ export function registerWithResultBudget(server: McpServer, register: () => void
     }
     return original(...args);
   };
-  (server as unknown as { tool: typeof patched }).tool = patched;
+  (server as unknown as { registerTool: typeof patched }).registerTool = patched;
   try {
     register();
   } finally {
-    (server as unknown as { tool: typeof original }).tool = original;
+    (server as unknown as { registerTool: typeof original }).registerTool = original;
   }
 }

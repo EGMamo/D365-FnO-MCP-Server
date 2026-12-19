@@ -1,17 +1,5 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import {
-  CallToolRequestSchema,
-  ErrorCode,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  McpError,
-  ReadResourceRequestSchema,
-  type CallToolResult,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { ZodError } from 'zod';
 import { startHttpServer, type RunningHttpServer, type SessionContext } from '../server/httpTransport.js';
 import { CLIENT_ENTRY_NAME, buildClientEntry, printClientEntry as printSharedClientEntry } from '../utils/clientEntry.js';
@@ -497,10 +485,10 @@ function routeContext(runtime: GatewayRuntime, upstream: UpstreamPort): RouteCon
 }
 
 /** A failed hosted request as the MCP error the agent sees; a hosted protocol error keeps its code. */
-function relayError(error: unknown): McpError {
-  // The SDK prefixes every message with its code, once on each hop; one prefix is added again when this error is thrown.
-  if (error instanceof McpError) return new McpError(error.code, error.message.replace(/^(?:MCP error -?\d+: )+/, ''));
-  return new McpError(ErrorCode.InternalError, error instanceof UpstreamUnavailableError ? error.message : sanitizeReason(error));
+function relayError(error: unknown): ProtocolError {
+  // SDK v2 relays the hosted message verbatim (v1 prefixed it with "MCP error <code>: " on every hop).
+  if (error instanceof ProtocolError) return new ProtocolError(error.code, error.message, error.data);
+  return new ProtocolError(ProtocolErrorCode.InternalError, error instanceof UpstreamUnavailableError ? error.message : sanitizeReason(error));
 }
 
 /** A hosted list request; an unreachable hosted server yields an empty list rather than an error. */
@@ -517,8 +505,8 @@ async function relayList<T>(request: () => Promise<T>, empty: T): Promise<T> {
 function refusePrivatePayload(value: unknown): void {
   const reason = privatePayloadReason(value);
   if (reason !== null) {
-    throw new McpError(
-      ErrorCode.InvalidParams,
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
       reason === 'depth'
         ? 'Not sent to the hosted server: the request is nested deeper than 32 levels, the nesting depth up to which the gateway checks for custom content.'
         : 'Not sent to the hosted server: the request contains custom content (XML markup, X++ source or a value over 4096 characters), which never leaves this machine.'
@@ -561,12 +549,12 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     if (opened) runtime.releaseUpstream(opened);
   };
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler('tools/list', async () => {
     await runtime.catalog.refresh(upstream());
     return { tools: listedTools(runtime) };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler('tools/call', async (request) => {
     const session = upstream();
     // Keeps the hosted tool list, the skew check and the reported availability current for clients that rarely list tools.
     if (runtime.catalog.needsRefresh) void runtime.catalog.refresh(session);
@@ -576,22 +564,22 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     return addFileTargets(result, runtime.config.workspace);
   });
 
-  server.setRequestHandler(ListResourcesRequestSchema, async (request) => {
+  server.setRequestHandler('resources/list', async (request) => {
     const cursor = request.params?.cursor;
     return relayList(() => upstream().listResources(cursor ? { cursor } : undefined), { resources: [] });
   });
   // The hosted knowledge-base template is also listed as concrete resources, so none is offered here.
-  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler('resources/templates/list', async () => ({ resourceTemplates: [] }));
+  server.setRequestHandler('resources/read', async (request) => {
     refusePrivatePayload(request.params.uri);
     return relay(() => upstream().readResource({ uri: request.params.uri }));
   });
 
-  server.setRequestHandler(ListPromptsRequestSchema, async (request) => {
+  server.setRequestHandler('prompts/list', async (request) => {
     const cursor = request.params?.cursor;
     return relayList(() => upstream().listPrompts(cursor ? { cursor } : undefined), { prompts: [] });
   });
-  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+  server.setRequestHandler('prompts/get', async (request) => {
     refusePrivatePayload([request.params.name, request.params.arguments ?? {}]);
     return relay(() => upstream().getPrompt({ name: request.params.name, arguments: request.params.arguments }));
   });
@@ -617,10 +605,10 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
     { name: SERVER_NAME, version: VERSION },
     { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: runtime.standard ? LOCAL_STANDARD_INSTRUCTIONS : LOCAL_MODE_INSTRUCTIONS }
   );
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  server.setRequestHandler('tools/list', async () => ({
     tools: offeredTools(runtime.config, localModeTools(runtime)),
   }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler('tools/call', async (request) => {
     const context: RouteContext = {
       local: runtime.local,
       localIndex: runtime.localIndex,
@@ -636,14 +624,14 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
     const result = await executeToolCall(request.params.name, request.params.arguments, context);
     return addFileTargets(result, runtime.config.workspace);
   });
-  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [] }));
-  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
-  server.setRequestHandler(ReadResourceRequestSchema, async () => {
-    throw new McpError(ErrorCode.InvalidParams, 'This gateway runs in local mode and has no resources.');
+  server.setRequestHandler('resources/list', async () => ({ resources: [] }));
+  server.setRequestHandler('resources/templates/list', async () => ({ resourceTemplates: [] }));
+  server.setRequestHandler('resources/read', async () => {
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This gateway runs in local mode and has no resources.');
   });
-  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: [] }));
-  server.setRequestHandler(GetPromptRequestSchema, async () => {
-    throw new McpError(ErrorCode.InvalidParams, 'This gateway runs in local mode and has no prompts.');
+  server.setRequestHandler('prompts/list', async () => ({ prompts: [] }));
+  server.setRequestHandler('prompts/get', async () => {
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This gateway runs in local mode and has no prompts.');
   });
   return server;
 }

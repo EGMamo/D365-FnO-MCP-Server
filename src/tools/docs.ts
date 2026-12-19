@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
@@ -151,30 +151,34 @@ function getDocPage(db: Database, args: GetDocPageArgs): ToolResult {
 }
 
 export function registerDocsTools(server: McpServer, db: Database): void {
-  server.tool(
+  server.registerTool(
     'search_docs',
-    'Full-text search over documentation sites imported with `index-docs` (for example Dynamics 365 finance and ' +
-      'operations development, integration and administration guides). Returns matching pages with their matching sections. ' +
-      'Use it for how-to and concepts; documentation describes the product, so resolve object names with search_symbols before relying on them.',
     {
-      query: z.string().min(1).describe('Words to find; pages containing every word rank first, with stemming (post/posting).'),
-      source: z.string().optional().describe('Only this imported source (the label given to index-docs).'),
-      limit: z.number().int().min(1).max(50).default(10),
+      description: 'Full-text search over documentation sites imported with `index-docs` (for example Dynamics 365 finance and ' +
+        'operations development, integration and administration guides). Returns matching pages with their matching sections. ' +
+        'Use it for how-to and concepts; documentation describes the product, so resolve object names with search_symbols before relying on them.',
+      inputSchema: z.object({
+        query: z.string().min(1).describe('Words to find; pages containing every word rank first, with stemming (post/posting).'),
+        source: z.string().optional().describe('Only this imported source (the label given to index-docs).'),
+        limit: z.number().int().min(1).max(50).default(10),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => searchDocs(db, args)
   );
 
-  server.tool(
+  server.registerTool(
     'get_doc_page',
-    'Read an imported documentation page found with search_docs, as markdown. Long pages are returned in parts.',
     {
-      pageId: z.number().int().optional().describe('Page number from search_docs.'),
-      url: z.string().optional().describe('Page URL from search_docs, instead of pageId.'),
-      fromSection: z.number().int().min(0).optional().describe('Continue a long page from this section.'),
-      maxChars: z.number().int().min(1000).max(50_000).default(12_000),
+      description: 'Read an imported documentation page found with search_docs, as markdown. Long pages are returned in parts.',
+      inputSchema: z.object({
+        pageId: z.number().int().optional().describe('Page number from search_docs.'),
+        url: z.string().optional().describe('Page URL from search_docs, instead of pageId.'),
+        fromSection: z.number().int().min(0).optional().describe('Continue a long page from this section.'),
+        maxChars: z.number().int().min(1000).max(50_000).default(12_000),
+      }),
+      annotations: READ_ONLY_TOOL,
     },
-    READ_ONLY_TOOL,
     async (args) => getDocPage(db, args)
   );
 }

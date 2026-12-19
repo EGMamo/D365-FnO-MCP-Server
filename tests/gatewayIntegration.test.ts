@@ -5,10 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer as createHttpServer, request as httpRequest, type IncomingHttpHeaders, type Server as HttpServer } from 'node:http';
 import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { ToolListChangedNotificationSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { McpServer } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { loadGatewayConfig } from '../src/gateway/config.js';
 import { LOCAL_ONLY_TOOL_NAMES } from '../src/gateway/router.js';
 import { gatewayHostHeaders, launchGateway, type RunningGateway } from '../src/gateway/server.js';
@@ -1227,7 +1226,7 @@ describe('gateway tool list changes', () => {
     try {
       const client = await stack.client();
       let notifications = 0;
-      client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      client.setNotificationHandler('notifications/tools/list_changed', () => {
         notifications += 1;
       });
       const fallback = (await client.listTools()).tools.map((tool) => tool.name);
