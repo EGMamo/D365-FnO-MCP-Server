@@ -16,8 +16,8 @@ memory.
    terms (for example "batch job that posts arrival journals and creates product receipts"). Leave out code,
    customer names and the names of custom objects: the hosted server answers this tool, so the text leaves this
    machine. Read each topic it returns (its `d365kb://` URI) and every standard method it lists under `read` with
-   `get_method_source`: that is standard code doing the same job, so follow its call order. A gateway with only the
-   local index does not offer the tool; then go on with step 2.
+   `get_method_source`: that is standard code doing the same job, so follow its call order. A server without it
+   (the gateway in local mode, or the knowledge filter turned off) starts at step 2.
 2. Map business words to objects. `search_symbols` takes a name you half know, `Object.member` (for example
    `SalesTable.initFrom*`) and plain words. If the server offers `resolve_business_term`, use it for terms such as
    "delivery address".

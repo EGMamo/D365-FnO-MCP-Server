@@ -4,6 +4,14 @@ import { ZodError } from 'zod';
 import { startHttpServer, type RunningHttpServer, type SessionContext } from '../server/httpTransport.js';
 import { CLIENT_ENTRY_NAME, buildClientEntry, printClientEntry as printSharedClientEntry } from '../utils/clientEntry.js';
 import { logger } from '../utils/logger.js';
+import {
+  isSkillUri,
+  loadShippedSkills,
+  readSkillResource,
+  serveSkillsOnLowLevelServer,
+  SKILLS_CAPABILITY,
+  type ServedSkills,
+} from '../skills/servedSkills.js';
 import { VERSION } from '../version.js';
 import { GatewayConfigError, loadGatewayConfig } from './config.js';
 import { openLayeredIndex, type LayeredIndex } from './layeredIndex.js';
@@ -324,6 +332,8 @@ export interface GatewayRuntime {
    */
   readonly standardNames: StandardNameCheck | null;
   readonly catalog: HostedCatalog;
+  /** The skills this gateway serves over MCP (its own copy of agents/skills, in hosted and local mode); null for none. */
+  readonly skills?: ServedSkills | null;
   /** Opens the hosted connection of one downstream session; connects on first use. */
   openUpstream(clientSdkVersion?: string | null): UpstreamSession;
   /**
@@ -363,7 +373,8 @@ export function createGatewayRuntime(
   config: GatewayConfig,
   localIndex: LocalIndex,
   local: LocalTools,
-  layered: LayeredTools | null = null
+  layered: LayeredTools | null = null,
+  skills: ServedSkills | null = null
 ): GatewayRuntime {
   const catalog = new HostedCatalog(local, layered !== null);
   const sessions = new Set<UpstreamSession>();
@@ -410,6 +421,7 @@ export function createGatewayRuntime(
     config,
     localIndex,
     local,
+    skills,
     layered: layered?.tools ?? null,
     standard: layered?.standardOnly ? standardPort(layered.standardOnly) : null,
     // Allowlist without a standard index verifies nothing: the empty check keeps every name home.
@@ -592,6 +604,11 @@ async function relay<T>(request: () => Promise<T>): Promise<T> {
   }
 }
 
+/** `capabilities.extensions` with the skills extension, when the gateway serves skills. */
+function skillsCapability(runtime: GatewayRuntime): { extensions?: typeof SKILLS_CAPABILITY } {
+  return runtime.skills ? { extensions: SKILLS_CAPABILITY } : {};
+}
+
 /**
  * Creates the MCP server of one downstream session. The transport calls it once per
  * `initialize`; closing the session closes its hosted connection.
@@ -600,8 +617,9 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
   if (runtime.config.hostedUrl === null) return createLocalModeServer(runtime);
   const server = new Server(
     { name: SERVER_NAME, version: VERSION },
-    { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {} }, instructions: instructionsFor(runtime.catalog) }
+    { capabilities: { tools: { listChanged: true }, resources: {}, prompts: {}, ...skillsCapability(runtime) }, instructions: instructionsFor(runtime.catalog) }
   );
+  if (runtime.skills) serveSkillsOnLowLevelServer(server, runtime.skills);
 
   // A 2026-era request lives for one call: it borrows the connection those clients share, and the HTTP layer
   // tells them about list changes. A 2025-era session owns its connection and hears of changes itself.
@@ -650,6 +668,8 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
   // The hosted knowledge-base template is also listed as concrete resources, so none is offered here.
   server.setRequestHandler('resources/templates/list', async () => ({ resourceTemplates: [] }));
   server.setRequestHandler('resources/read', async (request) => {
+    // The gateway serves its own skills: they describe the tools it offers, and it has them in local mode too.
+    if (isSkillUri(request.params.uri)) return readSkillResource(runtime.skills ?? null, request.params.uri);
     refusePrivatePayload(request.params.uri);
     return relay(() => upstream().readResource({ uri: request.params.uri }));
   });
@@ -682,8 +702,9 @@ function localModeTools({ local, layered }: GatewayRuntime): Tool[] {
 function createLocalModeServer(runtime: GatewayRuntime): Server {
   const server = new Server(
     { name: SERVER_NAME, version: VERSION },
-    { capabilities: { tools: {}, resources: {}, prompts: {} }, instructions: runtime.standard ? LOCAL_STANDARD_INSTRUCTIONS : LOCAL_MODE_INSTRUCTIONS }
+    { capabilities: { tools: {}, resources: {}, prompts: {}, ...skillsCapability(runtime) }, instructions: runtime.standard ? LOCAL_STANDARD_INSTRUCTIONS : LOCAL_MODE_INSTRUCTIONS }
   );
+  if (runtime.skills) serveSkillsOnLowLevelServer(server, runtime.skills);
   server.setRequestHandler('tools/list', async () => ({
     tools: offeredTools(runtime.config, localModeTools(runtime)),
   }));
@@ -705,8 +726,9 @@ function createLocalModeServer(runtime: GatewayRuntime): Server {
   });
   server.setRequestHandler('resources/list', async () => ({ resources: [] }));
   server.setRequestHandler('resources/templates/list', async () => ({ resourceTemplates: [] }));
-  server.setRequestHandler('resources/read', async () => {
-    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This gateway runs in local mode and has no resources.');
+  server.setRequestHandler('resources/read', async (request) => {
+    if (isSkillUri(request.params.uri)) return readSkillResource(runtime.skills ?? null, request.params.uri);
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This gateway runs in local mode and has no resources other than its skills.');
   });
   server.setRequestHandler('prompts/list', async () => ({ prompts: [] }));
   server.setRequestHandler('prompts/get', async () => {
@@ -848,7 +870,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
       logger.info('Standard index laid under the custom models; forwarded tools run locally', { objects: standardIndex.status().objects });
     }
     localIndex.startWatcher();
-    runtime = createGatewayRuntime(config, localIndex, captureLocalTools(localIndex.db, localIndex, config.workspace), layered);
+    runtime = createGatewayRuntime(config, localIndex, captureLocalTools(localIndex.db, localIndex, config.workspace), layered, await loadShippedSkills());
     http = startHttpServer((context) => createGatewayServer(runtime, context), {
       port: config.port,
       host: config.host,
