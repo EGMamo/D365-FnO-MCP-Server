@@ -148,6 +148,12 @@ delete the file and restart, or set `D365_GATEWAY_TOKEN`. Stop the gateway with 
 To run two gateways on one machine (two code bases), give each its own `D365_GATEWAY_PORT` and
 `D365_LOCAL_INDEX_DB_PATH`; each keeps its token next to its own index.
 
+While it runs with a token file, the gateway also writes `~/.d365-fno/gateway.json` (owner-only; set
+`D365_GATEWAY_STATE_FILE` to move it): its URL, the path of the token file and its process id, never the
+token. `d365-fno-mcp connect`, which the [Copilot agent plugin](copilot-plugin.md) starts, reads it to find
+the gateway. The file is removed when the gateway stops; with two gateways it describes the one started last.
+A gateway whose token comes from `D365_GATEWAY_TOKEN` writes no state file.
+
 ### 4. Point the agent at the gateway
 
 Register the gateway under the same name the hosted server uses, **`d365-fno`**, so the prebuilt

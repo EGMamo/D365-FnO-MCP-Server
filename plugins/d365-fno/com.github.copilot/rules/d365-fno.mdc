@@ -1,7 +1,6 @@
 ---
 description: "Dynamics 365 Finance and Operations: ground X++ answers in the d365-fno tools."
 applyTo: '**'
-globs: '**'
 alwaysApply: true
 ---
 
