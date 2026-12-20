@@ -12,10 +12,12 @@ memory.
 
 ## Steps
 
-1. If the server offers `get_task_guidance`, call it with the request as the developer wrote it. Read each topic it
-   returns (its `d365kb://` URI) and every standard method it lists under `read` with `get_method_source`: that is
-   standard code doing the same job, so follow its call order. A server without it (the gateway in local mode, or
-   the knowledge filter turned off) starts at step 2.
+1. If the server offers `get_task_guidance`, call it with a short English summary of the task in standard business
+   terms (for example "batch job that posts arrival journals and creates product receipts"). Leave out code,
+   customer names and the names of custom objects: the hosted server answers this tool, so the text leaves this
+   machine. Read each topic it returns (its `d365kb://` URI) and every standard method it lists under `read` with
+   `get_method_source`: that is standard code doing the same job, so follow its call order. A server without it
+   (the gateway in local mode, or the knowledge filter turned off) starts at step 2.
 2. Map business words to objects. `search_symbols` takes a name you half know, `Object.member` (for example
    `SalesTable.initFrom*`) and plain words. If the server offers `resolve_business_term`, use it for terms such as
    "delivery address".
@@ -40,5 +42,7 @@ memory.
   returned them, with the model.
 - Show X++ in code blocks. Prefer extensions, SysOperation for batch jobs, and one `ttsbegin`/`ttscommit` per
   business transaction.
-- Say which parts no tool confirmed. Never present a name the tools did not return.
+- Say which parts no tool confirmed. Never present a name the tools did not return as confirmed. On a gateway in
+  local mode (no hosted server) and without the standard index, standard names cannot be checked
+  (`local_index_status` shows both): say which ones you used unconfirmed.
 - End with the d365-fno tools you called, on one line.

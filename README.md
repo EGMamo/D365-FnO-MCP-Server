@@ -20,6 +20,7 @@ A Model Context Protocol (MCP) server that gives AI coding assistants first-clas
 - **Hosted mode** — a read-only Azure API serves the active Azure-built index. Developer machines never build, upload or activate production indexes. Scheduled hosted acquisition records the downloaded XRef backup for provenance but does not restore/import it, so hosted bundles currently have no compiler usage data. See [docs/hosted-deployment.md](docs/hosted-deployment.md).
 - **Visual Studio extension** — exposes one loopback MCP gateway for Copilot, proxies the hosted tools, keeps the Azure key in Windows Credential Manager, reports the installed SDK version and adds local workspace tools. See [docs/visual-studio-extension.md](docs/visual-studio-extension.md).
 - **Hybrid gateway** — `gateway` runs a loopback MCP endpoint that indexes only your custom models on your machine, forwards everything else to the hosted server and merges both into search, label, schema, reference and impact answers. The contents of your custom code are never sent to the hosted server. See [docs/hybrid-gateway.md](docs/hybrid-gateway.md).
+- **GitHub Copilot agent plugin** — `plugins/d365-fno` packages the d365-fno tools (through your gateway), the `xpp-developer` agent, the X++ skills and the always-on guidance as one plugin for the GitHub Copilot app, Copilot CLI and VS Code. See [docs/copilot-plugin.md](docs/copilot-plugin.md).
 - **User and operator guide** — [docs/user-and-admin-guide.md](docs/user-and-admin-guide.md) separates developer workflows from server configuration, index maintenance, and access controls.
 
 ## Documentation
@@ -233,6 +234,9 @@ d365-fno-mcp-server <command> [options]
 
 Commands:
   serve                     Start the MCP server (default command)
+  connect                   Serve MCP on stdin/stdout and forward to the running gateway, for clients that start
+                            a command instead of calling a URL (the Copilot agent plugin uses it). Finds the
+                            gateway and its token itself; set D365_GATEWAY_URL and D365_GATEWAY_TOKEN to override
   gateway                   Start the local gateway: your custom models are indexed on this machine and, with a
                             hosted server, merged with its standard index (without one it runs in local mode).
                             Listens on 127.0.0.1 only and prints an MCP client entry (the bearer token itself is
@@ -1026,6 +1030,10 @@ Learn MCP server, and none of them can use the write tools. Register the servers
 and `microsoft-learn`, then copy the files into `.github/agents/` or `.claude/agents/` in your X++
 repo. Setup, client configs and customization: [docs/local-agents.md](docs/local-agents.md).
 Edit `agents/source/` and run `npm run build:agents` to regenerate both formats.
+
+For the GitHub Copilot app, Copilot CLI and VS Code, the same agent and skills also ship as an agent plugin with the
+d365-fno server entry and the guidance rule: `copilot plugin marketplace add EGMamo/D365-FnO-MCP-Server`, then
+`copilot plugin install d365-fno@d365-fno-mcp`. See [docs/copilot-plugin.md](docs/copilot-plugin.md).
 
 What the server reads, stores, sends and logs, and the limits of its results:
 [docs/responsible-ai-faq.md](docs/responsible-ai-faq.md).

@@ -6,7 +6,7 @@ Start with the row that matches what you are doing.
 
 | I am… | Read first | Then |
 | --- | --- | --- |
-| **A developer** using the tools from my editor | [User and administrator guide](user-and-admin-guide.md#for-developers) | [Visual Studio extension](visual-studio-extension.md), [Hybrid gateway](hybrid-gateway.md), [Local agents](local-agents.md) |
+| **A developer** using the tools from my editor | [User and administrator guide](user-and-admin-guide.md#for-developers) | [Visual Studio extension](visual-studio-extension.md), [Hybrid gateway](hybrid-gateway.md), [Local agents](local-agents.md), [Copilot plugin](copilot-plugin.md) |
 | **An operator** deploying or running the hosted service | [Deployment guide](deployment-guide.md) | [Operations runbook](operations-runbook.md), [Hosted deployment](hosted-deployment.md), [infra/README](../infra/README.md) |
 | **A contributor** changing the code | [CONTRIBUTING](../CONTRIBUTING.md) | [Technical reference](technical-reference.md), [Architecture](architecture.md), [AGENTS.md](../AGENTS.md) |
 | **A reviewer** (security, compliance, architecture) | [Responsible AI and security FAQ](responsible-ai-faq.md) | [SECURITY.md](../SECURITY.md), [Technical reference: security model](technical-reference.md#9-security-model), [Azure resource guide](azure-resource-guide.md) |
@@ -23,6 +23,7 @@ Start with the row that matches what you are doing.
 | [Visual Studio extension](visual-studio-extension.md) | Installing, connection model, custom models, adding generated files to the project, building from the agent |
 | [Hybrid gateway](hybrid-gateway.md) | Hosted standard index + local custom index: setup, routing table, privacy, failure modes |
 | [Local agents](local-agents.md) | Prebuilt GitHub Copilot and Claude Code agents and how to register the servers |
+| [Copilot plugin](copilot-plugin.md) | The d365-fno agent plugin for the GitHub Copilot app, Copilot CLI and VS Code: install, `connect`, what was tested |
 | [Developer package README](client-readme.md) | The `d365-fno-mcp-client` package |
 
 ### Building and running it
