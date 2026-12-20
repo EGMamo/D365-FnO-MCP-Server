@@ -145,6 +145,7 @@ d365-fno-mcp install-guidance --client all    # and Claude Code
 d365-fno-mcp install-guidance --user          # personal files in your home folder, for every repository
 d365-fno-mcp install-guidance --dry-run       # list what would change
 d365-fno-mcp install-guidance --remove        # take it all away again
+d365-fno-mcp install-guidance --no-skills     # everything but the skills (your client loads them from the server)
 ```
 
 (`d365-fno-mcp-server install-guidance` in the operator package.) It writes:
@@ -167,6 +168,26 @@ the other. The files in `agents/github-copilot/` keep their lists for a manual c
 Visual Studio 2026 reads custom agents from 18.4 and skills from 18.5. In Copilot Chat, use agent mode, open the
 **Tools** panel and enable the d365-fno tools: they start disabled, and the instructions tell the model to say so
 when it has no d365-fno tools instead of answering from memory.
+
+### Skills from the server
+
+The server and the gateway also serve the two skills over MCP, through the
+[Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`). A
+client that loads skills from servers gets them by connecting, always the copy that matches the server it talks to,
+with nothing installed. The gateway serves its own copy, in hosted and in local mode. Support differs by client (as of
+December 2026):
+
+| Client | Loads skills from the server |
+| --- | --- |
+| Claude Code | Yes (2026-07-28 protocol; not in `claude -p`). Team and Enterprise plans: off for servers you add yourself until an admin sets `disableDirectMcpSkills` to `false`, or until it turns on by default on 21 January 2027. Shown as `d365-fno:<skill>`. |
+| VS Code with GitHub Copilot | Yes, from 1.147 (`chat.agentHost.mcpSkills.enabled`); asks once per server. |
+| GitHub Copilot CLI | Only in experimental mode; the consent prompt stops a `-p` run. |
+| Visual Studio 2026 | No. |
+
+So `install-guidance` still writes the skill files by default. If your client lists each d365 skill twice (once
+installed, once from the server), run it again with `--no-skills`: it leaves the skills out and takes away the skill
+files it wrote earlier, but keeps the instructions block and the agent, which still matter. A skill file you wrote
+yourself is left as it is.
 
 To check how well a client answers with and without the guidance, run [`npm run eval:answers`](../evals/answers/README.md).
 

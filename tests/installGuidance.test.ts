@@ -42,7 +42,7 @@ const registeredTools = new Set(
   fs
     .readdirSync(toolsDir)
     .filter((f) => f.endsWith('.ts'))
-    .flatMap((f) => [...fs.readFileSync(path.join(toolsDir, f), 'utf8').matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
+    .flatMap((f) => [...fs.readFileSync(path.join(toolsDir, f), 'utf8').matchAll(/server\.registerTool\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
 );
 /** Offered by the gateway only. */
 const gatewayTools = new Set(['local_index_status']);
@@ -110,11 +110,13 @@ describe('copilot agent for install', () => {
 
 describe('parseGuidanceFlags', () => {
   it('defaults to copilot in the current repository', () => {
-    expect(parseGuidanceFlags({})).toEqual({ clients: ['copilot'], repo: undefined, user: false, dryRun: false, force: false, remove: false });
+    expect(parseGuidanceFlags({})).toEqual({ clients: ['copilot'], repo: undefined, user: false, dryRun: false, force: false, remove: false, noSkills: false });
   });
   it('reads clients, all and the switches', () => {
     expect(flags({ client: 'all', user: true, 'dry-run': true }).clients).toEqual(['copilot', 'claude']);
     expect(flags({ client: 'claude,copilot' }).clients).toEqual(['claude', 'copilot']);
+    expect(flags({ 'no-skills': true }).noSkills).toBe(true);
+    expect(parseGuidanceFlags({ 'no-skills': 'yes' })).toHaveProperty('error');
   });
   it('refuses unknown values and mixed scopes', () => {
     expect(parseGuidanceFlags({ client: 'cursor' })).toHaveProperty('error');
@@ -193,6 +195,31 @@ describe('guidanceCommand', () => {
     expect(fs.existsSync(path.join(repo, '.claude'))).toBe(false);
     expect(fs.existsSync(path.join(repo, '.github', 'skills'))).toBe(false);
     expect(fs.existsSync(path.join(repo, '.github', 'agents'))).toBe(false);
+  });
+
+  it('leaves the skills out with --no-skills and takes away only the skill files it wrote', async () => {
+    await run(flags({ client: 'all' }));
+    // A team's own skill under the same name is never touched.
+    fs.writeFileSync(path.join(repo, '.claude', 'skills', 'd365-code-lookup', 'SKILL.md'), 'our own skill\n');
+    const result = await run(flags({ client: 'all', 'no-skills': true }));
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('skills come from the server (--no-skills)');
+    expect(result.out).not.toContain('--no-skills.\n');
+    expect(fs.existsSync(path.join(repo, '.github', 'skills'))).toBe(false);
+    expect(fs.existsSync(path.join(repo, '.claude', 'skills', 'd365-xpp-code'))).toBe(false);
+    expect(fs.readFileSync(path.join(repo, '.claude', 'skills', 'd365-code-lookup', 'SKILL.md'), 'utf8')).toBe('our own skill\n');
+    expect(fs.existsSync(path.join(repo, '.github', 'copilot-instructions.md'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, '.claude', 'agents', 'xpp-developer.md'))).toBe(true);
+    // In a fresh repository nothing is written for the skills.
+    const fresh = path.join(tmp, 'fresh');
+    fs.mkdirSync(path.join(fresh, '.git'), { recursive: true });
+    expect((await run(flags({ 'no-skills': true }), fresh)).code).toBe(0);
+    expect(fs.existsSync(path.join(fresh, '.github', 'skills'))).toBe(false);
+    expect(fs.existsSync(path.join(fresh, '.github', 'agents', 'xpp-developer.agent.md'))).toBe(true);
+  });
+
+  it('points to --no-skills after a normal run', async () => {
+    expect((await run(flags({}))).out).toContain('run this again with --no-skills');
   });
 
   it('changes nothing on a dry run', async () => {

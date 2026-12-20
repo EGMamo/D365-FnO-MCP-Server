@@ -22,6 +22,8 @@ Commands:
       --dry-run             List what would change, change nothing
       --remove              Take the block and the files it wrote away again
       --force               Replace or remove files it did not write
+      --no-skills           Leave the skills out (and take away skill files it wrote): the server serves them to
+                            clients that load skills from MCP servers, such as Claude Code and VS Code
   gateway                   Start the local gateway on 127.0.0.1: your custom models are indexed here, and
                             merged with the hosted server's standard index when D365_HOSTED_MCP_URL is set
   doctor                    Check the gateway settings and the hosted server (exit 1 on failure)
