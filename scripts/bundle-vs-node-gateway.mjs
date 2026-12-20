@@ -47,10 +47,13 @@ if (process.platform === 'win32') {
 }
 
 // Nothing reads source maps, type declarations or package docs at run time; they only make the VSIX bigger.
+// agents/ is read at run time: the gateway serves agents/skills over MCP, and install-guidance copies agents/.
 const unused = /\.(map|d\.ts|d\.mts|d\.cts|md|markdown)$/i;
+const keep = path.join(app, 'agents') + path.sep;
 let removed = 0;
 for (const file of fs.readdirSync(app, { recursive: true })) {
   const full = path.join(app, String(file));
+  if (full.startsWith(keep)) continue;
   if (unused.test(full) && fs.statSync(full).isFile() && path.basename(full).toLowerCase() !== 'license.md') {
     fs.rmSync(full);
     removed++;
@@ -70,6 +73,11 @@ if (!skipNode) {
   if (actual !== expected) throw new Error(`node.exe ${version} has SHA-256 ${actual}, not ${expected}.`);
   fs.writeFileSync(path.join(out, 'node.exe'), bytes);
   console.log(`node.exe ${version} (SHA-256 ${actual})`);
+}
+
+// The bundled gateway must still find its skills (it would otherwise serve none).
+for (const skill of ['d365-xpp-code', 'd365-code-lookup']) {
+  if (!fs.existsSync(path.join(app, 'agents', 'skills', skill, 'SKILL.md'))) throw new Error(`The bundle lost agents/skills/${skill}/SKILL.md.`);
 }
 
 const files = fs.readdirSync(out, { recursive: true }).filter((file) => fs.statSync(path.join(out, String(file))).isFile());
