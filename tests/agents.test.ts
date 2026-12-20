@@ -112,6 +112,17 @@ describe('Copilot agent plugin (plugins/d365-fno)', () => {
     expect(agent).not.toContain('tools:');
   });
 
+  // Copilot CLI loads only .mdc rules, and with `globs` a rule waits until the agent reads a matching file.
+  it('ships the guidance as an always-on .mdc rule', () => {
+    const rule = fs.readFileSync(path.join(pluginDir as string, 'com.github.copilot', 'rules', 'd365-fno.mdc'), 'utf8');
+    const front = /^---\n([\s\S]*?)\n---\n/.exec(rule)![1]!;
+    expect(front).toContain('alwaysApply: true');
+    expect(front).toMatch(/^description: "[^"]+"$/m);
+    expect(front).not.toMatch(/^globs:/m);
+    expect(rule).toContain('verify_xpp_names');
+    expect(rule).not.toContain('BEGIN d365-fno-mcp guidance');
+  });
+
   it('lists the plugin in the repository marketplace', () => {
     const marketplace = JSON.parse(fs.readFileSync(path.resolve('.github/plugin/marketplace.json'), 'utf8')) as {
       name: string;

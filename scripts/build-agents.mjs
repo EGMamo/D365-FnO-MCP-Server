@@ -125,9 +125,10 @@ export function renderPluginAgent(agent) {
 
 /**
  * The always-on rule: the install-guidance block without its BEGIN/END markers. Copilot CLI (1.0.109 to 1.0.129 at
- * least) loads only `.mdc` files from com.github.copilot/rules and enables a rule by default only with `globs` and
- * `alwaysApply: true`; it ignores `.instructions.md` and `applyTo` (github/copilot-cli#5440). `applyTo` stays for
- * clients that read the instructions format.
+ * least) loads only `.mdc` files from com.github.copilot/rules and ignores `.instructions.md` and `applyTo`
+ * (github/copilot-cli#5440). Tested on 1.0.129: `alwaysApply: true` without `globs` is in every session from the
+ * start; with `globs` the rule only arrives once the agent reads a matching file. `applyTo` stays for clients that
+ * read the instructions format; it does not change what the CLI does.
  */
 export async function renderPluginRule() {
   const { instructionsBlock, BLOCK_START, BLOCK_END } = await import('../src/cli/guidance.ts');
@@ -136,7 +137,6 @@ export async function renderPluginRule() {
     '---',
     'description: "Dynamics 365 Finance and Operations: ground X++ answers in the d365-fno tools."',
     "applyTo: '**'",
-    "globs: '**'",
     'alwaysApply: true',
     '---',
     '',
