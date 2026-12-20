@@ -115,6 +115,11 @@ describe('loadServedSkills', () => {
     }
   });
 
+  it('ships agents/ in the server image, so the hosted server serves the skills too', () => {
+    const runtime = fs.readFileSync(path.join(findAssetsDir(), 'Dockerfile'), 'utf8').split(/^FROM /m).at(-1) ?? '';
+    expect(runtime).toMatch(/^COPY agents \.\/agents$/m);
+  });
+
   it('finds the shipped skills from the package', async () => {
     const shipped = await loadShippedSkills();
     expect(shipped?.entries.map((entry) => entry.frontmatter.name).sort()).toEqual(SHIPPED);
