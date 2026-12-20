@@ -296,6 +296,79 @@ describe('bridge to a running gateway', () => {
   );
 
   it(
+    'drops a late answer from a replaced session when the client has reused its id',
+    async () => {
+      let sessions = 0;
+      const server = createHttpServer((req, res) => {
+        if (req.method !== 'POST') {
+          res.writeHead(req.method === 'DELETE' ? 200 : 405).end();
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          const message = JSON.parse(body) as { id?: number; method: string; params?: { protocolVersion?: string } };
+          if (message.id === undefined) {
+            res.writeHead(202).end();
+            return;
+          }
+          const session = message.method === 'initialize' ? `s${++sessions}` : String(req.headers['mcp-session-id']);
+          const result =
+            message.method === 'initialize'
+              ? { protocolVersion: message.params?.protocolVersion, capabilities: {}, serverInfo: { name: 'stub', version: '1' } }
+              : { session };
+          const answer = () => {
+            res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': session });
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+          };
+          if (message.method === 'slow') setTimeout(answer, 400);
+          else answer();
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      const { port: stubPort } = server.address() as AddressInfo;
+      const [clientSide, bridgeSide] = InMemoryTransport.createLinkedPair();
+      const bridge = startBridge({
+        client: bridgeSide,
+        resolve: () => ({ url: `http://127.0.0.1:${stubPort}/mcp`, token: TOKEN, source: 'stub' }),
+        log: () => {},
+      });
+      const received: { id?: unknown; result?: { session?: string } }[] = [];
+      clientSide.onmessage = (message) => void received.push(message as (typeof received)[number]);
+      await clientSide.start();
+      const waitFor = async (check: () => boolean) => {
+        const until = Date.now() + 5_000;
+        while (!check() && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+      };
+      const init = (id: number) => ({
+        jsonrpc: '2.0' as const,
+        id,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+      });
+      try {
+        await clientSide.send(init(1));
+        await waitFor(() => received.some((m) => m.id === 1));
+        await clientSide.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        await clientSide.send({ jsonrpc: '2.0', id: 5, method: 'slow' });
+        await new Promise((r) => setTimeout(r, 50));
+        // A new handshake replaces the session; the client then reuses id 5 for a new request.
+        await clientSide.send(init(2));
+        await waitFor(() => received.some((m) => m.id === 2));
+        await clientSide.send({ jsonrpc: '2.0', id: 5, method: 'fast' });
+        await new Promise((r) => setTimeout(r, 800));
+        const fives = received.filter((m) => m.id === 5);
+        expect(fives).toEqual([expect.objectContaining({ result: { session: 's2' } })]);
+      } finally {
+        await bridge.close();
+        server.closeAllConnections();
+        await new Promise<void>((r) => server.close(() => r()));
+      }
+    },
+    TIMEOUT_MS
+  );
+
+  it(
     'does not wait for a gateway that never answers the session DELETE',
     async () => {
       const server = createHttpServer((req, res) => {
