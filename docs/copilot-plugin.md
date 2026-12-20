@@ -19,11 +19,15 @@ marketplace entry `.github/plugin/marketplace.json`. Edit the sources, not the p
 
 ## Install
 
-You need the developer package (it provides `d365-fno-mcp`) and a running gateway:
+You need the developer package (it provides `d365-fno-mcp`) and a running gateway. The plugin does not start the
+gateway: in Visual Studio the extension starts it, but in VS Code, the Copilot app and Copilot CLI nothing does. Keep
+it running in its own terminal, started from the folder that holds its `.env` (the one `setup` wrote):
 
 ```bash
-d365-fno-mcp gateway          # in its own terminal; see hybrid-gateway.md for its settings
+d365-fno-mcp gateway          # see hybrid-gateway.md for its settings
 ```
+
+In VS Code, a task can start it for you when the folder opens (see [below](#start-the-gateway-with-vs-code)).
 
 Copilot CLI:
 
@@ -41,6 +45,42 @@ app installs from the same marketplace.
 
 Remove the `d365-fno` entry from `.vscode/mcp.json` or `~/.copilot/mcp-config.json` if you had registered the
 gateway by hand, so the tools are not listed twice.
+
+### Start the gateway with VS Code
+
+Add this task to `.vscode/tasks.json` in the folder you open in VS Code. It starts the gateway in a terminal panel
+of its own when the folder opens, and it stops when you close VS Code:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "d365-fno gateway",
+      "type": "shell",
+      "command": "d365-fno-mcp gateway",
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "runOptions": { "runOn": "folderOpen", "instanceLimit": 1 },
+      "presentation": { "reveal": "silent", "panel": "dedicated", "showReuseMessage": false }
+    }
+  ]
+}
+```
+
+- `cwd` must be the folder that holds the gateway's `.env`. If you ran `setup` somewhere else, put that folder's
+  path there instead of `${workspaceFolder}`.
+- VS Code runs a `folderOpen` task only in a trusted folder, and since VS Code 1.109 only once automatic tasks are
+  allowed (`task.allowAutomaticTasks`, off by default). The first time, VS Code asks; **Allow** turns the setting on
+  in your user settings, for every trusted folder. **Tasks: Manage Automatic Tasks** changes the choice later.
+- The first start indexes the custom models before the gateway listens, so the d365-fno tools can take a moment to
+  appear after the folder opens; later starts re-read only changed files.
+- A gateway that is already running (from another VS Code window, a terminal or Visual Studio) keeps the port. The
+  task's gateway then reads the changed files into its index and stops with "Port 3101 on 127.0.0.1 is already in
+  use"; the plugin keeps using the running one.
+- The task runs the gateway in VS Code's terminal, so it inherits the terminal's environment. A `D365_*` variable
+  set there wins over the same key in `.env`.
 
 ## How the plugin reaches the gateway
 
