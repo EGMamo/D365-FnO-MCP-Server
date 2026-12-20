@@ -29,14 +29,17 @@ export interface GatewayConnection {
 /** Why no connection could be resolved; the text goes to the agent and to stderr. */
 export class ConnectSetupError extends Error {}
 
-function readToken(file: string): string {
+/** The command that starts the gateway, as the package running `connect` names it. */
+export type GatewayBin = 'd365-fno-mcp' | 'd365-fno-mcp-server';
+
+function readToken(file: string, bin: GatewayBin): string {
   let token: string;
   try {
     token = fs.readFileSync(file, 'utf8').trim();
   } catch (error) {
     throw new ConnectSetupError(
       `cannot read the gateway token file ${file} (${(error as NodeJS.ErrnoException).code ?? 'unknown error'}). ` +
-        'Start the gateway once (d365-fno-mcp gateway) so it creates it, or set D365_GATEWAY_TOKEN.'
+        `Start the gateway once (${bin} gateway) so it creates it, or set D365_GATEWAY_TOKEN.`
     );
   }
   if (!token) throw new ConnectSetupError(`the gateway token file ${file} is empty`);
@@ -66,7 +69,11 @@ function checkedUrl(raw: string, name: string): string {
  *    D365_LOCAL_INDEX_DB_PATH (default ./.d365/custom_index.db, from the current folder), as the gateway itself does.
  * D365_GATEWAY_TOKEN, when set, always wins over a token file.
  */
-export function resolveGatewayConnection(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): GatewayConnection {
+export function resolveGatewayConnection(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd = process.cwd(),
+  bin: GatewayBin = 'd365-fno-mcp'
+): GatewayConnection {
   const envToken = env.D365_GATEWAY_TOKEN?.trim() || null;
   const localTokenFile = (): string => {
     const dbPath = env.D365_LOCAL_INDEX_DB_PATH?.trim() || path.join('.d365', 'custom_index.db');
@@ -75,13 +82,13 @@ export function resolveGatewayConnection(env: NodeJS.ProcessEnv = process.env, c
   const explicitUrl = env.D365_GATEWAY_URL?.trim();
   if (explicitUrl) {
     const url = checkedUrl(explicitUrl, 'D365_GATEWAY_URL');
-    return { url, token: envToken ?? readToken(localTokenFile()), source: 'D365_GATEWAY_URL' };
+    return { url, token: envToken ?? readToken(localTokenFile(), bin), source: 'D365_GATEWAY_URL' };
   }
   const state = readGatewayState(env);
   if (state && processIsAlive(state.pid)) {
     return {
       url: checkedUrl(state.url, 'the gateway state file URL'),
-      token: envToken ?? readToken(state.tokenFile),
+      token: envToken ?? readToken(state.tokenFile, bin),
       source: 'the running gateway',
     };
   }
@@ -90,12 +97,14 @@ export function resolveGatewayConnection(env: NodeJS.ProcessEnv = process.env, c
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new ConnectSetupError('D365_GATEWAY_PORT must be a port number');
   return {
     url: `http://127.0.0.1:${port}/mcp`,
-    token: envToken ?? readToken(localTokenFile()),
+    token: envToken ?? readToken(localTokenFile(), bin),
     source: 'the default gateway address',
   };
 }
 
 export interface BridgeOptions {
+  /** Named in the "start the gateway" error; defaults to the developer package's command. */
+  bin?: GatewayBin;
   /** The client side: the stdio transport in production, an in-memory one in tests. */
   client: Transport;
   /** Resolves the gateway each time a connection is opened, so a restarted gateway on a new port is found. */
@@ -127,6 +136,9 @@ function isDroppedConnection(error: unknown): boolean {
   return code === 'ECONNRESET' || code === 'UND_ERR_SOCKET';
 }
 
+/** The longest a replaced connection stays open for answers still on their way. */
+const DISCARDED_CLOSE_AFTER_MS = 60_000;
+
 /** How long closing waits for the gateway to end the session before it closes the connection anyway. */
 const TERMINATE_TIMEOUT_MS = 2_000;
 
@@ -142,11 +154,14 @@ const TERMINATE_TIMEOUT_MS = 2_000;
  */
 export function startBridge(options: BridgeOptions): Bridge {
   const { client, resolve } = options;
+  const bin = options.bin ?? 'd365-fno-mcp';
   const log = options.log ?? ((line: string) => process.stderr.write(`[d365-fno connect] ${line}\n`));
   let upstream: StreamableHTTPClientTransport | null = null;
   /** The reconnect in progress, shared by every request that needs a connection meanwhile. */
   let connecting: Promise<StreamableHTTPClientTransport> | null = null;
   let clientInitialize: JSONRPCRequest | null = null;
+  /** Bumped by every client initialize; a reconnect begun under an older handshake must not install its connection. */
+  let generation = 0;
   let initializedSent = false;
   let replaySeq = 0;
   const internal = new Map<string | number, (message: JSONRPCMessage) => void>();
@@ -159,6 +174,7 @@ export function startBridge(options: BridgeOptions): Bridge {
 
   const onUpstreamMessage = (transport: StreamableHTTPClientTransport) => (message: JSONRPCMessage) => {
     if ('id' in message && message.id !== undefined && !('method' in message)) {
+      settle(transport, message.id);
       // Answers to the hidden handshake arrive before the transport becomes the current one.
       const waiter = internal.get(message.id);
       if (waiter) {
@@ -167,7 +183,9 @@ export function startBridge(options: BridgeOptions): Bridge {
         return;
       }
     }
-    if (transport !== upstream) return;
+    // Answers from a connection that was replaced still go to the client: a parallel request that succeeded on it
+    // before the switch is not sent again, so its answer is the only one. Only the current connection's handshake
+    // sets the protocol version.
     if ('id' in message && message.id !== undefined && toolListRequests.delete(message.id) && 'result' in message) {
       const tools = (message.result as { tools?: { name?: unknown; annotations?: { readOnlyHint?: unknown } }[] }).tools ?? [];
       for (const tool of tools) {
@@ -176,7 +194,7 @@ export function startBridge(options: BridgeOptions): Bridge {
         else readOnlyTools.delete(tool.name);
       }
     }
-    if (clientInitialize && 'id' in message && message.id === clientInitialize.id && 'result' in message) {
+    if (transport === upstream && clientInitialize && 'id' in message && message.id === clientInitialize.id && 'result' in message) {
       const version = (message.result as { protocolVersion?: unknown }).protocolVersion;
       if (typeof version === 'string') transport.setProtocolVersion(version);
     }
@@ -198,22 +216,31 @@ export function startBridge(options: BridgeOptions): Bridge {
     return transport;
   };
 
-  // Closing a transport aborts every request still running on it, so a discarded one is closed only once its
-  // last request has returned (parallel requests that failed with it are then retried, not aborted).
-  const inFlight = new Map<StreamableHTTPClientTransport, number>();
+  // Closing a transport aborts every request still open on it, including an answer still streaming after send()
+  // returned. So a discarded connection is closed only once no request sent on it waits for its answer.
+  const pending = new Map<StreamableHTTPClientTransport, Set<string | number>>();
   const discarded = new WeakSet<StreamableHTTPClientTransport>();
   const closeIfIdle = (transport: StreamableHTTPClientTransport) => {
-    if (discarded.has(transport) && !inFlight.get(transport)) void transport.close().catch(() => {});
+    if (discarded.has(transport) && !pending.get(transport)?.size) {
+      pending.delete(transport);
+      void transport.close().catch(() => {});
+    }
+  };
+  const settle = (transport: StreamableHTTPClientTransport, id: string | number) => {
+    pending.get(transport)?.delete(id);
+    closeIfIdle(transport);
   };
   const sendOn = async (transport: StreamableHTTPClientTransport, message: JSONRPCMessage): Promise<void> => {
-    inFlight.set(transport, (inFlight.get(transport) ?? 0) + 1);
+    const id = isJSONRPCRequest(message) ? message.id : undefined;
+    if (id !== undefined) {
+      if (!pending.has(transport)) pending.set(transport, new Set());
+      pending.get(transport)!.add(id);
+    }
     try {
       await transport.send(message);
-    } finally {
-      const left = (inFlight.get(transport) ?? 1) - 1;
-      if (left > 0) inFlight.set(transport, left);
-      else inFlight.delete(transport);
-      closeIfIdle(transport);
+    } catch (error) {
+      if (id !== undefined) settle(transport, id);
+      throw error;
     }
   };
 
@@ -222,6 +249,11 @@ export function startBridge(options: BridgeOptions): Bridge {
     if (upstream === transport) upstream = null;
     discarded.add(transport);
     closeIfIdle(transport);
+    // An answer that never comes (the gateway died mid-stream) must not keep the connection forever.
+    setTimeout(() => {
+      pending.delete(transport);
+      void transport.close().catch(() => {});
+    }, DISCARDED_CLOSE_AFTER_MS).unref();
   };
 
   /** Repeats the client's handshake on `transport`, hidden from the client. Throws if the gateway refuses it. */
@@ -249,12 +281,19 @@ export function startBridge(options: BridgeOptions): Bridge {
   const connection = (): Promise<StreamableHTTPClientTransport> => {
     if (upstream) return Promise.resolve(upstream);
     connecting ??= (async () => {
+      const startedIn = generation;
       const transport = await open();
       try {
         await replay(transport);
       } catch (error) {
         discard(transport);
         throw error;
+      }
+      if (startedIn !== generation) {
+        // The client started a new handshake meanwhile; its connection wins.
+        discard(transport);
+        if (upstream) return upstream;
+        throw new Error('the client restarted its handshake; send the request again');
       }
       if (clientInitialize) log('reconnected to the gateway and repeated the handshake');
       upstream = transport;
@@ -278,7 +317,7 @@ export function startBridge(options: BridgeOptions): Bridge {
     if (error instanceof SdkHttpError && error.status === 401) {
       return 'the gateway refused the token (HTTP 401). Restart the gateway, or check D365_GATEWAY_TOKEN.';
     }
-    if (isConnectionFailure(error)) return 'the gateway is not running. Start it with `d365-fno-mcp gateway` and try again.';
+    if (isConnectionFailure(error)) return `the gateway is not running. Start it with \`${bin} gateway\` and try again.`;
     return error instanceof Error ? error.message : String(error);
   };
 
@@ -301,6 +340,7 @@ export function startBridge(options: BridgeOptions): Bridge {
         // A new handshake starts a new session, sent as the client wrote it.
         clientInitialize = message as JSONRPCRequest;
         initializedSent = false;
+        generation++;
         if (upstream) discard(upstream);
         await connecting?.catch(() => {});
         transport = await open();
@@ -381,15 +421,20 @@ export function startBridge(options: BridgeOptions): Bridge {
 }
 
 /** Runs `connect`: checks the setup once (to fail fast with a clear message), then serves stdio until stdin ends. */
-export async function connectCommand(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function connectCommand(env: NodeJS.ProcessEnv = process.env, bin: GatewayBin = 'd365-fno-mcp'): Promise<number> {
   const log = (line: string) => process.stderr.write(`[d365-fno connect] ${line}\n`);
   try {
-    resolveGatewayConnection(env);
+    resolveGatewayConnection(env, process.cwd(), bin);
   } catch (error) {
     // Not fatal: the gateway may be started after the agent. Each request then says what is missing.
     log(error instanceof Error ? error.message : String(error));
   }
-  const bridge = startBridge({ client: new StdioServerTransport(), resolve: () => resolveGatewayConnection(env), log });
+  const bridge = startBridge({
+    client: new StdioServerTransport(),
+    resolve: () => resolveGatewayConnection(env, process.cwd(), bin),
+    log,
+    bin,
+  });
   await bridge.closed;
   return 0;
 }
