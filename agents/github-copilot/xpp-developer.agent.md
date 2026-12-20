@@ -21,6 +21,7 @@ tools:
   - 'd365-fno/list_objects'
   - 'd365-fno/list_models'
   - 'd365-fno/get_index_staleness'
+  - 'd365-fno/local_index_status'
   - 'd365-fno/resolve_label'
   - 'd365-fno/search_labels'
   - 'd365-fno/search_labels_fts'
