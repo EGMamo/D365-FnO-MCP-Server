@@ -12,9 +12,10 @@ memory.
 
 ## Steps
 
-1. Call `get_task_guidance` with the request as the developer wrote it. Read each topic it returns (its
-   `d365kb://` URI) and every standard method it lists under `read` with `get_method_source`: that is standard code
-   doing the same job, so follow its call order.
+1. If the server offers `get_task_guidance`, call it with the request as the developer wrote it. Read each topic it
+   returns (its `d365kb://` URI) and every standard method it lists under `read` with `get_method_source`: that is
+   standard code doing the same job, so follow its call order. A server without it (the gateway in local mode, or
+   the knowledge filter turned off) starts at step 2.
 2. Map business words to objects. `search_symbols` takes a name you half know, `Object.member` (for example
    `SalesTable.initFrom*`) and plain words. If the server offers `resolve_business_term`, use it for terms such as
    "delivery address".
