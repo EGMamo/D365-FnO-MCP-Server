@@ -174,12 +174,19 @@ export function startBridge(options: BridgeOptions): Bridge {
 
   const onUpstreamMessage = (transport: StreamableHTTPClientTransport) => (message: JSONRPCMessage) => {
     if ('id' in message && message.id !== undefined && !('method' in message)) {
+      // An answer counts only if the request with that id was last sent on this connection: a late answer from a
+      // connection the request was retried away from, or for an id the client has since reused, is dropped.
+      const owned = owner.get(message.id) === transport;
       settle(transport, message.id);
       // Answers to the hidden handshake arrive before the transport becomes the current one.
       const waiter = internal.get(message.id);
       if (waiter) {
         internal.delete(message.id);
-        waiter(message);
+        if (owned) waiter(message);
+        return;
+      }
+      if (!owned) {
+        log(`dropped a stale answer for request ${String(message.id)}`);
         return;
       }
     }
@@ -219,6 +226,8 @@ export function startBridge(options: BridgeOptions): Bridge {
   // Closing a transport aborts every request still open on it, including an answer still streaming after send()
   // returned. So a discarded connection is closed only once no request sent on it waits for its answer.
   const pending = new Map<StreamableHTTPClientTransport, Set<string | number>>();
+  /** The connection each outstanding request id was last sent on; only that connection's answer is forwarded. */
+  const owner = new Map<string | number, StreamableHTTPClientTransport>();
   const discarded = new WeakSet<StreamableHTTPClientTransport>();
   const closeIfIdle = (transport: StreamableHTTPClientTransport) => {
     if (discarded.has(transport) && !pending.get(transport)?.size) {
@@ -228,6 +237,7 @@ export function startBridge(options: BridgeOptions): Bridge {
   };
   const settle = (transport: StreamableHTTPClientTransport, id: string | number) => {
     pending.get(transport)?.delete(id);
+    if (owner.get(id) === transport) owner.delete(id);
     closeIfIdle(transport);
   };
   const sendOn = async (transport: StreamableHTTPClientTransport, message: JSONRPCMessage): Promise<void> => {
@@ -235,6 +245,7 @@ export function startBridge(options: BridgeOptions): Bridge {
     if (id !== undefined) {
       if (!pending.has(transport)) pending.set(transport, new Set());
       pending.get(transport)!.add(id);
+      owner.set(id, transport);
     }
     try {
       await transport.send(message);
@@ -251,6 +262,7 @@ export function startBridge(options: BridgeOptions): Bridge {
     closeIfIdle(transport);
     // An answer that never comes (the gateway died mid-stream) must not keep the connection forever.
     setTimeout(() => {
+      for (const id of pending.get(transport) ?? []) if (owner.get(id) === transport) owner.delete(id);
       pending.delete(transport);
       void transport.close().catch(() => {});
     }, DISCARDED_CLOSE_AFTER_MS).unref();
@@ -333,7 +345,10 @@ export function startBridge(options: BridgeOptions): Bridge {
 
   const forward = async (message: JSONRPCMessage) => {
     if (closing) return;
-    if (isJSONRPCRequest(message) && message.method === 'tools/list') toolListRequests.add(message.id);
+    if (isJSONRPCRequest(message)) {
+      if (message.method === 'tools/list') toolListRequests.add(message.id);
+      else toolListRequests.delete(message.id);
+    }
     let transport: StreamableHTTPClientTransport;
     try {
       if (isInitializeRequest(message)) {
