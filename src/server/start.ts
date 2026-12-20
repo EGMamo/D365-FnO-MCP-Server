@@ -19,6 +19,7 @@ import { openKeyRegistry } from './keyRegistryOpen.js';
 import { createStatusProvider, describeArtifact, type ArtifactDescription } from './serverStatus.js';
 import { printServeClientEntry } from '../utils/clientEntry.js';
 import { logger } from '../utils/logger.js';
+import { loadShippedSkills } from '../skills/servedSkills.js';
 import { registerMetadataTools } from '../tools/metadata.js';
 import { registerLabelsTools } from '../tools/labels.js';
 import { registerSemanticTools } from '../tools/semantic.js';
@@ -125,6 +126,8 @@ export async function startServer(): Promise<void> {
   // Index tool results pass through the knowledge base (filter, rank, annotate). Embeddings load
   // in the background; until then, and without the model, topic header rules still apply.
   const knowledgeDir = findKnowledgeDir();
+  // The skills in agents/skills, served over MCP to clients that load skills from servers (one copy for every session).
+  const servedSkills = await loadShippedSkills();
   const queryPatterns = loadQueryPatterns(findQueryPatternsDir(knowledgeDir));
   const knowledgeFilter = config.knowledgeFilter ? startKnowledgeFilter(knowledgeDir) : { current: () => null };
 
@@ -157,6 +160,7 @@ export async function startServer(): Promise<void> {
       { name: 'd365-fno-mcp-server', version: VERSION },
       {
         instructions: [TOOL_FIRST_GUIDANCE, instructions.text, ...(config.knowledgeFilter ? [TASK_GUIDANCE_HINT] : [])].join('\n\n'),
+        extensions: servedSkills ? [servedSkills.extension] : [],
       }
     );
     const callerState = context?.scope === 'request' && context.callerKey ? callerStates.get(context.callerKey) : null;

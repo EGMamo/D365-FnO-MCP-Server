@@ -181,6 +181,8 @@ Commands:
       --dry-run             List what would change, change nothing
       --remove              Take the block and the files it wrote away again
       --force               Replace or remove files it did not write
+      --no-skills           Leave the skills out (and take away skill files it wrote): the server serves them to
+                            clients that load skills from MCP servers, such as Claude Code and VS Code
   keys new <name>           Create a developer key on a hosted server, shown once, and print the command the
                             developer runs. Uses the server's admin key (D365_MCP_ADMIN_KEY or --admin-key-file)
       --server <url>        The hosted server, for example https://<your-app>.azurewebsites.net
