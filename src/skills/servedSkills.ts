@@ -95,6 +95,8 @@ export async function loadServedSkills(skillsDir: string): Promise<ServedSkills>
 export async function loadShippedSkills(): Promise<ServedSkills | null> {
   try {
     const skills = await loadServedSkills(path.join(findAssetsDir(), 'agents', 'skills'));
+    // An install that lost the SKILL.md files must not declare the extension and then list nothing.
+    if (skills.entries.length === 0) throw new Error('agents/skills holds no SKILL.md');
     logger.info('Serving skills over MCP', { skills: skills.entries.map((entry) => entry.frontmatter.name) });
     return skills;
   } catch (error) {
@@ -103,9 +105,9 @@ export async function loadShippedSkills(): Promise<ServedSkills | null> {
   }
 }
 
-/** True for a URI the skills extension serves. */
+/** True for a URI in the skill scheme, whatever its case (URI schemes are case-insensitive), served or not. */
 export function isSkillUri(uri: string): boolean {
-  return uri.startsWith(SKILL_URI_SCHEME);
+  return /^skill:\/\//i.test(uri);
 }
 
 /** The capability a low-level `Server` declares to serve skills. */

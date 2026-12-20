@@ -208,6 +208,9 @@ describe('the gateway serves its skills', () => {
     // Skill files come from the gateway's own copy, never from the hosted server.
     expect(hosted.readResource).not.toHaveBeenCalled();
     await expect(client.readResource({ uri: 'skill://no-such-skill/SKILL.md' })).rejects.toThrow();
+    // A scheme is case-insensitive: an upper-case skill URI is still answered here, not relayed.
+    await expect(client.readResource({ uri: 'SKILL://d365-xpp-code/SKILL.md' })).rejects.toThrow();
+    expect(hosted.readResource).not.toHaveBeenCalled();
   });
 
   it('still relays other resources to the hosted server', async () => {
