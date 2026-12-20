@@ -77,8 +77,8 @@ of its own when the folder opens, and it stops when you close VS Code:
 - The first start indexes the custom models before the gateway listens, so the d365-fno tools can take a moment to
   appear after the folder opens; later starts re-read only changed files.
 - A gateway that is already running (from another VS Code window, a terminal or Visual Studio) keeps the port. The
-  task's gateway then reads the changed files into its index and stops with "Port 3101 on 127.0.0.1 is already in
-  use"; the plugin keeps using the running one.
+  task's gateway then stops at once with "Port 3101 on 127.0.0.1 is already in use", before it touches the index,
+  and the plugin keeps using the running one.
 - The task runs the gateway in VS Code's terminal, so it inherits the terminal's environment. A `D365_*` variable
   set there wins over the same key in `.env`.
 

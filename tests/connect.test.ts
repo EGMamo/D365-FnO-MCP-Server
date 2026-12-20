@@ -113,6 +113,38 @@ describe('gateway state file', () => {
   });
 });
 
+describe('second gateway on a taken port', () => {
+  it(
+    'stops before it indexes, so it never writes the index a running gateway serves',
+    async () => {
+      const dir = tmp('connect-taken-');
+      const classFile = path.join(dir, 'custom', 'ContosoPkg', 'ContosoModel', 'AxClass', 'ContosoTaken.xml');
+      fs.mkdirSync(path.dirname(classFile), { recursive: true });
+      fs.writeFileSync(classFile, axClass('ContosoTaken', { probe: 'public void probe()\n{\n}' }));
+      const holder = createNetServer();
+      await new Promise<void>((resolve) => holder.listen(0, '127.0.0.1', resolve));
+      const { port } = holder.address() as AddressInfo;
+      const indexPath = path.join(dir, 'state', 'custom_index.db');
+      try {
+        await expect(
+          launchGateway(
+            loadGatewayConfig({
+              D365_CUSTOM_METADATA_DIR: path.join(dir, 'custom'),
+              D365_LOCAL_INDEX_DB_PATH: indexPath,
+              D365_INDEX_DB_PATH: path.join(dir, 'unused_main_index.db'),
+              D365_GATEWAY_PORT: String(port),
+            })
+          )
+        ).rejects.toThrow(`Port ${port} on 127.0.0.1 is already in use`);
+        expect(fs.existsSync(indexPath)).toBe(false);
+      } finally {
+        await new Promise<void>((r) => holder.close(() => r()));
+      }
+    },
+    TIMEOUT_MS
+  );
+});
+
 describe('bridge to a running gateway', () => {
   let dir: string;
   let port: number;

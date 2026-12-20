@@ -188,6 +188,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A second `gateway` start on a port that is already taken (another VS Code window, a terminal or Visual Studio's
+  gateway) stops before it indexes, instead of writing the custom index the running gateway serves and failing only
+  when it binds.
 - Method signatures whose parameter defaults call a method (`container _roles = conNull()`,
   `SalesParameters::find().OrderType`) were stored as `void` with no parameters; they are parsed in full now.
   The next `index` run re-reads every class, table, view and map once to pick it up (`methods_version` in
