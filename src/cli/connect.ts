@@ -115,41 +115,75 @@ function isSessionGone(error: unknown): boolean {
   return error instanceof SdkHttpError && error.status === 404;
 }
 
+/** The request never reached a gateway (nothing listens, or the connection dropped): safe to reconnect for the next one. */
+function isConnectionFailure(error: unknown): boolean {
+  const code = (error as { cause?: { code?: string } }).cause?.code;
+  return code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'EHOSTUNREACH' || code === 'UND_ERR_SOCKET';
+}
+
+/** A dropped connection: the request may or may not have reached the gateway. */
+function isDroppedConnection(error: unknown): boolean {
+  const code = (error as { cause?: { code?: string } }).cause?.code;
+  return code === 'ECONNRESET' || code === 'UND_ERR_SOCKET';
+}
+
+/** How long closing waits for the gateway to end the session before it closes the connection anyway. */
+const TERMINATE_TIMEOUT_MS = 2_000;
+
 /**
  * Forwards messages between `client` and the gateway. The upstream connection opens on the first message.
  * When the gateway restarts, its sessions are gone (HTTP 404): the bridge then repeats the client's own
- * `initialize` on a new connection, hidden from the client, and sends the message again once. A request that
- * cannot be delivered is answered with a JSON-RPC error that says how to start the gateway.
+ * `initialize` on a new connection, hidden from the client, and sends the message again once; the same when the
+ * old address refuses the connection (a gateway restarted on another port), since the request was never delivered,
+ * and after a dropped connection for requests that are harmless to repeat (read-only tool calls, lists, reads).
+ * Requests that fail together share one reconnect. Any other failed connection (dropped, wrong token) is discarded,
+ * so the next request resolves the gateway again and repeats the handshake first; the failed request itself is
+ * answered with a JSON-RPC error and not sent again, because it may or may not have run.
  */
 export function startBridge(options: BridgeOptions): Bridge {
   const { client, resolve } = options;
   const log = options.log ?? ((line: string) => process.stderr.write(`[d365-fno connect] ${line}\n`));
   let upstream: StreamableHTTPClientTransport | null = null;
+  /** The reconnect in progress, shared by every request that needs a connection meanwhile. */
+  let connecting: Promise<StreamableHTTPClientTransport> | null = null;
   let clientInitialize: JSONRPCRequest | null = null;
   let initializedSent = false;
   let replaySeq = 0;
   const internal = new Map<string | number, (message: JSONRPCMessage) => void>();
+  /** Ids of the client's tools/list requests, to learn which tools only read (their answers say so). */
+  const toolListRequests = new Set<string | number>();
+  const readOnlyTools = new Set<string>();
   let closing = false;
   let resolveClosed!: () => void;
   const closed = new Promise<void>((r) => (resolveClosed = r));
 
   const onUpstreamMessage = (transport: StreamableHTTPClientTransport) => (message: JSONRPCMessage) => {
-    if (transport !== upstream) return;
     if ('id' in message && message.id !== undefined && !('method' in message)) {
+      // Answers to the hidden handshake arrive before the transport becomes the current one.
       const waiter = internal.get(message.id);
       if (waiter) {
         internal.delete(message.id);
         waiter(message);
         return;
       }
-      if (clientInitialize && message.id === clientInitialize.id && 'result' in message) {
-        const version = (message.result as { protocolVersion?: unknown }).protocolVersion;
-        if (typeof version === 'string') transport.setProtocolVersion(version);
+    }
+    if (transport !== upstream) return;
+    if ('id' in message && message.id !== undefined && toolListRequests.delete(message.id) && 'result' in message) {
+      const tools = (message.result as { tools?: { name?: unknown; annotations?: { readOnlyHint?: unknown } }[] }).tools ?? [];
+      for (const tool of tools) {
+        if (typeof tool.name !== 'string') continue;
+        if (tool.annotations?.readOnlyHint === true) readOnlyTools.add(tool.name);
+        else readOnlyTools.delete(tool.name);
       }
+    }
+    if (clientInitialize && 'id' in message && message.id === clientInitialize.id && 'result' in message) {
+      const version = (message.result as { protocolVersion?: unknown }).protocolVersion;
+      if (typeof version === 'string') transport.setProtocolVersion(version);
     }
     client.send(message).catch((error: unknown) => log(`could not write to the client: ${String(error)}`));
   };
 
+  /** A new connection to the gateway as resolved now; not yet the current one. */
   const open = async (): Promise<StreamableHTTPClientTransport> => {
     const connection = resolve();
     const transport = new StreamableHTTPClientTransport(new URL(connection.url), {
@@ -160,32 +194,75 @@ export function startBridge(options: BridgeOptions): Bridge {
       if (transport === upstream && !closing) log(`gateway: ${error.message}`);
     };
     await transport.start();
-    upstream = transport;
     log(`forwarding to ${connection.url} (from ${connection.source})`);
     return transport;
   };
 
-  const drop = async (transport: StreamableHTTPClientTransport | null) => {
-    if (!transport) return;
-    if (upstream === transport) upstream = null;
-    await transport.close().catch(() => {});
+  // Closing a transport aborts every request still running on it, so a discarded one is closed only once its
+  // last request has returned (parallel requests that failed with it are then retried, not aborted).
+  const inFlight = new Map<StreamableHTTPClientTransport, number>();
+  const discarded = new WeakSet<StreamableHTTPClientTransport>();
+  const closeIfIdle = (transport: StreamableHTTPClientTransport) => {
+    if (discarded.has(transport) && !inFlight.get(transport)) void transport.close().catch(() => {});
+  };
+  const sendOn = async (transport: StreamableHTTPClientTransport, message: JSONRPCMessage): Promise<void> => {
+    inFlight.set(transport, (inFlight.get(transport) ?? 0) + 1);
+    try {
+      await transport.send(message);
+    } finally {
+      const left = (inFlight.get(transport) ?? 1) - 1;
+      if (left > 0) inFlight.set(transport, left);
+      else inFlight.delete(transport);
+      closeIfIdle(transport);
+    }
   };
 
-  /** Opens a new connection and repeats the client's handshake on it, without showing it to the client. */
-  const reopen = async (): Promise<StreamableHTTPClientTransport> => {
-    await drop(upstream);
-    const transport = await open();
-    if (!clientInitialize) return transport;
+  /** Drops `transport` if it is still the current connection; a newer one is left alone. */
+  const discard = (transport: StreamableHTTPClientTransport) => {
+    if (upstream === transport) upstream = null;
+    discarded.add(transport);
+    closeIfIdle(transport);
+  };
+
+  /** Repeats the client's handshake on `transport`, hidden from the client. Throws if the gateway refuses it. */
+  const replay = async (transport: StreamableHTTPClientTransport): Promise<void> => {
+    if (!clientInitialize) return;
     const id = `d365-connect-reinit-${++replaySeq}`;
     const answered = new Promise<JSONRPCMessage>((r) => internal.set(id, r));
-    await transport.send({ ...clientInitialize, id });
+    try {
+      await sendOn(transport, { ...clientInitialize, id });
+    } catch (error) {
+      internal.delete(id);
+      throw error;
+    }
     const answer = await answered;
     if (!('result' in answer)) throw new Error('the gateway refused the repeated initialize');
     const version = (answer.result as { protocolVersion?: unknown }).protocolVersion;
     if (typeof version === 'string') transport.setProtocolVersion(version);
-    if (initializedSent) await transport.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    log('the gateway restarted; reconnected and repeated the handshake');
-    return transport;
+    if (initializedSent) await sendOn(transport, { jsonrpc: '2.0', method: 'notifications/initialized' });
+  };
+
+  /**
+   * The current connection, or a new one: resolved again and, after the client's handshake, initialized the same way.
+   * A connection becomes current only once its handshake succeeded, so a failed attempt leaves nothing behind.
+   */
+  const connection = (): Promise<StreamableHTTPClientTransport> => {
+    if (upstream) return Promise.resolve(upstream);
+    connecting ??= (async () => {
+      const transport = await open();
+      try {
+        await replay(transport);
+      } catch (error) {
+        discard(transport);
+        throw error;
+      }
+      if (clientInitialize) log('reconnected to the gateway and repeated the handshake');
+      upstream = transport;
+      return transport;
+    })().finally(() => {
+      connecting = null;
+    });
+    return connecting;
   };
 
   const fail = (message: JSONRPCMessage, reason: string) => {
@@ -201,42 +278,65 @@ export function startBridge(options: BridgeOptions): Bridge {
     if (error instanceof SdkHttpError && error.status === 401) {
       return 'the gateway refused the token (HTTP 401). Restart the gateway, or check D365_GATEWAY_TOKEN.';
     }
-    const cause = (error as { cause?: { code?: string } }).cause?.code;
-    if (cause === 'ECONNREFUSED' || cause === 'ECONNRESET') {
-      return 'the gateway is not running. Start it with `d365-fno-mcp gateway` and try again.';
-    }
+    if (isConnectionFailure(error)) return 'the gateway is not running. Start it with `d365-fno-mcp gateway` and try again.';
     return error instanceof Error ? error.message : String(error);
+  };
+
+  /**
+   * Whether running `message` twice is harmless: anything but a tool call, and a call of a tool the gateway
+   * marks read-only. Only such a request is sent again after a dropped connection, where it may already have run.
+   */
+  const repeatable = (message: JSONRPCMessage): boolean => {
+    if (!('method' in message) || message.method !== 'tools/call') return true;
+    const name = (message.params as { name?: unknown } | undefined)?.name;
+    return typeof name === 'string' && readOnlyTools.has(name);
   };
 
   const forward = async (message: JSONRPCMessage) => {
     if (closing) return;
-    if (isInitializeRequest(message)) {
-      // A new handshake starts a new session.
-      clientInitialize = message as JSONRPCRequest;
-      initializedSent = false;
-      await drop(upstream);
-    }
-    if ('method' in message && message.method === 'notifications/initialized') initializedSent = true;
+    if (isJSONRPCRequest(message) && message.method === 'tools/list') toolListRequests.add(message.id);
     let transport: StreamableHTTPClientTransport;
     try {
-      transport = upstream ?? (await open());
+      if (isInitializeRequest(message)) {
+        // A new handshake starts a new session, sent as the client wrote it.
+        clientInitialize = message as JSONRPCRequest;
+        initializedSent = false;
+        if (upstream) discard(upstream);
+        await connecting?.catch(() => {});
+        transport = await open();
+        upstream = transport;
+      } else {
+        if ('method' in message && message.method === 'notifications/initialized') initializedSent = true;
+        transport = await connection();
+      }
     } catch (error) {
       fail(message, describe(error));
       return;
     }
     try {
-      await transport.send(message);
+      await sendOn(transport, message);
       return;
     } catch (error) {
-      if (!isSessionGone(error) || !clientInitialize || isInitializeRequest(message)) {
+      // A refused connection means the request was never delivered, so it is as safe to send again as a lost session.
+      const retryable =
+        isSessionGone(error) ||
+        (error as { cause?: { code?: string } }).cause?.code === 'ECONNREFUSED' ||
+        (isDroppedConnection(error) && repeatable(message));
+      if (!retryable || isInitializeRequest(message) || (isSessionGone(error) && !clientInitialize)) {
+        // Refused, dropped or a rotated token: the next request starts over with a freshly resolved gateway.
+        if (isConnectionFailure(error) || isDroppedConnection(error) || (error instanceof SdkHttpError && error.status === 401) || isSessionGone(error)) {
+          discard(transport);
+        }
         fail(message, describe(error));
         return;
       }
+      // The gateway did not run the request (no such session, nothing listened), or running it again is harmless:
+      // reconnect (shared) and send again once.
+      discard(transport);
     }
-    // The gateway no longer knows the session: reconnect once and resend.
     try {
-      const fresh = await reopen();
-      await fresh.send(message);
+      const fresh = await connection();
+      await sendOn(fresh, message);
     } catch (error) {
       fail(message, describe(error));
     }
@@ -259,7 +359,14 @@ export function startBridge(options: BridgeOptions): Bridge {
     const transport = upstream;
     upstream = null;
     if (transport) {
-      await transport.terminateSession().catch(() => {});
+      // An unanswered DELETE must not keep the process alive.
+      let timer: NodeJS.Timeout | undefined;
+      const deadline = new Promise<void>((r) => {
+        timer = setTimeout(r, TERMINATE_TIMEOUT_MS);
+        timer.unref();
+      });
+      await Promise.race([transport.terminateSession().catch(() => {}), deadline]);
+      clearTimeout(timer);
       await transport.close().catch(() => {});
     }
     await client.close().catch(() => {});

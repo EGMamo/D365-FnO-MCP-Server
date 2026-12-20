@@ -7,6 +7,10 @@
       "args": [
         "connect"
       ]
+    },
+    "microsoft-learn": {
+      "type": "streamable-http",
+      "url": "https://learn.microsoft.com/api/mcp"
     }
   }
 }

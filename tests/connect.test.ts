@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -191,6 +192,152 @@ describe('bridge to a running gateway', () => {
       expect(JSON.stringify(result.content)).toContain('ContosoBridgeProbe');
       expect(logs.some((line) => line.includes('reconnected'))).toBe(true);
       await client.close();
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'shares one reconnect between parallel requests after a restart',
+    async () => {
+      const mark = logs.length;
+      const client = await connectedClient(fromTokenFile);
+      await client.listTools();
+      await gateway!.stop();
+      gateway = await launchGateway(loadGatewayConfig(gatewayEnv()));
+      const results = (await Promise.all(
+        Array.from({ length: 6 }, () => client.callTool({ name: 'search_symbols', arguments: { query: 'ContosoBridgeProbe' } }))
+      )) as CallToolResult[];
+      for (const result of results) expect(JSON.stringify(result.content)).toContain('ContosoBridgeProbe');
+      expect(logs.slice(mark).filter((line) => line.includes('reconnected'))).toHaveLength(1);
+      await client.close();
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'follows a gateway restarted on another port with a new token',
+    async () => {
+      let current = fromTokenFile();
+      const client = await connectedClient(() => current);
+      await client.listTools();
+      // A second gateway on its own port and state folder, so its token differs; then the first one stops.
+      const otherDir = tmp('connect-gw2-');
+      const otherPort = await freePort();
+      const other = await launchGateway(
+        loadGatewayConfig({ ...gatewayEnv(), D365_GATEWAY_PORT: String(otherPort), D365_LOCAL_INDEX_DB_PATH: path.join(otherDir, 'custom_index.db') })
+      );
+      try {
+        current = { url: other.url, token: fs.readFileSync(path.join(otherDir, 'gateway-token'), 'utf8').trim(), source: 'test' };
+        await gateway!.stop();
+        const result = (await client.callTool({ name: 'search_symbols', arguments: { query: 'ContosoBridgeProbe' } })) as CallToolResult;
+        expect(JSON.stringify(result.content)).toContain('ContosoBridgeProbe');
+        await client.close();
+      } finally {
+        await other.stop();
+        gateway = await launchGateway(loadGatewayConfig(gatewayEnv()));
+      }
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'repeats a dropped tool call only when the tool is read-only',
+    async () => {
+      const calls: string[] = [];
+      const server = createHttpServer((req, res) => {
+        if (req.method !== 'POST') {
+          res.writeHead(req.method === 'GET' ? 405 : 200).end();
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          const message = JSON.parse(body) as { id?: number; method: string; params?: { protocolVersion?: string; name?: string } };
+          if (message.id === undefined) {
+            res.writeHead(202).end();
+            return;
+          }
+          if (message.method === 'tools/call') {
+            calls.push(message.params!.name!);
+            req.socket.destroy(); // the connection drops while the call runs
+            return;
+          }
+          const result =
+            message.method === 'tools/list'
+              ? {
+                  tools: [
+                    { name: 'read_it', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+                    { name: 'write_it', inputSchema: { type: 'object' } },
+                  ],
+                }
+              : { protocolVersion: message.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'stub', version: '1' } };
+          res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'drop-session' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      const { port: stubPort } = server.address() as AddressInfo;
+      try {
+        const client = await connectedClient(() => ({ url: `http://127.0.0.1:${stubPort}/mcp`, token: TOKEN, source: 'stub' }));
+        await client.listTools();
+        await expect(client.callTool({ name: 'write_it', arguments: {} })).rejects.toThrow(/D365 gateway/);
+        expect(calls).toEqual(['write_it']);
+        await expect(client.callTool({ name: 'read_it', arguments: {} })).rejects.toThrow(/D365 gateway/);
+        expect(calls).toEqual(['write_it', 'read_it', 'read_it']);
+        await client.close();
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((r) => server.close(() => r()));
+      }
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'does not wait for a gateway that never answers the session DELETE',
+    async () => {
+      const server = createHttpServer((req, res) => {
+        if (req.method === 'DELETE') return; // never answered
+        if (req.method === 'GET') {
+          res.writeHead(405).end();
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          const message = JSON.parse(body) as { id?: number; method: string; params?: { protocolVersion?: string } };
+          if (message.id === undefined) {
+            res.writeHead(202).end();
+            return;
+          }
+          res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'stuck-session' });
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: message.id,
+              result: { protocolVersion: message.params?.protocolVersion, capabilities: {}, serverInfo: { name: 'stub', version: '1' } },
+            })
+          );
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      const { port: stubPort } = server.address() as AddressInfo;
+      try {
+        const [clientSide, bridgeSide] = InMemoryTransport.createLinkedPair();
+        const bridge = startBridge({
+          client: bridgeSide,
+          resolve: () => ({ url: `http://127.0.0.1:${stubPort}/mcp`, token: TOKEN, source: 'stub' }),
+          log: () => {},
+        });
+        const client = new Client({ name: 'connect-test', version: '1.0.0' });
+        await client.connect(clientSide);
+        const started = Date.now();
+        await bridge.close();
+        expect(Date.now() - started).toBeLessThan(5_000);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((r) => server.close(() => r()));
+      }
     },
     TIMEOUT_MS
   );

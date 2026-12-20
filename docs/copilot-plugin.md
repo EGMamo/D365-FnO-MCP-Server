@@ -6,6 +6,7 @@ index instead of from memory, as one [Agent Plugins 1.0](https://agent-plugins.o
 | Part | File | What it does |
 | --- | --- | --- |
 | MCP server `d365-fno` | `mcp.json` | Starts `d365-fno-mcp connect`, which forwards to your running gateway |
+| MCP server `microsoft-learn` | `mcp.json` | Microsoft's public Learn endpoint, which the agent uses for documentation |
 | Skills | `skills/d365-xpp-code`, `skills/d365-code-lookup` | The same skills `install-guidance` writes |
 | Agent | `com.github.copilot/agents/xpp-developer.agent.md` | The X++ developer agent, without a tools list |
 | Rule | `com.github.copilot/rules/d365-fno.mdc` | The `install-guidance` instruction block, in every session |
@@ -58,8 +59,11 @@ file, so `connect` then needs the same variable in its environment (a desktop ap
 variables; leave the token generated instead).
 
 `connect` adds nothing of its own: routing, privacy and write-tool rules are the gateway's. If the gateway is not
-running, each request is answered with an error that says to start it. If the gateway restarts, `connect` repeats
-the client's handshake on a new session and sends the request again, so the chat keeps working.
+running, each request is answered with an error that says to start it. If the gateway restarts, even on another port
+or with a new token, `connect` resolves it again, repeats the client's handshake on a new session and sends the
+request again, so the chat keeps working. It repeats a request only when that is safe: the gateway never received
+it (unknown session, connection refused), or the connection dropped and the request only reads (a tool the gateway
+marks read-only, a list or a read). Any other failed request is answered with an error, and the next one reconnects.
 
 ## Names in each client
 
