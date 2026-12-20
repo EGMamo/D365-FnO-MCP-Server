@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Skills over MCP: the server and the gateway serve the `d365-xpp-code` and `d365-code-lookup` skills from
+  `agents/skills/` through the MCP Skills extension (`io.modelcontextprotocol/skills`, SEP-2640): `skills/list`,
+  `skills/get` and `skill://<skill>/SKILL.md` resources, on both protocol eras. Claude Code and VS Code (GitHub Copilot)
+  load them by connecting; Visual Studio 2026 does not yet, so `install-guidance` keeps writing them. The gateway serves
+  its own copy, in local mode too, and never relays skill reads to the hosted server.
+- `install-guidance --no-skills`: leaves the skills out, and takes away skill files an earlier run wrote, for clients
+  that load the skills from the server and would otherwise list each one twice.
+
 - `install-guidance` (both packages): writes the files AI clients read before they pick a tool, only when a developer
   runs it: an always-on block in `.github/copilot-instructions.md` (or `CLAUDE.md`) that says to call the d365-fno
   tools first and which tool answers what (the server's own tool guidance), the `xpp-developer` agent, and two skills,
