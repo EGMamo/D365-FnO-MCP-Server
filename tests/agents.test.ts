@@ -100,7 +100,10 @@ describe('Copilot agent plugin (plugins/d365-fno)', () => {
     expect(Object.keys(mcp).sort()).toEqual(['$schema', 'mcpServers']);
     expect(mcp.$schema).toBe(PLUGIN_MCP_SCHEMA);
     // The name the agent, the skills and the guidance use for the tools.
-    expect(mcp.mcpServers).toEqual({ 'd365-fno': { type: 'stdio', command: 'd365-fno-mcp', args: ['connect'] } });
+    expect(mcp.mcpServers).toEqual({
+      'd365-fno': { type: 'stdio', command: 'd365-fno-mcp', args: ['connect'] },
+      'microsoft-learn': { type: 'streamable-http', url: 'https://learn.microsoft.com/api/mcp' },
+    });
   });
 
   it('ships every skill and the xpp-developer agent without a tools list', () => {

@@ -167,6 +167,8 @@ export async function expectedPluginFiles(agents = loadAgents()) {
     $schema: PLUGIN_MCP_SCHEMA,
     mcpServers: {
       [D365_SERVER]: { type: 'stdio', command: 'd365-fno-mcp', args: ['connect'] },
+      // The xpp-developer agent's documentation workflow; Microsoft's public endpoint, no key.
+      [LEARN_SERVER]: { type: 'streamable-http', url: 'https://learn.microsoft.com/api/mcp' },
     },
   }));
   for (const name of fs.readdirSync(skillsDir).sort()) {
