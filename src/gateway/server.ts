@@ -1,6 +1,7 @@
 import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { ZodError } from 'zod';
+import net from 'node:net';
 import { startHttpServer, type RunningHttpServer, type SessionContext } from '../server/httpTransport.js';
 import { CLIENT_ENTRY_NAME, buildClientEntry, printClientEntry as printSharedClientEntry } from '../utils/clientEntry.js';
 import { logger } from '../utils/logger.js';
@@ -812,6 +813,26 @@ async function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
  * instructions when the hosted server is up. Installs no process-level handlers; `startGateway` does
  * that. `config.port` must be the port to bind, not 0, because the Host header allowlist needs it.
  */
+function portInUseError(config: { host: string; port: number }): Error {
+  return new Error(`Port ${config.port} on ${config.host} is already in use. Stop the other process or set D365_GATEWAY_PORT.`);
+}
+
+/** Binds `host:port` for a moment and lets go; throws the port-in-use error when another process holds it. */
+async function assertPortFree(host: string, port: number): Promise<void> {
+  const probe = net.createServer();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      probe.once('error', reject);
+      probe.listen({ host, port, exclusive: true }, resolve);
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') throw portInUseError({ host, port });
+    // Anything else (a host that cannot be bound, say) is reported by the real listen below.
+    return;
+  }
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+}
+
 export async function launchGateway(config: GatewayConfig): Promise<RunningGateway> {
   const localMode = config.hostedUrl === null;
   logger.info('Starting D365 FnO MCP gateway', {
@@ -841,6 +862,10 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
       { hint: 'Set D365_GATEWAY_STANDARD_INDEX_DB_PATH to a standard index, or D365_GATEWAY_FORWARD_POLICY=open' }
     );
   }
+
+  // A gateway already serving this port (another window's, or Visual Studio's) owns the index too: stop before
+  // indexing, so a second start never writes the index the running gateway is serving from.
+  await assertPortFree(config.host, config.port);
 
   logger.info('Indexing the custom models', { customDir: config.customMetadataDir });
   const localIndex = await openLocalIndex({
@@ -928,7 +953,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
   } catch (error) {
     await stop();
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
-      throw new Error(`Port ${config.port} on ${config.host} is already in use. Stop the other process or set D365_GATEWAY_PORT.`);
+      throw portInUseError(config);
     }
     throw error;
   }
