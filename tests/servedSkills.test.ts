@@ -106,7 +106,7 @@ describe('loadServedSkills', () => {
       fs.writeFileSync(path.join(dir, 'demo', 'references', 'GUIDE.md'), '# Guide\n');
       fs.mkdirSync(path.join(dir, 'not-a-skill'));
       const served = await loadServedSkills(dir);
-      expect(served.entries.map((entry) => entry.resources.map((file) => file.uri))).toEqual([
+      expect(served.entries.map((entry) => (entry.resources as { uri: string }[]).map((file) => file.uri))).toEqual([
         ['skill://demo/SKILL.md', 'skill://demo/references/GUIDE.md'],
       ]);
       expect(served.files.get('skill://demo/references/GUIDE.md')).toBe('# Guide\n');
