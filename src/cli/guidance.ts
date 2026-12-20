@@ -10,6 +10,11 @@ import { TOOL_FIRST_GUIDANCE } from '../server/toolGuidance.js';
  * by default, VS Code does not list them as supported, and Visual Studio starts MCP tools disabled. Every client reads
  * its repository (or user) instruction file, and Visual Studio 2026, VS Code, Copilot CLI and Claude Code load skills.
  *
+ * The server and the gateway also serve the same skills over MCP (src/skills/servedSkills.ts). Claude Code and VS Code
+ * load those by themselves; Visual Studio 2026 and Copilot CLI (by default) do not, so the files stay the default here.
+ * `--no-skills` leaves them out, and takes away the skill files an earlier run wrote, for teams whose clients load
+ * skills from the server and would otherwise list each skill twice.
+ *
  * Nothing is written unless a developer runs this command. A file it did not write is never changed without --force;
  * in an instruction file that already exists it only adds or replaces its own block between the markers below.
  */
@@ -40,9 +45,12 @@ export interface GuidanceOptions {
   output?: NodeJS.WritableStream;
 }
 
+/** Why a skill file is not written under --no-skills. */
+const NO_SKILLS_REASON = 'skills come from the server (--no-skills)';
+
 export type PlannedFile =
   | { kind: 'block'; path: string; block: string }
-  | { kind: 'file'; path: string; content: string };
+  | { kind: 'file'; path: string; content: string; skill?: true };
 
 export type GuidanceAction = 'created' | 'updated' | 'unchanged' | 'removed' | 'absent' | 'skipped';
 
@@ -163,13 +171,13 @@ export function planGuidance(options: GuidanceOptions): PlannedFile[] {
       plan.push({ kind: 'file', path: path.join(base, 'agents', `${AGENT}.agent.md`), content: agent });
       // Visual Studio looks for personal agents in %USERPROFILE%\.github\agents, not ~/.copilot/agents.
       if (options.user) plan.push({ kind: 'file', path: path.join(home, '.github', 'agents', `${AGENT}.agent.md`), content: agent });
-      for (const skill of skills) plan.push({ kind: 'file', path: path.join(base, 'skills', skill.name, 'SKILL.md'), content: skill.content });
+      for (const skill of skills) plan.push({ kind: 'file', path: path.join(base, 'skills', skill.name, 'SKILL.md'), content: skill.content, skill: true });
     } else {
       const agent = markFile(claudeAgentForInstall(fs.readFileSync(path.join(assets, 'agents', 'claude-code', `${AGENT}.md`), 'utf8')), 'agent');
       const base = options.user ? path.join(home, '.claude') : path.join(options.repo, '.claude');
       plan.push({ kind: 'block', path: options.user ? path.join(base, 'CLAUDE.md') : path.join(options.repo, 'CLAUDE.md'), block });
       plan.push({ kind: 'file', path: path.join(base, 'agents', `${AGENT}.md`), content: agent });
-      for (const skill of skills) plan.push({ kind: 'file', path: path.join(base, 'skills', skill.name, 'SKILL.md'), content: skill.content });
+      for (const skill of skills) plan.push({ kind: 'file', path: path.join(base, 'skills', skill.name, 'SKILL.md'), content: skill.content, skill: true });
     }
   }
   return plan;
@@ -224,7 +232,10 @@ function removeEmptyDirs(dir: string, stopAt: string): void {
 }
 
 /** Writes (or with `remove`, takes away) the planned files. With `dryRun` it reports what it would do. */
-export function applyGuidance(plan: readonly PlannedFile[], options: Pick<GuidanceOptions, 'dryRun' | 'force' | 'remove'> & { root: string }): GuidanceResult[] {
+export function applyGuidance(
+  plan: readonly PlannedFile[],
+  options: Pick<GuidanceOptions, 'dryRun' | 'force' | 'remove'> & { root: string; noSkills?: boolean }
+): GuidanceResult[] {
   const results: GuidanceResult[] = [];
   const write = (file: string, text: string): void => {
     if (options.dryRun) return;
@@ -233,6 +244,19 @@ export function applyGuidance(plan: readonly PlannedFile[], options: Pick<Guidan
   };
   for (const item of plan) {
     const existing = readOrNull(item.path);
+    if (options.noSkills && !options.remove && item.kind === 'file' && item.skill) {
+      // A skill file an earlier run wrote goes, so the client does not list the skill twice; any other file stays.
+      if (existing === null) results.push({ path: item.path, action: 'absent', reason: NO_SKILLS_REASON });
+      else if (!existing.includes(FILE_MARKER)) results.push({ path: item.path, action: 'unchanged', reason: 'not written by install-guidance; left as it is' });
+      else {
+        if (!options.dryRun) {
+          fs.rmSync(item.path);
+          removeEmptyDirs(path.dirname(item.path), options.root);
+        }
+        results.push({ path: item.path, action: 'removed', reason: NO_SKILLS_REASON });
+      }
+      continue;
+    }
     if (options.remove) {
       if (existing === null) {
         results.push({ path: item.path, action: 'absent' });
@@ -295,10 +319,12 @@ export interface GuidanceFlags {
   dryRun: boolean;
   force: boolean;
   remove: boolean;
+  /** --no-skills: leave the skill files out (the client loads them from the server). */
+  noSkills: boolean;
 }
 
 export function parseGuidanceFlags(flags: Readonly<Record<string, string | boolean>>): GuidanceFlags | { error: string } {
-  const known = new Set(['client', 'repo', 'user', 'dry-run', 'force', 'remove']);
+  const known = new Set(['client', 'repo', 'user', 'dry-run', 'force', 'remove', 'no-skills']);
   const unknown = Object.keys(flags).filter((f) => !known.has(f));
   if (unknown.length > 0) return { error: `install-guidance: unknown flag ${unknown.map((f) => `--${f}`).join(', ')}` };
   const rawClient = flags.client === undefined ? 'copilot' : flags.client;
@@ -313,7 +339,16 @@ export function parseGuidanceFlags(flags: Readonly<Record<string, string | boole
   const repo = typeof flags.repo === 'string' ? flags.repo : undefined;
   const user = flags.user === true;
   if (user && repo) return { error: 'install-guidance: use --repo or --user, not both' };
-  return { clients: [...new Set(clients)], repo, user, dryRun: flags['dry-run'] === true, force: flags.force === true, remove: flags.remove === true };
+  if (flags['no-skills'] !== undefined && flags['no-skills'] !== true) return { error: 'install-guidance: --no-skills takes no value' };
+  return {
+    clients: [...new Set(clients)],
+    repo,
+    user,
+    dryRun: flags['dry-run'] === true,
+    force: flags.force === true,
+    remove: flags.remove === true,
+    noSkills: flags['no-skills'] === true,
+  };
 }
 
 const LABEL: Record<GuidanceAction, string> = {
@@ -353,7 +388,7 @@ export async function guidanceCommand(
     return 1;
   }
   const root = parsed.user ? home : repo;
-  const results = applyGuidance(plan, { dryRun: parsed.dryRun, force: parsed.force, remove: parsed.remove, root });
+  const results = applyGuidance(plan, { dryRun: parsed.dryRun, force: parsed.force, remove: parsed.remove, root, noSkills: parsed.noSkills });
   const verb = parsed.dryRun ? 'Would write' : parsed.remove ? 'Removed' : 'Wrote';
   out.write(`${verb} d365-fno guidance for ${parsed.clients.join(' and ')} ${parsed.user ? `in ${home} (personal)` : `in ${repo}`}${parsed.dryRun ? ' (dry run, nothing changed)' : ''}:\n`);
   for (const r of results) out.write(`  ${LABEL[r.action]} ${path.relative(root, r.path) || r.path}${r.reason ? `: ${r.reason}` : ''}\n`);
@@ -364,6 +399,9 @@ export async function guidanceCommand(
         'Next:',
         '- Register the server under the name d365-fno in your client (docs/local-agents.md); the agent and skills name its tools.',
         '- Visual Studio: in Copilot Chat agent mode, open the Tools panel and enable the d365-fno tools (they start disabled).',
+        parsed.noSkills
+          ? ''
+          : '- Claude Code and VS Code also load these skills from the server itself. If your client lists each d365 skill twice, run this again with --no-skills.',
         parsed.user ? '' : '- Commit the files so the rest of the team gets them.',
       ]
         .filter(Boolean)
