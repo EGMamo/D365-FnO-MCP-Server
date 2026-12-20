@@ -24,6 +24,9 @@ Commands:
       --force               Replace or remove files it did not write
   gateway                   Start the local gateway on 127.0.0.1: your custom models are indexed here, and
                             merged with the hosted server's standard index when D365_HOSTED_MCP_URL is set
+  connect                   Serve MCP on stdin/stdout and forward to the running gateway, for clients that start
+                            a command instead of calling a URL (the Copilot agent plugin uses it). Finds the
+                            gateway and its token itself; set D365_GATEWAY_URL and D365_GATEWAY_TOKEN to override
   doctor                    Check the gateway settings and the hosted server (exit 1 on failure)
   help                      Show this help
   version                   Show the version

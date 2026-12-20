@@ -42,7 +42,7 @@ const registeredTools = new Set(
   fs
     .readdirSync(toolsDir)
     .filter((f) => f.endsWith('.ts'))
-    .flatMap((f) => [...fs.readFileSync(path.join(toolsDir, f), 'utf8').matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
+    .flatMap((f) => [...fs.readFileSync(path.join(toolsDir, f), 'utf8').matchAll(/server\.(?:tool|registerTool)\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
 );
 /** Offered by the gateway only. */
 const gatewayTools = new Set(['local_index_status']);

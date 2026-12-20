@@ -39,6 +39,10 @@ async function run(argv: string[]): Promise<CliResult> {
       await startServer();
       return { code: 0, keepAlive: true };
     }
+    case 'connect': {
+      const { connectCommand } = await import('./cli/connect.js');
+      return { code: await connectCommand(process.env) };
+    }
     case 'gateway': {
       // Lazy like `serve`: the gateway pulls in the MCP server, its HTTP transport and the hosted client.
       // The code is 0 once the gateway listens (it then keeps the process alive) and 1 for an invalid configuration.

@@ -1,0 +1,17 @@
+{
+  "name": "d365-fno-mcp",
+  "owner": {
+    "name": "EGMamo"
+  },
+  "metadata": {
+    "description": "Plugins of the D365 FnO MCP Server repository."
+  },
+  "plugins": [
+    {
+      "name": "d365-fno",
+      "source": "./plugins/d365-fno",
+      "description": "D365 Finance and Operations for GitHub Copilot: the d365-fno tools (through your local gateway), the xpp-developer agent and the X++ skills, so answers use this installation's real names instead of memory.",
+      "version": "0.1.0"
+    }
+  ]
+}

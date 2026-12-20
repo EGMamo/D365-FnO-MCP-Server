@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "d365-fno": {
+      "type": "stdio",
+      "command": "d365-fno-mcp",
+      "args": [
+        "connect"
+      ]
+    }
+  }
+}
