@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { LOCAL_ONLY_TOOL_NAMES } from '../src/gateway/router.js';
 // @ts-expect-error plain ESM script without type declarations
 import { PLUGIN_MCP_SCHEMA, PLUGIN_SCHEMA, expectedFiles, expectedPluginFiles, loadAgents, parseAgentSource, pluginDir, renderClaude, renderCopilot } from '../scripts/build-agents.mjs';
 
@@ -18,6 +19,9 @@ const registeredTools = new Set(
   fs.readdirSync(toolsDir)
     .filter((f) => f.endsWith('.ts'))
     .flatMap((f) => [...fs.readFileSync(path.join(toolsDir, f), 'utf8').matchAll(/server\.registerTool\(\s*'([a-z_]+)'/g)].map((m) => m[1]))
+
+    // The gateway's own tools (local_index_status) are offered when d365-fno is the gateway.
+    .concat(LOCAL_ONLY_TOOL_NAMES)
 );
 const learnTools = new Set(['microsoft_docs_search', 'microsoft_docs_fetch', 'microsoft_code_sample_search']);
 

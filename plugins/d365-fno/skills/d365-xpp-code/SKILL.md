@@ -42,7 +42,7 @@ memory.
   returned them, with the model.
 - Show X++ in code blocks. Prefer extensions, SysOperation for batch jobs, and one `ttsbegin`/`ttscommit` per
   business transaction.
-- Say which parts no tool confirmed. Never present a name the tools did not return as confirmed. On a gateway
-  without the standard index (`local_index_status` says so), standard names cannot be checked: say which ones you
-  used unconfirmed.
+- Say which parts no tool confirmed. Never present a name the tools did not return as confirmed. On a gateway in
+  local mode (no hosted server) and without the standard index, standard names cannot be checked
+  (`local_index_status` shows both): say which ones you used unconfirmed.
 - End with the d365-fno tools you called, on one line.
