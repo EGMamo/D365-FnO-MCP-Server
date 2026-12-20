@@ -62,6 +62,9 @@ export const HELP_TEXT = `d365-fno-mcp-server <command> [options]
 
 Commands:
   serve                     Start the MCP server (default command)
+  connect                   Serve MCP on stdin/stdout and forward to the running gateway, for clients that start
+                            a command instead of calling a URL (the Copilot agent plugin uses it). Finds the
+                            gateway and its token itself; set D365_GATEWAY_URL and D365_GATEWAY_TOKEN to override
   gateway                   Start the local gateway: your custom models are indexed on this machine and, with a
                             hosted server, merged with its standard index (without one it runs in local mode).
                             Listens on 127.0.0.1 only and prints an MCP client entry (the bearer token itself is

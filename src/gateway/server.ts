@@ -10,6 +10,7 @@ import { openLayeredIndex, type LayeredIndex } from './layeredIndex.js';
 import { openLocalIndex } from './localIndex.js';
 import { captureLocalTools } from './localTools.js';
 import { startCustomXrefImport } from './xrefImport.js';
+import { removeGatewayState, writeGatewayState } from './stateFile.js';
 import { allowSourceFileRoot } from '../indexer/sourceFiles.js';
 import { readStandardIndexSource } from '../indexer/standardSdk.js';
 import { openDbReadOnly, type Database } from '../indexer/db.js';
@@ -945,6 +946,29 @@ function printClientEntry(gateway: RunningGateway, env: NodeJS.ProcessEnv): void
 }
 
 /**
+ * Writes the state file `connect` reads (where this gateway listens, which file holds its token) and returns the
+ * function that removes it again. Skipped when the token is not in a file: D365_GATEWAY_TOKEN, or an in-memory index.
+ * A failure to write is logged, not fatal: clients configured by hand still work.
+ */
+function announceGateway(gateway: RunningGateway, env: NodeJS.ProcessEnv): () => void {
+  const tokenFile = gateway.config.tokenFile;
+  if (!tokenFile) return () => {};
+  try {
+    const file = writeGatewayState(
+      { url: gateway.url, tokenFile, pid: process.pid, startedAt: new Date().toISOString(), version: VERSION },
+      env
+    );
+    logger.info('Gateway state written for d365-fno-mcp connect', { file });
+  } catch (error) {
+    logger.warn('Could not write the gateway state file; connect then needs D365_GATEWAY_URL', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return () => {};
+  }
+  return () => removeGatewayState(process.pid, env);
+}
+
+/**
  * Runs the `gateway` command: validates the environment, starts the gateway and keeps it running until
  * SIGINT or SIGTERM. Resolves with the process exit code: 0 once the gateway listens (the listener keeps the
  * process alive), 1 after printing every configuration problem. Other startup failures throw.
@@ -961,6 +985,7 @@ export async function startGateway(env: NodeJS.ProcessEnv = process.env): Promis
     throw error;
   }
   printClientEntry(gateway, env);
+  const forgetState = announceGateway(gateway, env);
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
@@ -972,6 +997,7 @@ export async function startGateway(env: NodeJS.ProcessEnv = process.env): Promis
       process.exit(1);
     }, SHUTDOWN_TIMEOUT_MS);
     deadline.unref();
+    forgetState();
     gateway.stop().then(
       () => process.exit(0),
       (error: unknown) => {
@@ -989,6 +1015,7 @@ export async function startGateway(env: NodeJS.ProcessEnv = process.env): Promis
       error: error instanceof Error ? error.message : String(error),
       stack: error instanceof Error ? error.stack : undefined,
     });
+    forgetState();
     try {
       gateway.localIndex.close();
     } catch {
