@@ -817,20 +817,24 @@ function portInUseError(config: { host: string; port: number }): Error {
   return new Error(`Port ${config.port} on ${config.host} is already in use. Stop the other process or set D365_GATEWAY_PORT.`);
 }
 
-/** Binds `host:port` for a moment and lets go; throws the port-in-use error when another process holds it. */
-async function assertPortFree(host: string, port: number): Promise<void> {
-  const probe = net.createServer();
+/**
+ * Holds `host:port` while the gateway indexes, so a second start fails at once instead of indexing the same files;
+ * returns the function that lets go of it, just before the real listener binds. Throws the port-in-use error when
+ * another process holds the port. A port that cannot be held for another reason is left to the real listener.
+ */
+async function reservePort(host: string, port: number): Promise<() => Promise<void>> {
+  const holder = net.createServer((socket) => socket.destroy());
   try {
     await new Promise<void>((resolve, reject) => {
-      probe.once('error', reject);
-      probe.listen({ host, port, exclusive: true }, resolve);
+      holder.once('error', reject);
+      holder.listen({ host, port, exclusive: true }, resolve);
     });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') throw portInUseError({ host, port });
-    // Anything else (a host that cannot be bound, say) is reported by the real listen below.
-    return;
+    return async () => undefined;
   }
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  let released: Promise<void> | null = null;
+  return () => (released ??= new Promise<void>((resolve) => holder.close(() => resolve())));
 }
 
 export async function launchGateway(config: GatewayConfig): Promise<RunningGateway> {
@@ -864,15 +868,21 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
   }
 
   // A gateway already serving this port (another window's, or Visual Studio's) owns the index too: stop before
-  // indexing, so a second start never writes the index the running gateway is serving from.
-  await assertPortFree(config.host, config.port);
+  // indexing. The port stays held while this one indexes, so two starts at once cannot both write the index.
+  const releasePort = await reservePort(config.host, config.port);
 
   logger.info('Indexing the custom models', { customDir: config.customMetadataDir });
-  const localIndex = await openLocalIndex({
-    customDir: config.customMetadataDir,
-    dbPath: config.localIndexDbPath,
-    ttlMs: config.reindexTtlMs,
-  });
+  let localIndex: LocalIndex;
+  try {
+    localIndex = await openLocalIndex({
+      customDir: config.customMetadataDir,
+      dbPath: config.localIndexDbPath,
+      ttlMs: config.reindexTtlMs,
+    });
+  } catch (error) {
+    await releasePort();
+    throw error;
+  }
   const status = localIndex.status();
   logger.info('Custom model index ready', { objects: status.objects, labels: status.labels });
 
@@ -896,6 +906,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     }
     localIndex.startWatcher();
     runtime = createGatewayRuntime(config, localIndex, captureLocalTools(localIndex.db, localIndex, config.workspace), layered, await loadShippedSkills());
+    await releasePort();
     http = startHttpServer((context) => createGatewayServer(runtime, context), {
       port: config.port,
       host: config.host,
@@ -913,6 +924,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
       allowedHosts: gatewayHostHeaders(config.port),
     });
   } catch (error) {
+    await releasePort();
     standardIndex?.close();
     standardDb?.close();
     localIndex.close();
