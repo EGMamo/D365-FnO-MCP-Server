@@ -41,7 +41,7 @@ async function run(argv: string[]): Promise<CliResult> {
     }
     case 'connect': {
       const { connectCommand } = await import('./cli/connect.js');
-      return { code: await connectCommand(process.env) };
+      return { code: await connectCommand(process.env, 'd365-fno-mcp-server') };
     }
     case 'gateway': {
       // Lazy like `serve`: the gateway pulls in the MCP server, its HTTP transport and the hosted client.

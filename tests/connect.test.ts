@@ -83,9 +83,11 @@ describe('resolveGatewayConnection', () => {
     expect(resolveGatewayConnection({ ...env, D365_GATEWAY_PORT: '4999' }, dir).url).toBe('http://127.0.0.1:4999/mcp');
   });
 
-  it('says how to get a token when there is none', () => {
+  it('says how to get a token when there is none, with the command of the package that runs', () => {
     const dir = tmp('connect-none-');
-    expect(() => resolveGatewayConnection({ D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') }, dir)).toThrow(/d365-fno-mcp gateway/);
+    const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
+    expect(() => resolveGatewayConnection(env, dir)).toThrow(/\(d365-fno-mcp gateway\)/);
+    expect(() => resolveGatewayConnection(env, dir, 'd365-fno-mcp-server')).toThrow(/\(d365-fno-mcp-server gateway\)/);
   });
 });
 
