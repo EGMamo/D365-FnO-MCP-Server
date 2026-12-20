@@ -2,6 +2,9 @@
 # vitest cannot load build-agents.mjs if its shebang line ends in CR. Keep both LF
 # on every platform, including Windows checkouts with core.autocrlf=true.
 agents/** text eol=lf
+# The Copilot plugin and its marketplace entry are generated the same way.
+plugins/** text eol=lf
+.github/plugin/** text eol=lf
 scripts/*.mjs text eol=lf
 # The golden-master snapshots and the fixture model they are built from must not gain CRs on
 # Windows checkouts: method source and the JSON snapshots are compared byte-for-byte.
