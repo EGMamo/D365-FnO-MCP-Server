@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer as createHttpServer } from 'node:http';
-import { createServer as createNetServer, type AddressInfo } from 'node:net';
+import { connect as netConnect, createServer as createNetServer, type AddressInfo } from 'node:net';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { CallToolResult } from '@modelcontextprotocol/client';
@@ -140,6 +140,48 @@ describe('second gateway on a taken port', () => {
       } finally {
         await new Promise<void>((r) => holder.close(() => r()));
       }
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'holds the port while it indexes, so a second start at the same time stops instead of indexing too',
+    async () => {
+      const dir = tmp('connect-race-');
+      const classFile = path.join(dir, 'custom', 'ContosoPkg', 'ContosoModel', 'AxClass', 'ContosoRace.xml');
+      fs.mkdirSync(path.dirname(classFile), { recursive: true });
+      fs.writeFileSync(classFile, axClass('ContosoRace', { probe: 'public void probe()\n{\n}' }));
+      // Enough files that the first start is still indexing when the second one begins.
+      for (let i = 0; i < 400; i++) {
+        fs.writeFileSync(path.join(path.dirname(classFile), `ContosoRace${i}.xml`), axClass(`ContosoRace${i}`, { probe: 'public void probe()\n{\n}' }));
+      }
+      const port = await freePort();
+      const config = () =>
+        loadGatewayConfig({
+          D365_CUSTOM_METADATA_DIR: path.join(dir, 'custom'),
+          D365_LOCAL_INDEX_DB_PATH: path.join(dir, 'state', 'custom_index.db'),
+          D365_INDEX_DB_PATH: path.join(dir, 'unused_main_index.db'),
+          D365_GATEWAY_PORT: String(port),
+        });
+      let firstDone = false;
+      const first = launchGateway(config()).finally(() => (firstDone = true));
+      // Wait until the first start holds the port (it does so before it indexes).
+      const until = Date.now() + 10_000;
+      for (;;) {
+        // Connect, not bind: a bind of our own could take the port from the first start.
+        const taken = await new Promise<boolean>((resolve) => {
+          const socket = netConnect({ host: '127.0.0.1', port });
+          socket.once('connect', () => (socket.destroy(), resolve(true)));
+          socket.once('error', () => (socket.destroy(), resolve(false)));
+        });
+        if (taken || Date.now() > until) break;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      await expect(launchGateway(config())).rejects.toThrow('already in use');
+      // It stopped while the first start was still indexing, not after that one began to listen.
+      expect(firstDone).toBe(false);
+      const running = await first;
+      await running.stop();
     },
     TIMEOUT_MS
   );
