@@ -1,6 +1,7 @@
 import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { ZodError } from 'zod';
+import net from 'node:net';
 import { startHttpServer, type RunningHttpServer, type SessionContext } from '../server/httpTransport.js';
 import { CLIENT_ENTRY_NAME, buildClientEntry, printClientEntry as printSharedClientEntry } from '../utils/clientEntry.js';
 import { logger } from '../utils/logger.js';
@@ -18,6 +19,7 @@ import { openLayeredIndex, type LayeredIndex } from './layeredIndex.js';
 import { openLocalIndex } from './localIndex.js';
 import { captureLocalTools } from './localTools.js';
 import { startCustomXrefImport } from './xrefImport.js';
+import { removeGatewayState, writeGatewayState } from './stateFile.js';
 import { allowSourceFileRoot } from '../indexer/sourceFiles.js';
 import { readStandardIndexSource } from '../indexer/standardSdk.js';
 import { openDbReadOnly, type Database } from '../indexer/db.js';
@@ -811,6 +813,30 @@ async function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
  * instructions when the hosted server is up. Installs no process-level handlers; `startGateway` does
  * that. `config.port` must be the port to bind, not 0, because the Host header allowlist needs it.
  */
+function portInUseError(config: { host: string; port: number }): Error {
+  return new Error(`Port ${config.port} on ${config.host} is already in use. Stop the other process or set D365_GATEWAY_PORT.`);
+}
+
+/**
+ * Holds `host:port` while the gateway indexes, so a second start fails at once instead of indexing the same files;
+ * returns the function that lets go of it, just before the real listener binds. Throws the port-in-use error when
+ * another process holds the port. A port that cannot be held for another reason is left to the real listener.
+ */
+async function reservePort(host: string, port: number): Promise<() => Promise<void>> {
+  const holder = net.createServer((socket) => socket.destroy());
+  try {
+    await new Promise<void>((resolve, reject) => {
+      holder.once('error', reject);
+      holder.listen({ host, port, exclusive: true }, resolve);
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') throw portInUseError({ host, port });
+    return async () => undefined;
+  }
+  let released: Promise<void> | null = null;
+  return () => (released ??= new Promise<void>((resolve) => holder.close(() => resolve())));
+}
+
 export async function launchGateway(config: GatewayConfig): Promise<RunningGateway> {
   const localMode = config.hostedUrl === null;
   logger.info('Starting D365 FnO MCP gateway', {
@@ -841,12 +867,22 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     );
   }
 
+  // A gateway already serving this port (another window's, or Visual Studio's) owns the index too: stop before
+  // indexing. The port stays held while this one indexes, so two starts at once cannot both write the index.
+  const releasePort = await reservePort(config.host, config.port);
+
   logger.info('Indexing the custom models', { customDir: config.customMetadataDir });
-  const localIndex = await openLocalIndex({
-    customDir: config.customMetadataDir,
-    dbPath: config.localIndexDbPath,
-    ttlMs: config.reindexTtlMs,
-  });
+  let localIndex: LocalIndex;
+  try {
+    localIndex = await openLocalIndex({
+      customDir: config.customMetadataDir,
+      dbPath: config.localIndexDbPath,
+      ttlMs: config.reindexTtlMs,
+    });
+  } catch (error) {
+    await releasePort();
+    throw error;
+  }
   const status = localIndex.status();
   logger.info('Custom model index ready', { objects: status.objects, labels: status.labels });
 
@@ -870,6 +906,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
     }
     localIndex.startWatcher();
     runtime = createGatewayRuntime(config, localIndex, captureLocalTools(localIndex.db, localIndex, config.workspace), layered, await loadShippedSkills());
+    await releasePort();
     http = startHttpServer((context) => createGatewayServer(runtime, context), {
       port: config.port,
       host: config.host,
@@ -887,6 +924,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
       allowedHosts: gatewayHostHeaders(config.port),
     });
   } catch (error) {
+    await releasePort();
     standardIndex?.close();
     standardDb?.close();
     localIndex.close();
@@ -927,7 +965,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
   } catch (error) {
     await stop();
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
-      throw new Error(`Port ${config.port} on ${config.host} is already in use. Stop the other process or set D365_GATEWAY_PORT.`);
+      throw portInUseError(config);
     }
     throw error;
   }
@@ -967,6 +1005,29 @@ function printClientEntry(gateway: RunningGateway, env: NodeJS.ProcessEnv): void
 }
 
 /**
+ * Writes the state file `connect` reads (where this gateway listens, which file holds its token) and returns the
+ * function that removes it again. Skipped when the token is not in a file: D365_GATEWAY_TOKEN, or an in-memory index.
+ * A failure to write is logged, not fatal: clients configured by hand still work.
+ */
+function announceGateway(gateway: RunningGateway, env: NodeJS.ProcessEnv): () => void {
+  const tokenFile = gateway.config.tokenFile;
+  if (!tokenFile) return () => {};
+  try {
+    const file = writeGatewayState(
+      { url: gateway.url, tokenFile, pid: process.pid, startedAt: new Date().toISOString(), version: VERSION },
+      env
+    );
+    logger.info('Gateway state written for d365-fno-mcp connect', { file });
+  } catch (error) {
+    logger.warn('Could not write the gateway state file; connect then needs D365_GATEWAY_URL', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return () => {};
+  }
+  return () => removeGatewayState(process.pid, env);
+}
+
+/**
  * Runs the `gateway` command: validates the environment, starts the gateway and keeps it running until
  * SIGINT or SIGTERM. Resolves with the process exit code: 0 once the gateway listens (the listener keeps the
  * process alive), 1 after printing every configuration problem. Other startup failures throw.
@@ -983,6 +1044,7 @@ export async function startGateway(env: NodeJS.ProcessEnv = process.env): Promis
     throw error;
   }
   printClientEntry(gateway, env);
+  const forgetState = announceGateway(gateway, env);
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
@@ -994,6 +1056,7 @@ export async function startGateway(env: NodeJS.ProcessEnv = process.env): Promis
       process.exit(1);
     }, SHUTDOWN_TIMEOUT_MS);
     deadline.unref();
+    forgetState();
     gateway.stop().then(
       () => process.exit(0),
       (error: unknown) => {
@@ -1011,6 +1074,7 @@ export async function startGateway(env: NodeJS.ProcessEnv = process.env): Promis
       error: error instanceof Error ? error.message : String(error),
       stack: error instanceof Error ? error.stack : undefined,
     });
+    forgetState();
     try {
       gateway.localIndex.close();
     } catch {
