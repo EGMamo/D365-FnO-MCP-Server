@@ -28,7 +28,6 @@ import { findQueryPatternsDir, loadQueryPatterns } from '../knowledge/queryPatte
 import { registerSecurityTools } from '../tools/security.js';
 import { registerEntityTools } from '../tools/entities.js';
 import { registerTraceTools } from '../tools/traces.js';
-import { registerReleasePlanTools } from '../tools/releasePlans.js';
 import { registerDocsTools } from '../tools/docs.js';
 import { registerTelemetryTools } from '../tools/telemetry.js';
 import { registerCodeQualityTools } from '../tools/codeQuality.js';
@@ -182,7 +181,6 @@ export async function startServer(): Promise<void> {
         registerTraceTools(server, db);
         registerTelemetryTools(server, db);
         registerCodeQualityTools(server, db);
-        registerReleasePlanTools(server, db);
         registerDocsTools(server, db);
         // Generated files learn where they belong when a custom metadata folder is configured;
         // a hosted server (artifact mode) never adds paths of its own machine.

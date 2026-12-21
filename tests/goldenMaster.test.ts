@@ -25,7 +25,6 @@ import { registerGeneratorTools } from '../src/tools/generators.js';
 import { registerQueryPatternTools } from '../src/tools/queryPatterns.js';
 import { registerTraceTools } from '../src/tools/traces.js';
 import { registerTelemetryTools } from '../src/tools/telemetry.js';
-import { registerReleasePlanTools } from '../src/tools/releasePlans.js';
 import { registerDocsTools } from '../src/tools/docs.js';
 
 // glob walks folders concurrently, so files reach the indexer in a different order on every run and
@@ -221,7 +220,7 @@ const CASES: Record<string, Args[]> = {
   create_sys_operation: [{ baseName: 'GoldCustRecalc', description: 'Recalculate gold customers' }],
   // query patterns (none loaded in this test)
   get_query_patterns: [{ objects: ['GoldCustTable'] }],
-  // traces, telemetry, release plans, docs: nothing imported into the fixture index
+  // traces, telemetry, docs: nothing imported into the fixture index
   list_trace_sessions: [{}],
   find_n_plus_one: [{}],
   find_slow_sql: [{}],
@@ -229,8 +228,6 @@ const CASES: Record<string, Args[]> = {
   search_trace: [{ keyword: 'GoldCustTable' }],
   generate_kql_query: [{ scenario: 'batch-failures', timespan: '1d' }],
   analyze_batch_class: [{ className: 'GoldCustPosting' }],
-  search_release_plans: [{ query: 'customer' }],
-  check_feature_impact: [{ terms: ['customer'] }],
   search_docs: [{ query: 'chain of command' }],
   get_doc_page: [{ pageId: 999 }],
 };
@@ -259,7 +256,6 @@ function collectTools(db: Database): Map<string, Handler> {
   registerTraceTools(server, db);
   registerTelemetryTools(server, db);
   registerCodeQualityTools(server, db);
-  registerReleasePlanTools(server, db);
   registerDocsTools(server, db);
   registerSecurityTools(server, db);
   registerEntityTools(server, db);

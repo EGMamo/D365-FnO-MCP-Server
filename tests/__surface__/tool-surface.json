@@ -34,15 +34,6 @@
         "includeRelationships"
       ]
     },
-    "check_feature_impact": {
-      "input": [
-        "limit",
-        "packages",
-        "planId",
-        "terms",
-        "types"
-      ]
-    },
     "check_xpp_best_practices": {
       "input": [
         "methods",
@@ -461,16 +452,6 @@
         "query*"
       ]
     },
-    "search_release_plans": {
-      "input": [
-        "limit",
-        "planId",
-        "product",
-        "query",
-        "status",
-        "wave"
-      ]
-    },
     "search_symbols": {
       "input": [
         "explain",
@@ -545,7 +526,6 @@
     "analyze_sod_conflicts",
     "apply_table_extension_change",
     "check_entity_odata_readiness",
-    "check_feature_impact",
     "check_xpp_best_practices",
     "convert_security_customizations",
     "create_class_extension",
@@ -603,7 +583,6 @@
     "search_docs",
     "search_labels",
     "search_labels_fts",
-    "search_release_plans",
     "search_symbols",
     "search_trace",
     "verify_xpp_names",

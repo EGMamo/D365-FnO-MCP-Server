@@ -17,7 +17,7 @@ tools to use and writes the answer.
 - Grounding AI answers and generated X++ in the objects that actually exist in the customer's code
   base: tables, classes, forms, entities, EDTs, enums, labels, security, and cross-references.
 - Checks that help developers: entity OData readiness, security paths, segregation-of-duties
-  conflicts, performance analysis of Trace Parser captures, and release-plan impact.
+  conflicts, performance analysis of Trace Parser captures, and the impact of a release on custom code.
 - Previews of generated X++ that developers review before adding them to a project.
 
 It is not meant to make decisions without a human, change production systems, or replace testing,
@@ -30,7 +30,6 @@ code review, or security review.
 | AOT metadata and labels | XML files in PackagesLocalDirectory | Local SQLite index; production candidates are built by the private Azure worker | Source code and definitions. May contain comments or hard-coded values written by developers |
 | XRef usages (optional) | `index-xref` from the DYNAMICSXREFDB database you choose | Same index | Cross-references between objects |
 | Trace Parser captures (optional) | `index-trace` from a Trace Parser `AxTrace` database or a JSON export | Local index only | Method timings, SQL statements, user names, and session details |
-| Release plans (optional) | `index-release-plans` from Microsoft's public release planner feed | Same index | Public Microsoft feature descriptions |
 
 **Trace data is local by default.** The Azure worker must explicitly select which imports belong in
 a production candidate; developer databases are never uploaded.
@@ -46,8 +45,6 @@ to run yourself. The server does not run it. Customer and transaction records ar
 Only these, and only when you configure them:
 
 - The private Azure acquisition worker downloading approved SDK assets and promoting an index.
-- `index-release-plans`, which downloads Microsoft's public release planner feed. It runs only when
-  you run that command.
 - `index-xref` and `index-trace`, which read the SQL Server databases you point them at.
 
 It sends no telemetry and doesn't call any other external service.
@@ -86,7 +83,7 @@ conversation logs under their own policies.
 The index reflects the files at the time it was built. `get_index_staleness` shows when that was.
 Lookups are exact. Some tools are heuristics, and their output says so:
 
-- `check_feature_impact` matches release-plan keywords against object names and packages. It finds
+- The `d365-release-impact` skill matches a feature's words against object names. It finds
   places to review, not confirmed breakages.
 - `analyze_sod_conflicts` checks the duty pairs you give it against the security metadata. It does not
   know which users hold which roles in an environment. Its presets match each side to indexed duties
@@ -113,9 +110,6 @@ using them, to say when something isn't found, and to label generated code as a 
 
 - Metadata only. The server knows the code, not the data or the configuration of an environment.
 - One index at a time, from one PackagesLocalDirectory or published version.
-- Microsoft announced it would stop publishing the public release planner feed after September
-  2026. If the feed is gone, `index-release-plans` fails and the last imported copy stays in the
-  index; `--from-json` still imports a saved feed.
 
 For hosting and key management, see [hosted-deployment.md](hosted-deployment.md) and the
 [security notes](../README.md#security-notes) in the README.

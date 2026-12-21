@@ -42,8 +42,6 @@
     "find_field_access",
     "search_code",
     "get_bp_findings",
-    "search_release_plans",
-    "check_feature_impact",
     "search_docs",
     "get_doc_page",
     "get_security_object",

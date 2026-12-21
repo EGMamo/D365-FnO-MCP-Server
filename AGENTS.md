@@ -11,7 +11,7 @@ Copilot, Gemini, Cursor, and any other LLM-based coding tool.
 
 - Builds an incremental SQLite index from D365 FnO AOT XML.
 - Exposes MCP tools (over **Streamable HTTP**) to query that index.
-- Optionally imports extra datasets (XRef, Trace Parser, BP logs, Microsoft release plans).
+- Optionally imports extra datasets (XRef, Trace Parser, BP logs).
 - Can run in "local" mode (developer-built index) or "hosted" mode (read-only artifact bundle).
 - Can run a local hybrid gateway (`gateway`) in front of a hosted server: it indexes only the
   developer's custom models into a separate local SQLite file and merges that with the hosted

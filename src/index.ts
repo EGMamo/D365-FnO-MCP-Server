@@ -13,6 +13,14 @@ const FULL_LOCAL_INDEX_REMOVED =
   'the standard application comes from a hosted server, whose worker builds the index in Azure, or from the ' +
   'standard local index that index-standard builds from the SDK on this machine.';
 
+/** Commands that were removed, and where their job went. */
+const REMOVED_COMMANDS: Record<string, string> = {
+  'index-release-plans':
+    'index-release-plans was removed, with the release plan tools: Microsoft stopped publishing release plans in September ' +
+    '2026. The d365-release-impact skill reads the current sources and maps features to your code; install-guidance writes ' +
+    'it, and the server serves it to clients that load skills over MCP.',
+};
+
 export interface CliResult {
   code: number;
   /** True when the command owns the process lifecycle (the server keeps running). */
@@ -99,19 +107,6 @@ async function run(argv: string[]): Promise<CliResult> {
           source: flagString(flags, 'source'),
           trace: flagString(flags, 'trace'),
           maxRows: maxRows === undefined ? undefined : Number(maxRows),
-          dbPath: flagString(flags, 'db-path'),
-        }),
-      };
-    }
-    case 'index-release-plans': {
-      const { indexReleasePlansCommand } = await import('./cli/index-release-plans-command.js');
-      const products = flagString(flags, 'products');
-      return {
-        code: await indexReleasePlansCommand({
-          fromJson: flagString(flags, 'from-json'),
-          url: flagString(flags, 'url'),
-          allProducts: flagBool(flags, 'all-products'),
-          products: products?.split(',').map((p) => p.trim()).filter(Boolean),
           dbPath: flagString(flags, 'db-path'),
         }),
       };
@@ -240,6 +235,10 @@ async function run(argv: string[]): Promise<CliResult> {
       };
     }
     default:
+      if (Object.hasOwn(REMOVED_COMMANDS, command)) {
+        console.error(REMOVED_COMMANDS[command]);
+        return { code: 1 };
+      }
       console.error(`Unknown command: ${command}\n`);
       console.error(HELP_TEXT);
       return { code: 1 };

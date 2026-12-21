@@ -304,7 +304,6 @@ At the time of writing the forwarded tools of the hosted server are:
   always forwarded, also with a standard index).
 - Traces, telemetry and batch analysis: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`,
   `get_top_methods`, `search_trace`, `generate_kql_query`, `analyze_batch_class`.
-- Release plans: `search_release_plans`, `check_feature_impact`.
 
 A tool the hosted server adds later is forwarded as well, and so are the hosted resources (the
 knowledge base) and prompts. The gateway offers no resource templates of its own. The write tools
@@ -407,8 +406,8 @@ and nothing is sent upstream for it, which also means a private prefix no longer
   because the label full-text table is not layered).
 
 These keep going to the hosted server: the index tools (`get_index_stats`, `get_index_staleness`,
-`get_usage_snapshot_status`), which describe the hosted index; the trace, telemetry, batch and
-release-plan tools, which the gateway does not implement; and any tool whose hosted arguments differ
+`get_usage_snapshot_status`), which describe the hosted index; the trace, telemetry and batch
+tools, which the gateway does not implement; and any tool whose hosted arguments differ
 from the gateway's (it is listed in `skewedTools`). Local-only, owner-routed and merged tools are
 routed as before. `local_index_status` reports the standard index under `standardIndex` by file name,
 object count, build time and application version, never by path.
@@ -699,7 +698,7 @@ Limits of `allowlist`:
   Form methods owned by a data source or control, and members of an owner name several standard objects
   share (when no type is given), are withheld as well.
 - Option values are words, not names: `find_field_access` with `access: "Write"` is withheld, and so are
-  free-text tools such as `get_task_guidance`, `search_docs`, `search_release_plans`,
+  free-text tools such as `get_task_guidance`, `search_docs`,
   `generate_kql_query`, and `find_message_source` or `search_labels` with ordinary text. This strictness
   is deliberate; relaxing it is a go-live decision, not a default.
 - Argument names (object keys) are not checked, as with the prefix list.

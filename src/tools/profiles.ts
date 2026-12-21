@@ -10,7 +10,7 @@ export type ToolProfile = (typeof TOOL_PROFILES)[number];
 
 /**
  * The core read tools: discovery, typed details, method source, references, labels, entities, security
- * paths, the best-practice check and docs search. Trace, telemetry, release-plan, generator and writer
+ * paths, the best-practice check and docs search. Trace, telemetry, generator and writer
  * tools are left out. get_task_guidance is listed only when the knowledge filter registers it.
  *
  * Every tool named in TOOL_FIRST_GUIDANCE must stay in this list (tests/toolProfile.test.ts).

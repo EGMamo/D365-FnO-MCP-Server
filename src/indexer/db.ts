@@ -5,7 +5,6 @@ import type { ExtensionPoint } from '../xpp/extensionPoints.js';
 import type { LabelRef } from '../xpp/labelRefs.js';
 import { createUsageSchema } from './xrefUsage.js';
 import { createTraceSchema } from './traces.js';
-import { createReleasePlanSchema } from './releasePlans.js';
 import { createDocsSchema } from './docs.js';
 import { createBpSchema } from './bpFindings.js';
 import { searchGlossary } from './glossary.js';
@@ -366,7 +365,6 @@ export function openDb(dbPath: string): Database {
   createLabelFtsTriggers(db);
   createUsageSchema(db);
   createTraceSchema(db);
-  createReleasePlanSchema(db);
   createDocsSchema(db);
   createBpSchema(db);
   createMethodSourceSchema(db);

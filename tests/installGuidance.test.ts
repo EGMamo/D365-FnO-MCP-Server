@@ -50,8 +50,8 @@ const gatewayTools = new Set(['local_index_status']);
 describe('shipped skills', () => {
   const skills = listSkills(root);
 
-  it('ships the two skills', () => {
-    expect(skills).toEqual(['d365-code-lookup', 'd365-xpp-code']);
+  it('ships the skills', () => {
+    expect(skills).toEqual(expect.arrayContaining(['d365-code-lookup', 'd365-release-impact', 'd365-xpp-code']));
   });
 
   it.each(skills)('%s follows the Agent Skills format and names only real tools', (name) => {
@@ -164,7 +164,7 @@ describe('guidanceCommand', () => {
     expect(fs.existsSync(path.join(repo, 'CLAUDE.md'))).toBe(false);
     const second = await run(flags({}));
     expect(second.out).not.toContain('created');
-    expect(second.out.match(/unchanged/g)).toHaveLength(4);
+    expect(second.out.match(/unchanged/g)).toHaveLength(2 + listSkills(root).length);
   });
 
   it('keeps the team text of an existing instruction file and never overwrites a foreign file', async () => {
