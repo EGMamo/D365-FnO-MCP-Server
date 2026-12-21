@@ -49,7 +49,6 @@ beforeEach(() => {
       (entry): entry is [string, string] => typeof entry[1] === 'string' && !/^(D365_|MCP_|DOTENV_)/.test(entry[0])
     )),
     D365_ARTIFACT_STORE_PATH: path.join(root, 'store'),
-    D365_INDEX_DB_PATH: path.join(root, 'active', 'd365_index.db'),
     D365_ENABLE_WRITE_TOOLS: '0',
     MCP_API_KEY: apiKey,
     MCP_PORT: '0',
@@ -77,7 +76,9 @@ async function connect(
 ): Promise<Client> {
   const client = new Client({ name: 'd365-integration-test', version: '1.0.0' }, clientOptions);
   clients.push(client);
-  const env = { ...baseEnv, MCP_TRANSPORT: transport };
+  // Two servers cannot share one active index: Windows refuses to replace the file while the other has it open.
+  const active = path.join(root, `active-${children.length}`, 'd365_index.db');
+  const env = { D365_INDEX_DB_PATH: active, ...baseEnv, MCP_TRANSPORT: transport };
   {
     const child = spawn(process.execPath, [entry, 'serve'], { env, cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
     children.push(child);
