@@ -699,7 +699,7 @@ Limits of `allowlist`:
   Form methods owned by a data source or control, and members of an owner name several standard objects
   share (when no type is given), are withheld as well.
 - Option values are words, not names: `find_field_access` with `access: "Write"` is withheld, and so are
-  free-text tools such as `get_task_guidance`, `search_docs`, `search_release_plans`,
+  free-text tools such as `get_task_guidance`, `search_release_plans`,
   `generate_kql_query`, and `find_message_source` or `search_labels` with ordinary text. This strictness
   is deliberate; relaxing it is a go-live decision, not a default.
 - Argument names (object keys) are not checked, as with the prefix list.

@@ -130,7 +130,7 @@ tools behind. Until each change lands, the tools and commands stay as they are.
 | `index-xref` (`find_usages`) | **Keep (2026-12-17)**: `find_usages` depends on it. Standard references go into the hosted bundle: the worker restores the UDE `DYNAMICSXREFDB.bak` and imports it, and it holds standard code only, never custom code. Custom references stay on the developer machine: the gateway imports the custom slice of the developer's `DynamicsXrefDB` into the custom index (`src/gateway/xrefImport.ts`, exists). The worker step is new and changes the boundary in `docs/hosted-deployment.md` (no SQL Server on the worker today); the standard local index can run the same import later |
 | `index-trace` (trace tools) | **Ship as a skill (2026-12-17)**: the skill runs the existing trace SQL against the developer's own local `AxTrace` database; traces never leave the machine. The five trace tools and `index-trace` leave the server |
 | `index-bp` (`get_bp_findings`) | **Ship as a skill (2026-12-17)**: a script reads the compiler's `Dynamics.AX.<Model>.xppbp.xml` files from the developer's build output. `get_bp_findings` and `index-bp` leave the server |
-| `index-docs` (`search_docs`, `get_doc_page`) | **Remove (2026-12-17)**: Microsoft's public Learn MCP server replaces the crawler and the local copy. `index-docs`, `search_docs`, `get_doc_page` and their tables go |
+| `index-docs` (`search_docs`, `get_doc_page`) | **Remove (2026-12-17)**: Microsoft's public Learn MCP server replaces the crawler and the local copy. `index-docs`, `search_docs`, `get_doc_page` and their tables go. **Done** |
 | `index-release-plans` (release-plan tools) | **Ship as a hybrid skill (2026-12-17)**: the skill reads the release plans on Learn and calls the server's search tools to map a feature to indexed objects and customizations. `index-release-plans`, `search_release_plans` and `check_feature_impact` leave the server |
 
 ### 2.2 `serve` still has a "local server" personality (medium)
@@ -268,7 +268,7 @@ importable function. A rescan after step 1 found no test that imports any of the
 | Decision | Work |
 | --- | --- |
 | 2.1 XRef: keep, standard in the bundle, custom local | Worker: restore `DYNAMICSXREFDB.bak` and run the standard XRef import into the bundle; update `docs/hosted-deployment.md` and the README XRef section. Gateway import of custom references already exists |
-| 2.1 docs: remove | Remove `index-docs`, `search_docs`, `get_doc_page`, `src/tools/docs.ts`, `src/indexer/docs.ts`, their tables, tests and README section; point to the Learn MCP server |
+| 2.1 docs: remove | Remove `index-docs`, `search_docs`, `get_doc_page`, `src/tools/docs.ts`, `src/indexer/docs.ts`, their tables, tests and README section; point to the Learn MCP server. **Done** |
 | 2.1 release plans, BP logs, traces: skills | Build each skill (release plans hybrid with the server's search tools; BP logs from `xppbp.xml`; traces against the local `AxTrace`), then remove its command, tools, tables, tests and README section in the same PR |
 | 2.2: `serve` from a bundle store only | Remove the direct `D365_INDEX_DB_PATH` mode of `serve`, `index-status` (command, `indexStatus.ts`), the `packages-dir` and `db-*` checks in `doctor`, `checkPackagesDir`, `D365_PACKAGES_DIR` in `configLoader` and `.env.example`, `printServeClientEntry`; move the Docker smoke and integration tests to a bundle store fixture |
 | 2.3: keep the standard index file | Nothing removed; the standard local index produces the file |

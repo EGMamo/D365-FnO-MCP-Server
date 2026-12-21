@@ -8,14 +8,14 @@ const names = (tools: { name: string }[]) => tools.map((tool) => tool.name).sort
 
 describe('tool profiles', () => {
   it('registers every tool in the full profile, unchanged', async () => {
-    expect(await listSurface({ profile: 'full' })).toHaveLength(67);
+    expect(await listSurface({ profile: 'full' })).toHaveLength(65);
   });
 
   it('registers only the core read tools in the core profile, even with write tools on', async () => {
     const core = await listSurface({ profile: 'core', writeTools: true });
     expect(names(core)).toEqual([...CORE_TOOL_NAMES].sort());
     expect(core.length).toBeGreaterThanOrEqual(22);
-    expect(core.length).toBeLessThanOrEqual(31);
+    expect(core.length).toBeLessThanOrEqual(29);
     expect(core.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
   });
 
@@ -29,9 +29,9 @@ describe('tool profiles', () => {
     expect(CORE_TOOL_NAMES.filter((name) => !full.has(name))).toEqual([]);
   });
 
-  it('includes the usage and documentation workflow prerequisites', async () => {
+  it('includes the usage workflow prerequisites', async () => {
     const core = names(await listSurface({ profile: 'core' }));
-    expect(core).toEqual(expect.arrayContaining(['find_usages', 'get_usage_snapshot_status', 'search_docs', 'get_doc_page']));
+    expect(core).toEqual(expect.arrayContaining(['find_usages', 'get_usage_snapshot_status']));
   });
 
   it('directs a core caller to no tool that core leaves out', async () => {
