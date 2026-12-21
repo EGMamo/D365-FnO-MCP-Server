@@ -61,7 +61,8 @@ export function flagString(flags: Record<string, string | boolean>, name: string
 export const HELP_TEXT = `d365-fno-mcp-server <command> [options]
 
 Commands:
-  serve                     Start the MCP server (default command)
+  serve                     Start the MCP server (default command) from a bundle store: Azure Blob or a mounted folder
+                            (D365_ARTIFACT_STORE_PATH, D365_ARTIFACT_SOURCE)
   connect                   Serve MCP on stdin/stdout and forward to the running gateway, for clients that start
                             a command instead of calling a URL (the Copilot agent plugin uses it). Finds the
                             gateway and its token itself; set D365_GATEWAY_URL and D365_GATEWAY_TOKEN to override
@@ -143,11 +144,6 @@ Commands:
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   doctor                    Validate environment and report issues (exit 1 on failure)
                             Also checks the gateway settings and the hosted server when D365_HOSTED_MCP_URL is set
-  index-status              Report whether the local index is current for the packages folder
-      --packages-dir <dir>  PackagesLocalDirectory to check (default D365_PACKAGES_DIR)
-      --db-path <path>      Local SQLite index (default D365_INDEX_DB_PATH or ./d365_index.db)
-      --list <n>            Changed files to list (default 20)
-      --json                Print one JSON object on stdout
   digest --file <path>      Validate a draft knowledge base article and add it if it passes
       --slug <slug>          Filename slug override (kebab-case, no number prefix)
       --dry-run              Validate only, do not write the file

@@ -111,8 +111,8 @@ Clients may call the API directly with `X-API-Key`; they then get only the hoste
 ## C. Self-hosted container
 
 The image (`Dockerfile`) runs `serve` read-only on port **8080** as the unprivileged `node` user. It contains no
-index; it refuses to start until it has a validated bundle. The CI `docker` job proves exactly this: an empty store
-exits with `no active validated bundle`.
+index; it stays unready until it has a validated bundle. The CI `docker` job proves both sides: with an empty store
+`/live` answers 200 while `/health` and `/mcp` answer 503, and with a small published store the server becomes ready.
 
 ### C1. Build
 
@@ -164,7 +164,8 @@ Rules that matter in any container platform:
 - Probe `/live` for liveness and `/health` for readiness; allow several minutes for a large bundle (the image's
   `HEALTHCHECK` uses a 300 s start period).
 - Terminate TLS in front of it and set `TRUST_PROXY_HOPS` to the real number of trusted proxies.
-- Keep `D365_ENABLE_WRITE_TOOLS=0` (the image default).
+- Keep `D365_ENABLE_WRITE_TOOLS=0` (the image default) on anything shared: with a mounted store it can be switched
+  on, and then every API key can use the write tools. With `azure-blob` the server refuses to start with it.
 - For managed developer keys instead of fixed ones, set `MCP_KEY_REGISTRY` (see
   [Developer keys](hosted-deployment.md#developer-keys)).
 

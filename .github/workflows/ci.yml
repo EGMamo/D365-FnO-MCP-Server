@@ -68,7 +68,7 @@ jobs:
           # The extension's end-to-end test runs the built Node gateway.
           out extension "$(has '^(vs-extension/|src/|scripts/(bundle-vs-node-gateway|pack-client)\.mjs$|package(-lock)?\.json$|tsconfig[^/]*\.json$)')"
           out infra "$(has '^infra/')"
-          out docker "$(has '^(Dockerfile|\.dockerignore|package(-lock)?\.json|tsconfig(\.build)?\.json)$|^(src|d365-fno-assistant-knowledge)/')"
+          out docker "$(has '^(Dockerfile|\.dockerignore|package(-lock)?\.json|tsconfig(\.build)?\.json)$|^(src|d365-fno-assistant-knowledge|scripts/ci)/')"
           out deps "$(has '^package(-lock)?\.json$')"
 
   build:
@@ -231,9 +231,13 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8081/mcp \
             -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
             -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')" = "503"
+          # A one-class bundle store, written with the image's own indexer, makes the server ready.
+          docker run --rm --entrypoint node -v mcp-smoke:/data -v "$PWD/scripts/ci:/ci:ro" \
+            d365-fno-mcp-server:ci /ci/bundle-store.mjs /data/store
           docker run -d --name mcp -p 8080:8080 \
+            -v mcp-smoke:/data \
             -e MCP_API_KEYS="ci=$KEY" \
-            -e D365_ARTIFACT_STORE_PATH= \
+            -e D365_ARTIFACT_STORE_PATH=/data/store \
             d365-fno-mcp-server:ci
           for _ in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
@@ -267,7 +271,9 @@ jobs:
           docker logs mcp || true
       - name: Cleanup
         if: always()
-        run: docker rm -f mcp-empty mcp || true
+        run: |
+          docker rm -f mcp-empty mcp || true
+          docker volume rm -f mcp-smoke || true
 
   # A1 benchmark (scripts/bench/run.mjs) at CI size. A pull request benchmarks its
   # base commit and itself on the same runner with the same harness, so runner
