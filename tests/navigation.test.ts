@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { META_KEYS, MENUS_VERSION, getMeta, openDb, type Database } from '../src/indexer/db.js';
-import { findInClient } from '../src/indexer/navigation.js';
+import { findInClient, type NavigationMatch, type NavigationResult } from '../src/indexer/navigation.js';
 import { parseAxMenuExtension } from '../src/indexer/parser.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { openLayeredIndex } from '../src/gateway/layeredIndex.js';
@@ -106,7 +106,9 @@ function withStandard<T>(read: (db: Database) => T): T {
   }
 }
 const find = (query: string, options: { language?: string; maxResults?: number } = {}) =>
-  withStandard((db) => findInClient(db, query, { maxResults: 25, ...options }));
+  withStandard((db) => findInClient(db, query, { maxResults: 25, ...options })) as MenuResult;
+/** An answer about menus; answers about forms are in formFields.test.ts. */
+type MenuResult = Omit<NavigationResult, 'matches'> & { matches: NavigationMatch[] };
 const pathsOf = (result: { matches: { paths: { path: string }[] }[] }) => result.matches.flatMap((m) => m.paths.map((p) => p.path));
 
 describe('findInClient', () => {
@@ -198,7 +200,7 @@ describe('find_in_client through the gateway', () => {
   const workspace = (): GatewayWorkspaceConfig => ({
     workspaceDir: '', customMetadataDir: customDir, targetProject: '', targetPackage: '', targetModel: '', targetSolution: '', writableModels: [],
   });
-  const readPayload = (result: { content: { type: string; text?: string }[] }) => JSON.parse(result.content[0].text!) as ReturnType<typeof findInClient>;
+  const readPayload = (result: { content: { type: string; text?: string }[] }) => JSON.parse(result.content[0].text!) as MenuResult;
   let index: LocalIndex;
 
   beforeAll(async () => {

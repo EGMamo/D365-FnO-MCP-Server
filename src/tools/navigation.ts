@@ -10,12 +10,13 @@ export function registerNavigationTools(server: McpServer, db: Database) {
     'find_in_client',
     {
       description:
-        'Where something is in the D365 client: the menu paths (Module > Submenu > Entry) to a form, report, class, menu item or menu, ' +
-        'by AOT name or by the text on screen, including entries custom menu extensions add. For which roles can open it use find_security_path.',
+        'Where something is in the D365 client: menu paths (Module > Submenu > Entry) to a form, report, class or menu item, ' +
+        'the forms, tabs and groups that show a table field, and the buttons that open a form; by AOT name or text on screen, ' +
+        'custom extensions included. For which roles can open it use find_security_path.',
       inputSchema: z.object({
-        query: z.string().trim().min(1).max(200).describe('AOT name (VendTable) or menu text (All vendors).'),
+        query: z.string().trim().min(1).max(200).describe('AOT name (VendTable), field (VendTable.PaymTermId) or text on screen (Terms of payment).'),
         language: z.string().optional().describe('Label language, default en-US.'),
-        maxResults: z.number().int().min(1).max(200).default(25).describe('Cap on matches, and on paths per match.'),
+        maxResults: z.number().int().min(1).max(200).default(25).describe('Cap on matches, and on paths or forms per match.'),
       }),
       annotations: READ_ONLY_TOOL,
     },
