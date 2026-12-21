@@ -100,25 +100,35 @@ class MenuGraph {
   private readonly labels = new Map<string, string>();
 
   constructor(private readonly db: Database, private readonly language: string | undefined) {
-    const properties = prepareCached(
-      db,
-      `SELECT o.name AS menu, p.key, p.value FROM ax_objects o LEFT JOIN ax_properties p ON p.object_id = o.id WHERE o.type = 'Menu'`
-    ).all() as { menu: string; key: string | null; value: string | null }[];
-    for (const row of properties) {
-      const menu = this.menu(row.menu);
-      menu.name = row.menu;
+    // One table per statement, joined here: over the gateway's layered views (standard and custom rows as one) SQLite
+    // answers a join by reading a whole view, once per call.
+    const owners = new Map<number, { name: string; type: string; model: string }>();
+    const objects = prepareCached(db, `SELECT id, name, type, model FROM ax_objects WHERE type IN ('Menu', 'MenuExtension')`).all() as {
+      id: number;
+      name: string;
+      type: string;
+      model: string;
+    }[];
+    const readProperties = prepareCached(db, `SELECT key, value FROM ax_properties WHERE object_id = ?`);
+    for (const object of objects) {
+      owners.set(object.id, object);
+      if (object.type !== 'Menu') continue;
+      const menu = this.menu(object.name);
+      menu.name = object.name;
       menu.indexed = true;
-      const value = row.value ?? '';
-      if (row.key === 'label') menu.labelId = value;
-      else if (row.key === 'configurationKey' || row.key === 'featureClass' || row.key === 'countryRegionCodes') menu[row.key] = value;
+      for (const row of readProperties.all(object.id) as { key: string; value: string | null }[]) {
+        const value = row.value ?? '';
+        if (row.key === 'label') menu.labelId = value;
+        else if (row.key === 'configurationKey' || row.key === 'featureClass' || row.key === 'countryRegionCodes') menu[row.key] = value;
+      }
     }
-    const rows = prepareCached(
-      db,
-      `SELECT o.name AS owner, o.type AS owner_type, o.model, e.name, e.kind, e.parent_name, e.label_id, e.target_type, e.target_name,
-              e.configuration_key, e.feature_class, e.country_region_codes, e.hidden
-       FROM ax_menu_elements e JOIN ax_objects o ON o.id = e.object_id
-       ORDER BY o.type, o.name, e.id`
-    ).all() as unknown as EntryRow[];
+    const rows = (prepareCached(db, `SELECT * FROM ax_menu_elements`).all() as unknown as (Omit<EntryRow, 'owner' | 'owner_type' | 'model'> & { id: number; object_id: number })[])
+      .flatMap((row) => {
+        const owner = owners.get(row.object_id);
+        return owner ? [{ ...row, owner: owner.name, owner_type: owner.type, model: owner.model }] : [];
+      })
+      // The menu itself before its extensions, then file order, whatever order the rows were written in.
+      .sort((x, y) => (x.owner_type === y.owner_type ? (x.owner === y.owner ? x.id - y.id : x.owner < y.owner ? -1 : 1) : x.owner_type < y.owner_type ? -1 : 1));
     // Changes come after every addition: an extension may change an entry another extension adds.
     for (const row of rows) if (row.kind !== 'change') this.add(row);
     for (const row of rows) if (row.kind === 'change') this.change(row);
@@ -194,11 +204,12 @@ class MenuGraph {
   }
 
   private itemLabel(type: string, name: string): string {
-    const row = prepareCached(
-      this.db,
-      `SELECT p.value FROM ax_objects o JOIN ax_properties p ON p.object_id = o.id AND p.key = 'label'
-       WHERE o.type = ? AND o.name = ? COLLATE NOCASE`
-    ).get(type, name) as { value: string | null } | undefined;
+    // The object first, then its label by object id: see the constructor on joins.
+    const item = prepareCached(this.db, `SELECT id FROM ax_objects WHERE type = ? AND name = ? COLLATE NOCASE`).get(type, name) as { id: number } | undefined;
+    if (!item) return '';
+    const row = prepareCached(this.db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'label'`).get(item.id) as
+      | { value: string | null }
+      | undefined;
     return row?.value ?? '';
   }
 
