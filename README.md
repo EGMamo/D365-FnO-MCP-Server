@@ -749,8 +749,8 @@ Metadata:
 Labels:
 `resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`, `find_message_source`
 
-Navigation (menus and menu extensions are indexed, custom ones included):
-`find_in_client` (the menu paths to a form, report, class, menu item or menu, by AOT name or by the text on screen, with the configuration keys, features and countries each path depends on)
+Navigation (menus, form designs and their extensions are indexed, custom ones included):
+`find_in_client` (the menu paths to a form, report, class, menu item or menu; the forms, tabs and groups that show a table field such as `VendTable.PaymTermId`; and the buttons that open a form. By AOT name or by the text on screen, with the configuration keys, features and countries each path depends on)
 
 Security (roles, duties, privileges and menu items are indexed, including role/duty extensions):
 `get_security_object` (role/duty/privilege, optionally flattened with sub-roles and extensions), `find_security_path` (which roles, duties and privileges reach a form, class, report, menu item or data entity), `analyze_sod_conflicts` (report roles holding both duties of a segregation-of-duties rule: your own duty pairs, and/or 10 built-in Finance and Operations presets resolved against the indexed duties by name and label), `diff_roles` (compare two roles' effective duties and privileges)

@@ -4,6 +4,13 @@ import { FORM_PART, type AxLayoutElement } from './parser.js';
 
 /** Bounds a walk up a chain of tables or EDTs; real ones are at most 6 long. */
 const MAX_CHAIN = 20;
+/** Controls one text search looks at: a caption such as Name is on thousands of forms, and a list of them helps nobody. */
+export const MAX_HITS = 5000;
+/**
+ * The values of a JSON list. For `column = ?` beside the `column <> ''` that a partial index asks for, SQLite puts the
+ * parameter into both, no longer sees that the index applies, and over the gateway's layered views reads whole tables.
+ */
+const LISTED = 'SELECT value FROM json_each(?)';
 /** Shown to nobody: the bar the action pane tabs sit on. */
 const UNSEEN_TYPES = new Set(['ActionPane']);
 
@@ -351,19 +358,19 @@ export class FormFields {
     const references = [...new Set([...ids.flatMap(labelReferences), text, text.charAt(0).toUpperCase() + text.slice(1)])];
     const hits = new Map<string, ControlHit>();
     const add = (hit: ControlHit | null): void => {
-      if (hit) hits.set(`${lower(hit.form)}|${lower(hit.control)}`, hit);
+      if (hit && hits.size < MAX_HITS) hits.set(`${lower(hit.form)}|${lower(hit.control)}`, hit);
     };
-
-    const own = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE caption_id = ? AND caption_id <> ''`);
-    for (const reference of references) for (const row of own.all(reference) as unknown as LayoutRow[]) add(this.hit(row));
 
     const wanted = lower(text);
     for (const field of this.fieldNamesLabelled(references)) {
+      if (hits.size >= MAX_HITS) break;
       for (const [table, controls] of this.boundTo(field)) {
         if (lower(this.captions.field(table, field)) !== wanted) continue;
         for (const hit of controls) if (!hit.captionId) add(hit);
       }
     }
+    const own = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE caption_id IN (${LISTED}) AND caption_id <> '' LIMIT ?`);
+    for (const row of own.all(JSON.stringify(references), MAX_HITS) as unknown as LayoutRow[]) add(this.hit(row));
     // A group bound to a field group of the table shows that group's label.
     const grouped = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE data_group = ? COLLATE NOCASE AND data_group <> ''`);
     for (const group of this.groupNamesLabelled(references)) {
@@ -391,12 +398,12 @@ export class FormFields {
     };
     const edts: string[] = [];
     const enums: string[] = [];
-    const fields = prepareCached(db, `SELECT name FROM ax_fields WHERE label_id = ? AND label_id <> ''`);
+    const fields = prepareCached(db, `SELECT DISTINCT name FROM ax_fields WHERE label_id IN (${LISTED}) AND label_id <> ''`);
+    for (const row of fields.all(JSON.stringify(references)) as { name: string }[]) add(row.name);
     const labelled = prepareCached(db, `SELECT object_id FROM ax_properties WHERE key = 'label' AND value = ?`);
     const sources = prepareCached(db, `SELECT object_id, kind, name FROM ax_caption_sources WHERE value = ? COLLATE NOCASE`);
     type Source = { object_id: number; kind: string; name: string };
     for (const reference of references) {
-      for (const row of fields.all(reference) as { name: string }[]) add(row.name);
       for (const row of sources.all(reference) as Source[]) if (row.kind === 'field') add(row.name);
       for (const row of labelled.all(reference) as { object_id: number }[]) {
         const owner = this.owner(row.object_id);
