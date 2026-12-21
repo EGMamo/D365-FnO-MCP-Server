@@ -131,7 +131,7 @@ tools behind. Until each change lands, the tools and commands stay as they are.
 | `index-trace` (trace tools) | **Ship as a skill (2026-12-17)**: the skill runs the existing trace SQL against the developer's own local `AxTrace` database; traces never leave the machine. The five trace tools and `index-trace` leave the server |
 | `index-bp` (`get_bp_findings`) | **Ship as a skill (2026-12-17)**: a script reads the compiler's `Dynamics.AX.<Model>.xppbp.xml` files from the developer's build output. `get_bp_findings` and `index-bp` leave the server |
 | `index-docs` (`search_docs`, `get_doc_page`) | **Remove (2026-12-17)**: Microsoft's public Learn MCP server replaces the crawler and the local copy. `index-docs`, `search_docs`, `get_doc_page` and their tables go |
-| `index-release-plans` (release-plan tools) | **Ship as a hybrid skill (2026-12-17)**: the skill reads the release plans on Learn and calls the server's search tools to map a feature to indexed objects and customizations. `index-release-plans`, `search_release_plans` and `check_feature_impact` leave the server |
+| `index-release-plans` (release-plan tools) | **Ship as a hybrid skill (2026-12-17)**: the skill reads the release plans on Learn and calls the server's search tools to map a feature to indexed objects and customizations. `index-release-plans`, `search_release_plans` and `check_feature_impact` leave the server. **Done**: `agents/skills/d365-release-impact`. Microsoft stopped publishing release plans on Learn in September 2026, so the skill reads the What's new and deprecation pages on Learn and the public roadmap instead |
 
 ### 2.2 `serve` still has a "local server" personality (medium)
 

@@ -16,7 +16,6 @@ import { registerLabelsTools } from '../../src/tools/labels.js';
 import { registerMetadataTools } from '../../src/tools/metadata.js';
 import { registerTaskGuidanceTool } from '../../src/tools/knowledge.js';
 import { registerWithToolProfile, type ToolProfile } from '../../src/tools/profiles.js';
-import { registerReleasePlanTools } from '../../src/tools/releasePlans.js';
 import { registerSecurityTools } from '../../src/tools/security.js';
 import { registerSemanticTools } from '../../src/tools/semantic.js';
 import { registerQueryPatternTools } from '../../src/tools/queryPatterns.js';
@@ -53,7 +52,6 @@ export async function listSurface({ profile = 'full', writeTools = true, knowled
         registerTraceTools(server, db);
         registerTelemetryTools(server, db);
         registerCodeQualityTools(server, db);
-        registerReleasePlanTools(server, db);
         registerDocsTools(server, db);
         registerWithFileTargets(server, {
           customMetadataDir: '',

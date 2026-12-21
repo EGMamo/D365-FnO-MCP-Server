@@ -136,6 +136,14 @@ describe('CLI', () => {
     expect(res.stdout).toContain('[PASS] api-keys: 2 API key(s) configured: alice, bob');
   }, 120_000);
 
+  it('index-release-plans says that it was removed and names the skill', async () => {
+    const res = await runCli(['index-release-plans', '--all-products'], baseEnv, workDir);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('index-release-plans was removed');
+    expect(res.stderr).toContain('d365-release-impact');
+    expect(res.stderr).not.toContain('Unknown command');
+  });
+
   it('index refuses: full local indexes are no longer supported', async () => {
     const untouched = path.join(workDir, 'never-built.db');
     const res = await runCli(['index', '--force'], { ...baseEnv, D365_INDEX_DB_PATH: untouched }, workDir);
