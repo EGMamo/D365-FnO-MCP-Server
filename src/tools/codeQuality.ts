@@ -3,7 +3,6 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
-import { bpSnapshotStatus, queryBpFindings } from '../indexer/bpFindings.js';
 import {
   BP_ATTRIBUTION, BP_RULES, checkXppMethods, extensionTarget, OPT_IN_RULES, severityAtLeast, type BpFinding, type BpSeverity,
 } from '../xpp/bestPractices.js';
@@ -196,13 +195,6 @@ export async function checkBestPractices(db: Database, args: BestPracticeArgs): 
     notes,
     attribution: BP_ATTRIBUTION,
   };
-  if (target.name) {
-    const status = bpSnapshotStatus(db);
-    if (status.status === 'imported') {
-      const n = queryBpFindings(db, { element: String(target.name), limit: 1 }).total;
-      result.compilerBestPractice = { importedFindings: n, importedAt: status.importedAt, hint: n ? 'Use get_bp_findings for the compiler diagnostics of this element.' : undefined };
-    }
-  }
   return ok(jsonText(result));
 }
 
@@ -631,7 +623,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
     {
       description: 'Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. ' +
         '17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). ' +
-        'Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.',
+        'Reports rule, severity, method and line. Heuristic, runs now on the code; to read the code itself use get_method_source.',
       inputSchema: z.object({
         objectName: z.string().min(1).optional().describe('Indexed element name.'),
         objectType: z.enum(CODE_TYPES).optional().describe(`Element type (default: first match of ${CODE_TYPES.join(', ')}). A wrong type falls back to the type the element has.`),
@@ -738,27 +730,5 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
       annotations: READ_ONLY_TOOL,
     },
     async (args) => searchCode(db, args)
-  );
-
-  server.registerTool(
-    'get_bp_findings',
-    {
-      description: 'Compiler best-practice findings imported with `index-bp` from xppbp XML logs (Visual Studio BP build or d365fo.tools Invoke-D365BestPractice); empty when none were imported. ' +
-        'Filter by element, type, rule moniker, severity or model; returns counts by severity, rule and element plus the findings. To check code now use check_xpp_best_practices.',
-      inputSchema: z.object({
-        element: z.string().optional().describe('Element name, e.g. CustTable.'),
-        elementType: z.string().optional().describe('Element type, e.g. Table, Class, Form.'),
-        moniker: z.string().optional().describe('Rule moniker (substring match), e.g. BPErrorLabelIsText.'),
-        severity: z.string().optional().describe('Error, Warning or Info.'),
-        model: z.string().optional(),
-        limit: z.number().int().min(1).max(500).optional(),
-      }),
-      annotations: READ_ONLY_TOOL,
-    },
-    async (args) => {
-      const status = bpSnapshotStatus(db);
-      if (status.status !== 'imported') return ok(jsonText({ status }));
-      return ok(jsonText({ status, ...queryBpFindings(db, args) }));
-    }
   );
 }

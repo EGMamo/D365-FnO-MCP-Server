@@ -13,6 +13,13 @@ const FULL_LOCAL_INDEX_REMOVED =
   'the standard application comes from a hosted server, whose worker builds the index in Azure, or from the ' +
   'standard local index that index-standard builds from the SDK on this machine.';
 
+/** Commands that were removed, and where their job went. */
+const REMOVED_COMMANDS: Record<string, string> = {
+  'index-bp':
+    'index-bp was removed, with get_bp_findings. The d365-bp-findings skill reads the Dynamics.AX.<Model>.xppbp.xml logs ' +
+    'of your build directly; install-guidance writes it, and the server serves it to clients that load skills over MCP.',
+};
+
 export interface CliResult {
   code: number;
   /** True when the command owns the process lifecycle (the server keeps running). */
@@ -153,17 +160,6 @@ async function run(argv: string[]): Promise<CliResult> {
         }),
       };
     }
-    case 'index-bp': {
-      const { indexBpCommand } = await import('./cli/index-bp-command.js');
-      return {
-        code: await indexBpCommand({
-          files: positionals,
-          model: flagString(flags, 'model'),
-          dbPath: flagString(flags, 'db-path'),
-          allowEmpty: flagBool(flags, 'allow-empty'),
-        }),
-      };
-    }
     case 'doctor': {
       const { doctorCommand } = await import('./cli/doctor.js');
       return { code: await doctorCommand(process.env, { bin: 'd365-fno-mcp-server', edition: 'operator' }) };
@@ -240,6 +236,10 @@ async function run(argv: string[]): Promise<CliResult> {
       };
     }
     default:
+      if (Object.hasOwn(REMOVED_COMMANDS, command)) {
+        console.error(REMOVED_COMMANDS[command]);
+        return { code: 1 };
+      }
       console.error(`Unknown command: ${command}\n`);
       console.error(HELP_TEXT);
       return { code: 1 };

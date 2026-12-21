@@ -299,7 +299,6 @@ At the time of writing the forwarded tools of the hosted server are:
 - Entities and generators: `check_entity_odata_readiness`, `create_data_entity`,
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
-- Code quality: `get_bp_findings`.
 - Semantic layer: `resolve_business_term`, `get_query_patterns` (the recipes ship with the server, so it is
   always forwarded, also with a standard index).
 - Traces, telemetry and batch analysis: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`,
@@ -402,7 +401,6 @@ and nothing is sent upstream for it, which also means a private prefix no longer
 - Entities and generators: `check_entity_odata_readiness`, `create_data_entity`,
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
-- Code quality: `get_bp_findings` (findings are those imported into the standard index).
 - Semantic layer: `resolve_business_term` (custom labels are matched only when no standard label matches,
   because the label full-text table is not layered).
 
@@ -755,7 +753,7 @@ and `workspace_build_project` builds the project and returns the compiler's erro
   reported as not found.
 - **Forwarded tools do not see custom objects** unless a [standard index](#standard-index) is set.
   This covers the security analysis tools (`find_security_path`, `analyze_sod_conflicts`,
-  `diff_roles`), `check_entity_odata_readiness`, `get_bp_findings` and the other forwarded tools.
+  `diff_roles`), `check_entity_odata_readiness` and the other forwarded tools.
   `analyze_batch_class` and the trace tools stay hosted-only either way. `get_security_object` is
   owner-routed and works for custom roles, duties and privileges.
 - **The standard index can be older than the hosted one.** Locally run tools see the application

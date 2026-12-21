@@ -76,8 +76,8 @@ if (!skipNode) {
 }
 
 // The bundled gateway must still find its skills (it would otherwise serve none).
-for (const skill of ['d365-xpp-code', 'd365-code-lookup']) {
-  if (!fs.existsSync(path.join(app, 'agents', 'skills', skill, 'SKILL.md'))) throw new Error(`The bundle lost agents/skills/${skill}/SKILL.md.`);
+for (const file of fs.readdirSync(path.join(root, 'agents', 'skills'), { recursive: true })) {
+  if (!fs.existsSync(path.join(app, 'agents', 'skills', String(file)))) throw new Error(`The bundle lost agents/skills/${file}.`);
 }
 
 const files = fs.readdirSync(out, { recursive: true }).filter((file) => fs.statSync(path.join(out, String(file))).isFile());

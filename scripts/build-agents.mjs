@@ -172,8 +172,9 @@ export async function expectedPluginFiles(agents = loadAgents()) {
     },
   }));
   for (const name of fs.readdirSync(skillsDir).sort()) {
-    const skill = path.join(skillsDir, name, 'SKILL.md');
-    if (fs.existsSync(skill)) files.set(path.join(pluginDir, 'skills', name, 'SKILL.md'), fs.readFileSync(skill, 'utf8'));
+    const skill = path.join(skillsDir, name);
+    if (!fs.existsSync(path.join(skill, 'SKILL.md'))) continue;
+    for (const file of listFiles(skill)) files.set(path.join(pluginDir, 'skills', name, path.relative(skill, file)), fs.readFileSync(file, 'utf8'));
   }
   for (const agent of agents.filter((a) => PLUGIN_AGENTS.includes(a.name))) {
     files.set(path.join(pluginDir, 'com.github.copilot', 'agents', `${agent.name}.agent.md`), renderPluginAgent(agent));
