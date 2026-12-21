@@ -27,7 +27,6 @@ import { registerQueryPatternTools } from '../tools/queryPatterns.js';
 import { findQueryPatternsDir, loadQueryPatterns } from '../knowledge/queryPatterns.js';
 import { registerSecurityTools } from '../tools/security.js';
 import { registerEntityTools } from '../tools/entities.js';
-import { registerTraceTools } from '../tools/traces.js';
 import { registerReleasePlanTools } from '../tools/releasePlans.js';
 import { registerDocsTools } from '../tools/docs.js';
 import { registerTelemetryTools } from '../tools/telemetry.js';
@@ -179,7 +178,6 @@ export async function startServer(): Promise<void> {
         registerLabelsTools(server, db);
         registerSemanticTools(server, db);
         registerQueryPatternTools(server, db, queryPatterns);
-        registerTraceTools(server, db);
         registerTelemetryTools(server, db);
         registerCodeQualityTools(server, db);
         registerReleasePlanTools(server, db);

@@ -6,7 +6,7 @@ tools and the Microsoft Learn MCP server:
 | Agent | Use it for | Can edit files |
 | --- | --- | --- |
 | `xpp-developer` | Questions about the code base; drafting CoC, table/class extensions, SysOperation jobs, data entities; best-practice and field-access checks | Yes, after you agree |
-| `performance-reviewer` | Analyzing Trace Parser captures imported with `index-trace` | No |
+| `performance-reviewer` | Analyzing Trace Parser captures, read from your own machine by the `d365-trace-analysis` skill | No |
 | `security-reviewer` | Roles, duties, privileges, access paths, segregation of duties, least-privilege drafts, converting Security configuration exports to AOT | No |
 | `release-planner` | Release-wave features imported with `index-release-plans` and the customizations to retest | No |
 
@@ -94,8 +94,7 @@ solution, same shape.
 }
 ```
 
-The agents work the same way against a local or [hosted server](hosted-deployment.md#client-connection),
-but trace data is never on a hosted server.
+The agents work the same way against a local or [hosted server](hosted-deployment.md#client-connection).
 
 ### Option: the hybrid gateway
 
@@ -126,8 +125,7 @@ the VS Code and Visual Studio form when it starts, and [the gateway guide](hybri
 shows all four. The token is in `.d365/gateway-token` beside the local index unless you set
 `D365_GATEWAY_TOKEN`. Keep one `d365-fno` entry in a client at a time.
 
-The gateway indexes no trace data: the trace tools are forwarded to the hosted server, so trace
-analysis is as limited as it is against any hosted server. Custom names that an agent puts into
+Custom names that an agent puts into
 tool arguments can reach the hosted server; read the gateway's
 [privacy section](hybrid-gateway.md#privacy) and consider `D365_GATEWAY_PRIVATE_PREFIXES`.
 
@@ -154,7 +152,8 @@ d365-fno-mcp install-guidance --no-skills     # everything but the skills (your 
 | --- | --- | --- | --- |
 | Always-on instructions: call the d365-fno tools first, which tool answers what | a block in `.github/copilot-instructions.md` | a block in `CLAUDE.md` | `~/.copilot/copilot-instructions.md`, `~/.claude/CLAUDE.md` |
 | The `xpp-developer` agent | `.github/agents/xpp-developer.agent.md` | `.claude/agents/xpp-developer.md` | `~/.copilot/agents`, `~/.github/agents` (Visual Studio), `~/.claude/agents` |
-| Skills `d365-xpp-code` (writing X++ for a business process) and `d365-code-lookup` (questions about existing code) | `.github/skills/<name>/SKILL.md` | `.claude/skills/<name>/SKILL.md` | `~/.copilot/skills`, `~/.claude/skills` |
+| Skills `d365-xpp-code` (writing X++ for a business process) and `d365-code-lookup` (questions about existing code) | `.github/skills/<name>/` | `.claude/skills/<name>/` | `~/.copilot/skills`, `~/.claude/skills` |
+| Skill `d365-trace-analysis` (slow code from a Trace Parser database, read by a PowerShell script) | same | same | same |
 
 In an instruction file that already exists it adds or replaces only its own block between the
 `BEGIN/END d365-fno-mcp guidance` markers. It never replaces or removes a file it did not write unless you pass
@@ -171,7 +170,7 @@ when it has no d365-fno tools instead of answering from memory.
 
 ### Skills from the server
 
-The server and the gateway also serve the two skills over MCP, through the
+The server and the gateway also serve the skills over MCP, through the
 [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`). A
 client that loads skills from servers gets them by connecting, always the copy that matches the server it talks to,
 with nothing installed. The gateway serves its own copy, in hosted and in local mode. Support differs by client (as of
@@ -235,7 +234,7 @@ doesn't have. Source front matter:
 ---
 name: my-agent                # lowercase-hyphenated; also the file name
 description: One sentence.    # no double quotes
-file-tools: read, search      # read, search, edit
+file-tools: read, search      # read, search, edit, run (a terminal, for a skill's script)
 d365-tools: search_symbols, get_table_schema
 learn-tools: microsoft_docs_search
 ---
