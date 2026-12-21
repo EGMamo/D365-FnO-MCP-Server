@@ -362,10 +362,26 @@ const fieldAccess: MergeFn = async (args, ctx, raw) => {
 
 const inClientArgs = z.object({ query: z.string(), language: z.string().optional(), maxResults: z.number().int().min(1).default(25) });
 
+/** A control on a form: where a field is shown, or a button that opens a form. */
+const controlSchema = z.looseObject({ form: z.string().optional(), control: z.string(), source: z.string().optional() });
+
 /** A find_in_client answer, narrowed to what the merge touches; everything else in a row is passed through. */
 const inClientSchema = z.looseObject({
   matchedBy: z.enum(['name', 'text']).nullable(),
-  matches: z.array(z.looseObject({ type: z.string(), name: z.string(), paths: z.array(z.looseObject({ elements: z.array(z.string()), source: z.string().optional() })), pathCount: z.number(), source: z.string().optional() })),
+  matches: z.array(
+    z.looseObject({
+      type: z.string(),
+      name: z.string(),
+      source: z.string().optional(),
+      // A menu item, report, class or menu.
+      paths: z.array(z.looseObject({ elements: z.array(z.string()), source: z.string().optional() })).optional(),
+      pathCount: z.number().optional(),
+      openedFrom: z.array(controlSchema).optional(),
+      // A field, or a control found by its caption.
+      forms: z.array(z.looseObject({ form: z.string(), shownAt: z.array(controlSchema), source: z.string().optional() })).optional(),
+      formCount: z.number().optional(),
+    })
+  ),
   matchCount: z.number(),
   notes: z.array(z.string()),
 });
@@ -375,8 +391,18 @@ type InClientMatch = InClient['matches'][number];
 /** Hosted menu items looked up again in the custom menu extensions; a local read each, but a text search can return many. */
 const MAX_ITEM_LOOKUPS = 50;
 
+const controlKey = (row: { form?: string; control: string }): string => `${row.form ?? ''}|${row.control}`;
+
+/** The rows held, then the ones of `more` with a new key (in any casing); undefined when neither side has the list. */
+function joinRows<T>(held: readonly T[] | undefined, more: readonly T[] | undefined, id: (row: T) => string): T[] | undefined {
+  if (!held && !more) return undefined;
+  const known = new Set((held ?? []).map((row) => id(row).toLowerCase()));
+  return [...(held ?? []), ...(more ?? []).filter((row) => !known.has(id(row).toLowerCase()))];
+}
+
 /**
- * find_in_client without a standard index on this machine: the hosted paths, plus the ones custom menu extensions add.
+ * find_in_client without a standard index on this machine: the hosted answer, plus what custom extensions of menus and
+ * forms add.
  * Custom entries under a standard menu start at that menu's AOT name, because the custom index does not hold the menu
  * and nothing read from it may be sent upstream to ask. The hosted server resolves a standard form to its menu items,
  * so each of those is looked up locally as well: a custom menu may list a standard item.
@@ -396,16 +422,32 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   const merged = new Map<string, InClientMatch>();
   const add = (matches: readonly InClientMatch[], source: ResultSource): void => {
     for (const match of matches) {
-      const paths = match.paths.map((path) => ({ ...path, source }));
+      const from = <T extends object>(rows: readonly T[] | undefined): (T & { source: ResultSource })[] | undefined => rows?.map((row) => ({ ...row, source }));
+      const tagged: InClientMatch = {
+        ...match,
+        ...(match.paths ? { paths: from(match.paths) } : {}),
+        ...(match.openedFrom ? { openedFrom: from(match.openedFrom) } : {}),
+        ...(match.forms ? { forms: from(match.forms)?.map((form) => ({ ...form, shownAt: from(form.shownAt) ?? [] })) } : {}),
+        source,
+      };
       const held = merged.get(keyOfMatch(match));
       if (!held) {
-        merged.set(keyOfMatch(match), { ...match, paths, source });
+        merged.set(keyOfMatch(match), tagged);
         continue;
       }
-      const known = new Set(held.paths.map((path) => path.elements.join('/').toLowerCase()));
-      const fresh = paths.filter((path) => !known.has(path.elements.join('/').toLowerCase()));
-      held.paths.push(...fresh);
-      held.pathCount += fresh.length;
+      const paths = joinRows(held.paths, tagged.paths, (path) => path.elements.join('/'));
+      if (paths) Object.assign(held, { paths, pathCount: (held.pathCount ?? 0) + paths.length - (held.paths?.length ?? 0) });
+      const openedFrom = joinRows(held.openedFrom, tagged.openedFrom, controlKey);
+      if (openedFrom) held.openedFrom = openedFrom;
+      const forms = joinRows(held.forms, tagged.forms, (form) => form.form);
+      if (forms) {
+        Object.assign(held, { formCount: (held.formCount ?? 0) + forms.length - (held.forms?.length ?? 0) });
+        // A custom extension of a standard form: its controls join the ones the hosted server found there.
+        held.forms = forms.map((form) => {
+          const added = tagged.forms?.find((row) => row.form.toLowerCase() === form.form.toLowerCase());
+          return added && added !== form ? { ...form, shownAt: joinRows(form.shownAt, added.shownAt, controlKey) ?? [] } : form;
+        });
+      }
     }
   };
   // An object the custom index holds is answered from it; hosted text matches do not belong next to a name match.
@@ -413,12 +455,17 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   if (sameKind || answer.matchedBy === 'name') add(answer.matches, 'hosted');
   for (const match of [...merged.values()].filter((row) => row.type.startsWith('MenuItem')).slice(0, MAX_ITEM_LOOKUPS)) {
     const custom = await askLocal(match.name);
-    if (custom?.matchedBy === 'name') add(custom.matches.filter((row) => keyOfMatch(row) === keyOfMatch(match) && row.pathCount > 0), 'local');
+    if (custom?.matchedBy === 'name') add(custom.matches.filter((row) => keyOfMatch(row) === keyOfMatch(match) && ((row.pathCount ?? 0) > 0 || row.openedFrom !== undefined)), 'local');
   }
   if (local && (sameKind || local.matchedBy === 'name')) add(local.matches, 'local');
 
-  const rows = [...merged.values()].sort((a, b) => Number(a.pathCount === 0) - Number(b.pathCount === 0));
-  const matches = limitKeepingLocal(rows, maxResults).map((match) => ({ ...match, paths: limitKeepingLocal(match.paths, maxResults) }));
+  const leadsNowhere = (match: InClientMatch): number => Number((match.pathCount ?? match.formCount) === 0);
+  const rows = [...merged.values()].sort((a, b) => leadsNowhere(a) - leadsNowhere(b));
+  const matches = limitKeepingLocal(rows, maxResults).map((match) => ({
+    ...match,
+    ...(match.paths ? { paths: limitKeepingLocal(match.paths, maxResults) } : {}),
+    ...(match.forms ? { forms: limitKeepingLocal(match.forms, maxResults) } : {}),
+  }));
   const notes = [...new Set([...answer.notes, ...(local?.matchedBy ? local.notes : [])])];
   return jsonResult(
     {

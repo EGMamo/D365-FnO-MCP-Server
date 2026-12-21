@@ -389,6 +389,7 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_form_layout_object_id ON ax_form_layout(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_form_layout_field ON ax_form_layout(data_field COLLATE NOCASE) WHERE data_field <> '';
     CREATE INDEX IF NOT EXISTS idx_ax_form_layout_menu_item ON ax_form_layout(menu_item_name COLLATE NOCASE) WHERE menu_item_name <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_group ON ax_form_layout(data_group COLLATE NOCASE) WHERE data_group <> '';
     CREATE INDEX IF NOT EXISTS idx_ax_form_layout_caption ON ax_form_layout(caption_id) WHERE caption_id <> '';
     CREATE INDEX IF NOT EXISTS idx_ax_caption_sources_object_id ON ax_caption_sources(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_caption_sources_value ON ax_caption_sources(value COLLATE NOCASE);
@@ -1434,6 +1435,36 @@ export function resolveLabelByLanguage(
   language: string
 ): { label_id: string; language: string; value: string } | null {
   return resolveLabel(db, labelId, language);
+}
+
+/** Label ids as `ax_labels` stores them -> every spelling an AOT `Label` property can use for them. */
+export function labelReferences(labelId: string): string[] {
+  const refs = [`@${labelId}`, labelId];
+  // Legacy labels are stored as `SYS:SYS1234` and referenced as `@SYS1234`.
+  const legacy = /^([A-Za-z]+):(\1\d+)$/.exec(labelId);
+  if (legacy) refs.push(`@${legacy[2]}`, legacy[2]);
+  return refs;
+}
+
+/**
+ * Ids of the labels whose whole text is `text`, in any casing, in one language. Each index behind the connection is
+ * searched on its own (the gateway's layered connection attaches two), because full-text tables are not layered; a
+ * caller that needs the text a user sees resolves the label again.
+ */
+export function labelIdsWithText(db: Database, text: string, language: string): string[] {
+  if (!/[\p{L}\p{N}]/u.test(text)) return [];
+  const wanted = text.toLowerCase();
+  const ids = new Set<string>();
+  for (const { name } of db.prepare(`PRAGMA database_list`).all() as { name: string }[]) {
+    const schema = `"${name.replace(/"/g, '""')}"`;
+    if (!db.prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE name = 'ax_labels_fts'`).get()) continue;
+    const rows = prepareCached(db,
+      `SELECT l.label_id, l.value FROM ${schema}.ax_labels_fts f JOIN ${schema}.ax_labels l ON l.id = f.rowid
+       WHERE f.ax_labels_fts MATCH ? AND length(l.value) = length(?) AND l.language = ? COLLATE NOCASE`
+    ).all(`^"${text.replace(/"/g, '""')}"`, text, language) as { label_id: string; value: string }[];
+    for (const row of rows) if (row.value.toLowerCase() === wanted) ids.add(row.label_id);
+  }
+  return [...ids];
 }
 
 export interface LabelHit {
