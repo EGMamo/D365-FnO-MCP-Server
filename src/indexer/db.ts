@@ -1,6 +1,6 @@
 import type { SQLInputValue, StatementSync } from 'node:sqlite';
 import fs from 'fs';
-import type { AxMenuElement, AxParam, AxRelationConstraint } from './parser.js';
+import type { AxCaptionSource, AxLayoutElement, AxMenuElement, AxParam, AxRelationConstraint } from './parser.js';
 import type { ExtensionPoint } from '../xpp/extensionPoints.js';
 import type { LabelRef } from '../xpp/labelRefs.js';
 import { createUsageSchema } from './xrefUsage.js';
@@ -239,6 +239,36 @@ export function openDb(dbPath: string): Database {
       hidden INTEGER
     );
 
+    -- Form designs at their full depth (AxLayoutElement in parser.ts); ax_form_controls keeps the first three levels, as
+    -- names only. An index without LAYOUT_VERSION recorded has none.
+    CREATE TABLE IF NOT EXISTS ax_form_layout (
+      id INTEGER PRIMARY KEY,
+      object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT '',
+      parent_name TEXT NOT NULL DEFAULT '',
+      caption_id TEXT,
+      data_table TEXT NOT NULL DEFAULT '',
+      data_source TEXT NOT NULL DEFAULT '',
+      data_field TEXT NOT NULL DEFAULT '',
+      data_group TEXT NOT NULL DEFAULT '',
+      menu_item_type TEXT NOT NULL DEFAULT '',
+      menu_item_name TEXT NOT NULL DEFAULT '',
+      configuration_key TEXT NOT NULL DEFAULT '',
+      country_region_codes TEXT NOT NULL DEFAULT '',
+      hidden INTEGER
+    );
+
+    -- Where captions come from that ax_fields does not hold (AxCaptionSource in parser.ts).
+    CREATE TABLE IF NOT EXISTS ax_caption_sources (
+      id INTEGER PRIMARY KEY,
+      object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      value TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS ax_properties (
       id INTEGER PRIMARY KEY,
       object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
@@ -356,6 +386,12 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_datasources_object_id ON ax_datasources(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_form_controls_object_id ON ax_form_controls(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_menu_elements_object_id ON ax_menu_elements(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_object_id ON ax_form_layout(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_field ON ax_form_layout(data_field COLLATE NOCASE) WHERE data_field <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_menu_item ON ax_form_layout(menu_item_name COLLATE NOCASE) WHERE menu_item_name <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_caption ON ax_form_layout(caption_id) WHERE caption_id <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_caption_sources_object_id ON ax_caption_sources(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_caption_sources_value ON ax_caption_sources(value COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_from ON ax_xref(from_type, from_name);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_to ON ax_xref(to_type, to_name);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_from_nocase ON ax_xref(from_type, from_name COLLATE NOCASE, xref_kind);
@@ -452,6 +488,14 @@ export const METHODS_VERSION = 1;
  */
 export const MENUS_VERSION = 1;
 
+/**
+ * Version of the form layout extraction (`ax_form_layout` and `ax_caption_sources`), recorded as `layout_version` in
+ * `ax_meta`. Kept apart from INDEX_SCHEMA_VERSION like RELATIONS_VERSION. An index run re-reads every form, table,
+ * view, EDT and extension of a form or table while the recorded value is lower.
+ *   1  controls and parts of AxForm and AxFormExtension; field groups, enum types, view bindings and changed field labels.
+ */
+export const LAYOUT_VERSION = 1;
+
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
   builtAt: 'built_at',
@@ -485,6 +529,8 @@ export const META_KEYS = {
   methodsVersion: 'methods_version',
   /** MENUS_VERSION of the run that last filled `ax_menu_elements`; absent on older indexes. */
   menusVersion: 'menus_version',
+  /** LAYOUT_VERSION of the run that last filled `ax_form_layout` and `ax_caption_sources`; absent on older indexes. */
+  layoutVersion: 'layout_version',
   /**
    * Object and label counts for get_index_stats (IndexCounts as JSON). Written at the end of an index run and when a
    * snapshot is normalized; removed by every write to objects or labels, so a missing key means "count live".
@@ -974,6 +1020,29 @@ export function createIndexWriter(db: Database) {
     }
   };
 
+  const deleteLayout = prepareCached(db, `DELETE FROM ax_form_layout WHERE object_id = ?`);
+  const insertLayoutElement = prepareCached(db,
+    `INSERT INTO ax_form_layout (object_id, kind, name, type, parent_name, caption_id, data_table, data_source, data_field,
+       data_group, menu_item_type, menu_item_name, configuration_key, country_region_codes, hidden)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertLayout = (objectId: number | bigint, layout: AxLayoutElement[]) => {
+    deleteLayout.run(objectId);
+    for (const e of layout) {
+      insertLayoutElement.run(
+        objectId, e.kind, e.name, e.type, e.parent, e.captionId, e.dataTable, e.dataSource, e.dataField, e.dataGroup,
+        e.menuItemType, e.menuItemName, e.configurationKey, e.countryRegionCodes, e.hidden === null ? null : e.hidden ? 1 : 0
+      );
+    }
+  };
+
+  const deleteCaptionSources = prepareCached(db, `DELETE FROM ax_caption_sources WHERE object_id = ?`);
+  const insertCaptionSource = prepareCached(db, `INSERT INTO ax_caption_sources (object_id, kind, name, value) VALUES (?, ?, ?, ?)`);
+  const insertCaptionSources = (objectId: number | bigint, sources: AxCaptionSource[]) => {
+    deleteCaptionSources.run(objectId);
+    for (const s of sources) insertCaptionSource.run(objectId, s.kind, s.name, s.value);
+  };
+
   const deleteFormControls = prepareCached(db, `DELETE FROM ax_form_controls WHERE object_id = ?`);
   const insertFormControl = prepareCached(db, 
     `INSERT INTO ax_form_controls (object_id, name, type, parent_name) VALUES (?, ?, ?, ?)`
@@ -1190,6 +1259,12 @@ export function createIndexWriter(db: Database) {
     },
     upsertMenuElements(objectId: number | bigint, elements: AxMenuElement[]): void {
       insertMenuElements(objectId, elements);
+    },
+    upsertLayout(objectId: number | bigint, layout: AxLayoutElement[]): void {
+      insertLayout(objectId, layout);
+    },
+    upsertCaptionSources(objectId: number | bigint, sources: AxCaptionSource[]): void {
+      insertCaptionSources(objectId, sources);
     },
     upsertLabelRefs(objectId: number | bigint, refs: LabelRefInput[]): void {
       insertLabelRefs(objectId, refs || []);

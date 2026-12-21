@@ -186,6 +186,7 @@ export function parseAxTable(xml: string, _name?: string, _pkg?: string) {
     extends: text(root['Extends']),
     label: text(root['Label']),
     saveDataPerCompany: !isNo(root['SaveDataPerCompany']),
+    captionSources: tableCaptionSources(root),
     properties: root,
   };
 }
@@ -209,6 +210,7 @@ export function parseAxTableExtension(xml: string, _name?: string, _pkg?: string
   return {
     fields: collectTableFields(node(root['Fields'])),
     indexes: nodes(node(root['Indexes'])['AxTableIndex']).map((i) => text(i['Name'])).filter(Boolean),
+    captionSources: tableCaptionSources(root),
     relations: collectRelations(node(root['Relations']), 'AxTableRelation'),
   };
 }
@@ -248,7 +250,8 @@ export function parseAxView(xml: string, _name?: string, _pkg?: string) {
       });
     }
   }
-  return { fields, methods: parseSourceMethods(root), dataSources: collectViewDataSources(root), label: text(root['Label']) };
+  const dataSources = collectViewDataSources(root);
+  return { fields, methods: parseSourceMethods(root), dataSources, captionSources: viewCaptionSources(fieldsNode, dataSources), label: text(root['Label']) };
 }
 
 /** Parses an `AxMap`: its fields (a map holds no data; tables map onto it). */
@@ -598,6 +601,165 @@ function canonicalControlType(raw: string): string {
   return trimmed;
 }
 
+/** Where the caption of a field or a field group comes from, when the field itself does not carry it. */
+export interface AxCaptionSource {
+  /**
+   * `group`: a table field group and its label. `enum`: the enum behind a field (or, unnamed, an EDT) with no label of
+   * its own. `field`: the label a table extension gives an existing field. `edt`: the EDT of a computed view field.
+   * `bound`: the `Table.Field` a view field shows.
+   */
+  kind: 'group' | 'enum' | 'field' | 'edt' | 'bound';
+  name: string;
+  value: string;
+}
+
+/** What gives the unlabelled fields of a view their captions. */
+function viewCaptionSources(fields: XmlNode, dataSources: readonly AxDataSource[]): AxCaptionSource[] {
+  const tables = new Map(dataSources.map((ds) => [ds.name.toLowerCase(), ds.table]));
+  return Object.keys(fields)
+    .filter((key) => key.startsWith('AxViewField'))
+    .flatMap((key) => nodes(fields[key]))
+    .filter((field) => text(field['Name']) && !text(field['Label']))
+    .flatMap((field): AxCaptionSource[] => {
+      const name = text(field['Name']);
+      const table = tables.get(text(field['DataSource']).toLowerCase());
+      if (table && text(field['DataField'])) return [{ kind: 'bound', name, value: `${table}.${text(field['DataField'])}` }];
+      if (text(field['ExtendedDataType'])) return [{ kind: 'edt', name, value: text(field['ExtendedDataType']) }];
+      return text(field['EnumType']) ? [{ kind: 'enum', name, value: text(field['EnumType']) }] : [];
+    });
+}
+
+/** Labels of the field groups a table or table extension declares, the enums its unlabelled fields show, and changed field labels. */
+function tableCaptionSources(root: XmlNode): AxCaptionSource[] {
+  const fields = node(root['Fields']);
+  const enums = Object.keys(fields)
+    .filter((key) => key.startsWith('AxTableField'))
+    .flatMap((key) => nodes(fields[key]))
+    .filter((field) => !text(field['Label']) && !text(field['ExtendedDataType']))
+    .map((field): AxCaptionSource => ({ kind: 'enum', name: text(field['Name']), value: text(field['EnumType']) }));
+  const groups = nodes(node(root['FieldGroups'])['AxTableFieldGroup']).map(
+    (group): AxCaptionSource => ({ kind: 'group', name: text(group['Name']), value: text(group['Label']) })
+  );
+  const changes = nodes(node(root['FieldModifications'])['AxExtensionModification']).map(
+    (mod): AxCaptionSource => ({ kind: 'field', name: text(mod['Name']), value: propertyModifications(mod)['modified.Label'] ?? '' })
+  );
+  return [...enums, ...groups, ...changes].filter((source) => source.name && source.value);
+}
+
+/**
+ * One element of a form's design at its full depth: a control, a data source that is not a root one (`source`), or
+ * (`change`) what a form extension changes on an existing control. Controls without children are kept only when they
+ * show a caption, a field or a menu item.
+ */
+export interface AxLayoutElement {
+  kind: 'control' | 'change' | 'source';
+  name: string;
+  type: string;
+  /** The control it sits in; empty for the top level of the design. */
+  parent: string;
+  /** Its own Caption, Label or Text. For a `change`, null when the extension leaves it as it is. */
+  captionId: string | null;
+  /** The table behind its data source, or empty with `dataSource` set when this file does not declare that data source. */
+  dataTable: string;
+  dataSource: string;
+  /** The bound field, without the index of an array element. */
+  dataField: string;
+  dataGroup: string;
+  menuItemType: string;
+  menuItemName: string;
+  configurationKey: string;
+  countryRegionCodes: string;
+  /** Visible = No. For a `change`: null when the extension does not set Visible. */
+  hidden: boolean | null;
+}
+
+/** Type of an element that shows another form in place rather than opening it. */
+export const FORM_PART = 'FormPart';
+
+const LAYOUT_ELEMENT: Omit<AxLayoutElement, 'kind' | 'name'> = {
+  type: '', parent: '', captionId: '', dataTable: '', dataSource: '', dataField: '', dataGroup: '',
+  menuItemType: '', menuItemName: '', configurationKey: '', countryRegionCodes: '', hidden: false,
+};
+
+/** `TabPage` from `<Type>TabPage</Type>` or `i:type="AxFormTabPageControl"`. */
+function layoutControlType(ctrl: XmlNode): string {
+  return text(ctrl['Type']) || text(typeAttr(ctrl)).replace(/^AxForm(\w+)Control$/, '$1') || 'Control';
+}
+
+/** Tables by data source name (lower case), and an element for each data source below the root ones. */
+function formDataSources(root: XmlNode): { tables: Map<string, string>; nested: AxLayoutElement[] } {
+  const tables = new Map<string, string>();
+  const nested: AxLayoutElement[] = [];
+  const walk = (ds: XmlNode, top: boolean): void => {
+    const name = text(ds['Name']);
+    const table = text(ds['Table']);
+    if (name && table) {
+      tables.set(name.toLowerCase(), table);
+      if (!top) nested.push({ ...LAYOUT_ELEMENT, kind: 'source', name, dataTable: table });
+    }
+    for (const child of nodes(node(ds['DerivedDataSources'])['AxFormDataSourceDerived'])) walk(child, false);
+    for (const child of nodes(node(ds['ReferencedDataSources'])['AxFormReferencedDataSource'])) walk(child, false);
+  };
+  for (const ds of nodes(node(root['DataSources'])['AxFormDataSource'])) walk(ds, true);
+  return { tables, nested };
+}
+
+/** The display menu item whose form a FormPartControl shows in place. */
+function embeddedMenuItem(ctrl: XmlNode): string {
+  const extension = node(ctrl['FormControlExtension']);
+  if (text(extension['Name']) !== 'FormPartControl') return '';
+  const target = nodes(node(extension['ExtensionProperties'])['AxFormControlExtensionProperty']).find((p) => text(p['Name']) === 'targetName');
+  return text(target?.['Value']);
+}
+
+/** The form parts (fact boxes) of a form or form extension, as controls of type FormPart. */
+function layoutParts(root: XmlNode): AxLayoutElement[] {
+  return nodes(node(root['Parts'])['AxFormPartReference'])
+    .map((part): AxLayoutElement => ({
+      ...LAYOUT_ELEMENT, kind: 'control', name: text(part['Name']), type: FORM_PART, menuItemType: 'MenuItemDisplay', menuItemName: text(part['MenuItemName']),
+    }))
+    .filter((part) => part.name && part.menuItemName);
+}
+
+/** A control and everything in it, flattened in design order. */
+function layoutControls(ctrl: XmlNode, parent: string, tables: ReadonlyMap<string, string>): AxLayoutElement[] {
+  const name = text(ctrl['Name']);
+  if (!name) return [];
+  const captionId = text(ctrl['Caption']) || text(ctrl['Label']) || text(ctrl['Text']);
+  const embedded = embeddedMenuItem(ctrl);
+  const menuItemName = text(ctrl['MenuItemName']) || embedded;
+  // A reference group shows the fields of the record its ReferenceField points to.
+  const dataField = (text(ctrl['DataField']) || text(ctrl['ReferenceField'])).replace(/\[\d+\]$/, '');
+  const dataGroup = text(ctrl['DataGroup']);
+  if (!('Controls' in ctrl) && !captionId && !menuItemName && !dataField) return [];
+  const source = dataField || dataGroup ? text(ctrl['DataSource']) : '';
+  const table = tables.get(source.toLowerCase()) ?? '';
+  return [
+    {
+      kind: 'control',
+      name,
+      type: embedded ? FORM_PART : layoutControlType(ctrl),
+      parent,
+      captionId,
+      dataTable: table,
+      dataSource: table ? '' : source,
+      dataField,
+      dataGroup,
+      menuItemType: menuItemName ? `MenuItem${text(ctrl['MenuItemType']) || 'Display'}` : '',
+      menuItemName,
+      configurationKey: text(ctrl['ConfigurationKey']),
+      countryRegionCodes: text(ctrl['CountryRegionCodes']),
+      hidden: isNo(ctrl['Visible']),
+    },
+    ...childControls(ctrl).flatMap((child) => layoutControls(child, name, tables)),
+  ];
+}
+
+function childControls(parent: XmlNode): XmlNode[] {
+  const controls = node(parent['Controls']);
+  return Object.keys(controls).filter((key) => key.startsWith('AxFormControl')).flatMap((key) => nodes(controls[key]));
+}
+
 export function parseAxForm(xml: string, _name?: string, _pkg?: string) {
   const parsed = parser.parse(xml) as XmlNode;
   const root = node(parsed['AxForm']);
@@ -608,6 +770,7 @@ export function parseAxForm(xml: string, _name?: string, _pkg?: string) {
   }));
 
   const design = node(root['Design']);
+  const { tables, nested } = formDataSources(root);
 
   return {
     dataSources,
@@ -615,6 +778,7 @@ export function parseAxForm(xml: string, _name?: string, _pkg?: string) {
     pattern: text(design['Pattern']),
     patternVersion: text(design['PatternVersion']),
     caption: text(design['Caption']),
+    layout: [...nested, ...childControls(design).flatMap((ctrl) => layoutControls(ctrl, '', tables)), ...layoutParts(root)],
     properties: root,
   };
 }
@@ -797,6 +961,7 @@ export function parseAxEdt(xml: string, _name?: string, _pkg?: string) {
     helpText: text(root['HelpText']),
     stringSize: rawSize === '' ? 0 : Number(rawSize) || 0,
     edtType: canonicalFieldType(text(typeAttr(root))),
+    enumType: text(root['EnumType']),
     properties: root,
   };
 }
@@ -1239,6 +1404,7 @@ export interface AxExtensionControl {
 export function parseAxFormExtension(xml: string) {
   const root = node((parser.parse(xml) as XmlNode)['AxFormExtension']);
   const controls: AxExtensionControl[] = [];
+  const { tables, nested: layout } = formDataSources(root);
   for (const added of nodes(node(root['Controls'])['AxFormExtensionControl'])) {
     const ctrl = node(added['FormControl']);
     const name = text(ctrl['Name']);
@@ -1249,11 +1415,20 @@ export function parseAxFormExtension(xml: string) {
       parent: text(added['Parent']),
       children: collectControls(ctrl['Controls'], 1),
     });
+    layout.push(...layoutControls(ctrl, text(added['Parent']), tables));
+  }
+  for (const mod of nodes(node(root['ControlModifications'])['AxExtensionModification'])) {
+    const changed = propertyModifications(mod);
+    const visible = changed['modified.Visible'];
+    const captionId = changed['modified.Caption'] ?? changed['modified.Label'] ?? changed['modified.Text'] ?? null;
+    if (!text(mod['Name']) || (visible === undefined && captionId === null)) continue;
+    layout.push({ ...LAYOUT_ELEMENT, kind: 'change', name: text(mod['Name']), captionId, hidden: visible === undefined ? null : isNo(visible) });
   }
   const dataSources: AxDataSource[] = nodes(node(root['DataSources'])['AxFormDataSource'])
     .map((ds) => ({ name: text(ds['Name']), table: text(ds['Table']) }))
     .filter((ds) => ds.name);
-  return { controls, dataSources, propertyModifications: propertyModifications(root) };
+  layout.push(...layoutParts(root));
+  return { controls, dataSources, layout, propertyModifications: propertyModifications(root) };
 }
 
 /** AxDataEntityViewExtension: added fields (with their data source and field), added data sources, changed properties. */

@@ -24,6 +24,10 @@ export interface ParsedObject {
   formControls?: dbUtils.ControlInput[];
   /** Set for MENU_TYPES only. */
   menuElements?: parser.AxMenuElement[];
+  /** Set for forms and form extensions. */
+  layout?: parser.AxLayoutElement[];
+  /** Set for tables, table extensions, views and EDTs. */
+  captionSources?: parser.AxCaptionSource[];
   securityGrants?: dbUtils.SecurityGrantInput[];
   extensionPoints?: ExtensionPoint[];
   /** Set for LABEL_REF_TYPES only. */
@@ -55,6 +59,9 @@ export const LABEL_REF_TYPES = new Set(['Class', 'Table', 'TableExtension', 'For
 
 /** Element types whose entries go to ax_menu_elements; re-read once by an index that predates that table. */
 export const MENU_TYPES = new Set(['Menu', 'MenuExtension']);
+
+/** Element types with rows in ax_form_layout or ax_caption_sources; re-read once by an index that predates them. */
+export const LAYOUT_TYPES = new Set(['Form', 'FormExtension', 'Table', 'TableExtension', 'View', 'Edt']);
 
 /** Element types whose method signatures go to ax_methods. */
 export const SIGNATURE_TYPES = new Set(['Class', 'Table', 'View', 'Map']);
@@ -107,6 +114,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
   switch (file.type) {
     case 'Table': {
       const parsed = parser.parseAxTable(content, file.name, file.package);
+      out.captionSources = parsed.captionSources;
       out.fields = parsed.fields;
       out.methods = parsed.methods;
       out.properties = {
@@ -128,6 +136,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
     }
     case 'TableExtension': {
       const parsed = parser.parseAxTableExtension(content, file.name, file.package);
+      out.captionSources = parsed.captionSources;
       out.fields = parsed.fields;
       out.properties = { indexes: parsed.indexes.join(',') };
       const baseTable = file.name.split('.')[0];
@@ -172,6 +181,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
         const ext = parser.parseAxFormExtension(content);
         out.formControls = ext.controls.map((c) => ({ name: c.name, type: c.type, parent: c.parent, children: c.children }));
         out.dataSources = ext.dataSources;
+        out.layout = ext.layout;
         out.properties = { ...ext.propertyModifications };
         for (const ds of ext.dataSources) {
           if (ds.table) out.xrefs.push({ fromType: file.type, fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
@@ -240,6 +250,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
     }
     case 'View': {
       const parsed = parser.parseAxView(content, file.name, file.package);
+      out.captionSources = parsed.captionSources;
       out.fields = parsed.fields;
       out.methods = parsed.methods;
       out.dataSources = parsed.dataSources;
@@ -289,6 +300,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
     }
     case 'Form': {
       const parsed = parser.parseAxForm(content, file.name, file.package);
+      out.layout = parsed.layout;
       out.dataSources = parsed.dataSources;
       out.formControls = parsed.controls;
       out.properties = {
@@ -341,6 +353,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
     }
     case 'Edt': {
       const parsed = parser.parseAxEdt(content, file.name, file.package);
+      out.captionSources = parsed.enumType && !parsed.labelId ? [{ kind: 'enum', name: '', value: parsed.enumType }] : [];
       out.properties = {
         extends: parsed.extends,
         label: parsed.labelId,
