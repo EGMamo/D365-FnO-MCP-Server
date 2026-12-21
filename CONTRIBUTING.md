@@ -22,7 +22,7 @@ npm test
 ```
 
 `npm run dev` runs the CLI from source with `tsx watch`. The SQLite engine is Node's built-in `node:sqlite`, so there
-is no native module to compile. `mssql` is optional and only needed for `index-xref` and `index-trace`.
+is no native module to compile. `mssql` is optional and only needed for `index-xref`.
 
 To work on the knowledge filter, download the embedding model once with `npm run fetch-model` (or set
 `D365_KNOWLEDGE_FILTER=0`).

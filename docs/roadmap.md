@@ -43,7 +43,7 @@ Inspired by: Compliance Advisor's 10 custom `AuditAgent*` entities, Payment Reco
 ## Phase 3 — Performance trace analysis (Trace Parser) — ✅ done
 Inspired by: Trace Parser Agent (TraceParserMCP views `vw_NPlusOnePatterns` [>100 calls, <5 ms avg], `vw_SlowSqlStatements` [>5 s], `vw_TopMethodsBySession`, keyword search SPs).
 1. `index-trace` CLI: import an `AxTrace` SQL DB (or a Trace Parser export) into the snapshot, same staging/provenance flow as `index-xref`.
-2. Tools: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`, `get_top_methods`, `search_trace`.
+2. Tools: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`, `get_top_methods`, `search_trace`. Both replaced by the `d365-trace-analysis` skill (decided 2026-12-17).
 3. Differentiator vs FastTrack: join trace methods/tables back to AOT metadata → return the X++ method source location, table indexes (`get_table_schema`), and suggest fixes (set-based ops, `exists join`, caching, missing index) grounded in the actual code.
 4. Knowledge topic: performance anti-patterns (N+1, row-by-row, missing index, cache lookup).
 

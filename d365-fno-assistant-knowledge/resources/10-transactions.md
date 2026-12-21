@@ -1,6 +1,6 @@
 ---
 appliesTo:
-  tools: [find_usages, get_method_signature, check_xpp_best_practices, get_bp_findings, search_trace]
+  tools: [find_usages, get_method_signature, check_xpp_best_practices, get_bp_findings]
 match:
   names: ['tts*', '*ttsbegin*', '*ttscommit*', '*ttsabort*']
 note: "Inside try/catch put ttsbegin first and ttscommit last in the try. Never call ttsabort in the catch: the kernel already aborted, and a manual abort raises BPErrorMethodUnbalancedTtsbeginCommit."

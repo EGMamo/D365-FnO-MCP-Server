@@ -13,6 +13,13 @@ const FULL_LOCAL_INDEX_REMOVED =
   'the standard application comes from a hosted server, whose worker builds the index in Azure, or from the ' +
   'standard local index that index-standard builds from the SDK on this machine.';
 
+/** Commands that were removed, and where their job went. */
+const REMOVED_COMMANDS: Record<string, string> = {
+  'index-trace':
+    'index-trace was removed, with the trace tools. The d365-trace-analysis skill reads your own Trace Parser (AxTrace) ' +
+    'database directly; install-guidance writes it, and the server serves it to clients that load skills over MCP.',
+};
+
 export interface CliResult {
   code: number;
   /** True when the command owns the process lifecycle (the server keeps running). */
@@ -86,20 +93,6 @@ async function run(argv: string[]): Promise<CliResult> {
           dbPath: flagString(flags, 'db-path'),
           bundleOptions: flagString(flags, 'bundle-options'),
           releaseId: flagString(flags, 'release-id'),
-        }),
-      };
-    }
-    case 'index-trace': {
-      const { indexTraceCommand } = await import('./cli/index-trace-command.js');
-      const maxRows = flagString(flags, 'max-rows');
-      return {
-        code: await indexTraceCommand({
-          connectionString: flagString(flags, 'connection-string'),
-          fromJson: flagString(flags, 'from-json'),
-          source: flagString(flags, 'source'),
-          trace: flagString(flags, 'trace'),
-          maxRows: maxRows === undefined ? undefined : Number(maxRows),
-          dbPath: flagString(flags, 'db-path'),
         }),
       };
     }
@@ -240,6 +233,10 @@ async function run(argv: string[]): Promise<CliResult> {
       };
     }
     default:
+      if (Object.hasOwn(REMOVED_COMMANDS, command)) {
+        console.error(REMOVED_COMMANDS[command]);
+        return { code: 1 };
+      }
       console.error(`Unknown command: ${command}\n`);
       console.error(HELP_TEXT);
       return { code: 1 };

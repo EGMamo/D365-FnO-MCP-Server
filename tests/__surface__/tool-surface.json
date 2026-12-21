@@ -192,15 +192,6 @@
         "usageLimit"
       ]
     },
-    "find_n_plus_one": {
-      "input": [
-        "limit",
-        "maxAvgMs",
-        "minCalls",
-        "sessionId",
-        "source"
-      ]
-    },
     "find_references": {
       "input": [
         "limit",
@@ -213,15 +204,6 @@
         "maxPaths",
         "objectName*",
         "objectType*"
-      ]
-    },
-    "find_slow_sql": {
-      "input": [
-        "limit",
-        "metric",
-        "minMs",
-        "sessionId",
-        "source"
       ]
     },
     "find_usages": {
@@ -376,14 +358,6 @@
         "task*"
       ]
     },
-    "get_top_methods": {
-      "input": [
-        "limit",
-        "orderBy",
-        "sessionId",
-        "source"
-      ]
-    },
     "get_usage_snapshot_status": {
       "input": []
     },
@@ -406,12 +380,6 @@
     },
     "list_packages": {
       "input": []
-    },
-    "list_trace_sessions": {
-      "input": [
-        "limit",
-        "source"
-      ]
     },
     "resolve_business_term": {
       "input": [
@@ -477,14 +445,6 @@
         "limit",
         "query*",
         "type"
-      ]
-    },
-    "search_trace": {
-      "input": [
-        "keyword*",
-        "limit",
-        "sessionId",
-        "source"
       ]
     },
     "verify_xpp_names": {
@@ -563,10 +523,8 @@
     "find_extensions",
     "find_field_access",
     "find_message_source",
-    "find_n_plus_one",
     "find_references",
     "find_security_path",
-    "find_slow_sql",
     "find_usages",
     "generate_kql_query",
     "generate_xpp_class",
@@ -588,13 +546,11 @@
     "get_security_object",
     "get_table_schema",
     "get_task_guidance",
-    "get_top_methods",
     "get_usage_snapshot_status",
     "get_visual_studio_workspace",
     "list_models",
     "list_objects",
     "list_packages",
-    "list_trace_sessions",
     "local_index_status",
     "resolve_business_term",
     "resolve_label",
@@ -605,7 +561,6 @@
     "search_labels_fts",
     "search_release_plans",
     "search_symbols",
-    "search_trace",
     "verify_xpp_names",
     "write_table_extension"
   ]

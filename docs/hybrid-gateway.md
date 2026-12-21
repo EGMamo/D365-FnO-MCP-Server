@@ -302,8 +302,7 @@ At the time of writing the forwarded tools of the hosted server are:
 - Code quality: `get_bp_findings`.
 - Semantic layer: `resolve_business_term`, `get_query_patterns` (the recipes ship with the server, so it is
   always forwarded, also with a standard index).
-- Traces, telemetry and batch analysis: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`,
-  `get_top_methods`, `search_trace`, `generate_kql_query`, `analyze_batch_class`.
+- Telemetry and batch analysis: `generate_kql_query`, `analyze_batch_class`.
 - Release plans: `search_release_plans`, `check_feature_impact`.
 
 A tool the hosted server adds later is forwarded as well, and so are the hosted resources (the
@@ -407,7 +406,7 @@ and nothing is sent upstream for it, which also means a private prefix no longer
   because the label full-text table is not layered).
 
 These keep going to the hosted server: the index tools (`get_index_stats`, `get_index_staleness`,
-`get_usage_snapshot_status`), which describe the hosted index; the trace, telemetry, batch and
+`get_usage_snapshot_status`), which describe the hosted index; the telemetry, batch and
 release-plan tools, which the gateway does not implement; and any tool whose hosted arguments differ
 from the gateway's (it is listed in `skewedTools`). Local-only, owner-routed and merged tools are
 routed as before. `local_index_status` reports the standard index under `standardIndex` by file name,
@@ -756,7 +755,7 @@ and `workspace_build_project` builds the project and returns the compiler's erro
 - **Forwarded tools do not see custom objects** unless a [standard index](#standard-index) is set.
   This covers the security analysis tools (`find_security_path`, `analyze_sod_conflicts`,
   `diff_roles`), `check_entity_odata_readiness`, `get_bp_findings` and the other forwarded tools.
-  `analyze_batch_class` and the trace tools stay hosted-only either way. `get_security_object` is
+  `analyze_batch_class` stays hosted-only either way. `get_security_object` is
   owner-routed and works for custom roles, duties and privileges.
 - **The standard index can be older than the hosted one.** Locally run tools see the application
   version the standard index was built from (`local_index_status` reports it), not the hosted one.

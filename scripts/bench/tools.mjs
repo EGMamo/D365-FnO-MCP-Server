@@ -97,7 +97,7 @@ export async function connectToolServer(dist, dbFile, repoRoot) {
  */
 export async function connectToolServers(dist, dbFile, repoRoot, count) {
   const [db, knowledge, filter, toolWrapper, fileTargets, codeQuality, docs, entities, generators, labels, metadata,
-    releasePlans, security, semantic, queryPatterns, qp, telemetry, traces] = await Promise.all([
+    releasePlans, security, semantic, queryPatterns, qp, telemetry] = await Promise.all([
     load(dist, 'src/indexer/db.js'),
     load(dist, 'src/tools/knowledge.js'),
     load(dist, 'src/knowledge/filter.js'),
@@ -115,7 +115,6 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
     load(dist, 'src/tools/queryPatterns.js'),
     load(dist, 'src/knowledge/queryPatterns.js'),
     load(dist, 'src/tools/telemetry.js'),
-    load(dist, 'src/tools/traces.js'),
   ]);
 
   // The result budget wrapper (src/tools/result.ts) exists from Wave 2 on; an older build is measured without it.
@@ -136,7 +135,6 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
       labels.registerLabelsTools(server, handle);
       semantic.registerSemanticTools(server, handle);
       queryPatterns.registerQueryPatternTools(server, handle, qp.loadQueryPatterns(qp.findQueryPatternsDir(knowledgeDir)));
-      traces.registerTraceTools(server, handle);
       telemetry.registerTelemetryTools(server, handle);
       codeQuality.registerCodeQualityTools(server, handle);
       releasePlans.registerReleasePlanTools(server, handle);

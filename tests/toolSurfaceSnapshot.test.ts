@@ -184,9 +184,9 @@ describe('tool surface snapshot', () => {
     }
   });
 
-  it('lists 67 tools on a full hosted server and 68 in the gateway (local_index_status added)', () => {
-    expect(full).toHaveLength(67);
-    expect(gateway).toHaveLength(68);
+  it('lists 62 tools on a full hosted server and 63 in the gateway (local_index_status added)', () => {
+    expect(full).toHaveLength(62);
+    expect(gateway).toHaveLength(63);
     expect(gateway.map((tool) => tool.name).filter((name) => !full.some((tool) => tool.name === name))).toEqual(['local_index_status']);
   });
 
