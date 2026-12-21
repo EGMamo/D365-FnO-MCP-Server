@@ -1065,13 +1065,6 @@ function collectRelations(relationsNode: XmlNode, element: 'AxTableRelation' | '
   return relations;
 }
 
-/** Declared relations of an `AxTable` or `AxTableExtension`. */
-export function parseAxTableRelations(xml: string): AxRelation[] {
-  const parsed = parser.parse(xml) as XmlNode;
-  const root = node(parsed['AxTable'] ?? parsed['AxTableExtension']);
-  return collectRelations(node(root['Relations']), 'AxTableRelation');
-}
-
 /** Declared relations (OData navigation) of an `AxDataEntityView` or `AxDataEntityViewExtension`. */
 export function parseAxDataEntityRelations(xml: string): AxRelation[] {
   const parsed = parser.parse(xml) as XmlNode;
