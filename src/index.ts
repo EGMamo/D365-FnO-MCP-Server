@@ -13,6 +13,13 @@ const FULL_LOCAL_INDEX_REMOVED =
   'the standard application comes from a hosted server, whose worker builds the index in Azure, or from the ' +
   'standard local index that index-standard builds from the SDK on this machine.';
 
+/** Commands that were removed, and where their job went. */
+const REMOVED_COMMANDS: Record<string, string> = {
+  'index-status':
+    'index-status was removed: serve runs from a bundle store only, so there is no index to compare with a packages folder. ' +
+    'artifact status shows the active bundle; index-standard updates a standard local index and does nothing when it is current.',
+};
+
 export interface CliResult {
   code: number;
   /** True when the command owns the process lifecycle (the server keeps running). */
@@ -166,18 +173,8 @@ async function run(argv: string[]): Promise<CliResult> {
     }
     case 'doctor': {
       const { doctorCommand } = await import('./cli/doctor.js');
-      return { code: await doctorCommand(process.env, { bin: 'd365-fno-mcp-server', edition: 'operator' }) };
-    }
-    case 'index-status': {
-      const { indexStatusCommand } = await import('./cli/index-status-command.js');
-      return {
-        code: await indexStatusCommand({
-          packagesDir: flagString(flags, 'packages-dir'),
-          dbPath: flagString(flags, 'db-path'),
-          json: flagBool(flags, 'json'),
-          list: flagString(flags, 'list'),
-        }),
-      };
+      const { checkArtifactStore } = await import('./cli/storeCheck.js');
+      return { code: await doctorCommand(process.env, { bin: 'd365-fno-mcp-server', edition: 'operator', checkStore: checkArtifactStore }) };
     }
     case 'digest': {
       const { digestCommand } = await import('./cli/digest.js');
@@ -240,6 +237,10 @@ async function run(argv: string[]): Promise<CliResult> {
       };
     }
     default:
+      if (Object.hasOwn(REMOVED_COMMANDS, command)) {
+        console.error(REMOVED_COMMANDS[command]);
+        return { code: 1 };
+      }
       console.error(`Unknown command: ${command}\n`);
       console.error(HELP_TEXT);
       return { code: 1 };

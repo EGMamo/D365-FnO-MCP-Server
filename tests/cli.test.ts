@@ -7,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { createRequire } from 'node:module';
 import { parse } from 'dotenv';
 import { HELP_TEXT } from '../src/cli/args.js';
+import { runIndexPass } from '../src/cli/index-command.js';
+import { publishBundle } from './helpers/bundleStore.js';
 
 const execFileAsync = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -57,17 +59,19 @@ function stagePackages(root: string) {
 describe('CLI', () => {
   let workDir: string;
   let packagesDir: string;
-  let dbPath: string;
   let baseEnv: Record<string, string>;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     workDir = fs.mkdtempSync(path.join(testDir, '.tmp-cli-'));
     packagesDir = path.join(workDir, 'PackagesLocalDirectory');
     stagePackages(packagesDir);
-    dbPath = path.join(workDir, 'index.db');
+    // An index of the staged packages, published as the active bundle of a store: what `serve` runs from.
+    const dbPath = path.join(workDir, 'index.db');
+    await runIndexPass(packagesDir, dbPath, false);
+    const storePath = path.join(workDir, 'store');
+    publishBundle({ dbPath, storePath, sourceRoot: packagesDir, version: '10.0.2500.1' });
     baseEnv = {
-      D365_PACKAGES_DIR: packagesDir,
-      D365_INDEX_DB_PATH: dbPath,
+      D365_ARTIFACT_STORE_PATH: storePath,
       MCP_API_KEY: 'a'.repeat(40),
       DOTENV_CONFIG_PATH: path.join(workDir, '.env.absent'),
     };
@@ -77,40 +81,62 @@ describe('CLI', () => {
     fs.rmSync(workDir, { recursive: true, force: true });
   });
 
-  it('doctor passes with a valid environment', async () => {
+  it('doctor reads the active bundle and says to serve, with no warnings', async () => {
     const res = await runCli(['doctor'], baseEnv, workDir);
-    expect(res.stdout).toContain('metadata-files');
-    expect(res.stdout).toContain('0 failed');
+    expect(res.stdout).toMatch(/\[PASS\] artifact-store: Active bundle sha256:[a-f0-9]{64}: application version 10\.0\.2500\.1, 3 objects/);
+    expect(res.stdout).toContain('[PASS] glossary');
+    expect(res.stdout).toContain('0 failed, 0 warning(s)');
+    expect(res.stdout).toContain('Next: run `d365-fno-mcp-server serve`');
+    expect(res.stdout).not.toContain('workspace-capabilities');
     expect(res.code).toBe(0);
   }, 120_000);
 
-  it('doctor says where an index for serve comes from when nothing is indexed yet', async () => {
-    // Its own database, so the answer does not depend on which other tests have run.
-    const res = await runCli(['doctor'], { ...baseEnv, D365_INDEX_DB_PATH: path.join(workDir, 'unindexed.db') }, workDir);
+  it('doctor warns when the store has no active bundle yet', async () => {
+    const res = await runCli(['doctor'], { ...baseEnv, D365_ARTIFACT_STORE_PATH: path.join(workDir, 'empty-store') }, workDir);
     expect(res.code).toBe(0);
-    expect(res.stdout).toContain('[WARN] db-objects');
-    expect(res.stdout).toContain('Next: point D365_INDEX_DB_PATH at an index built by the hosted worker');
+    expect(res.stdout).toContain('[WARN] artifact-store: No active bundle');
+    expect(res.stdout).toContain('Next: publish a bundle to the store');
   }, 120_000);
 
   it('doctor points a machine with nothing configured at setup', async () => {
-    const res = await runCli(
-      ['doctor'],
-      { D365_INDEX_DB_PATH: path.join(workDir, 'fresh.db'), DOTENV_CONFIG_PATH: baseEnv.DOTENV_CONFIG_PATH },
-      workDir
-    );
+    const res = await runCli(['doctor'], { DOTENV_CONFIG_PATH: baseEnv.DOTENV_CONFIG_PATH }, workDir);
     expect(res.code).toBe(1);
-    expect(res.stdout).toContain('[FAIL] packages-dir');
+    expect(res.stdout).toContain('[FAIL] artifact-store: D365_ARTIFACT_STORE_PATH is not set');
     expect(res.stdout).toContain('Next: run `d365-fno-mcp-server setup`.');
   }, 120_000);
 
-  it('doctor fails when packages dir is missing', async () => {
+  it('doctor fails when the active bundle is missing from the store', async () => {
+    const storePath = path.join(workDir, 'broken-store');
+    fs.cpSync(baseEnv.D365_ARTIFACT_STORE_PATH, storePath, { recursive: true });
+    fs.rmSync(path.join(storePath, 'bundles'), { recursive: true });
+    const res = await runCli(['doctor'], { ...baseEnv, D365_ARTIFACT_STORE_PATH: storePath }, workDir);
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain('[FAIL] artifact-store: Cannot read the active bundle');
+  }, 120_000);
+
+  it('doctor checks the Azure Blob settings without contacting the store', async () => {
+    const env = { ...baseEnv, D365_ARTIFACT_SOURCE: 'azure-blob', D365_ARTIFACT_ACCOUNT_URL: 'https://account.blob.core.windows.net' };
+    expect((await runCli(['doctor'], env, workDir)).stdout).toContain('[FAIL] artifact-store: D365_ARTIFACT_SOURCE=azure-blob also needs D365_ARTIFACT_CONTAINER.');
+    const complete = await runCli(['doctor'], { ...env, D365_ARTIFACT_CONTAINER: 'd365-artifacts' }, workDir);
+    expect(complete.stdout).toContain('[PASS] artifact-store: Azure Blob store configured');
+    expect(complete.code).toBe(0);
+  }, 120_000);
+
+  it('serve refuses to start without a bundle store, also when an index file is configured', async () => {
     const res = await runCli(
-      ['doctor'],
-      { ...baseEnv, D365_PACKAGES_DIR: path.join(workDir, 'nope') },
+      ['serve'],
+      { DOTENV_CONFIG_PATH: baseEnv.DOTENV_CONFIG_PATH, MCP_API_KEY: 'a'.repeat(40), D365_INDEX_DB_PATH: path.join(workDir, 'index.db') },
       workDir
     );
     expect(res.code).toBe(1);
-    expect(res.stdout).toContain('[FAIL] packages-dir');
+    expect(res.stderr).toContain('D365_ARTIFACT_STORE_PATH: is required: serve runs from a bundle store only');
+  }, 120_000);
+
+  it('index-status says that it was removed', async () => {
+    const res = await runCli(['index-status'], baseEnv, workDir);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('index-status was removed');
+    expect(res.stderr).not.toContain('Unknown command');
   }, 120_000);
 
   it('doctor fails on a malformed API key without echoing it', async () => {
@@ -142,17 +168,6 @@ describe('CLI', () => {
     expect(res.code).toBe(1);
     expect(res.stderr).toContain('Full local indexes are no longer supported. Local mode indexes only your custom models (setup --mode local)');
     expect(fs.existsSync(untouched)).toBe(false);
-  }, 120_000);
-
-  it('doctor on a healthy, indexed machine has no warnings and says to serve', async () => {
-    const healthy = path.join(workDir, 'healthy.db');
-    const { runIndexPass } = await import('../src/cli/index-command.js');
-    await runIndexPass(packagesDir, healthy, false);
-    const res = await runCli(['doctor'], { ...baseEnv, D365_INDEX_DB_PATH: healthy }, workDir);
-    expect(res.code).toBe(0);
-    expect(res.stdout).toContain('0 failed, 0 warning(s)');
-    expect(res.stdout).toContain('Next: run `d365-fno-mcp-server serve`');
-    expect(res.stdout).not.toContain('workspace-capabilities');
   }, 120_000);
 
   it('setup --non-interactive --mode local writes the custom models folder, and keeps an existing .env without --force', async () => {
@@ -376,8 +391,7 @@ describe('CLI', () => {
   });
 
   it('omits retired index transfer commands from help', () => {
-    expect(HELP_TEXT).toContain('index-status');
-    expect(HELP_TEXT).not.toMatch(/publish-index|pull-index|upload-index|D365_INDEX_URL/);
+    expect(HELP_TEXT).not.toMatch(/index-status|publish-index|pull-index|upload-index|D365_INDEX_URL/);
     // --server belongs to keys alone now; the retired index transfer commands used it too.
     const serverLines = HELP_TEXT.split('\n').filter((line) => line.includes('--server'));
     expect(serverLines.length).toBeGreaterThan(0);

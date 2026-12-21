@@ -216,6 +216,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `serve` no longer opens `D365_INDEX_DB_PATH` directly (decided 2026-12-17, `docs/architecture.md` 2.2). It runs from a
+  bundle store only and refuses to start without `D365_ARTIFACT_STORE_PATH`: a mounted store folder, or Azure Blob with
+  `D365_ARTIFACT_SOURCE=azure-blob`. The write tools stay, off by default, for a server run from a mounted store; Azure
+  Blob mode still refuses them. `serve` no longer prints a client entry.
+- `index-status` (it prints why and exits 1), `D365_PACKAGES_DIR`, and the `packages-dir`, `db-dir` and `db-open` checks of
+  `doctor`, which now checks the bundle store instead (`artifact-store`).
+
 - Visual Studio extension (0.2.4): the **Select Tools...** command, the tool picker in Configure Connection and
   the gateway's allow list. The gateway now offers every tool, and you turn tools off in Visual Studio's own
   MCP Servers > Tools list. A saved `AllowedTools` setting is ignored, so tools you had unchecked come back

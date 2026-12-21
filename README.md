@@ -15,7 +15,7 @@ A Model Context Protocol (MCP) server that gives AI coding assistants first-clas
 - **X++ generators with grounding** — Chain of Command extensions, table/class extensions, plain classes, RunBase batch jobs, and SysOperation classes. Generators validate their inputs against the index and fail closed rather than emit code for objects that do not exist.
 - **Hosted MCP transport** — Streamable HTTP protected by named API keys for remote/shared use.
 - **SQLite index** — an incrementally built D365 SDK index; production candidates are built, validated and atomically promoted by Azure automation.
-- **CLI** — `setup`, `doctor`, `index`, `index-status` and `serve`, plus import commands for compiler cross-references, Trace Parser data, best-practice logs and release plans (see the [CLI reference](#cli-reference)).
+- **CLI** — `setup`, `doctor`, `gateway` and `serve`, plus import commands for compiler cross-references, Trace Parser data, best-practice logs and release plans (see the [CLI reference](#cli-reference)).
 - **Artifact operations** — `artifact publish`, `artifact status`, `artifact promote`, `artifact rollback`, `artifact clear-rollback` and `artifact prune` provide idempotent Azure Blob publication and optimistic-concurrency deployment control.
 - **Hosted mode** — a read-only Azure API serves the active Azure-built index. Developer machines never build, upload or activate production indexes. Scheduled hosted acquisition records the downloaded XRef backup for provenance but does not restore/import it, so hosted bundles currently have no compiler usage data. See [docs/hosted-deployment.md](docs/hosted-deployment.md).
 - **Visual Studio extension** — exposes one loopback MCP gateway for Copilot, proxies the hosted tools, keeps the Azure key in Windows Credential Manager, reports the installed SDK version and adds local workspace tools. See [docs/visual-studio-extension.md](docs/visual-studio-extension.md).
@@ -120,10 +120,9 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `MCP_KEY_REGISTRY` | _(empty)_ | Where developer keys live: `file` (with `MCP_KEY_REGISTRY_PATH`) or `azure-blob` (with `MCP_KEY_REGISTRY_ACCOUNT_URL` and `MCP_KEY_REGISTRY_CONTAINER`, default `d365-keys`). Keys are created and revoked with the admin key through `/admin` or `keys`, take effect without a restart, and only their SHA-256 fingerprints are stored. See [Developer keys](docs/hosted-deployment.md#developer-keys). |
 | `MCP_API_KEYS` | _(empty)_ | Fixed named API keys for HTTP authentication: `name=key,name=key` (commas or newlines), each key **at least 32 characters**. Only the name is logged, and a session can only be used with the key that opened it. |
 | `MCP_API_KEY` | _(empty)_ | Single legacy key, reported under the name `default`. At least one key is required. |
-| `D365_PACKAGES_DIR` | _(empty)_ | Path to `PackagesLocalDirectory`. Required by `index`, `index-status` and local `doctor`; the hosted API receives an Azure-built database instead. |
-| `D365_APP_VERSION` | _(empty)_ | Four-part D365 application version of this host's `PackagesLocalDirectory`, e.g. `10.0.2645.136`. Only needed when the packages path does not name the version — Unified Developer Experience paths (`…\Dynamics365\<version>\PackagesLocalDirectory`) are detected automatically. See [SDK version warnings](#sdk-version-warnings). |
-| `D365_INDEX_DB_PATH` | `./d365_index.db` | Location of the SQLite index file. |
-| `D365_ARTIFACT_STORE_PATH` | _(empty)_ | Hosted mode only. With `D365_ARTIFACT_SOURCE=local`: immutable artifact-store root containing `deployment-pointers.json` and `bundles/`. With `azure-blob`: this replica's instance-local materialization directory. Startup validates the active bundle into `D365_INDEX_DB_PATH` and opens the local snapshot read-only. |
+| `D365_APP_VERSION` | _(empty)_ | Four-part D365 application version, e.g. `10.0.2645.136`. The gateway declares it to the hosted server as your own SDK version. See [SDK version warnings](#sdk-version-warnings). |
+| `D365_INDEX_DB_PATH` | `./d365_index.db` | Where `serve` places the active bundle's database before it opens it read-only, and the file the import commands (`index-xref` and the like) write to by default. `serve` never opens a database that did not come from the bundle store. |
+| `D365_ARTIFACT_STORE_PATH` | _(empty)_ | Required by `serve`. With `D365_ARTIFACT_SOURCE=local`: the root of a mounted, immutable bundle store containing `deployment-pointers.json` and `bundles/`. With `azure-blob`: this replica's instance-local materialization directory. Startup validates the active bundle, places its database at `D365_INDEX_DB_PATH` and opens it read-only. |
 | `D365_ARTIFACT_SOURCE` | `local` | `azure-blob` makes each replica pull the active bundle from Blob Storage at startup (see [Hosted startup from Azure Blob](#hosted-startup-from-azure-blob)). |
 | `D365_ARTIFACT_ACCOUNT_URL` | _(empty)_ | Storage account origin, e.g. `https://<account>.blob.core.windows.net`. Required for `azure-blob` and the `artifact` commands. No SAS or key is accepted. |
 | `D365_ARTIFACT_CONTAINER` | _(empty)_ | Artifact container name. Required for `azure-blob` and the `artifact` commands. |
@@ -233,7 +232,8 @@ swap in two phases (preview, wait for `/health` 200, complete), and roll back by
 d365-fno-mcp-server <command> [options]
 
 Commands:
-  serve                     Start the MCP server (default command)
+  serve                     Start the MCP server (default command) from a bundle store: Azure Blob or a mounted folder
+                            (D365_ARTIFACT_STORE_PATH, D365_ARTIFACT_SOURCE)
   connect                   Serve MCP on stdin/stdout and forward to the running gateway, for clients that start
                             a command instead of calling a URL (the Copilot agent plugin uses it). Finds the
                             gateway and its token itself; set D365_GATEWAY_URL and D365_GATEWAY_TOKEN to override
@@ -315,11 +315,6 @@ Commands:
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   doctor                    Validate environment and report issues (exit 1 on failure)
                             Also checks the gateway settings and the hosted server when D365_HOSTED_MCP_URL is set
-  index-status              Report whether the local index is current for the packages folder
-      --packages-dir <dir>  PackagesLocalDirectory to check (default D365_PACKAGES_DIR)
-      --db-path <path>      Local SQLite index (default D365_INDEX_DB_PATH or ./d365_index.db)
-      --list <n>            Changed files to list (default 20)
-      --json                Print one JSON object on stdout
   digest --file <path>      Validate a draft knowledge base article and add it if it passes
       --slug <slug>          Filename slug override (kebab-case, no number prefix)
       --dry-run              Validate only, do not write the file
@@ -477,9 +472,11 @@ The digester checks:
 
 The MCP server runs as a separate process, so Visual Studio does **not** automatically transmit its
 active solution, selected project, current model, Power Platform connection, or Application Explorer
-selection over MCP. Configure those server-side so every write has a deterministic target:
+selection over MCP. The write tools run on a `serve` you start yourself from a mounted bundle store
+(`D365_ARTIFACT_STORE_PATH`); configure the target there so every write is deterministic:
 
 ```dotenv
+D365_ARTIFACT_STORE_PATH=C:\D365\artifact-store
 D365_ENABLE_WRITE_TOOLS=1
 D365_VISUAL_STUDIO_WORKSPACE_DIR=C:\Source\MySolution
 D365_CUSTOM_METADATA_DIR=C:\Source\Metadata
@@ -656,8 +653,8 @@ curl -H "X-API-Key: your-api-key" http://localhost:3000/status
 ```
 
 - `status` is `ok`, or `starting` while a hosted replica activates its bundle; `index` and `artifact` are then `null`.
-- `index.applicationVersion` is the version the session instructions state, written as four numbers, or `null` when it is unknown. `applicationVersionSource` says where it came from: the source recorded with the index (`packages-dir`), `configured` when the index records no version and this server's own `D365_APP_VERSION` supplied it, or `null`.
-- `artifact` is what a hosted server activated *at startup*, and `null` on a local server. A promote or rollback in the artifact store changes it only after the replica restarts.
+- `index.applicationVersion` is the version the session instructions state, written as four numbers, or `null` when it is unknown. `applicationVersionSource` says where it came from: the source recorded with the index (`packages-dir`), or `null`.
+- `artifact` is the bundle the server activated *at startup*; `source` is `azure-blob`, or `local` for a mounted store folder. A promote or rollback in the artifact store changes it only after the replica restarts.
 - `sessions.active` counts open and opening sessions, the number `MAX_CONCURRENT_SESSIONS` limits; `maxPerKey` is `0` when only that global limit applies.
 - The description of the index (version, build time and counts) is cached for 60 seconds, so `/status` and the response header can trail a change to the index by up to a minute; `get_index_stats` reads the index each time. Nothing in the document names a path, an environment variable or a secret, and `you.keyName` is the name of the key that asked, never the key.
 - `/status` spends the same per-IP rate-limit budget as `/mcp`. Probes belong on `/live` (liveness) and `/health` (readiness), which are not rate limited; ask `/status` only when you need the facts.
@@ -676,9 +673,9 @@ gateway indexes your custom models itself; `d365-fno-mcp-server index` no longer
 - **Search index updates** — triggers keep the FTS indexes current row by row, so an incremental run touches only the changed rows. A first build, `--force`, or a run after an interrupted one rebuilds them once at the end instead.
 - **Fixed-depth scan, batched writes** — only `<Package>/<Model>/Ax<Type>/` is read, never `bin/` or `XppMetadata/` (a folder that is not a packages root, such as a single package, falls back to a full search). Files are read ahead of parsing and written 500 per transaction.
 - **`--force`** — ignores mtimes and re-parses every file without deleting the database or its independently imported compiler usage snapshot. It is *not* required after upgrading the server. For a corrupt SQLite file, first back it up/move it explicitly; `--force` will not destroy it.
-- **Upgrading an existing index** — schema changes are additive, so an existing `d365_index.db` keeps working; the next pass without `--force` upgrades it. Unchanged AOT objects stay skipped, and any `raw_xml` already stored is preserved even if you set `D365_INDEX_STORE_RAW_XML=0` (the flag only stops writing new raw XML). The first upgraded run re-reads every label file once (indexes older than schema 3 stored labels under different ids), after which labels are skipped like every other file. `index-status` reports an index built by an older schema as out of date.
+- **Upgrading an existing index** — schema changes are additive, so an existing `d365_index.db` keeps working; the next pass without `--force` upgrades it. Unchanged AOT objects stay skipped, and any `raw_xml` already stored is preserved even if you set `D365_INDEX_STORE_RAW_XML=0` (the flag only stops writing new raw XML). The first upgraded run re-reads every label file once (indexes older than schema 3 stored labels under different ids), after which labels are skipped like every other file.
 - **Pruning** — entries whose source files no longer exist (deleted or renamed objects) are removed at the end of a full pass, along with their cross-references and labels.
-- **Collisions** — when two files declare the same object type and name, the collision is counted and reported so duplicate/overlayed metadata is visible rather than silently overwritten. The index keeps one of them by a fixed rule, whatever order the files are found in: the lowest package name, then the lowest model name, then the lowest file path (case-insensitive, ordinal comparison). `index-status` applies the same rule.
+- **Collisions** — when two files declare the same object type and name, the collision is counted and reported so duplicate/overlayed metadata is visible rather than silently overwritten. The index keeps one of them by a fixed rule, whatever order the files are found in: the lowest package name, then the lowest model name, then the lowest file path (case-insensitive, ordinal comparison).
 
 Index statistics are also available at runtime through the `get_index_stats` tool, which also reports the application version the index describes and, on a hosted server, the bundle it activated.
 
@@ -784,7 +781,7 @@ Generated files: every generator above, the data entity and security generators 
 each AOT file with its `aotType` (the folder, e.g. `AxClass`), `name` and complete `content`; class
 generators give the `AxClass` XML (declaration and one entry per method), not only the X++ listing.
 Nothing is written: the agent saves the files with its own editing tools, so you review a normal diff.
-Where `D365_CUSTOM_METADATA_DIR` is set (local `serve` and the hybrid gateway; never the hosted server),
+Where `D365_CUSTOM_METADATA_DIR` is set (the hybrid gateway, and a self-run `serve` with a mounted bundle store; never the Azure server),
 each file also gets a `target`: the absolute `path`, `package`, `model`, the `projectItem` to add to
 the `.rnrproj` (`AxClass\\MyClass`), the selected `project`, and whether the file `exists`, is
 `inProject`, and is `writable` (the model is listed in `D365_WRITABLE_MODELS` and no file of that name
@@ -796,7 +793,8 @@ Visual Studio's project system, so the project needs no reload
 `workspace_build_project` builds it and returns the X++ compiler's errors and warnings
 ([details](docs/visual-studio-extension.md#building-from-the-agent)).
 
-Write tools (only with `D365_ENABLE_WRITE_TOOLS=1`):
+Write tools (only with `D365_ENABLE_WRITE_TOOLS=1` on a `serve` you run from a mounted bundle store; a server with
+`D365_ARTIFACT_SOURCE=azure-blob` refuses to start with them):
 `write_table_extension`, `apply_table_extension_change`
 
 Annotations: each tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
@@ -1057,8 +1055,8 @@ docker build -t d365-fno-mcp-server:local .   # hosted image (needs Docker with 
 
 Build before running the full suite: compiled-server integration tests launch `dist/src/index.js`
 and use real SDK clients over HTTP. They cover tool discovery, resources/prompts, disabled
-writes and indexing, an offline project write, a prebuilt index served without a packages directory
-under named API keys, SDK version warnings, and nonzero startup failures when the port is occupied.
+writes and indexing, an offline project write, a published bundle served under named
+API keys, SDK version warnings, and nonzero startup failures when the port is occupied.
 `npm run check` and `npm run test:e2e` build first so these tests always use current code.
 `.worktrees` are excluded from discovery. CI runs `npm run check` on Node 26 on Linux and Windows and
 on Node 24 (the minimum) on Linux, each pinned to a minor that the Dockerfile shares, and builds and smoke-tests the container image; these checks do not substitute for a live Finance
@@ -1105,10 +1103,10 @@ database. Set `D365_RUN_SQL_INTEGRATION=1` and `D365_XREF_CONNECTION_STRING`, th
 | Startup fails with `documentation placeholder` | The key is still the sample value from an old `.env.example`. Generate a real one. |
 | HTTP `403 Session belongs to a different API key` | A client reused another key's `mcp-session-id`. Reconnect so the client starts a new session. |
 | HTTP `404 Session not found` | The session expired (`SESSION_IDLE_TIMEOUT_MS`) or the server restarted. Reconnect. |
-| `index` logs `Pruning skipped` and deleted objects stay in the index | The scan overlapped less than half of the objects already indexed, usually a wrong or partly mounted `D365_PACKAGES_DIR`. Fix the path; set `D365_BYPASS_PRUNE_GUARD=1` only for an intended large deletion. |
+| `index` logs `Pruning skipped` and deleted objects stay in the index | The scan overlapped less than half of the objects already indexed, usually a wrong or partly mounted packages folder. Fix the path; set `D365_BYPASS_PRUNE_GUARD=1` only for an intended large deletion. |
 | `index-xref` says the `mssql` or `msnodesqlv8` driver is missing | Install it where the CLI is installed: `npm install mssql`, and for Windows sign-in also `npm install msnodesqlv8` plus ODBC Driver 17 or 18. |
 | `get_element_xml` cannot read the source file | The index was built with `D365_INDEX_STORE_RAW_XML=0` and the file has moved, or the index is served from an artifact bundle. Rebuild with raw XML stored. |
-| Not sure which index a server is serving | Call `GET /status` or the `get_index_stats` tool: application version, build time and, on a hosted server, the bundle. A server older than this feature answers `/status` with `404`. |
+| Not sure which index a server is serving | Call `GET /status` or the `get_index_stats` tool: application version, build time and the bundle. A server older than this feature answers `/status` with `404`. |
 | Anything else | Run `d365-fno-mcp-server doctor`; it checks configuration, paths and index access. |
 
 ## License

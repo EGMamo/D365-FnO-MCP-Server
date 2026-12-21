@@ -67,14 +67,14 @@ describe('tool profiles', () => {
 });
 
 describe('D365_TOOL_PROFILE', () => {
-  const key = 'a'.repeat(40);
+  const base = { MCP_API_KEY: 'a'.repeat(40), D365_ARTIFACT_STORE_PATH: '/artifacts' };
 
   it('defaults to full and accepts core', () => {
-    expect(loadConfig({ MCP_API_KEY: key }).toolProfile).toBe('full');
-    expect(loadConfig({ MCP_API_KEY: key, D365_TOOL_PROFILE: 'core' }).toolProfile).toBe('core');
+    expect(loadConfig({ ...base }).toolProfile).toBe('full');
+    expect(loadConfig({ ...base, D365_TOOL_PROFILE: 'core' }).toolProfile).toBe('core');
   });
 
   it('rejects an unknown profile', () => {
-    expect(() => loadConfig({ MCP_API_KEY: key, D365_TOOL_PROFILE: 'tiny' })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...base, D365_TOOL_PROFILE: 'tiny' })).toThrow(ConfigError);
   });
 });

@@ -8,38 +8,38 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { createArtifactBundle } from '../src/indexer/artifactBundle.js';
-import { promoteArtifactBundle } from '../src/indexer/artifactPointers.js';
-import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../src/indexer/capabilityCoverage.js';
-import { INDEX_SCHEMA_VERSION, openDb, upsertObject, upsertMethods, rebuildFts, setMeta, META_KEYS } from '../src/indexer/db.js';
+import { openDb, upsertObject, upsertMethods, rebuildFts, setMeta, META_KEYS } from '../src/indexer/db.js';
 import { descriptorXml, projectXml, treeSnapshot } from './workspaceFixtures.js';
 import { TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
 import { CORE_TOOL_NAMES } from '../src/tools/profiles.js';
+import { publishBundle } from './helpers/bundleStore.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entry = path.join(repoRoot, 'dist', 'src', 'index.js');
 const apiKey = 'integration-test-only-key-000000000000000000';
 let root: string;
+/** The index the store's bundle is made from; `publish` puts its current content into the store. */
+let sourceDb: string;
 let environment: Record<string, string>;
 const clients: Client[] = [];
 const children: ChildProcess[] = [];
 
+/** Publishes the source index as the active bundle of `storePath`. */
+function publish(storePath: string, version = '10.0.2500.1'): void {
+  publishBundle({ dbPath: sourceDb, storePath, sourceRoot: root, version });
+}
+
 beforeEach(() => {
   if (!fs.existsSync(entry)) throw new Error('Run npm run build before the compiled MCP integration tests.');
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-mcp-smoke-'));
-  const packages = path.join(root, 'packages');
-  const classDir = path.join(packages, 'Package', 'Model', 'AxClass');
-  fs.mkdirSync(classDir, { recursive: true });
-  fs.copyFileSync(path.join(repoRoot, 'tests', 'fixtures', 'AxClassSample.xml'), path.join(classDir, 'SampleClass.xml'));
-  const dbPath = path.join(root, 'index.db');
-  const db = openDb(dbPath);
+  sourceDb = path.join(root, 'source.db');
+  const db = openDb(sourceDb);
   const classId = upsertObject(db, {
     type: 'Class', name: 'AlreadyIndexed', package: 'Package', model: 'Model',
-    file_path: path.join(classDir, 'AlreadyIndexed.xml'), raw_xml: null, file_mtime: 1,
+    file_path: path.join(root, 'AlreadyIndexed.xml'), raw_xml: null, file_mtime: 1,
   });
   upsertMethods(db, classId, [{ name: 'postInvoice', returnType: 'boolean' }]);
   rebuildFts(db);
-  // Build metadata describes the prebuilt index served by deployment tests.
   setMeta(db, META_KEYS.builtAt, '2026-09-25T20:00:00.000Z');
   setMeta(db, META_KEYS.serverVersion, '0.1.0');
   setMeta(db, META_KEYS.storeRawXml, '1');
@@ -48,12 +48,13 @@ beforeEach(() => {
     ...Object.fromEntries(Object.entries(process.env).filter(
       (entry): entry is [string, string] => typeof entry[1] === 'string' && !/^(D365_|MCP_|DOTENV_)/.test(entry[0])
     )),
-    D365_PACKAGES_DIR: packages,
-    D365_INDEX_DB_PATH: dbPath,
+    D365_ARTIFACT_STORE_PATH: path.join(root, 'store'),
+    D365_INDEX_DB_PATH: path.join(root, 'active', 'd365_index.db'),
     D365_ENABLE_WRITE_TOOLS: '0',
     MCP_API_KEY: apiKey,
     MCP_PORT: '0',
   };
+  publish(environment.D365_ARTIFACT_STORE_PATH!);
 });
 
 afterEach(async () => {
@@ -83,6 +84,7 @@ async function connect(
     const port = await new Promise<number>((resolve, reject) => {
       const lines = createInterface({ input: child.stderr! });
       let stderr = '';
+      let listening = 0;
       const timeout = setTimeout(() => reject(new Error(`MCP startup timed out: ${stderr}`)), 15_000);
       const cleanup = () => { clearTimeout(timeout); lines.close(); };
       child.once('error', (err) => { cleanup(); reject(err); });
@@ -91,9 +93,10 @@ async function connect(
         stderr += `${line}\n`;
         if (!line.startsWith('{')) return;
         const message = JSON.parse(line) as { message: string; port?: number };
-        if (message.message === 'MCP HTTP transport listening' && message.port) {
+        if (message.message === 'MCP HTTP transport listening' && message.port) listening = message.port;
+        if (message.message === 'MCP server ready' && listening) {
           cleanup();
-          resolve(message.port);
+          resolve(listening);
         }
       });
     });
@@ -150,7 +153,6 @@ describe('compiled MCP server over http', () => {
     });
     expect(signature.isError).not.toBe(true);
     expect(JSON.parse(textOf(signature))).toMatchObject({ name: 'postInvoice', return_type: 'boolean' });
-    expect(await search(client, 'SampleClass')).toHaveLength(0);
     await expect(client.callTool({
       name: 'search_symbols', arguments: { query: '   ' },
     })).resolves.toMatchObject({ isError: true });
@@ -218,12 +220,13 @@ describe('compiled MCP server over http', () => {
       D365_TARGET_SOLUTION: 'Workspace.slnx',
       D365_WRITABLE_MODELS: 'MyPackage/My Model',
     });
-    const db = openDb(environment.D365_INDEX_DB_PATH);
+    const db = openDb(sourceDb);
     upsertObject(db, {
       type: 'Table', name: 'ExampleTable', package: 'Package', model: 'Model',
       file_path: path.join(root, 'ExampleTable.xml'), raw_xml: null, file_mtime: 1,
     });
     db.close();
+    publish(environment.D365_ARTIFACT_STORE_PATH!);
     const client = await connect('http', environment, {}, clientOptions);
     const beforeMetadata = treeSnapshot(metadata);
     const beforeProject = fs.readFileSync(path.join(workspace, 'MyProject.rnrproj'));
@@ -257,7 +260,7 @@ describe('compiled MCP server over http', () => {
 });
 
 describe('compiled MCP server deployment behavior', () => {
-  it.each([false, true])('exits unsuccessfully when the HTTP port is occupied (hosted=%s)', async (hosted) => {
+  it.each([false, true])('exits unsuccessfully when the HTTP port is occupied (empty store=%s)', async (emptyStore) => {
     const occupied = createServer();
     occupied.listen(0, '127.0.0.1');
     await once(occupied, 'listening');
@@ -270,7 +273,7 @@ describe('compiled MCP server deployment behavior', () => {
           ...environment,
           MCP_HOST: '127.0.0.1',
           MCP_PORT: String(address.port),
-          ...(hosted ? { D365_ARTIFACT_STORE_PATH: path.join(root, 'empty-artifact-store') } : {}),
+          ...(emptyStore ? { D365_ARTIFACT_STORE_PATH: path.join(root, 'empty-artifact-store') } : {}),
         },
         stdio: ['ignore', 'ignore', 'pipe'],
       });
@@ -288,9 +291,8 @@ describe('compiled MCP server deployment behavior', () => {
     }
   }, 30_000);
 
-  it('serves a prebuilt index over http without a packages directory', async () => {
-    const env = Object.fromEntries(Object.entries(environment).filter(([name]) => name !== 'D365_PACKAGES_DIR'));
-    env.MCP_API_KEYS = `alice=${apiKey}`;
+  it('serves the active bundle over http under a named API key, without source files', async () => {
+    const env: Record<string, string> = { ...environment, MCP_API_KEYS: `alice=${apiKey}` };
     delete env.MCP_API_KEY;
     const client = await connect('http', env);
     expect(await search(client, 'AlreadyIndexed')).toHaveLength(1);
@@ -350,53 +352,7 @@ describe('compiled MCP server deployment behavior', () => {
     });
     expect(fs.existsSync(env.D365_INDEX_DB_PATH)).toBe(false);
 
-    const sourceDb = openDb(environment.D365_INDEX_DB_PATH!);
-    setMeta(sourceDb, META_KEYS.appVersion, '10.0.2500.1');
-    setMeta(sourceDb, META_KEYS.schemaVersion, String(INDEX_SCHEMA_VERSION));
-    const capabilities = computeCapabilityInventory(sourceDb);
-    sourceDb.close();
-    const bundle = createArtifactBundle(environment.D365_INDEX_DB_PATH!, storePath, {
-      applicationVersion: '10.0.2500.1',
-      sdkVersion: '10.0.2500.1',
-      releaseId: 'integration-test',
-      generatorVersion: '0.1.0',
-      minimumServerVersion: '0.1.0',
-      maximumServerVersion: '0.1.0',
-      requiredCapabilities: [...DEFAULT_REQUIRED_CAPABILITIES],
-      capabilities,
-      provenance: {
-        packagesLocalDirectory: {
-          sourceId: 'packages-local-directory',
-          version: '10.0.2500.1',
-          acquiredAt: '2026-09-25T20:00:00.000Z',
-          sha256: 'a'.repeat(64),
-          bytes: 1000,
-        },
-        vsixAssets: [{
-          sourceId: 'unified-developer-experience-tools-vsix',
-          version: '10.0.2500.1',
-          acquiredAt: '2026-09-25T20:00:00.000Z',
-          sha256: 'b'.repeat(64),
-          bytes: 1000,
-        }],
-        dbrefx: {
-          sourceId: 'dbrefx-xref',
-          version: '10.0.2500.1',
-          acquiredAt: '2026-09-25T20:00:00.000Z',
-          sha256: 'c'.repeat(64),
-          bytes: 1000,
-        },
-        optionalInputs: [],
-      },
-      relativePathsRoot: root,
-      integrityCheck: true,
-    });
-    promoteArtifactBundle(storePath, bundle.manifest.bundleId, 0, {
-      serverVersion: '0.1.0',
-      minimumIndexSchemaVersion: INDEX_SCHEMA_VERSION,
-      maximumIndexSchemaVersion: INDEX_SCHEMA_VERSION,
-      requiredCapabilities: [...DEFAULT_REQUIRED_CAPABILITIES],
-    });
+    publish(storePath);
 
     const deadline = Date.now() + 25_000;
     let ready = false;
@@ -429,15 +385,8 @@ describe('compiled MCP server deployment behavior', () => {
 describe('compiled MCP server SDK version warning', () => {
   const INDEX_VERSION = '10.0.2645.136';
 
-  /** Stamps the application version the pre-seeded fixture index describes. */
-  function stampIndexVersion(version: string): void {
-    const db = openDb(path.join(root, 'index.db'));
-    setMeta(db, META_KEYS.appVersion, version);
-    db.close();
-  }
-
   it('warns an http client that declares an older build in the request header', async () => {
-    stampIndexVersion(INDEX_VERSION);
+    publish(environment.D365_ARTIFACT_STORE_PATH!, INDEX_VERSION);
     const client = await connect('http', environment, { 'X-D365-Client-Sdk-Version': '10.0.2541.21' });
 
     const instructions = client.getInstructions() ?? '';
@@ -446,7 +395,7 @@ describe('compiled MCP server SDK version warning', () => {
   }, 30_000);
 
   it('tells an http client that declares nothing how to declare its version', async () => {
-    stampIndexVersion(INDEX_VERSION);
+    publish(environment.D365_ARTIFACT_STORE_PATH!, INDEX_VERSION);
     const client = await connect('http');
 
     const instructions = client.getInstructions() ?? '';
