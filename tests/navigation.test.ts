@@ -71,6 +71,10 @@ beforeAll(async () => {
     ['AxForm', 'VendTable', form('VendTable')],
     ['AxForm', 'VendDialog', form('VendDialog')],
     ['AxLabelFile/LabelResources/en-US', 'App.en-US.label.txt', 'Main=Main menu\nCommon=Common\nAP=Accounts payable\nVendors=Vendors\nSetup=Setup\nAllVendors=All vendors\nVendDetails=Vendor details\n'],
+    // Microsoft writes the language of many files in lower case, and other languages come first in the index.
+    ['AxLabelFile/LabelResources/ar', 'Low.ar.label.txt', 'Only=Arabic text\n'],
+    ['AxLabelFile/LabelResources/en-us', 'Low.en-us.label.txt', 'Only=English text\n'],
+    ['AxMenu', 'LowMenu', menu('LowMenu', '@Low:Only', '')],
     ['AxLabelFile/LabelResources/de', 'App.de.label.txt', 'AP=Kreditorenkonten\nVendors=Kreditoren\nAllVendors=Alle Kreditoren\n'],
   ]);
   stage(customDir, 'Contoso', [
@@ -145,6 +149,10 @@ describe('findInClient', () => {
     const missing = find('NoSuchThing');
     expect(missing).toMatchObject({ matchedBy: null, matches: [], matchCount: 0 });
     expect(missing.notes.join(' ')).toContain('Nothing in the index');
+  });
+
+  it('shows en-US captions by default also when the label file spells the language en-us', () => {
+    expect(find('LowMenu').matches[0].paths[0].path).toBe('English text');
   });
 
   it('caps matches and says how many there were', () => {

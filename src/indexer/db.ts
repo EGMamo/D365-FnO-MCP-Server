@@ -1334,7 +1334,7 @@ function labelIdCandidates(labelId: string): string[] {
 
 /**
  * Resolves a label reference, in `language` when given, otherwise preferring
- * `en-US`. Returns null when absent.
+ * `en-US` (Microsoft names over half of its English files `en-us`). Returns null when absent.
  */
 export function resolveLabel(
   db: Database,
@@ -1346,7 +1346,7 @@ export function resolveLabel(
     ? `SELECT label_id, language, value FROM ax_labels WHERE label_id IN (?, ?) AND language = ? COLLATE NOCASE
        ORDER BY label_id = ? DESC LIMIT 1`
     : `SELECT label_id, language, value FROM ax_labels WHERE label_id IN (?, ?)
-       ORDER BY label_id = ? DESC, language = 'en-US' DESC LIMIT 1`;
+       ORDER BY label_id = ? DESC, language = 'en-US' COLLATE NOCASE DESC LIMIT 1`;
   const params: SQLInputValue[] = language ? [first, second, language, first] : [first, second, first];
   const row = prepareCached(db, sql).get(...params) as { label_id: string; language: string; value: string } | undefined;
   return row ?? null;
