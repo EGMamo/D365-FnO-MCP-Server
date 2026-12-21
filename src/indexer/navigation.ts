@@ -1,7 +1,7 @@
 import type { Database } from './db.js';
 import { getMeta, getObjectByName, getObjectHeader, LAYOUT_VERSION, MENUS_VERSION, META_KEYS, prepareCached, resolveLabel } from './db.js';
 import { resolveEntryPoints } from '../security/model.js';
-import { FormFields, type ControlHit, type FormLocation } from './formFields.js';
+import { FormFields, MAX_HITS, type ControlHit, type FormLocation } from './formFields.js';
 
 /** The menu the client's navigation pane shows; a path that starts here is one a user can click through. */
 const MAIN_MENU = 'mainmenu';
@@ -353,6 +353,7 @@ const notes = {
   notFound: 'Nothing in the index has this name, and no menu entry or form shows this text. Give the AOT name of a form, menu item, report, class or menu, a field as Table.Field, or the whole caption as it is on screen.',
   noLayout: 'This index was built by a version that did not read form layouts, so fields and buttons are not found. Run the index command again with this version.',
   notOnForm: 'No indexed form shows this field through a control bound to it. Code can still show it, for example in a display method.',
+  tooMany: `More than ${MAX_HITS} controls show this text, so only part of them was looked at. Ask for the field as Table.Field, or for the form.`,
   metadataOnly: 'Paths come from metadata. Security roles, licence and feature settings, and personalisation can hide an entry from a user.',
 };
 
@@ -480,7 +481,9 @@ export function findInClient(db: Database, query: string, options: { language?: 
     if (named.some((match) => match.pathCount > 0)) result.notes.push(notes.metadataOnly);
   } else {
     const menu = byText(db, graph, wanted);
-    const onForms = byFormText(lookup, wanted);
+    const hits = lookup.fields.controlsShowing(wanted, options.language);
+    if (hits.length >= MAX_HITS) result.notes.push(notes.tooMany);
+    const onForms = byFormText(lookup, hits, wanted);
     const whole = menu.filter((hit) => hit.rank === 0).map((hit) => hit.match()).sort((a, b) => rank(a) - rank(b));
     const partial = menu.filter((hit) => hit.rank > 0).map((hit) => hit.match()).sort((a, b) => rank(a) - rank(b));
     result.matchCount = whole.length + onForms.length + partial.length;
@@ -527,10 +530,10 @@ function byField(lookup: Lookup, query: string, maxResults: number): FieldMatch 
   };
 }
 
-/** Fields, tabs, groups and buttons whose whole caption is `text`; each is read from its forms only when it is shown. */
-function byFormText(lookup: Lookup, text: string): (() => FieldMatch | null)[] {
+/** The fields, tabs, groups and buttons behind controls that show `text`; each is read from its forms only when it is shown. */
+function byFormText(lookup: Lookup, hits: readonly ControlHit[], text: string): (() => FieldMatch | null)[] {
   const groups = new Map<string, ControlHit[]>();
-  for (const hit of lookup.fields.controlsShowing(text, lookup.language)) {
+  for (const hit of hits) {
     const id = lower(hit.field && hit.table ? `${hit.table}.${hit.field}` : `${hit.form}|${hit.control}`);
     const list = groups.get(id);
     if (list) list.push(hit);

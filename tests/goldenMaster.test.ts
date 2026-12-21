@@ -224,7 +224,7 @@ const CASES: Record<string, Args[]> = {
   get_query_patterns: [{ objects: ['GoldCustTable'] }],
   // traces, telemetry, release plans, docs: nothing imported into the fixture index
   list_trace_sessions: [{}],
-  find_in_client: [{ query: 'GoldCustTable' }, { query: 'no such caption' }],
+  find_in_client: [{ query: 'GoldCustTable' }, { query: 'GoldCustTable.AccountNum' }, { query: 'no such caption' }],
   find_n_plus_one: [{}],
   find_slow_sql: [{}],
   get_top_methods: [{}],

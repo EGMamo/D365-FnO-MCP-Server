@@ -23,7 +23,46 @@
         ],
         "matchCount": 1,
         "notes": [
-          "No indexed menu lists the matches without paths. They open another way, for example from a button on another form, or from code.",
+          "No indexed menu lists the matches without paths. openedFrom names the buttons that open them; without it, they are opened from code or not at all.",
+          "The main menu is not in this index (it holds custom models only, or its standard part predates menu support), so paths start at the first menu it knows and may show AOT names."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "query": "GoldCustTable.AccountNum"
+    },
+    "content": [
+      {
+        "query": "GoldCustTable.AccountNum",
+        "matchedBy": "name",
+        "matches": [
+          {
+            "type": "Field",
+            "name": "GoldCustTable.AccountNum",
+            "label": "Customer account",
+            "model": "GoldenApp",
+            "forms": [
+              {
+                "form": "GoldCustTable",
+                "model": "GoldenApp",
+                "shownAt": [
+                  {
+                    "path": "Customer account",
+                    "control": "GoldCustTable_AccountNum"
+                  }
+                ],
+                "menuPaths": [],
+                "menuPathCount": 0
+              }
+            ],
+            "formCount": 1
+          }
+        ],
+        "matchCount": 1,
+        "notes": [
+          "Paths come from metadata. Security roles, licence and feature settings, and personalisation can hide an entry from a user.",
           "The main menu is not in this index (it holds custom models only, or its standard part predates menu support), so paths start at the first menu it knows and may show AOT names."
         ]
       }
@@ -40,7 +79,7 @@
         "matches": [],
         "matchCount": 0,
         "notes": [
-          "Nothing in the index has this name, and no menu entry shows this text. Give the AOT name of a form, menu item, report, class or menu, or a caption from the menu.",
+          "Nothing in the index has this name, and no menu entry or form shows this text. Give the AOT name of a form, menu item, report, class or menu, a field as Table.Field, or the whole caption as it is on screen.",
           "The main menu is not in this index (it holds custom models only, or its standard part predates menu support), so paths start at the first menu it knows and may show AOT names."
         ]
       }
