@@ -66,7 +66,8 @@ The [technical reference](docs/technical-reference.md#3-source-layout) maps ever
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint over `src/` and `tests/` |
 | `npm test` | The Vitest suite |
-| `npm run check` | typecheck, lint, build, `knowledge-check`, tests — what CI runs |
+| `npm run lint:exports` | Lists exports of `src/` that only tests use, or nothing ([knip](https://knip.dev), `knip.json`). Delete them; tag one a test really needs with `@internal` |
+| `npm run check` | typecheck, lint, unused exports, build, `knowledge-check`, tests — what CI runs |
 | `npm run test:e2e` | Build, then the MCP-over-HTTP integration test (needs permission to bind local sockets) |
 | `npm run test:golden:update` | Re-records `tests/__golden__/*.json` |
 | `npm run bench` | Build, then the A1 benchmark harness (`scripts/bench/run.mjs`): indexing, bundle size and tool latency over a synthetic corpus; `-- --objects N --labels M --out file.json --baseline other.json` |
