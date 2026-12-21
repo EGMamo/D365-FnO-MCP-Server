@@ -19,7 +19,7 @@ const FAMILIES: Record<string, readonly string[]> = {
   'references-usages-impact': ['find_references', 'find_usages', 'analyze_impact'],
   'discovery-search-vs-list': ['search_symbols', 'list_objects'],
   'typed-details-vs-raw-xml': ['get_table_schema', 'get_enum_values', 'get_edt_details', 'get_data_entity_details', 'get_form_datasources', 'get_element_xml'],
-  'code-source-access-bp': ['get_method_source', 'find_field_access', 'check_xpp_best_practices', 'get_bp_findings'],
+  'code-source-access-bp': ['get_method_source', 'find_field_access', 'check_xpp_best_practices'],
   labels: ['resolve_label', 'resolve_label_by_language', 'search_labels', 'search_labels_fts', 'find_message_source'],
   entities: ['get_entity_relationships', 'get_data_entity_details', 'check_entity_odata_readiness'],
   security: ['get_security_object', 'find_security_path', 'analyze_sod_conflicts', 'diff_roles'],

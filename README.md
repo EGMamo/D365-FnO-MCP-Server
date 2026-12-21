@@ -15,7 +15,7 @@ A Model Context Protocol (MCP) server that gives AI coding assistants first-clas
 - **X++ generators with grounding** — Chain of Command extensions, table/class extensions, plain classes, RunBase batch jobs, and SysOperation classes. Generators validate their inputs against the index and fail closed rather than emit code for objects that do not exist.
 - **Hosted MCP transport** — Streamable HTTP protected by named API keys for remote/shared use.
 - **SQLite index** — an incrementally built D365 SDK index; production candidates are built, validated and atomically promoted by Azure automation.
-- **CLI** — `setup`, `doctor`, `index`, `index-status` and `serve`, plus import commands for compiler cross-references, Trace Parser data, best-practice logs and release plans (see the [CLI reference](#cli-reference)).
+- **CLI** — `setup`, `doctor`, `index`, `index-status` and `serve`, plus import commands for compiler cross-references, Trace Parser data and release plans (see the [CLI reference](#cli-reference)).
 - **Artifact operations** — `artifact publish`, `artifact status`, `artifact promote`, `artifact rollback`, `artifact clear-rollback` and `artifact prune` provide idempotent Azure Blob publication and optimistic-concurrency deployment control.
 - **Hosted mode** — a read-only Azure API serves the active Azure-built index. Developer machines never build, upload or activate production indexes. Scheduled hosted acquisition records the downloaded XRef backup for provenance but does not restore/import it, so hosted bundles currently have no compiler usage data. See [docs/hosted-deployment.md](docs/hosted-deployment.md).
 - **Visual Studio extension** — exposes one loopback MCP gateway for Copilot, proxies the hosted tools, keeps the Azure key in Windows Credential Manager, reports the installed SDK version and adds local workspace tools. See [docs/visual-studio-extension.md](docs/visual-studio-extension.md).
@@ -139,7 +139,7 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `D365_PRETTY_JSON` | `0` | `1` indents JSON tool results. The default is compact JSON, which costs a client fewer tokens. |
 | `D365_MAX_RESULT_BYTES` | `262144` | Largest tool result, in bytes of text (256 KiB). A larger JSON result loses list items from the end (and long strings are shortened) so it stays valid JSON; other text is cut at a line break. A `{"truncated": ...}` item says what was left out. |
 | `D365_KNOWLEDGE_FILTER` | `1` | Passes index tool results through the knowledge base filter (see [Knowledge filter](#knowledge-filter)). Set to `0` for raw results. |
-| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 30 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, docs search, workspace and task guidance) and leaves out the trace, telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 6,000 instead of 12,200 tokens on them (see [Tool profiles](#tool-profiles)). |
+| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 31 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, docs search, workspace and task guidance) and leaves out the trace, telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 6,000 instead of 12,200 tokens on them (see [Tool profiles](#tool-profiles)). |
 | `D365_EMBEDDING_MODEL_DIR` | _(empty)_ | Folder holding the embedding model files. Empty uses `models/all-MiniLM-L6-v2` at the package root, where `fetch-model` puts it. |
 | `D365_ENABLE_WRITE_TOOLS` | `0` | Set to `1` to register metadata preview/apply tools. Model writes also require `D365_WRITABLE_MODELS`. |
 | `D365_CUSTOM_METADATA_DIR` | _(empty)_ | The **Folder for your own custom metadata** configured in the Finance Operations Visual Studio extension. Required for write tools. |
@@ -289,10 +289,6 @@ Commands:
       --trace <name>         Only this TraceName (default: every trace in the database)
       --max-rows <n>         Per-session cap for methods and SQL statements (default 1000)
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
-  index-bp <file...>         Import compiler best-practice logs (Dynamics.AX.<Model>.xppbp.xml) for get_bp_findings
-      --model <name>         Model name (default: taken from the file name)
-      --allow-empty          Replace the previous import even if the logs contain no diagnostics
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-release-plans        Store Microsoft release plans for the release plan tools (network; opt-in)
       --from-json <file>     Import a saved releaseplans.microsoft.com feed instead of downloading
       --url <url>            Feed URL (default https://releaseplans.microsoft.com/en-US/allreleaseplans/)
@@ -348,8 +344,8 @@ Commands:
       --force               Replace an existing .env
   install-guidance          Write the files AI clients read first, so they call the d365-fno tools: an instruction
                             block in .github/copilot-instructions.md (or CLAUDE.md), the xpp-developer agent and
-                            the d365-xpp-code and d365-code-lookup skills. Only when you run it; a file it did not
-                            write is never replaced, and in an existing instruction file only its own block changes
+                            the d365 skills (agents/skills). Only when you run it; a file it did not write is never
+                            replaced, and in an existing instruction file only its own block changes
       --client <name>       copilot (Visual Studio 2026, VS Code, Copilot CLI; default), claude, or all
       --repo <dir>          Repository root to write into (default: the current folder, which must be a git root)
       --user                Write your personal files in the home folder instead (every repository)
@@ -732,10 +728,10 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 66 | 4,797 | 8,066 | 12,862 |
-| `core` (server) | 30 | 2,314 | 3,606 | 5,920 |
-| `full` (gateway, adds `local_index_status`) | 67 | 4,851 | 8,087 | 12,937 |
-| `core` (gateway) | 31 | 2,367 | 3,628 | 5,995 |
+| `full` (server) | 66 | 4,708 | 8,245 | 12,953 |
+| `core` (server) | 31 | 2,328 | 3,865 | 6,193 |
+| `full` (gateway, adds `local_index_status`) | 67 | 4,762 | 8,267 | 13,029 |
+| `core` (gateway) | 32 | 2,382 | 3,888 | 6,269 |
 
 The 66 counts every tool the server can register (write tools and the knowledge filter on); a server with the
 default `D365_ENABLE_WRITE_TOOLS=0` lists 64. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
@@ -771,7 +767,11 @@ Documentation (after `index-docs`; see below):
 `search_docs` (full-text search with stemming over imported documentation pages, best sections first), `get_doc_page` (one page as markdown, in parts for long pages)
 
 Code quality (heuristic checks modelled on AppChecker and TRUDUtils; not a replacement for the compiler):
-`get_method_source` (one method's X++ from the method source index, or stored XML on older indexes, case-insensitive, size-capped; omit `methodName` to list methods, and on forms name data source or control methods as `Owner.method`), `search_code` (a text or regex across indexed X++ method source, with object, method and line), `check_xpp_best_practices` (tts balance, breakpoints, direct SQL, row-by-row DML in loops, nested `while select`, unused `forupdate`, CoC without `next`, empty `catch`, missing docs; on an indexed object or pasted source), `verify_xpp_names` (checks draft X++ before it is shown: every type, `Class::method`, `Enum::Value`, `tableNum`/`fieldNum` name and member of a declared variable is looked up in the index, and missing names come back with the closest real ones; takes `source` or `references` as parts), `find_field_access` (read vs write uses of a table field across indexed code; reads the method source index, or raw XML on older indexes), `get_bp_findings` (compiler best-practice results after `index-bp`)
+`get_method_source` (one method's X++ from the method source index, or stored XML on older indexes, case-insensitive, size-capped; omit `methodName` to list methods, and on forms name data source or control methods as `Owner.method`), `search_code` (a text or regex across indexed X++ method source, with object, method and line), `check_xpp_best_practices` (tts balance, breakpoints, direct SQL, row-by-row DML in loops, nested `while select`, unused `forupdate`, CoC without `next`, empty `catch`, missing docs; on an indexed object or pasted source), `verify_xpp_names` (checks draft X++ before it is shown: every type, `Class::method`, `Enum::Value`, `tableNum`/`fieldNum` name and member of a declared variable is looked up in the index, and missing names come back with the closest real ones; takes `source` or `references` as parts), `find_field_access` (read vs write uses of a table field across indexed code; reads the method source index, or raw XML on older indexes)
+
+The best-practice findings the compiler itself reported are read by the [`d365-bp-findings` skill](agents/skills/d365-bp-findings/SKILL.md),
+from the `Dynamics.AX.<Model>.xppbp.xml` logs of your own build: a PowerShell script on your machine prints them, and
+nothing is imported or sent. `install-guidance` writes the skill.
 
 Security customizations:
 `convert_security_customizations` (turns a Security configuration export into AOT role, duty and privilege XML files, with an optional prefix or renames and checks against the index; returns files and writes nothing)

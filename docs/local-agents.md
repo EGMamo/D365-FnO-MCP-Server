@@ -154,7 +154,8 @@ d365-fno-mcp install-guidance --no-skills     # everything but the skills (your 
 | --- | --- | --- | --- |
 | Always-on instructions: call the d365-fno tools first, which tool answers what | a block in `.github/copilot-instructions.md` | a block in `CLAUDE.md` | `~/.copilot/copilot-instructions.md`, `~/.claude/CLAUDE.md` |
 | The `xpp-developer` agent | `.github/agents/xpp-developer.agent.md` | `.claude/agents/xpp-developer.md` | `~/.copilot/agents`, `~/.github/agents` (Visual Studio), `~/.claude/agents` |
-| Skills `d365-xpp-code` (writing X++ for a business process) and `d365-code-lookup` (questions about existing code) | `.github/skills/<name>/SKILL.md` | `.claude/skills/<name>/SKILL.md` | `~/.copilot/skills`, `~/.claude/skills` |
+| Skills `d365-xpp-code` (writing X++ for a business process) and `d365-code-lookup` (questions about existing code) | `.github/skills/<name>/` | `.claude/skills/<name>/` | `~/.copilot/skills`, `~/.claude/skills` |
+| Skill `d365-bp-findings` (the compiler's best-practice findings, read from your build's logs by a PowerShell script) | same | same | same |
 
 In an instruction file that already exists it adds or replaces only its own block between the
 `BEGIN/END d365-fno-mcp guidance` markers. It never replaces or removes a file it did not write unless you pass
@@ -171,7 +172,7 @@ when it has no d365-fno tools instead of answering from memory.
 
 ### Skills from the server
 
-The server and the gateway also serve the two skills over MCP, through the
+The server and the gateway also serve the skills over MCP, through the
 [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`). A
 client that loads skills from servers gets them by connecting, always the copy that matches the server it talks to,
 with nothing installed. The gateway serves its own copy, in hosted and in local mode. Support differs by client (as of

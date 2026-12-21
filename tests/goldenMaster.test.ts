@@ -205,7 +205,6 @@ const CASES: Record<string, Args[]> = {
     { table: 'GoldCustTrans', field: 'Posted' },
     { table: 'GoldCustTable', field: 'AccountNum', access: 'Read' },
   ],
-  get_bp_findings: [{}],
   // generators
   create_coc_extension: [{ targetClass: 'GoldCustPosting', extensionName: 'GoldCustPosting_Contoso_Extension', methods: [{ name: 'post', returnType: 'void' }] }],
   create_table_extension: [{ targetTable: 'GoldCustTable', extensionName: 'Contoso' }],

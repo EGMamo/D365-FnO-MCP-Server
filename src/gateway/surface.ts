@@ -36,7 +36,6 @@ export const KNOWN_HOSTED_TOOL_NAMES: readonly string[] = Object.freeze([
   'find_usages',
   'generate_kql_query',
   'generate_xpp_class',
-  'get_bp_findings',
   'get_class_hierarchy',
   'get_data_entity_details',
   'get_doc_page',

@@ -127,7 +127,6 @@ are additive: an older index keeps working and is upgraded by the next increment
 | Full-text search | `ax_fts`, `ax_labels_fts`, `ax_doc_sections_fts` (FTS5 virtual tables kept current by triggers) | Index build / `index-docs` |
 | Metadata | `ax_meta` (schema version, build time, application version and its source, …) | Index build |
 | Compiler usages | `ax_usage_refs`, `ax_usage_snapshot` | `index-xref` |
-| Best practices | `ax_bp_findings`, `ax_bp_snapshot` | `index-bp` |
 | Performance traces | `ax_trace_imports`, `ax_trace_sessions`, `ax_trace_methods`, `ax_trace_sql` | `index-trace` |
 | OData metadata | `ax_odata_imports`, `ax_odata_entity_types`, `ax_odata_navigation` | `index-odata-metadata` |
 | Release plans | `ax_release_plan_imports`, `ax_release_plans` | `index-release-plans` |
@@ -240,7 +239,7 @@ All tools are registered with MCP annotations (`readOnlyHint`, `destructiveHint`
 | Security | `get_security_object`, `find_security_path`, `analyze_sod_conflicts`, `diff_roles`, `convert_security_customizations` | `tools/security.ts` |
 | Data entities / agent exposure | `check_entity_odata_readiness`, `create_data_entity`, `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action` | `tools/entities.ts` |
 | X++ generators | `create_coc_extension`, `create_table_extension`, `create_class_extension`, `create_event_handler`, `create_form_event_handler`, `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation` | `tools/generators.ts` |
-| Code quality | `get_method_source`, `check_xpp_best_practices`, `verify_xpp_names`, `find_field_access`, `get_bp_findings` | `tools/codeQuality.ts` |
+| Code quality | `get_method_source`, `check_xpp_best_practices`, `verify_xpp_names`, `find_field_access` | `tools/codeQuality.ts` |
 | Performance traces | `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`, `get_top_methods`, `search_trace` | `tools/traces.ts` |
 | Batch and telemetry | `analyze_batch_class`, `generate_kql_query` | `tools/telemetry.ts` |
 | Release plans | `search_release_plans`, `check_feature_impact` | `tools/releasePlans.ts` |
