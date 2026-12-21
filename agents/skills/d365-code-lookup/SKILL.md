@@ -29,6 +29,7 @@ enable the d365-fno server in the tools picker.
 | Where a message the user saw is raised | `find_message_source` with the message as shown, values included |
 | Joins between entities | `get_entity_relationships` |
 | Which roles and duties grant access to an object | `get_security_object`, `find_security_path` |
+| Where a form, report or menu item is in the client's menus | `find_in_client` with its name or the text on screen |
 | Raw XML, only for what the typed tools lack | `get_element_xml` |
 
 ## Answer

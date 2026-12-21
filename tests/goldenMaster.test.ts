@@ -16,6 +16,7 @@ import { openDb } from '../src/indexer/db.js';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { setSourceFileReads } from '../src/indexer/sourceFiles.js';
 import { registerMetadataTools } from '../src/tools/metadata.js';
+import { registerNavigationTools } from '../src/tools/navigation.js';
 import { registerLabelsTools } from '../src/tools/labels.js';
 import { registerSemanticTools } from '../src/tools/semantic.js';
 import { registerSecurityTools } from '../src/tools/security.js';
@@ -223,6 +224,7 @@ const CASES: Record<string, Args[]> = {
   get_query_patterns: [{ objects: ['GoldCustTable'] }],
   // traces, telemetry, release plans, docs: nothing imported into the fixture index
   list_trace_sessions: [{}],
+  find_in_client: [{ query: 'GoldCustTable' }, { query: 'no such caption' }],
   find_n_plus_one: [{}],
   find_slow_sql: [{}],
   get_top_methods: [{}],
@@ -262,6 +264,7 @@ function collectTools(db: Database): Map<string, Handler> {
   registerReleasePlanTools(server, db);
   registerDocsTools(server, db);
   registerSecurityTools(server, db);
+  registerNavigationTools(server, db);
   registerEntityTools(server, db);
   registerGeneratorTools(server, db);
   return handlers;

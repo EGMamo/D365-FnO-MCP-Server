@@ -33,6 +33,7 @@ const strategies = vi.hoisted(() => ({
   find_message_source: vi.fn(),
   analyze_impact: vi.fn(),
   find_usages: vi.fn(),
+  find_in_client: vi.fn(),
   search_code: vi.fn(),
 }));
 
@@ -63,6 +64,7 @@ vi.mock('../src/gateway/strategies/xrefs.js', () => ({
     find_message_source: strategies.find_message_source,
     analyze_impact: strategies.analyze_impact,
     find_usages: strategies.find_usages,
+    find_in_client: strategies.find_in_client,
   },
 }));
 
@@ -187,6 +189,7 @@ describe('route table', () => {
         'find_message_source',
         'find_references',
         'find_usages',
+        'find_in_client',
         'get_class_hierarchy',
         'get_table_schema',
         'list_models',
@@ -503,6 +506,7 @@ describe('merge tools', () => {
     find_message_source: { text: 'Customer 1 is blocked' },
     analyze_impact: { name: 'CustTable', type: 'Table' },
     find_usages: { name: 'CustTable' },
+    find_in_client: { query: 'CustTable' },
     search_code: { query: 'CustTable::find(' },
   };
 

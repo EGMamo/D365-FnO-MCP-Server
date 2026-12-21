@@ -184,6 +184,13 @@
         "table*"
       ]
     },
+    "find_in_client": {
+      "input": [
+        "language",
+        "maxResults",
+        "query*"
+      ]
+    },
     "find_message_source": {
       "input": [
         "language",
@@ -511,6 +518,7 @@
     "check_xpp_best_practices",
     "find_extensions",
     "find_field_access",
+    "find_in_client",
     "find_message_source",
     "find_references",
     "find_security_path",
@@ -562,6 +570,7 @@
     "diff_roles",
     "find_extensions",
     "find_field_access",
+    "find_in_client",
     "find_message_source",
     "find_n_plus_one",
     "find_references",

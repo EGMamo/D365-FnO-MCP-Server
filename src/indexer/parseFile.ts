@@ -22,6 +22,8 @@ export interface ParsedObject {
   enumValues?: dbUtils.EnumValueInput[];
   dataSources?: dbUtils.DataSourceInput[];
   formControls?: dbUtils.ControlInput[];
+  /** Set for MENU_TYPES only. */
+  menuElements?: parser.AxMenuElement[];
   securityGrants?: dbUtils.SecurityGrantInput[];
   extensionPoints?: ExtensionPoint[];
   /** Set for LABEL_REF_TYPES only. */
@@ -50,6 +52,9 @@ function extensionXrefs(className: string, points: ExtensionPoint[]): dbUtils.Xr
 
 /** Object types whose method source is scanned for label references; re-read once by an index that predates `ax_label_refs`. */
 export const LABEL_REF_TYPES = new Set(['Class', 'Table', 'TableExtension', 'Form', 'DataEntity', 'View', 'Map', 'Query']);
+
+/** Element types whose entries go to ax_menu_elements; re-read once by an index that predates that table. */
+export const MENU_TYPES = new Set(['Menu', 'MenuExtension']);
 
 /** Element types whose method signatures go to ax_methods. */
 export const SIGNATURE_TYPES = new Set(['Class', 'Table', 'View', 'Map']);
@@ -171,6 +176,11 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
         for (const ds of ext.dataSources) {
           if (ds.table) out.xrefs.push({ fromType: file.type, fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
         }
+      }
+      if (file.type === 'MenuExtension') {
+        const ext = parser.parseAxMenuExtension(content);
+        out.menuElements = ext.elements;
+        out.properties = { ...ext.propertyModifications };
       }
       if (file.type === 'EdtExtension') out.properties = { ...parser.parseAxEdtExtension(content).propertyModifications };
       if (file.type === 'QueryExtension') {
@@ -389,6 +399,17 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
           xrefKind: g.kind === 'dataentity' ? 'entity_permission' : g.kind === 'table' ? 'table_permission' : 'entrypoint',
         });
       }
+      break;
+    }
+    case 'Menu': {
+      const parsed = parser.parseAxMenu(content);
+      out.menuElements = parsed.elements;
+      out.properties = {
+        label: parsed.label,
+        configurationKey: parsed.configurationKey,
+        featureClass: parsed.featureClass,
+        countryRegionCodes: parsed.countryRegionCodes,
+      };
       break;
     }
     case 'MenuItemDisplay':

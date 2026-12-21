@@ -8,14 +8,14 @@ const names = (tools: { name: string }[]) => tools.map((tool) => tool.name).sort
 
 describe('tool profiles', () => {
   it('registers every tool in the full profile, unchanged', async () => {
-    expect(await listSurface({ profile: 'full' })).toHaveLength(67);
+    expect(await listSurface({ profile: 'full' })).toHaveLength(68);
   });
 
   it('registers only the core read tools in the core profile, even with write tools on', async () => {
     const core = await listSurface({ profile: 'core', writeTools: true });
     expect(names(core)).toEqual([...CORE_TOOL_NAMES].sort());
     expect(core.length).toBeGreaterThanOrEqual(22);
-    expect(core.length).toBeLessThanOrEqual(31);
+    expect(core.length).toBeLessThanOrEqual(32);
     expect(core.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
   });
 

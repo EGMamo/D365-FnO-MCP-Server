@@ -49,6 +49,8 @@ export const CORE_TOOL_NAMES: readonly string[] = Object.freeze([
   'get_entity_relationships',
   'get_security_object',
   'find_security_path',
+  // Navigation
+  'find_in_client',
   // Docs, workspace and knowledge
   'search_docs',
   'get_doc_page',

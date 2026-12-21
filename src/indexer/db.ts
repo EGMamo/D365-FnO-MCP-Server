@@ -1,6 +1,6 @@
 import type { SQLInputValue, StatementSync } from 'node:sqlite';
 import fs from 'fs';
-import type { AxParam, AxRelationConstraint } from './parser.js';
+import type { AxMenuElement, AxParam, AxRelationConstraint } from './parser.js';
 import type { ExtensionPoint } from '../xpp/extensionPoints.js';
 import type { LabelRef } from '../xpp/labelRefs.js';
 import { createUsageSchema } from './xrefUsage.js';
@@ -222,6 +222,23 @@ export function openDb(dbPath: string): Database {
       parent_name TEXT
     );
 
+    -- Entries of menus and menu extensions (src/indexer/navigation.ts). parent_name is the submenu an entry sits in,
+    -- empty for the top level. An index without MENUS_VERSION recorded has none.
+    CREATE TABLE IF NOT EXISTS ax_menu_elements (
+      id INTEGER PRIMARY KEY,
+      object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      parent_name TEXT NOT NULL DEFAULT '',
+      label_id TEXT NOT NULL DEFAULT '',
+      target_type TEXT NOT NULL DEFAULT '',
+      target_name TEXT NOT NULL DEFAULT '',
+      configuration_key TEXT NOT NULL DEFAULT '',
+      feature_class TEXT NOT NULL DEFAULT '',
+      country_region_codes TEXT NOT NULL DEFAULT '',
+      hidden INTEGER
+    );
+
     CREATE TABLE IF NOT EXISTS ax_properties (
       id INTEGER PRIMARY KEY,
       object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
@@ -338,6 +355,7 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_enum_values_object_id ON ax_enum_values(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_datasources_object_id ON ax_datasources(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_form_controls_object_id ON ax_form_controls(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_menu_elements_object_id ON ax_menu_elements(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_from ON ax_xref(from_type, from_name);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_to ON ax_xref(to_type, to_name);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_from_nocase ON ax_xref(from_type, from_name COLLATE NOCASE, xref_kind);
@@ -426,6 +444,14 @@ export const LABEL_REFS_VERSION = 1;
  */
 export const METHODS_VERSION = 1;
 
+/**
+ * Version of the menu extraction (`ax_menu_elements`), recorded as `menus_version` in `ax_meta`. Kept apart from
+ * INDEX_SCHEMA_VERSION like RELATIONS_VERSION. An index run re-reads every menu and menu extension while the recorded
+ * value is lower.
+ *   1  menu items, submenus and menu references of AxMenu and AxMenuExtension.
+ */
+export const MENUS_VERSION = 1;
+
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
   builtAt: 'built_at',
@@ -457,6 +483,8 @@ export const META_KEYS = {
   labelRefsVersion: 'label_refs_version',
   /** METHODS_VERSION of the run that last filled `ax_methods`; absent on older indexes. */
   methodsVersion: 'methods_version',
+  /** MENUS_VERSION of the run that last filled `ax_menu_elements`; absent on older indexes. */
+  menusVersion: 'menus_version',
   /**
    * Object and label counts for get_index_stats (IndexCounts as JSON). Written at the end of an index run and when a
    * snapshot is normalized; removed by every write to objects or labels, so a missing key means "count live".
@@ -931,6 +959,21 @@ export function createIndexWriter(db: Database) {
     }
   };
 
+  const deleteMenuElements = prepareCached(db, `DELETE FROM ax_menu_elements WHERE object_id = ?`);
+  const insertMenuElement = prepareCached(db,
+    `INSERT INTO ax_menu_elements (object_id, name, kind, parent_name, label_id, target_type, target_name,
+       configuration_key, feature_class, country_region_codes, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertMenuElements = (objectId: number | bigint, elements: AxMenuElement[]) => {
+    deleteMenuElements.run(objectId);
+    for (const e of elements) {
+      insertMenuElement.run(
+        objectId, e.name, e.kind, e.parent, e.labelId, e.targetType, e.targetName,
+        e.configurationKey, e.featureClass, e.countryRegionCodes, e.hidden === null ? null : e.hidden ? 1 : 0
+      );
+    }
+  };
+
   const deleteFormControls = prepareCached(db, `DELETE FROM ax_form_controls WHERE object_id = ?`);
   const insertFormControl = prepareCached(db, 
     `INSERT INTO ax_form_controls (object_id, name, type, parent_name) VALUES (?, ?, ?, ?)`
@@ -1144,6 +1187,9 @@ export function createIndexWriter(db: Database) {
     },
     upsertExtensionPoints(objectId: number | bigint, className: string, points: ExtensionPointInput[]): void {
       insertExtensionPoints(objectId, className, points || []);
+    },
+    upsertMenuElements(objectId: number | bigint, elements: AxMenuElement[]): void {
+      insertMenuElements(objectId, elements);
     },
     upsertLabelRefs(objectId: number | bigint, refs: LabelRefInput[]): void {
       insertLabelRefs(objectId, refs || []);
