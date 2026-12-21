@@ -286,6 +286,7 @@ the usual "Input validation error". Forwarded tools are validated by the hosted 
 | Merged | `find_extensions` | Custom extension classes and handlers from the local index first, then the hosted ones, deduplicated, cut to `limit`. The target counts as indexed when either side holds it. A hosted server without the tool leaves the local answer with a warning. |
 | Merged | `analyze_impact` | The hosted levels extended by the custom dependents; the local walk starts from the root and from every hosted node. Totals and `truncated` are recomputed, and an object is listed once, at the shallowest depth. |
 | Merged | `find_usages` | Hosted call sites plus local usage rows. The local side has rows only if a compiler cross-reference snapshot was imported into the custom index, so it usually adds nothing. |
+| Merged | `find_in_client` | With a standard index on this machine: read over the standard and custom menus as one, so a custom entry shows its full path; nothing is sent upstream. Without one: the hosted paths plus those custom menu extensions add, each tagged. A custom entry under a standard menu then starts at that menu's AOT name (`incomplete: true`), because the menu is not in the custom index and its name is not sent upstream to ask. |
 | Forwarded | everything else | See the list below. |
 
 At the time of writing the forwarded tools of the hosted server are:
@@ -387,7 +388,7 @@ hosted server moves to a new bundle.
 
 The gateway opens the file read-only and lays the custom index over it through views on a second
 connection: each of `ax_objects`, `ax_fields`, `ax_methods`, `ax_enum_values`, `ax_datasources`,
-`ax_form_controls`, `ax_properties`, `ax_security_grants`, `ax_relations`, `ax_extension_points`, `ax_label_refs`, `ax_labels`, `ax_label_sources` and
+`ax_form_controls`, `ax_menu_elements`, `ax_properties`, `ax_security_grants`, `ax_relations`, `ax_extension_points`, `ax_label_refs`, `ax_labels`, `ax_label_sources` and
 `ax_xref` reads the standard rows followed by the custom rows. Custom ids are offset by 2^40 so the
 two never collide, and a custom object with the same type and name as a standard one (an
 overlayered object) hides the standard row with its fields, methods and cross-references. A custom

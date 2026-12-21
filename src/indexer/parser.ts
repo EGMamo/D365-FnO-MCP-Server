@@ -1137,6 +1137,96 @@ function propertyModifications(root: XmlNode): Record<string, string> {
   return out;
 }
 
+/** One entry of a menu: what a menu file or a menu extension adds, or (`change`) what an extension changes on an existing entry. */
+export interface AxMenuElement {
+  name: string;
+  kind: 'item' | 'submenu' | 'reference' | 'change';
+  /** Name of the submenu it sits in, in this file or (from an extension) elsewhere; empty for the top level of the menu. */
+  parent: string;
+  labelId: string;
+  /** Menu item type, or `Menu` for a menu reference; empty for a submenu that opens nothing itself. */
+  targetType: string;
+  targetName: string;
+  configurationKey: string;
+  featureClass: string;
+  countryRegionCodes: string;
+  /** Visible = No. For a `change`: true or false when the extension sets Visible, null when it does not. */
+  hidden: boolean | null;
+}
+
+const MENU_ELEMENT_KINDS: Record<string, AxMenuElement['kind']> = {
+  AxMenuElementMenuItem: 'item',
+  AxMenuElementSubMenu: 'submenu',
+  AxMenuElementMenuReference: 'reference',
+};
+
+/** One menu entry and everything nested in it. Tiles and separators lead nowhere by themselves and are left out. */
+function menuElement(raw: XmlNode, parent: string): AxMenuElement[] {
+  const kind = MENU_ELEMENT_KINDS[text(typeAttr(raw))];
+  const name = text(raw['Name']);
+  if (!kind || !name) return [];
+  const menuItem = text(raw['MenuItemName']);
+  const menu = kind === 'reference' ? text(raw['MenuName']) || name : '';
+  return [
+    {
+      name,
+      kind,
+      parent,
+      labelId: text(raw['Label']),
+      targetType: menu ? 'Menu' : menuItem ? `MenuItem${text(raw['MenuItemType']) || 'Display'}` : '',
+      targetName: menu || menuItem,
+      configurationKey: text(raw['ConfigurationKey']),
+      featureClass: text(raw['FeatureClass']),
+      countryRegionCodes: text(raw['CountryRegionCodes']),
+      hidden: isNo(raw['Visible']),
+    },
+    ...nodes(node(raw['Elements'])['AxMenuElement']).flatMap((child) => menuElement(child, name)),
+  ];
+}
+
+/** AxMenu: its own label and conditions, and its entries flattened, each with the submenu it sits in. */
+export function parseAxMenu(xml: string) {
+  const root = node((parser.parse(xml) as XmlNode)['AxMenu']);
+  return {
+    label: text(root['Label']),
+    configurationKey: text(root['ConfigurationKey']),
+    featureClass: text(root['FeatureClass']),
+    countryRegionCodes: text(root['CountryRegionCodes']),
+    elements: nodes(node(root['Elements'])['AxMenuElement']).flatMap((child) => menuElement(child, '')),
+  };
+}
+
+/**
+ * AxMenuExtension: the entries it adds and the properties it changes. Microsoft ships no extension that changes an
+ * existing entry, so MenuElementModifications is read in the shape form extensions use for ControlModifications
+ * (AxExtensionModification with a Name and PropertyModifications).
+ */
+export function parseAxMenuExtension(xml: string) {
+  const root = node((parser.parse(xml) as XmlNode)['AxMenuExtension']);
+  const elements = nodes(node(root['Elements'])['AxMenuExtensionElement']).flatMap((added) =>
+    menuElement(node(added['MenuElement']), text(added['Parent']))
+  );
+  for (const mod of nodes(node(root['MenuElementModifications'])['AxExtensionModification'])) {
+    const name = text(mod['Name']);
+    const changed = propertyModifications(mod);
+    if (!name || Object.keys(changed).length === 0) continue;
+    const visible = changed['modified.Visible'];
+    elements.push({
+      name,
+      kind: 'change',
+      parent: '',
+      labelId: changed['modified.Label'] ?? '',
+      targetType: '',
+      targetName: '',
+      configurationKey: changed['modified.ConfigurationKey'] ?? '',
+      featureClass: changed['modified.FeatureClass'] ?? '',
+      countryRegionCodes: changed['modified.CountryRegionCodes'] ?? '',
+      hidden: visible === undefined ? null : isNo(visible),
+    });
+  }
+  return { elements, propertyModifications: propertyModifications(root) };
+}
+
 export interface AxExtensionControl {
   name: string;
   type: string;

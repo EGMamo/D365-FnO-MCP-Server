@@ -17,6 +17,7 @@ import { registerEntityTools } from '../src/tools/entities.js';
 import { registerGeneratorTools } from '../src/tools/generators.js';
 import { registerLabelsTools } from '../src/tools/labels.js';
 import { registerMetadataTools } from '../src/tools/metadata.js';
+import { registerNavigationTools } from '../src/tools/navigation.js';
 import { registerTaskGuidanceTool } from '../src/tools/knowledge.js';
 import { registerReleasePlanTools } from '../src/tools/releasePlans.js';
 import { registerSecurityTools } from '../src/tools/security.js';
@@ -201,6 +202,7 @@ function createServer(db: Database, root: string): McpServer {
       targetProject: '',
     }, () => {
       registerSecurityTools(server, db);
+      registerNavigationTools(server, db);
       registerEntityTools(server, db);
       registerGeneratorTools(server, db);
     });

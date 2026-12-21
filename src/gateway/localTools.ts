@@ -7,6 +7,7 @@ import { registerEntityTools } from '../tools/entities.js';
 import { registerGeneratorTools } from '../tools/generators.js';
 import { registerLabelsTools } from '../tools/labels.js';
 import { registerMetadataTools } from '../tools/metadata.js';
+import { registerNavigationTools } from '../tools/navigation.js';
 import { registerSecurityTools } from '../tools/security.js';
 import { registerSemanticTools } from '../tools/semantic.js';
 import { registerWorkspaceTools } from '../tools/workspace.js';
@@ -90,6 +91,7 @@ export function captureLocalTools(db: Database, localIndex: LocalIndex, workspac
   registerLabelsTools(server, db);
   registerSemanticTools(server, db);
   registerSecurityTools(server, db);
+  registerNavigationTools(server, db);
   registerEntityTools(server, db);
   registerCodeQualityTools(server, db);
   registerGeneratorTools(server, db);

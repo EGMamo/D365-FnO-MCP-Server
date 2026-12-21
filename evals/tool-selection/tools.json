@@ -1,5 +1,41 @@
 [
   {
+    "name": "find_in_client",
+    "description": "Where something is in the D365 client: the menu paths (Module > Submenu > Entry) to a form, report, class, menu item or menu, by AOT name or by the text on screen, including entries custom menu extensions add. For which roles can open it use find_security_path.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "AOT name (VendTable) or menu text (All vendors)."
+        },
+        "language": {
+          "description": "Label language, default en-US.",
+          "type": "string"
+        },
+        "maxResults": {
+          "default": 25,
+          "description": "Cap on matches, and on paths per match.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "get_usage_snapshot_status",
     "description": "Inspect compiler usage import provenance and completeness. Check this before interpreting empty find_usages results as no usages. Static references are not runtime execution counts.",
     "inputSchema": {
