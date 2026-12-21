@@ -55,6 +55,8 @@ const LAYERS: Readonly<Record<string, LayerSpec>> = {
   ax_datasources: CHILD,
   ax_form_controls: CHILD,
   ax_menu_elements: { ...CHILD, optional: true },
+  ax_form_layout: { ...CHILD, optional: true },
+  ax_caption_sources: { ...CHILD, optional: true },
   ax_properties: CHILD,
   ax_security_grants: CHILD,
   ax_relations: { ...CHILD, optional: true },

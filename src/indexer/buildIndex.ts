@@ -4,7 +4,7 @@ import * as dbUtils from './db.js';
 import * as trigram from './trigram.js';
 import * as methodSource from './methodSource.js';
 import * as objectRank from './objectRank.js';
-import { parseLabelFile, LABEL_REF_TYPES, MENU_TYPES, SIGNATURE_TYPES, type ParsedObject } from './parseFile.js';
+import { parseLabelFile, LABEL_REF_TYPES, LAYOUT_TYPES, MENU_TYPES, SIGNATURE_TYPES, type ParsedObject } from './parseFile.js';
 import { createParsePool, type ParseJob, type ParseOutcome } from './parsePool.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { getUsageSnapshotStatus } from './xrefUsage.js';
@@ -205,6 +205,9 @@ export async function buildIndex(
   // And one that predates menu entries re-reads every menu and menu extension, once.
   const builtMenus = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.menusVersion) ?? 0);
   const rereadMenus = builtMenus < dbUtils.MENUS_VERSION;
+  // And one that predates form layouts re-reads every form, and what gives its fields their captions, once.
+  const builtLayout = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.layoutVersion) ?? 0);
+  const rereadLayout = builtLayout < dbUtils.LAYOUT_VERSION;
   // And one without method source rows re-reads every element with code, once (src/indexer/methodSource.ts).
   const methodSourceReady =
     dbUtils.getMeta(db, dbUtils.META_KEYS.methodSourceVersion) === String(methodSource.METHOD_SOURCE_VERSION);
@@ -282,6 +285,8 @@ export async function buildIndex(
       if (parsed.properties) writer.upsertProperties(objectId, parsed.properties);
       if (parsed.relations) writer.upsertRelations(objectId, parsed.relations);
       if (parsed.menuElements) writer.upsertMenuElements(objectId, parsed.menuElements);
+      if (parsed.layout) writer.upsertLayout(objectId, parsed.layout);
+      if (parsed.captionSources) writer.upsertCaptionSources(objectId, parsed.captionSources);
       if (parsed.securityGrants) writer.upsertSecurityGrants(objectId, parsed.securityGrants);
       if (parsed.extensionPoints) writer.upsertExtensionPoints(objectId, file.name, parsed.extensionPoints);
       if (parsed.labelRefs) writer.upsertLabelRefs(objectId, parsed.labelRefs);
@@ -419,6 +424,7 @@ export async function buildIndex(
             (rereadLabelRefs && LABEL_REF_TYPES.has(file.type)) ||
             (rereadMethods && SIGNATURE_TYPES.has(file.type)) ||
             (rereadMenus && MENU_TYPES.has(file.type)) ||
+            (rereadLayout && LAYOUT_TYPES.has(file.type)) ||
             (rereadMethodSource && methodSource.isSourceType(file.type));
           if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime && sameSize(existing.file_size, file.size)) {
             stats.skipped++;
@@ -584,6 +590,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     dbUtils.setMeta(db, dbUtils.META_KEYS.extensionsVersion, String(dbUtils.EXTENSIONS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.labelRefsVersion, String(dbUtils.LABEL_REFS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.menusVersion, String(dbUtils.MENUS_VERSION));
+    dbUtils.setMeta(db, dbUtils.META_KEYS.layoutVersion, String(dbUtils.LAYOUT_VERSION));
     if (methodsDone) dbUtils.setMeta(db, dbUtils.META_KEYS.methodsVersion, String(dbUtils.METHODS_VERSION));
     db.exec('COMMIT');
   } catch (err) {
