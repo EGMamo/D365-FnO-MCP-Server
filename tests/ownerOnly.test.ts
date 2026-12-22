@@ -19,7 +19,7 @@ describe('restrictToOwner', () => {
     expect(restrictToOwner(path.join(dir, 'missing'), { platform: 'linux' })).toBe(false);
   });
 
-  it('on Windows grants the current user by SID first, then removes inherited access', () => {
+  it('on Windows drops explicit entries, grants the current user by SID, then removes inherited access', () => {
     const calls: string[][] = [];
     const run = (file: string, args: string[]) => {
       calls.push([file, ...args]);
@@ -28,6 +28,7 @@ describe('restrictToOwner', () => {
     expect(restrictToOwner('C:\\repo\\.d365\\gateway-token', { platform: 'win32', run })).toBe(true);
     expect(calls).toEqual([
       ['whoami', '/user', '/fo', 'csv', '/nh'],
+      ['icacls', 'C:\\repo\\.d365\\gateway-token', '/reset'],
       ['icacls', 'C:\\repo\\.d365\\gateway-token', '/grant:r', '*S-1-5-21-1004336348-1177238915-682003330-512:F'],
       ['icacls', 'C:\\repo\\.d365\\gateway-token', '/inheritance:r'],
     ]);
@@ -37,10 +38,11 @@ describe('restrictToOwner', () => {
     const calls: string[][] = [];
     const run = (file: string, args: string[]) => {
       calls.push([file, ...args]);
+      if (args.includes('/reset')) return '';
       throw new Error('refused');
     };
     expect(restrictToOwner('C:\\t', { platform: 'win32', run, env: { USERDOMAIN: 'CONTOSO' } })).toBe(false);
-    expect(calls).toHaveLength(2);
-    expect(calls[1]).toEqual(['icacls', 'C:\\t', '/grant:r', `CONTOSO\\${os.userInfo().username}:F`]);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toEqual(['icacls', 'C:\\t', '/grant:r', `CONTOSO\\${os.userInfo().username}:F`]);
   });
 });

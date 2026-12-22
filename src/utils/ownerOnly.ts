@@ -7,8 +7,8 @@ import os from 'node:os';
  *
  * On POSIX that is mode 0600. On Windows a mode means nothing (Node only maps it to the read-only flag), so a file
  * keeps whatever access its folder hands down: in a repository outside the user profile that usually includes every
- * user of the machine. There the access list is set with `icacls`: full control for the current user, then inherited
- * entries removed.
+ * user of the machine. There the access list is set with `icacls`: explicit entries dropped, full control for the
+ * current user, then inherited entries removed.
  */
 
 /** Runs a Windows command and returns what it printed; throws when it fails. Replaced in tests. */
@@ -54,7 +54,10 @@ export function restrictToOwner(file: string, options: OwnerOnlyOptions = {}): b
     }
     const run = options.run ?? runCommand;
     const account = windowsAccount(run, options.env ?? process.env);
-    // The grant comes first: were inheritance removed and the grant then refused, nobody could read the file.
+    // A file from an earlier run, or one the user made, can carry explicit entries for other accounts, which neither
+    // step below takes away. The reset leaves the inherited entries alone, so they go first.
+    run('icacls', [file, '/reset']);
+    // The grant comes before inheritance goes: were the grant refused afterwards, nobody could read the file.
     run('icacls', [file, '/grant:r', `${account}:F`]);
     run('icacls', [file, '/inheritance:r']);
     return true;
