@@ -27,6 +27,7 @@ interface LayoutRow {
   data_table: string;
   data_source: string;
   data_field: string;
+  array_index: number;
   data_group: string;
   menu_item_type: string;
   menu_item_name: string;
@@ -49,6 +50,7 @@ export interface FormElement {
   captionId: string;
   table: string;
   field: string;
+  arrayIndex: number;
   group: string;
   menuItemType: string;
   menuItemName: string;
@@ -80,6 +82,7 @@ export interface ControlHit {
   /** Lower-case table name and field name, empty for a control that is not bound to a field. */
   table: string;
   field: string;
+  arrayIndex: number;
   type: string;
   /** The caption the control sets itself. */
   captionId: string;
@@ -145,29 +148,43 @@ class FieldCaptions {
   }
 
   /** The caption a field has where a control sets none: a changed label, its own, its EDT's, then its enum's. */
-  field(table: string, field: string, depth = 0): string {
-    const id = `${lower(table)}.${lower(field)}`;
+  field(table: string, field: string, element = 0, depth = 0): string {
+    const id = `${lower(table)}.${lower(field)}[${element}]`;
     let caption = this.fields.get(id);
     if (caption === undefined) {
-      caption = this.readField(table, field, depth);
+      caption = this.readField(table, field, element, depth);
       this.fields.set(id, caption);
     }
     return caption;
   }
 
-  private readField(table: string, field: string, depth: number): string {
+  private readField(table: string, field: string, element: number, depth: number): string {
+    const declared = this.declaration(table, field);
+    // Each further element of an array EDT has a label of its own; without one it shows what the field does.
+    const ofElement = element > 1 && declared ? this.edtElement(declared.edt || this.source(declared.owner, 'edt', field), element) : '';
+    if (ofElement) return ofElement;
     for (const owner of this.declaring(table)) {
       const changed = owner.type === 'TableExtension' ? this.text(this.source(owner, 'field', field)) : '';
       if (changed) return changed;
     }
-    const declared = this.declaration(table, field);
     if (!declared) return '';
     const { owner } = declared;
     const own = this.text(declared.labelId) || this.edt(declared.edt || this.source(owner, 'edt', field));
     if (own) return own;
     const bound = depth < MAX_CHAIN ? this.source(owner, 'bound', field).split('.') : [];
-    if (bound.length === 2) return this.field(bound[0], bound[1], depth + 1);
+    if (bound.length === 2) return this.field(bound[0], bound[1], element, depth + 1);
     return this.enum(this.source(owner, 'enum', field));
+  }
+
+  private edtElement(name: string, element: number): string {
+    for (let next = name, steps = 0; next && steps < MAX_CHAIN; steps++) {
+      const object = getObjectHeader(this.db, next, 'Edt') as Owner | null;
+      if (!object) break;
+      const caption = this.text(this.source(object, 'element', String(element)));
+      if (caption) return caption;
+      next = this.property(object.id, 'extends');
+    }
+    return '';
   }
 
   private edt(name: string): string {
@@ -226,6 +243,7 @@ class FormDesign {
           captionId: row.caption_id ?? '',
           table: row.data_table || this.tableOf(row.data_source),
           field: row.data_field,
+          arrayIndex: row.array_index,
           group: row.data_group,
           menuItemType: row.menu_item_type,
           menuItemName: row.menu_item_name,
@@ -307,10 +325,10 @@ export class FormFields {
     const form = owner.type === 'FormExtension' ? owner.name.split('.')[0] : owner.name;
     if (row.kind === 'change') {
       const element = this.design(form).elements.get(lower(row.name));
-      return element ? { form, control: element.name, table: lower(element.table), field: element.field, type: element.type, captionId: element.captionId, hidden: element.hidden } : null;
+      return element ? { form, control: element.name, table: lower(element.table), field: element.field, arrayIndex: element.arrayIndex, type: element.type, captionId: element.captionId, hidden: element.hidden } : null;
     }
     const table = row.data_table || (row.data_source ? this.design(form).tableOf(row.data_source) : '');
-    return { form, control: row.name, table: lower(table), field: row.data_field, type: row.type, captionId: row.caption_id ?? '', hidden: row.hidden === 1 };
+    return { form, control: row.name, table: lower(table), field: row.data_field, arrayIndex: row.array_index, type: row.type, captionId: row.caption_id ?? '', hidden: row.hidden === 1 };
   }
 
   /** Every control bound to a field of this name, by lower-case table. */
@@ -365,8 +383,7 @@ export class FormFields {
     for (const field of this.fieldNamesLabelled(references)) {
       if (hits.size >= MAX_HITS) break;
       for (const [table, controls] of this.boundTo(field)) {
-        if (lower(this.captions.field(table, field)) !== wanted) continue;
-        for (const hit of controls) if (!hit.captionId) add(hit);
+        for (const hit of controls) if (!hit.captionId && lower(this.captions.field(table, field, hit.arrayIndex)) === wanted) add(hit);
       }
     }
     const own = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE caption_id IN (${LISTED}) AND caption_id <> '' LIMIT ?`);
@@ -404,7 +421,10 @@ export class FormFields {
     const sources = prepareCached(db, `SELECT object_id, kind, name FROM ax_caption_sources WHERE value = ? COLLATE NOCASE`);
     type Source = { object_id: number; kind: string; name: string };
     for (const reference of references) {
-      for (const row of sources.all(reference) as Source[]) if (row.kind === 'field') add(row.name);
+      for (const row of sources.all(reference) as Source[]) {
+        if (row.kind === 'field') add(row.name);
+        else if (row.kind === 'element') edts.push(this.owner(row.object_id)?.name ?? '');
+      }
       for (const row of labelled.all(reference) as { object_id: number }[]) {
         const owner = this.owner(row.object_id);
         if (owner?.type === 'Edt') edts.push(owner.name);
@@ -461,7 +481,7 @@ export class FormFields {
   caption(element: FormElement): string {
     const own = this.text(element.captionId);
     if (own) return own;
-    if (element.field) return (element.table && this.captions.field(element.table, element.field)) || element.field;
+    if (element.field) return (element.table && this.captions.field(element.table, element.field, element.arrayIndex)) || element.field;
     if (element.group) return element.table ? this.captions.group(element.table, element.group) : '';
     return element.menuItemName ? this.menuItemCaption(element.menuItemType, element.menuItemName) || element.menuItemName : '';
   }

@@ -252,6 +252,7 @@ export function openDb(dbPath: string): Database {
       data_table TEXT NOT NULL DEFAULT '',
       data_source TEXT NOT NULL DEFAULT '',
       data_field TEXT NOT NULL DEFAULT '',
+      array_index INTEGER NOT NULL DEFAULT 0,
       data_group TEXT NOT NULL DEFAULT '',
       menu_item_type TEXT NOT NULL DEFAULT '',
       menu_item_name TEXT NOT NULL DEFAULT '',
@@ -914,14 +915,14 @@ export function createIndexWriter(db: Database) {
   const deleteLayout = prepareCached(db, `DELETE FROM ax_form_layout WHERE object_id = ?`);
   const insertLayoutElement = prepareCached(db,
     `INSERT INTO ax_form_layout (object_id, kind, name, type, parent_name, caption_id, data_table, data_source, data_field,
-       data_group, menu_item_type, menu_item_name, configuration_key, country_region_codes, hidden)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       array_index, data_group, menu_item_type, menu_item_name, configuration_key, country_region_codes, hidden)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertLayout = (objectId: number | bigint, layout: AxLayoutElement[]) => {
     deleteLayout.run(objectId);
     for (const e of layout) {
       insertLayoutElement.run(
-        objectId, e.kind, e.name, e.type, e.parent, e.captionId, e.dataTable, e.dataSource, e.dataField, e.dataGroup,
+        objectId, e.kind, e.name, e.type, e.parent, e.captionId, e.dataTable, e.dataSource, e.dataField, e.arrayIndex, e.dataGroup,
         e.menuItemType, e.menuItemName, e.configurationKey, e.countryRegionCodes, e.hidden === null ? null : e.hidden ? 1 : 0
       );
     }
