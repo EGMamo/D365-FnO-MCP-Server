@@ -30,7 +30,7 @@ they differ from the source.
 | `labels` | `resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`, `find_message_source` | 9 | 3 | 3 |
 | `entities` | `get_entity_relationships`, `get_data_entity_details`, `check_entity_odata_readiness` | 9 | 3 | 3 |
 | `security` | `get_security_object`, `find_security_path`, `analyze_sod_conflicts`, `diff_roles` | 9 | 3 | 3 |
-| `generators-and-docs` | the `create_*` generators, `generate_xpp_class`, `search_docs` vs `search_symbols` | 9 | 3 | 3 |
+| `generators` | the `create_*` generators, `generate_xpp_class` vs `search_symbols` | 9 | 3 | 3 |
 | `no-tool-abstention` | none: chat, general knowledge, and requests that need a live environment | 9 | 3 | 3 |
 
 Rules: tune descriptions on `train`, choose between candidates on `validation`, and report only on `test`. Never

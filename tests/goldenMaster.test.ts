@@ -26,7 +26,6 @@ import { registerQueryPatternTools } from '../src/tools/queryPatterns.js';
 import { registerTraceTools } from '../src/tools/traces.js';
 import { registerTelemetryTools } from '../src/tools/telemetry.js';
 import { registerReleasePlanTools } from '../src/tools/releasePlans.js';
-import { registerDocsTools } from '../src/tools/docs.js';
 
 // glob walks folders concurrently, so files reach the indexer in a different order on every run and
 // row ids (which break ties in several tools' ordering) change with it. Sorting the scan by path
@@ -230,8 +229,6 @@ const CASES: Record<string, Args[]> = {
   analyze_batch_class: [{ className: 'GoldCustPosting' }],
   search_release_plans: [{ query: 'customer' }],
   check_feature_impact: [{ terms: ['customer'] }],
-  search_docs: [{ query: 'chain of command' }],
-  get_doc_page: [{ pageId: 999 }],
 };
 
 /** Read-only tools left out on purpose, with the reason. */
@@ -259,7 +256,6 @@ function collectTools(db: Database): Map<string, Handler> {
   registerTelemetryTools(server, db);
   registerCodeQualityTools(server, db);
   registerReleasePlanTools(server, db);
-  registerDocsTools(server, db);
   registerSecurityTools(server, db);
   registerEntityTools(server, db);
   registerGeneratorTools(server, db);

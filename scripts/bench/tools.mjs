@@ -96,7 +96,7 @@ export async function connectToolServer(dist, dbFile, repoRoot) {
  * one McpServer per session sharing the index handle in one process. The concurrency probe uses it.
  */
 export async function connectToolServers(dist, dbFile, repoRoot, count) {
-  const [db, knowledge, filter, toolWrapper, fileTargets, codeQuality, docs, entities, generators, labels, metadata,
+  const [db, knowledge, filter, toolWrapper, fileTargets, codeQuality, entities, generators, labels, metadata,
     releasePlans, security, semantic, queryPatterns, qp, telemetry, traces] = await Promise.all([
     load(dist, 'src/indexer/db.js'),
     load(dist, 'src/tools/knowledge.js'),
@@ -104,7 +104,6 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
     load(dist, 'src/knowledge/toolWrapper.js'),
     load(dist, 'src/workspace/fileTargets.js'),
     load(dist, 'src/tools/codeQuality.js'),
-    load(dist, 'src/tools/docs.js'),
     load(dist, 'src/tools/entities.js'),
     load(dist, 'src/tools/generators.js'),
     load(dist, 'src/tools/labels.js'),
@@ -140,7 +139,6 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
       telemetry.registerTelemetryTools(server, handle);
       codeQuality.registerCodeQualityTools(server, handle);
       releasePlans.registerReleasePlanTools(server, handle);
-      docs.registerDocsTools(server, handle);
       fileTargets.registerWithFileTargets(server, {
         customMetadataDir: '', targetModel: '', targetPackage: '', writableModels: [],
         workspaceDir: '', targetSolution: '', targetProject: '',
