@@ -29,16 +29,16 @@ code review, or security review.
 | --- | --- | --- | --- |
 | AOT metadata and labels | XML files in PackagesLocalDirectory | Local SQLite index; production candidates are built by the private Azure worker | Source code and definitions. May contain comments or hard-coded values written by developers |
 | XRef usages (optional) | `index-xref` from the DYNAMICSXREFDB database you choose | Same index | Cross-references between objects |
-| Trace Parser captures (optional) | `index-trace` from a Trace Parser `AxTrace` database or a JSON export | Local index only | Method timings, SQL statements, user names, and session details |
+| Trace Parser captures (optional) | The `d365-trace-analysis` skill's script, from the `AxTrace` database you name | Nowhere: the script prints a report into your chat | Method timings, SQL statements and session details; user names only when you ask for them |
 | Release plans (optional) | `index-release-plans` from Microsoft's public release planner feed | Same index | Public Microsoft feature descriptions |
 
-**Trace data is local by default.** The Azure worker must explicitly select which imports belong in
-a production candidate; developer databases are never uploaded.
+**Trace data never reaches the server.** The skill runs on your machine and keeps no copy, but its report
+becomes part of your chat, so the model your AI client uses sees it. SQL text can hold values.
 
 ## Does it connect to Dynamics 365 or read business data?
 
 No. The server never connects to a D365 environment, OData, Dataverse, SQL Server (except
-XRef or Trace Parser databases when you run `index-xref` or `index-trace`), or Application Insights. `generate_kql_query` writes KQL for you
+the XRef database when you run `index-xref`), or Application Insights. `generate_kql_query` writes KQL for you
 to run yourself. The server does not run it. Customer and transaction records are never read.
 
 ## What network calls does it make?
@@ -48,7 +48,7 @@ Only these, and only when you configure them:
 - The private Azure acquisition worker downloading approved SDK assets and promoting an index.
 - `index-release-plans`, which downloads Microsoft's public release planner feed. It runs only when
   you run that command.
-- `index-xref` and `index-trace`, which read the SQL Server databases you point them at.
+- `index-xref`, which reads the SQL Server database you point it at.
 
 It sends no telemetry and doesn't call any other external service.
 
@@ -93,7 +93,7 @@ Lookups are exact. Some tools are heuristics, and their output says so:
   know which users hold which roles in an environment. Its presets match each side to indexed duties
   by name patterns and label words: a heuristic, so review the duties it lists per side, and treat a
   side reported as unresolved as not checked.
-- Trace analysis (`find_n_plus_one`, `find_slow_sql`) finds patterns in one capture. Always
+- Trace analysis (the `d365-trace-analysis` skill) finds patterns in one capture. Always
   confirm with a new measurement.
 - Generated X++ follows the index's field and method names but hasn't been compiled. Build it and
   run best-practice checks.

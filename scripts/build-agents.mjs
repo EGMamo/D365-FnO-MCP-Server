@@ -24,8 +24,8 @@ const PLUGIN_AGENTS = ['xpp-developer'];
 export const D365_SERVER = 'd365-fno';
 export const LEARN_SERVER = 'microsoft-learn';
 
-const copilotFileTools = { read: ['read'], search: ['search'], edit: ['edit'] };
-const claudeFileTools = { read: ['Read'], search: ['Grep', 'Glob'], edit: ['Edit', 'Write'] };
+const copilotFileTools = { read: ['read'], search: ['search'], edit: ['edit'], run: ['execute'] };
+const claudeFileTools = { read: ['Read'], search: ['Grep', 'Glob'], edit: ['Edit', 'Write'], run: ['Bash', 'Skill'] };
 
 export function parseAgentSource(text, file = 'agent') {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text);

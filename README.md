@@ -7,14 +7,14 @@ A Model Context Protocol (MCP) server that gives AI coding assistants first-clas
 - **Metadata search** — search AOT objects, inspect table schemas, class hierarchies, method signatures, EDTs, enums, form data sources, and raw element XML.
 - **Security model analysis**: traces Role → Duty → Privilege → entry point (including extensions and sub-roles), answers "who can open this form?", compares roles, and checks segregation-of-duties rules you supply.
 - **Exposing F&O to AI agents**: checks whether a data entity is OData-ready and generates read-only entities, privileges, read-only roles and OData actions, all grounded against the index.
-- **Performance trace analysis**: imports Trace Parser (`AxTrace`) aggregates and reports N+1 queries, slow SQL and top methods, each linked back to the X++ object, and the table indexes and table group involved.
+- **Performance trace analysis**: a skill that reads your own Trace Parser (`AxTrace`) database and reports N+1 queries, slow SQL and top methods, which the tools link back to the X++ object and the table indexes involved.
 - **Batch and telemetry helpers**: classifies batch classes (RunBaseBatch / SysOperation), checks batch capability, `BatchRetryable`, pack/unpack versioning and idempotency, and generates ready-to-run KQL for F&O batch telemetry, X++ exceptions, slow SQL and Commerce store health.
 - **Release plan awareness** (optional): imports Microsoft release plans for Finance, SCM, Commerce, Project Operations and HR, searches them offline, and maps a feature to the indexed objects and your packages' customizations that it may affect.
 - **Label lookup** — resolve label IDs and full-text search label files across packages.
 - **X++ generators with grounding** — Chain of Command extensions, table/class extensions, plain classes, RunBase batch jobs, and SysOperation classes. Generators validate their inputs against the index and fail closed rather than emit code for objects that do not exist.
 - **Hosted MCP transport** — Streamable HTTP protected by named API keys for remote/shared use.
 - **SQLite index** — an incrementally built D365 SDK index; production candidates are built, validated and atomically promoted by Azure automation.
-- **CLI** — `setup`, `doctor`, `gateway` and `serve`, plus import commands for compiler cross-references, Trace Parser data and release plans (see the [CLI reference](#cli-reference)).
+- **CLI** — `setup`, `doctor`, `gateway` and `serve`, plus import commands for compiler cross-references and release plans (see the [CLI reference](#cli-reference)).
 - **Artifact operations** — `artifact publish`, `artifact status`, `artifact promote`, `artifact rollback`, `artifact clear-rollback` and `artifact prune` provide idempotent Azure Blob publication and optimistic-concurrency deployment control.
 - **Hosted mode** — a read-only Azure API serves the active Azure-built index. Developer machines never build, upload or activate production indexes. Scheduled hosted acquisition records the downloaded XRef backup for provenance but does not restore/import it, so hosted bundles currently have no compiler usage data. See [docs/hosted-deployment.md](docs/hosted-deployment.md).
 - **Visual Studio extension** — exposes one loopback MCP gateway for Copilot, proxies the hosted tools, keeps the Azure key in Windows Credential Manager, reports the installed SDK version and adds local workspace tools. See [docs/visual-studio-extension.md](docs/visual-studio-extension.md).
@@ -137,7 +137,7 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `D365_PRETTY_JSON` | `0` | `1` indents JSON tool results. The default is compact JSON, which costs a client fewer tokens. |
 | `D365_MAX_RESULT_BYTES` | `262144` | Largest tool result, in bytes of text (256 KiB). A larger JSON result loses list items from the end (and long strings are shortened) so it stays valid JSON; other text is cut at a line break. A `{"truncated": ...}` item says what was left out. |
 | `D365_KNOWLEDGE_FILTER` | `1` | Passes index tool results through the knowledge base filter (see [Knowledge filter](#knowledge-filter)). Set to `0` for raw results. |
-| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 29 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, workspace and task guidance) and leaves out the trace, telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 5,800 instead of 12,600 tokens on them (see [Tool profiles](#tool-profiles)). |
+| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 29 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, workspace and task guidance) and leaves out the telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 5,800 instead of 11,900 tokens on them (see [Tool profiles](#tool-profiles)). |
 | `D365_EMBEDDING_MODEL_DIR` | _(empty)_ | Folder holding the embedding model files. Empty uses `models/all-MiniLM-L6-v2` at the package root, where `fetch-model` puts it. |
 | `D365_ENABLE_WRITE_TOOLS` | `0` | Set to `1` to register metadata preview/apply tools. Model writes also require `D365_WRITABLE_MODELS`. |
 | `D365_CUSTOM_METADATA_DIR` | _(empty)_ | The **Folder for your own custom metadata** configured in the Finance Operations Visual Studio extension. Required for write tools. |
@@ -159,12 +159,12 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `SESSION_IDLE_TIMEOUT_MS` | `1800000` | Idle sessions are closed after this period (swept every 60s). |
 | `MCP_LOG_LEVEL` | `INFO` | Lowest level written to the structured stderr log: `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL` or `SILENT`. |
 
-CLI commands also read these; the server ignores them:
+CLI commands and skills also read these; the server ignores them:
 
 | Variable | Used by | Description |
 | --- | --- | --- |
 | `D365_XREF_CONNECTION_STRING` | `index-xref` | SQL Server connection string for `DynamicsXrefDB` (read-only login). |
-| `D365_TRACE_CONNECTION_STRING` | `index-trace` | SQL Server connection string for the Trace Parser `AxTrace` database. |
+| `D365_TRACE_CONNECTION_STRING` | `d365-trace-analysis` skill | SQL Server connection string for the Trace Parser `AxTrace` database, when Windows sign-in to a local server does not fit. |
 
 Prefer these variables to `--connection-string` on the command line, where other users of the
 machine can see it in the process list.
@@ -281,13 +281,6 @@ Commands:
       --allow-source-locks   Allow serializable source reads if snapshot isolation is disabled
       --store-raw            Retain raw SQL rows (larger database; off by default)
       --request-timeout-ms <ms> Timeout of each SQL request, 1000 to 3600000 (default 900000)
-  index-trace                Import Trace Parser (AxTrace) aggregates for the trace tools
-      --connection-string    Trace database connection string (prefer D365_TRACE_CONNECTION_STRING)
-      --from-json <file>     Import aggregates from a JSON file instead of SQL Server
-      --source <label>       Label for this import; re-importing a label replaces it (default: database or file name)
-      --trace <name>         Only this TraceName (default: every trace in the database)
-      --max-rows <n>         Per-session cap for methods and SQL statements (default 1000)
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-release-plans        Store Microsoft release plans for the release plan tools (network; opt-in)
       --from-json <file>     Import a saved releaseplans.microsoft.com feed instead of downloading
       --url <url>            Feed URL (default https://releaseplans.microsoft.com/en-US/allreleaseplans/)
@@ -375,7 +368,7 @@ Flags accept --flag, --flag=value, and --flag value forms.
 
 `d365-fno-assistant-knowledge/resources/` (see its own README) is a curated, project-agnostic
 markdown knowledge base. Clients can read it as `d365kb://{slug}` resources, but its main job is to
-shape index results: every metadata, label, security, entity, trace, telemetry, code-quality and
+shape index results: every metadata, label, security, entity, telemetry, code-quality and
 release-plan tool result passes through it before it reaches the client.
 
 - **Filter** drops rows a topic marks as noise, such as `XppMetadata`/`XppSource` build-output
@@ -715,13 +708,13 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 64 | 4,592 | 8,013 | 12,604 |
+| `full` (server) | 59 | 4,362 | 7,508 | 11,869 |
 | `core` (server) | 29 | 2,212 | 3,633 | 5,845 |
-| `full` (gateway, adds `local_index_status`) | 65 | 4,646 | 8,035 | 12,681 |
+| `full` (gateway, adds `local_index_status`) | 60 | 4,416 | 7,530 | 11,946 |
 | `core` (gateway) | 30 | 2,265 | 3,656 | 5,921 |
 
-The 64 counts every tool the server can register (write tools and the knowledge filter on); a server with the
-default `D365_ENABLE_WRITE_TOOLS=0` lists 62. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
+The 59 counts every tool the server can register (write tools and the knowledge filter on); a server with the
+default `D365_ENABLE_WRITE_TOOLS=0` lists 57. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
 input keys is removed, renamed or added without updating `tests/__surface__/tool-surface.json`, and when the
 full profile's descriptions grow past 4,800 tokens. The tool-selection benchmark that measures the descriptions
 lives in [`evals/tool-selection`](evals/tool-selection/README.md).
@@ -740,9 +733,6 @@ Data entities and agent exposure (previews only; table and entity keys are read 
 
 Semantic layer (derived from the index; relations need an index built by this version):
 `get_entity_relationships` (an entity's neighbours with kind such as header-lines, lines-header, lookup or extends, cardinality and join fields, from relations declared on the entity, on its root table and table extensions, and table inheritance; plus how its own data sources join; `depth` up to 3), `resolve_business_term` (a plain term such as "customer", "sales order" or "open PO" to ranked entities, tables, fields and enums, each with the label, name or curated glossary entry that matched and a confidence). The curated glossary lives in `src/indexer/glossaryTerms.ts`; `search_symbols` falls back to it when no name matches (and then to misspelt or abbreviated names, rows tagged `fuzzy`), and `doctor` lists glossary names the index does not hold (they are left out of results). `get_data_entity_details` and `check_entity_odata_readiness` add the same data on request (`includeRelationships`, `includeBusinessTerms`). `get_query_patterns` (curated recipes for reading an entity or concept: OData `$filter`/`$select`/`$expand`, keys, `cross-company`, enum literals, and the matching X++ select; by entity, term or slug; recipes live in `d365-fno-assistant-knowledge/query-patterns/`)
-
-Performance traces (after `index-trace`; see below):
-`list_trace_sessions`, `find_n_plus_one` (method lines with many cheap statements), `find_slow_sql` (slowest statements by max or total time, with table indexes), `get_top_methods` (by exclusive, inclusive or database time), `search_trace` (methods, SQL text and tables)
 
 Batch and telemetry:
 `analyze_batch_class` (framework, batch capability, retryability, pack/unpack and idempotency findings, plus KQL for the class), `generate_kql_query` (KQL templates for Application Insights and Log Analytics; see below)
@@ -817,7 +807,7 @@ To sign in as the current Windows user (a local SQL Server or LocalDB on a devel
 `Trusted_Connection=yes` (or `Integrated Security=SSPI`) and install the optional native driver
 where the CLI is installed: `npm install msnodesqlv8` (add `-g` for a global install), plus ODBC
 Driver 17 or 18 for SQL Server. The connection string is then passed to ODBC, with
-`Driver={ODBC Driver 17 for SQL Server}` added when it names none. `index-trace` works the same way.
+`Driver={ODBC Driver 17 for SQL Server}` added when it names none.
 Keep TLS certificate verification enabled on remote connections.
 
 The importer probes `dbo` columns and uniqueness constraints before reading. Modern
@@ -855,40 +845,16 @@ recorded provenance, and an intentionally empty successful snapshot are distinct
 timestamp does not prove that the compiler database itself is current. `find_references` remains the
 separate structural/declared relationship query and should not be interpreted as a compiler call graph.
 
-## Optional performance trace data (Trace Parser)
+## Performance traces (Trace Parser)
 
-Trace Parser imports an `.etl` trace into an `AxTrace` SQL Server database. `index-trace` reads
-per-session aggregates from it (session totals, per-method call counts and times, and SQL
-statements with their tables) and stores them in the local index. Set the connection string in
-`D365_TRACE_CONNECTION_STRING` (read-only login, same guidance as for XRef):
+Trace Parser imports an `.etl` trace into an `AxTrace` SQL Server database. The
+[`d365-trace-analysis` skill](agents/skills/d365-trace-analysis/SKILL.md) reads that database on your own machine: a
+read-only PowerShell script reports sessions, top methods, N+1 queries and slow SQL, and the d365-fno tools supply the
+X++ and the table indexes behind each finding. The server holds no trace data. `install-guidance` writes the skill.
 
-```text
-d365-fno-mcp-server index-trace --db-path ./d365_index.db --trace "Sales order posting"
-```
-
-Without SQL Server access, import a JSON file with the same fields:
-
-```text
-d365-fno-mcp-server index-trace --from-json ./trace.json --source posting-trace
-```
-
-```json
-{
-  "sessions": [{ "session_id": "1", "trace_name": "Posting", "user_name": "admin", "total_ms": 12000, "db_ms": 8000, "db_calls": 5200 }],
-  "methods": [{ "session_id": "1", "method_name": "SalesFormLetter::run", "calls": 1, "inclusive_ms": 11000, "exclusive_ms": 50, "db_ms": 10, "db_calls": 4, "worst_line_db_calls": 3, "worst_line_db_ms": 8 }],
-  "statements": [{ "session_id": "1", "statement": "SELECT ... FROM SALESLINE ...", "table_names": "SALESLINE", "method_name": "SalesLine::find", "executions": 400, "total_ms": 900, "max_ms": 12 }]
-}
-```
-
-The command checks the `AxTrace` columns before reading and fails if they are missing. Queries are
-parameterized, and methods and statements are capped per session (`--max-rows`). Each `--source`
-label is one import: importing it again replaces it in one transaction, and a failed import keeps
-the previous data. The N+1 (more than 100 calls, under 5 ms average) and slow SQL (over 5 s)
-defaults come from the FastTrack Trace Parser Agent (MIT License, Copyright (c) Microsoft
-Corporation), and each tool accepts its own thresholds.
-
-Traces contain user names and SQL text. They stay in the local index unless the private Azure
-worker explicitly includes the import in a production candidate.
+The script's output goes into your chat, so your AI client's model sees it. User names are left out unless you ask for
+them; SQL text can hold values. The N+1 (at least 100 calls, under 5 ms average) and slow SQL (5 s) defaults come from
+the FastTrack Trace Parser Agent (MIT License, Copyright (c) Microsoft Corporation).
 
 ## Telemetry queries (KQL)
 
@@ -1021,7 +987,7 @@ database. Set `D365_RUN_SQL_INTEGRATION=1` and `D365_XREF_CONNECTION_STRING`, th
 `npx vitest run tests/xrefSql.live.test.ts`. If source locks are acceptable, additionally set
 `D365_TEST_ALLOW_SOURCE_LOCKS=1`. Without opt-in this test is reported as skipped, not live-validated.
 
-`mssql` is an optional dependency: only `index-xref` and `index-trace` load it, so the container image and
+`mssql` is an optional dependency: only `index-xref` loads it, so the container image and
 `npm install --omit=optional` leave it out.
 
 ## Security notes

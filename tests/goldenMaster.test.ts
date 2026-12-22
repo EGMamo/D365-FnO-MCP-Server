@@ -23,7 +23,6 @@ import { registerEntityTools } from '../src/tools/entities.js';
 import { registerCodeQualityTools } from '../src/tools/codeQuality.js';
 import { registerGeneratorTools } from '../src/tools/generators.js';
 import { registerQueryPatternTools } from '../src/tools/queryPatterns.js';
-import { registerTraceTools } from '../src/tools/traces.js';
 import { registerTelemetryTools } from '../src/tools/telemetry.js';
 import { registerReleasePlanTools } from '../src/tools/releasePlans.js';
 
@@ -219,12 +218,7 @@ const CASES: Record<string, Args[]> = {
   create_sys_operation: [{ baseName: 'GoldCustRecalc', description: 'Recalculate gold customers' }],
   // query patterns (none loaded in this test)
   get_query_patterns: [{ objects: ['GoldCustTable'] }],
-  // traces, telemetry, release plans, docs: nothing imported into the fixture index
-  list_trace_sessions: [{}],
-  find_n_plus_one: [{}],
-  find_slow_sql: [{}],
-  get_top_methods: [{}],
-  search_trace: [{ keyword: 'GoldCustTable' }],
+  // telemetry, release plans, docs: nothing imported into the fixture index
   generate_kql_query: [{ scenario: 'batch-failures', timespan: '1d' }],
   analyze_batch_class: [{ className: 'GoldCustPosting' }],
   search_release_plans: [{ query: 'customer' }],
@@ -252,7 +246,6 @@ function collectTools(db: Database): Map<string, Handler> {
   registerLabelsTools(server, db);
   registerSemanticTools(server, db);
   registerQueryPatternTools(server, db, []);
-  registerTraceTools(server, db);
   registerTelemetryTools(server, db);
   registerCodeQualityTools(server, db);
   registerReleasePlanTools(server, db);
