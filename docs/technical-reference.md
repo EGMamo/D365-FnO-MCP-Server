@@ -97,7 +97,7 @@ registry, `keys`, `deploy`, the worker commands, the knowledge filter, the artif
 | `src/index.ts`, `src/clientIndex.ts` | CLI entry points (operator, developer). Commands are imported lazily so `doctor` and `setup` never load the server or its strict config validation |
 | `src/config.ts`, `src/configLoader.ts` | Server environment, validated with `zod`. Validation is eager and exits the process on error, so gateway code must never import it |
 | `src/server/` | Express app and Streamable HTTP transport, API-key auth, key registry (file / Azure Blob), `/admin` page and routes, `/status`, artifact start-up, session tool guidance |
-| `src/indexer/` | SQLite schema and queries (`db.ts`), AOT XML scanner and parser, index build, label parsing, artifact contract / bundle / pointers, Azure Blob store, acquisition worker, all optional importers (XRef, traces, BP, docs, release plans, OData metadata), glossary and semantic layer |
+| `src/indexer/` | SQLite schema and queries (`db.ts`), AOT XML scanner and parser, index build, label parsing, artifact contract / bundle / pointers, Azure Blob store, acquisition worker, all optional importers (XRef, traces, release plans, OData metadata), glossary and semantic layer |
 | `src/tools/` | MCP tool handlers, one file per area. Handlers stay thin; queries live in `src/indexer/` |
 | `src/gateway/` | Hybrid gateway: `config.ts` (its own zod config), `localIndex.ts`, `layeredIndex.ts`, `localTools.ts`, `upstream.ts`, `router.ts`, `merge.ts`, `strategies/` |
 | `src/knowledge/` | Knowledge-base filter: local ONNX embedding model, topic matching, `digest` |
@@ -248,7 +248,7 @@ All tools are registered with MCP annotations (`readOnlyHint`, `destructiveHint`
 | Gateway-only | `local_index_status` | `gateway/localTools.ts` |
 | VS extension-only | `workspace_get_context`, `workspace_add_to_project`, `workspace_build_project` | `vs-extension/` |
 
-Tools that depend on an optional import (traces, BP findings, docs, release plans, XRef usages) only have data
+Tools that depend on an optional import (traces, release plans, XRef usages) only have data
 after the matching `index-*` command has run against that index. Check before trusting an empty answer: the trace
 tools say when no trace data was imported, and `get_usage_snapshot_status` reports whether compiler usages exist
 (`not-imported` on every hosted bundle today).
@@ -272,7 +272,7 @@ from three kinds of route, defined in `src/gateway/router.ts`:
 | Local-only | Answered from the custom index alone | `local_index_status`, `get_visual_studio_workspace` |
 | Owner-routed | Answered locally when the custom index holds the named object, by the hosted server otherwise | `get_enum_values`, `get_edt_details`, `get_method_signature`, `get_method_source`, `get_element_xml`, `get_data_entity_details`, `get_security_object`, the CoC / extension / event-handler generators; `check_xpp_best_practices` (always local when given pasted source) |
 | Merged | Asked of both sides; rows tagged `local` / `hosted`, de-duplicated and ranked | `search_symbols`, `list_objects`, label tools, `get_table_schema`, `get_class_hierarchy`, `find_references`, `find_extensions`, `find_usages`, `find_field_access`, `analyze_impact` |
-| Forwarded | Everything else goes to the hosted server with the caller's original arguments | security paths, traces, release plans, docs, telemetry |
+| Forwarded | Everything else goes to the hosted server with the caller's original arguments | security paths, traces, release plans, telemetry |
 
 Privacy rules enforced in code and covered by tests: the gateway sends upstream only the caller's own arguments,
 never anything read from the local index or files, and never sends a name that starts with one of
