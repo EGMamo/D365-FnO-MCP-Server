@@ -111,7 +111,8 @@ beforeAll(async () => {
     ['AxMenuItemDisplay', 'ConForm', menuItem('ConForm', 'Contoso form', 'ConForm')],
     // A custom way to a standard form.
     ['AxMenuItemDisplay', 'ConSetup', menuItem('ConSetup', 'Contoso setup', 'VendSetup')],
-    ['AxMenu', 'ConMenu', menu('ConMenu', 'Contoso menu', ['ConSetup'])],
+    ['AxMenu', 'ConMenu', menu('ConMenu', 'Contoso menu', ['ConSetup', 'ConTop'])],
+    ['AxMenuItemDisplay', 'ConTop', menuItem('ConTop', 'Contoso top', 'VendTop')],
     ['AxForm', 'ConForm', form('ConForm', '', '')],
   ]);
   standardDb = path.join(root, 'standard.db');
@@ -421,6 +422,9 @@ describe('fields through the gateway', () => {
     const rating = fieldOf(await ask('VendTable.ConRating', ctx));
     expect(rating).toMatchObject({ source: 'local', forms: [{ form: 'VendSetup', shownAt: [{ path: 'General > Contoso rating', incomplete: true }] }] });
     expect(sent).toEqual([{ query: 'VendTable.PaymTermId' }, { query: 'VendTable.ConRating' }]);
+    // A custom menu item to a standard form on which the custom models change nothing.
+    expect(fieldOf(await ask('VendViewTop.TopTerms', ctx))).toMatchObject({ source: 'hosted', formCount: 1, forms: [{ form: 'VendTop', menuPaths: ['Contoso menu > Contoso top'], menuPathCount: 1 }] });
+    expect(sent.at(-1)).toEqual({ query: 'VendViewTop.TopTerms' });
     // The custom index knows the standard menu item only from the button that opens it.
     const factBox = (await ask('VendFactBox', ctx)).matches.filter((match) => match.type === 'MenuItemDisplay');
     expect(factBox).toHaveLength(1);
