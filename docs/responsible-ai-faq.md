@@ -17,7 +17,7 @@ tools to use and writes the answer.
 - Grounding AI answers and generated X++ in the objects that actually exist in the customer's code
   base: tables, classes, forms, entities, EDTs, enums, labels, security, and cross-references.
 - Checks that help developers: entity OData readiness, security paths, segregation-of-duties
-  conflicts, performance analysis of Trace Parser captures, and release-plan impact.
+  conflicts, performance analysis of Trace Parser captures, and the impact of a release on custom code.
 - Previews of generated X++ that developers review before adding them to a project.
 
 It is not meant to make decisions without a human, change production systems, or replace testing,
@@ -29,16 +29,15 @@ code review, or security review.
 | --- | --- | --- | --- |
 | AOT metadata and labels | XML files in PackagesLocalDirectory | Local SQLite index; production candidates are built by the private Azure worker | Source code and definitions. May contain comments or hard-coded values written by developers |
 | XRef usages (optional) | `index-xref` from the DYNAMICSXREFDB database you choose | Same index | Cross-references between objects |
-| Trace Parser captures (optional) | `index-trace` from a Trace Parser `AxTrace` database or a JSON export | Local index only | Method timings, SQL statements, user names, and session details |
-| Release plans (optional) | `index-release-plans` from Microsoft's public release planner feed | Same index | Public Microsoft feature descriptions |
+| Trace Parser captures (optional) | The `d365-trace-analysis` skill's script, from the `AxTrace` database you name | Nowhere: the script prints a report into your chat | Method timings, SQL statements and session details; user names only when you ask for them |
 
-**Trace data is local by default.** The Azure worker must explicitly select which imports belong in
-a production candidate; developer databases are never uploaded.
+**Trace data never reaches the server.** The skill runs on your machine and keeps no copy, but its report
+becomes part of your chat, so the model your AI client uses sees it. SQL text can hold values.
 
 ## Does it connect to Dynamics 365 or read business data?
 
 No. The server never connects to a D365 environment, OData, Dataverse, SQL Server (except
-XRef or Trace Parser databases when you run `index-xref` or `index-trace`), or Application Insights. `generate_kql_query` writes KQL for you
+the XRef database when you run `index-xref`), or Application Insights. `generate_kql_query` writes KQL for you
 to run yourself. The server does not run it. Customer and transaction records are never read.
 
 ## What network calls does it make?
@@ -46,9 +45,7 @@ to run yourself. The server does not run it. Customer and transaction records ar
 Only these, and only when you configure them:
 
 - The private Azure acquisition worker downloading approved SDK assets and promoting an index.
-- `index-release-plans`, which downloads Microsoft's public release planner feed. It runs only when
-  you run that command.
-- `index-xref` and `index-trace`, which read the SQL Server databases you point them at.
+- `index-xref`, which reads the SQL Server database you point it at.
 
 It sends no telemetry and doesn't call any other external service.
 
@@ -56,7 +53,8 @@ It sends no telemetry and doesn't call any other external service.
 
 By default, no. All tools are read-only. The generator tools (`create_*`, `generate_xpp_class`)
 return **previews** as text. Writing files takes two steps and needs
-`D365_ENABLE_WRITE_TOOLS=1` on a local server: `write_table_extension` prepares a preview and a
+`D365_ENABLE_WRITE_TOOLS=1` on a server you run yourself from a mounted
+bundle store (the Azure server refuses it): `write_table_extension` prepares a preview and a
 short-lived change ID, and `apply_table_extension_change` then writes the new table extension
 into an existing model (and optionally adds it to the Visual Studio project). It refuses to
 overwrite existing files. No tool can add or change knowledge base topics; only the server owner
@@ -86,13 +84,13 @@ conversation logs under their own policies.
 The index reflects the files at the time it was built. `get_index_staleness` shows when that was.
 Lookups are exact. Some tools are heuristics, and their output says so:
 
-- `check_feature_impact` matches release-plan keywords against object names and packages. It finds
+- The `d365-release-impact` skill matches a feature's words against object names. It finds
   places to review, not confirmed breakages.
 - `analyze_sod_conflicts` checks the duty pairs you give it against the security metadata. It does not
   know which users hold which roles in an environment. Its presets match each side to indexed duties
   by name patterns and label words: a heuristic, so review the duties it lists per side, and treat a
   side reported as unresolved as not checked.
-- Trace analysis (`find_n_plus_one`, `find_slow_sql`) finds patterns in one capture. Always
+- Trace analysis (the `d365-trace-analysis` skill) finds patterns in one capture. Always
   confirm with a new measurement.
 - Generated X++ follows the index's field and method names but hasn't been compiled. Build it and
   run best-practice checks.
@@ -113,9 +111,6 @@ using them, to say when something isn't found, and to label generated code as a 
 
 - Metadata only. The server knows the code, not the data or the configuration of an environment.
 - One index at a time, from one PackagesLocalDirectory or published version.
-- Microsoft announced it would stop publishing the public release planner feed after September
-  2026. If the feed is gone, `index-release-plans` fails and the last imported copy stays in the
-  index; `--from-json` still imports a saved feed.
 
 For hosting and key management, see [hosted-deployment.md](hosted-deployment.md) and the
 [security notes](../README.md#security-notes) in the README.

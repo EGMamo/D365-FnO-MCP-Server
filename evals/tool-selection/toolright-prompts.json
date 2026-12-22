@@ -30,11 +30,6 @@
     "get_entity_relationships",
     "resolve_business_term",
     "get_query_patterns",
-    "list_trace_sessions",
-    "find_n_plus_one",
-    "find_slow_sql",
-    "get_top_methods",
-    "search_trace",
     "generate_kql_query",
     "analyze_batch_class",
     "check_xpp_best_practices",
@@ -42,9 +37,6 @@
     "get_method_source",
     "find_field_access",
     "search_code",
-    "get_bp_findings",
-    "search_release_plans",
-    "check_feature_impact",
     "get_security_object",
     "find_security_path",
     "analyze_sod_conflicts",
@@ -295,8 +287,8 @@
     },
     {
       "id": "code-source-access-bp-08",
-      "text": "Show the imported xppbp findings with severity Error for CustTable.",
-      "expected": "get_bp_findings",
+      "text": "Which best-practice rules does the indexed class SalesFormLetter break?",
+      "expected": "check_xpp_best_practices",
       "kind": "near-miss",
       "split": "train"
     },
@@ -309,8 +301,8 @@
     },
     {
       "id": "code-source-access-bp-12",
-      "text": "List the BPErrorLabelIsText findings from the imported best-practice log.",
-      "expected": "get_bp_findings",
+      "text": "Check the PurchLine table's code for empty catch blocks and row-by-row updates.",
+      "expected": "check_xpp_best_practices",
       "kind": "direct",
       "split": "train"
     },
@@ -638,8 +630,8 @@
     },
     {
       "id": "code-source-access-bp-04",
-      "text": "What BP warnings did the last compiler build report for my model?",
-      "expected": "get_bp_findings",
+      "text": "Is there a breakpoint or direct SQL left in my class ContosoImportService?",
+      "expected": "check_xpp_best_practices",
       "kind": "direct",
       "split": "validate"
     },

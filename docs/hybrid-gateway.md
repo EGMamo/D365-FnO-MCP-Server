@@ -114,7 +114,7 @@ difference is a warning, and an older hosted server without `/status` adds nothi
 for beside the configured MCP URL (`https://<host>/d365/mcp` gives `https://<host>/d365/status`); a URL
 that does not end in `/mcp` is not asked, so the key never goes to a path you did not configure. It reports no key
 or token. On a machine that sets the hosted URL but
-not `D365_PACKAGES_DIR`, the packages-folder, index and API-key checks of `serve` are skipped.
+not `D365_ARTIFACT_STORE_PATH`, the bundle-store and API-key checks of `serve` are skipped.
 
 With `D365_GATEWAY_STANDARD_INDEX_DB_PATH` set, `doctor` opens that file read-only the way the gateway
 does and reports its object count and application version, or fails with the reason the gateway would
@@ -300,12 +300,9 @@ At the time of writing the forwarded tools of the hosted server are:
 - Entities and generators: `check_entity_odata_readiness`, `create_data_entity`,
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
-- Code quality: `get_bp_findings`.
 - Semantic layer: `resolve_business_term`, `get_query_patterns` (the recipes ship with the server, so it is
   always forwarded, also with a standard index).
-- Traces, telemetry and batch analysis: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`,
-  `get_top_methods`, `search_trace`, `generate_kql_query`, `analyze_batch_class`.
-- Release plans: `search_release_plans`, `check_feature_impact`.
+- Telemetry and batch analysis: `generate_kql_query`, `analyze_batch_class`.
 
 A tool the hosted server adds later is forwarded as well, and so are the hosted resources (the
 knowledge base) and prompts. The gateway offers no resource templates of its own. The write tools
@@ -405,13 +402,12 @@ and nothing is sent upstream for it, which also means a private prefix no longer
 - Entities and generators: `check_entity_odata_readiness`, `create_data_entity`,
   `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action`,
   `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation`.
-- Code quality: `get_bp_findings` (findings are those imported into the standard index).
 - Semantic layer: `resolve_business_term` (custom labels are matched only when no standard label matches,
   because the label full-text table is not layered).
 
 These keep going to the hosted server: the index tools (`get_index_stats`, `get_index_staleness`,
-`get_usage_snapshot_status`), which describe the hosted index; the trace, telemetry, batch and
-release-plan tools, which the gateway does not implement; and any tool whose hosted arguments differ
+`get_usage_snapshot_status`), which describe the hosted index; the telemetry and batch
+tools, which the gateway does not implement; and any tool whose hosted arguments differ
 from the gateway's (it is listed in `skewedTools`). Local-only, owner-routed and merged tools are
 routed as before. `local_index_status` reports the standard index under `standardIndex` by file name,
 object count, build time and application version, never by path.
@@ -702,7 +698,7 @@ Limits of `allowlist`:
   Form methods owned by a data source or control, and members of an owner name several standard objects
   share (when no type is given), are withheld as well.
 - Option values are words, not names: `find_field_access` with `access: "Write"` is withheld, and so are
-  free-text tools such as `get_task_guidance`, `search_release_plans`,
+  free-text tools such as `get_task_guidance`,
   `generate_kql_query`, and `find_message_source` or `search_labels` with ordinary text. This strictness
   is deliberate; relaxing it is a go-live decision, not a default.
 - Argument names (object keys) are not checked, as with the prefix list.
@@ -758,8 +754,8 @@ and `workspace_build_project` builds the project and returns the compiler's erro
   reported as not found.
 - **Forwarded tools do not see custom objects** unless a [standard index](#standard-index) is set.
   This covers the security analysis tools (`find_security_path`, `analyze_sod_conflicts`,
-  `diff_roles`), `check_entity_odata_readiness`, `get_bp_findings` and the other forwarded tools.
-  `analyze_batch_class` and the trace tools stay hosted-only either way. `get_security_object` is
+  `diff_roles`), `check_entity_odata_readiness` and the other forwarded tools.
+  `analyze_batch_class` stays hosted-only either way. `get_security_object` is
   owner-routed and works for custom roles, duties and privileges.
 - **The standard index can be older than the hosted one.** Locally run tools see the application
   version the standard index was built from (`local_index_status` reports it), not the hosted one.
