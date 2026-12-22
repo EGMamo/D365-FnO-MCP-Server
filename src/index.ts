@@ -13,6 +13,13 @@ const FULL_LOCAL_INDEX_REMOVED =
   'the standard application comes from a hosted server, whose worker builds the index in Azure, or from the ' +
   'standard local index that index-standard builds from the SDK on this machine.';
 
+/** Commands that were removed, and where their job went. */
+const REMOVED_COMMANDS: Record<string, string> = {
+  'index-docs':
+    'index-docs was removed, with search_docs and get_doc_page. For product documentation add the Microsoft Learn ' +
+    'MCP server (https://learn.microsoft.com/api/mcp) to your client; docs/local-agents.md shows the entry.',
+};
+
 export interface CliResult {
   code: number;
   /** True when the command owns the process lifecycle (the server keeps running). */
@@ -120,26 +127,6 @@ async function run(argv: string[]): Promise<CliResult> {
       const { indexODataMetadataCommand } = await import('./cli/index-odata-metadata-command.js');
       return { code: await indexODataMetadataCommand({ file: flagString(flags, 'file'), dbPath: flagString(flags, 'db-path') }) };
     }
-    case 'index-docs': {
-      const { indexDocsCommand } = await import('./cli/index-docs-command.js');
-      const maxPages = flagString(flags, 'max-pages');
-      const delayMs = flagString(flags, 'delay-ms');
-      const include = flagString(flags, 'include');
-      return {
-        code: await indexDocsCommand({
-          url: flagString(flags, 'url'),
-          scope: flagString(flags, 'scope'),
-          sitemap: flagString(flags, 'sitemap'),
-          fromDir: flagString(flags, 'from-dir'),
-          baseUrl: flagString(flags, 'base-url'),
-          include: include?.split(',').map((p) => p.trim()).filter(Boolean),
-          source: flagString(flags, 'source'),
-          maxPages: maxPages === undefined ? undefined : Number(maxPages),
-          delayMs: delayMs === undefined ? undefined : Number(delayMs),
-          dbPath: flagString(flags, 'db-path'),
-        }),
-      };
-    }
     case 'index-xref': {
       const { indexXrefCommand } = await import('./cli/index-xref-command.js');
       return {
@@ -240,6 +227,10 @@ async function run(argv: string[]): Promise<CliResult> {
       };
     }
     default:
+      if (Object.hasOwn(REMOVED_COMMANDS, command)) {
+        console.error(REMOVED_COMMANDS[command]);
+        return { code: 1 };
+      }
       console.error(`Unknown command: ${command}\n`);
       console.error(HELP_TEXT);
       return { code: 1 };
