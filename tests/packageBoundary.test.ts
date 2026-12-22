@@ -21,6 +21,7 @@ const OPERATOR_ONLY: readonly RegExp[] = [
   /^cli\/deploy.*\.ts$/,
   /^cli\/.*-command\.ts$/,
   /^cli\/digest\.ts$/,
+  /^cli\/storeCheck\.ts$/,
   /^knowledge\//,
   /^indexer\/artifact.*\.ts$/,
   /^indexer\/azureBlobArtifactStore.*\.ts$/,

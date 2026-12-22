@@ -23,7 +23,7 @@ const FAMILIES: Record<string, readonly string[]> = {
   labels: ['resolve_label', 'resolve_label_by_language', 'search_labels', 'search_labels_fts', 'find_message_source'],
   entities: ['get_entity_relationships', 'get_data_entity_details', 'check_entity_odata_readiness'],
   security: ['get_security_object', 'find_security_path', 'analyze_sod_conflicts', 'diff_roles'],
-  'generators-and-docs': ['create_coc_extension', 'create_class_extension', 'create_table_extension', 'create_sys_operation', 'create_runbase_batch', 'generate_xpp_class', 'search_docs', 'search_symbols'],
+  generators: ['create_coc_extension', 'create_class_extension', 'create_table_extension', 'create_sys_operation', 'create_runbase_batch', 'generate_xpp_class', 'search_symbols'],
 };
 const ABSTAIN = 'no-tool-abstention';
 

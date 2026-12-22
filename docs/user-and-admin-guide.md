@@ -110,9 +110,8 @@ client setup, capacity planning, and Azure operations.
 
 Full local indexes of `PackagesLocalDirectory` are no longer built: `index`
 exits with an explanation. Developers' custom models are indexed by the
-[hybrid gateway](hybrid-gateway.md) on their own machine. Runtime startup does
-not index local packages. `index-status` compares a local package tree with an
-existing local index.
+[hybrid gateway](hybrid-gateway.md) on their own machine. `serve` runs from
+a bundle store only and does not index local packages.
 
 For hosted use, schedule the private Azure acquisition worker. It downloads the
 approved SDK, builds a sibling candidate, validates it and atomically promotes
@@ -151,7 +150,7 @@ are in [hosted deployment](hosted-deployment.md#operations).
 | Symptom | First check |
 | --- | --- |
 | Client tools missing or unauthorized | Client MCP configuration and `X-API-Key`; Visual Studio may require enabling tools in Agent mode. |
-| Object or usage result missing | `get_index_stats`, `get_index_staleness`, `get_usage_snapshot_status`, then `index-status` or `index-xref`. |
+| Object or usage result missing | `get_index_stats`, `get_index_staleness`, `get_usage_snapshot_status`, then `index-xref`. |
 | Results do not match my SDK | `get_index_stats` or `GET /status` for the indexed application version, compared with your local SDK; the server compares the version you declare in `X-D365-Client-Sdk-Version`. |
 | Write tool missing or target rejected | `D365_ENABLE_WRITE_TOOLS`, model descriptor and `D365_WRITABLE_MODELS`; run `doctor`. |
 | Hosted server will not start | Verify the active database exists and passes candidate validation; inspect worker and API health logs. |

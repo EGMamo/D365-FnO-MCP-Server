@@ -5,7 +5,6 @@ import path from 'node:path';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { openDb, type Database } from '../src/indexer/db.js';
 import type { ScannedFile } from '../src/indexer/scanner.js';
-import { checkIndexStatus } from '../src/indexer/indexStatus.js';
 import { logger } from '../src/utils/logger.js';
 
 // Which file wins a type+name collision must not depend on the order the folder walk yields the files in.
@@ -123,28 +122,4 @@ describe('type+name collisions', () => {
     }
   });
 
-  it('report a new file that wins a collision as added in index-status, and one that loses as nothing', async () => {
-    const dbPath = path.join(root, '..', `${path.basename(root)}.db`);
-    const db = openDb(dbPath);
-    try {
-      await buildIndex(db, root, false);
-    } finally {
-      db.close();
-    }
-    try {
-      const loser = path.join(root, 'ZuluPackage', 'ZuluModel', 'AxClass');
-      fs.mkdirSync(loser, { recursive: true });
-      fs.writeFileSync(path.join(loser, 'ContosoDup.xml'), axClass('ContosoDup', 'fromZulu'));
-      expect((await checkIndexStatus({ packagesDir: root, dbPath })).added).toBe(0);
-
-      const winner = path.join(root, 'AaaPackage', 'AaaModel', 'AxClass');
-      fs.mkdirSync(winner, { recursive: true });
-      fs.writeFileSync(path.join(winner, 'ContosoDup.xml'), axClass('ContosoDup', 'fromAaa'));
-      const status = await checkIndexStatus({ packagesDir: root, dbPath });
-      expect(status.added).toBe(1);
-      expect(status.files.map((file) => path.relative(root, file.path))).toEqual([path.join('AaaPackage', 'AaaModel', 'AxClass', 'ContosoDup.xml')]);
-    } finally {
-      fs.rmSync(dbPath, { force: true });
-    }
-  });
 });
