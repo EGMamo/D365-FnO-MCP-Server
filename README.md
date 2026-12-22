@@ -76,8 +76,9 @@ d365-fno-mcp-server setup     # or, with the developer package: d365-fno-mcp set
 ```
 
 `setup` asks how you will use it, checks each answer as you give it (and asks again when one is wrong),
-writes a `.env` file, and offers to run the checks. The file gets owner-only permissions on macOS and Linux; on
-Windows it keeps the folder's access rules, so keep the project folder private, because the file can hold a key:
+writes a `.env` file, and offers to run the checks. The file is limited to your user, because it can
+hold a key: by file mode on macOS and Linux, and with `icacls` on Windows. If that fails, `setup` prints a warning;
+keep the project folder private then:
 
 1. **Local only.** Only your custom models are indexed, on this machine, by the gateway itself. There is no
    hosted server, no URL and no key; standard Microsoft objects are not known in this mode. It asks for the
