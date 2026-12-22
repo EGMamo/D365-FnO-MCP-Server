@@ -70,6 +70,19 @@ describe.skipIf(POWERSHELL === null)('d365-bp-findings skill script', () => {
     expect(read(['-Path', current, '-Element', 'Nope'])).toMatchObject({ total: 0, findings: [], bySeverity: [] });
   }, 60_000);
 
+  it('tells a model without a log from a model without findings', () => {
+    const clean = path.join(root, 'Clean', 'bin', 'Dynamics.AX.CleanModel.xppbp.xml');
+    fs.mkdirSync(path.dirname(clean), { recursive: true });
+    fs.writeFileSync(clean, '<Diagnostics><Items /></Diagnostics>');
+    const out = read(['-Path', root, '-Model', 'cleanmodel']);
+    expect(out).toMatchObject({ total: 0, findings: [], olderCopiesSkipped: [] });
+    expect(out.logs.map((log) => path.basename(log.file))).toEqual(['Dynamics.AX.CleanModel.xppbp.xml']);
+    const missing = runScript(SCRIPT, ['-Path', root, '-Model', 'Unbuilt']);
+    expect(missing.code).toBe(1);
+    expect(missing.stdout).toBe('');
+    expect(missing.stderr).toContain('No best-practice log for model Unbuilt; logs found for: CleanModel, MyModel');
+  }, 60_000);
+
   it('fails, rather than reporting no findings, without a readable log', () => {
     const empty = path.join(root, 'empty');
     fs.mkdirSync(empty);
