@@ -14,6 +14,7 @@ import {
 import { setSourceFileReads } from '../indexer/sourceFiles.js';
 import { startHttpServer, type SessionContext } from './httpTransport.js';
 import { CallerStateStore } from './callerState.js';
+import { createSharedRegistrations } from './sharedRegistrations.js';
 import { createKeyAdminRouter } from './adminRoutes.js';
 import { openKeyRegistry } from './keyRegistryOpen.js';
 import { createStatusProvider, describeArtifact, type ArtifactDescription } from './serverStatus.js';
@@ -136,6 +137,10 @@ export async function startServer(): Promise<void> {
    */
   const callerStates = new CallerStateStore(() => ({ knowledge: new KnowledgeSession(), pendingChanges: newPendingChanges() }));
 
+  // Tools that depend on nothing but the index and the settings: their schemas are built once, not per server.
+  const sharedIndexTools = createSharedRegistrations();
+  const sharedWorkspaceTools = createSharedRegistrations();
+
   /**
    * Factory: create a new McpServer instance with all tools registered.
    * Called once per 2025-era session and once per 2026-era request. All of them share the same `db`
@@ -169,7 +174,7 @@ export async function startServer(): Promise<void> {
     // Outermost first: the profile decides what is registered, then every result is capped
     // (D365_MAX_RESULT_BYTES) after the knowledge filter has added to it.
     registerWithToolProfile(server, config.toolProfile, () => registerWithResultBudget(server, () => {
-      registerWithKnowledgeFilter(server, knowledgeFilter.current, () => {
+      registerWithKnowledgeFilter(server, knowledgeFilter.current, () => sharedIndexTools(server, (server) => {
         registerMetadataTools(server, db, {
           sourceFilesAvailable,
           configuredApplicationVersion: config.appVersion,
@@ -197,7 +202,7 @@ export async function startServer(): Promise<void> {
           registerEntityTools(server, db);
           registerGeneratorTools(server, db);
         });
-      }, knowledgeSession);
+      }), knowledgeSession);
       if (config.knowledgeFilter) registerTaskGuidanceTool(server, knowledgeFilter.current, knowledgeSession);
       registerWriterTools(server, db, {
         pendingChanges: callerState?.pendingChanges,
@@ -211,7 +216,7 @@ export async function startServer(): Promise<void> {
         defaultSolution: config.targetSolution,
         writableModels: config.writableModels,
       });
-      registerWorkspaceTools(server, {
+      sharedWorkspaceTools(server, (server) => registerWorkspaceTools(server, {
         workspaceDir: config.visualStudioWorkspaceDir,
         customMetadataDir: config.customMetadataDir,
         targetProject: config.targetProject,
@@ -222,7 +227,7 @@ export async function startServer(): Promise<void> {
         projectDir: config.projectDir,
         customMetadataSource: config.customMetadataSource,
         enableWriteTools: config.enableWriteTools,
-      });
+      }));
     }));
     registerKnowledgeResources(server, knowledgeDir);
 

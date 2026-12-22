@@ -268,8 +268,8 @@ it does not establish full-SDK, disk-backed, concurrent, or end-to-end tool late
 | Metadata and source coverage | Complete B1/B2 extension/view/map/security-policy coverage and method-source indexing, including deployment bundle/capability evidence. |
 | Features and intelligence | Complete the remaining generators, impact analysis/index diff, tool schemas/descriptions, explainable ranking, grounded hotspot fixes, privilege recommendations, and gated semantic object search in Tracks B/C. |
 
-Next implementation priority: the remaining Phase 8 read-path (A2, measured with `npm run bench`),
-response-budget, incremental-FTS, and tool-description work. Full-SDK performance targets and
+Next implementation priority: the cleanup in section 4 of [architecture.md](architecture.md), then moving heavy
+tools off the main thread (the Performance row above). Full-SDK performance targets and
 feature coverage must be proven before declaring their roadmap phases complete.
 
 ## Reproduce the local gates

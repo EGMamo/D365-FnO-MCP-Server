@@ -18,10 +18,9 @@ import {
   prune,
   readIndexCounts,
   setMeta,
-  upsertLabels,
-  upsertObject,
   type Database,
 } from '../src/indexer/db.js';
+import { upsertLabels, upsertObject } from './helpers/seedRows.js';
 import { snapshotIndex } from '../src/indexer/indexSnapshot.js';
 
 const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
