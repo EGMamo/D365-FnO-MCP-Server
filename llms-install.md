@@ -105,10 +105,9 @@ check the artifact-store configuration and startup logs.
 ## Optional data
 
 These imports feed extra tools. The server itself reads only its local index; `index-xref`
-reads SQL Server and `index-release-plans` downloads a public feed.
+reads SQL Server.
 
 - `index-xref`: compiler cross-references, for `find_usages`.
-- `index-release-plans`: Microsoft release plans.
 
 See README.md for the flags each import takes.
 

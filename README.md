@@ -9,12 +9,12 @@ A Model Context Protocol (MCP) server that gives AI coding assistants first-clas
 - **Exposing F&O to AI agents**: checks whether a data entity is OData-ready and generates read-only entities, privileges, read-only roles and OData actions, all grounded against the index.
 - **Performance trace analysis**: a skill that reads your own Trace Parser (`AxTrace`) database and reports N+1 queries, slow SQL and top methods, which the tools link back to the X++ object and the table indexes involved.
 - **Batch and telemetry helpers**: classifies batch classes (RunBaseBatch / SysOperation), checks batch capability, `BatchRetryable`, pack/unpack versioning and idempotency, and generates ready-to-run KQL for F&O batch telemetry, X++ exceptions, slow SQL and Commerce store health.
-- **Release plan awareness** (optional): imports Microsoft release plans for Finance, SCM, Commerce, Project Operations and HR, searches them offline, and maps a feature to the indexed objects and your packages' customizations that it may affect.
+- **Release impact**: a skill that reads what Microsoft changes in a version (What's new and deprecation pages on Learn) and plans (the public roadmap), and maps each feature through the tools to the indexed objects and the custom code that extends or uses them.
 - **Label lookup** — resolve label IDs and full-text search label files across packages.
 - **X++ generators with grounding** — Chain of Command extensions, table/class extensions, plain classes, RunBase batch jobs, and SysOperation classes. Generators validate their inputs against the index and fail closed rather than emit code for objects that do not exist.
 - **Hosted MCP transport** — Streamable HTTP protected by named API keys for remote/shared use.
 - **SQLite index** — an incrementally built D365 SDK index; production candidates are built, validated and atomically promoted by Azure automation.
-- **CLI** — `setup`, `doctor`, `gateway` and `serve`, plus import commands for compiler cross-references and release plans (see the [CLI reference](#cli-reference)).
+- **CLI** — `setup`, `doctor`, `gateway` and `serve`, plus import commands for compiler cross-references and OData metadata (see the [CLI reference](#cli-reference)).
 - **Artifact operations** — `artifact publish`, `artifact status`, `artifact promote`, `artifact rollback`, `artifact clear-rollback` and `artifact prune` provide idempotent Azure Blob publication and optimistic-concurrency deployment control.
 - **Hosted mode** — a read-only Azure API serves the active Azure-built index. Developer machines never build, upload or activate production indexes. Scheduled hosted acquisition records the downloaded XRef backup for provenance but does not restore/import it, so hosted bundles currently have no compiler usage data. See [docs/hosted-deployment.md](docs/hosted-deployment.md).
 - **Visual Studio extension** — exposes one loopback MCP gateway for Copilot, proxies the hosted tools, keeps the Azure key in Windows Credential Manager, reports the installed SDK version and adds local workspace tools. See [docs/visual-studio-extension.md](docs/visual-studio-extension.md).
@@ -137,7 +137,7 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `D365_PRETTY_JSON` | `0` | `1` indents JSON tool results. The default is compact JSON, which costs a client fewer tokens. |
 | `D365_MAX_RESULT_BYTES` | `262144` | Largest tool result, in bytes of text (256 KiB). A larger JSON result loses list items from the end (and long strings are shortened) so it stays valid JSON; other text is cut at a line break. A `{"truncated": ...}` item says what was left out. |
 | `D365_KNOWLEDGE_FILTER` | `1` | Passes index tool results through the knowledge base filter (see [Knowledge filter](#knowledge-filter)). Set to `0` for raw results. |
-| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 29 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, workspace and task guidance) and leaves out the telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 5,800 instead of 11,900 tokens on them (see [Tool profiles](#tool-profiles)). |
+| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 29 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, workspace and task guidance) and leaves out the telemetry, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 5,800 instead of 11,400 tokens on them (see [Tool profiles](#tool-profiles)). |
 | `D365_EMBEDDING_MODEL_DIR` | _(empty)_ | Folder holding the embedding model files. Empty uses `models/all-MiniLM-L6-v2` at the package root, where `fetch-model` puts it. |
 | `D365_ENABLE_WRITE_TOOLS` | `0` | Set to `1` to register metadata preview/apply tools. Model writes also require `D365_WRITABLE_MODELS`. |
 | `D365_CUSTOM_METADATA_DIR` | _(empty)_ | The **Folder for your own custom metadata** configured in the Finance Operations Visual Studio extension. Required for write tools. |
@@ -281,12 +281,6 @@ Commands:
       --allow-source-locks   Allow serializable source reads if snapshot isolation is disabled
       --store-raw            Retain raw SQL rows (larger database; off by default)
       --request-timeout-ms <ms> Timeout of each SQL request, 1000 to 3600000 (default 900000)
-  index-release-plans        Store Microsoft release plans for the release plan tools (network; opt-in)
-      --from-json <file>     Import a saved releaseplans.microsoft.com feed instead of downloading
-      --url <url>            Feed URL (default https://releaseplans.microsoft.com/en-US/allreleaseplans/)
-      --products <a,b>       Product names to keep (default: Finance, SCM, Commerce, Project Operations, HR, cross-app)
-      --all-products         Keep every product in the feed
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-odata-metadata       Import a saved OData $metadata file to cross-check get_entity_relationships (offline)
       --file <path>          The saved response of GET https://<environment>/data/$metadata
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
@@ -368,8 +362,8 @@ Flags accept --flag, --flag=value, and --flag value forms.
 
 `d365-fno-assistant-knowledge/resources/` (see its own README) is a curated, project-agnostic
 markdown knowledge base. Clients can read it as `d365kb://{slug}` resources, but its main job is to
-shape index results: every metadata, label, security, entity, telemetry, code-quality and
-release-plan tool result passes through it before it reaches the client.
+shape index results: every metadata, label, security, entity, telemetry and code-quality
+tool result passes through it before it reaches the client.
 
 - **Filter** drops rows a topic marks as noise, such as `XppMetadata`/`XppSource` build-output
   mirrors, and reports how many were removed.
@@ -708,13 +702,13 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 59 | 4,362 | 7,508 | 11,869 |
+| `full` (server) | 57 | 4,239 | 7,158 | 11,396 |
 | `core` (server) | 29 | 2,212 | 3,633 | 5,845 |
-| `full` (gateway, adds `local_index_status`) | 60 | 4,416 | 7,530 | 11,946 |
+| `full` (gateway, adds `local_index_status`) | 58 | 4,293 | 7,180 | 11,472 |
 | `core` (gateway) | 30 | 2,265 | 3,656 | 5,921 |
 
-The 59 counts every tool the server can register (write tools and the knowledge filter on); a server with the
-default `D365_ENABLE_WRITE_TOOLS=0` lists 57. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
+The 57 counts every tool the server can register (write tools and the knowledge filter on); a server with the
+default `D365_ENABLE_WRITE_TOOLS=0` lists 55. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
 input keys is removed, renamed or added without updating `tests/__surface__/tool-surface.json`, and when the
 full profile's descriptions grow past 4,800 tokens. The tool-selection benchmark that measures the descriptions
 lives in [`evals/tool-selection`](evals/tool-selection/README.md).
@@ -736,9 +730,6 @@ Semantic layer (derived from the index; relations need an index built by this ve
 
 Batch and telemetry:
 `analyze_batch_class` (framework, batch capability, retryability, pack/unpack and idempotency findings, plus KQL for the class), `generate_kql_query` (KQL templates for Application Insights and Log Analytics; see below)
-
-Release plans (after `index-release-plans`; see below):
-`search_release_plans` (keywords, product, wave and status as of today, or full details by plan ID), `check_feature_impact` (maps a feature or AOT name fragments to indexed objects, and to the objects in your packages that match or reference them)
 
 Code quality (heuristic checks modelled on AppChecker and TRUDUtils; not a replacement for the compiler):
 `get_method_source` (one method's X++ from the method source index, or stored XML on older indexes, case-insensitive, size-capped; omit `methodName` to list methods, and on forms name data source or control methods as `Owner.method`), `search_code` (a text or regex across indexed X++ method source, with object, method and line), `check_xpp_best_practices` (tts balance, breakpoints, direct SQL, row-by-row DML in loops, nested `while select`, unused `forupdate`, CoC without `next`, empty `catch`, missing docs; on an indexed object or pasted source), `verify_xpp_names` (checks draft X++ before it is shown: every type, `Class::method`, `Enum::Value`, `tableNum`/`fieldNum` name and member of a declared variable is looked up in the index, and missing names come back with the closest real ones; takes `source` or `references` as parts), `find_field_access` (read vs write uses of a table field across indexed code; reads the method source index, or raw XML on older indexes)
@@ -900,33 +891,19 @@ The data lives in three tables of their own (`ax_odata_entity_types`, `ax_odata_
 reflects the configuration of the environment it came from, so import one from an environment on the
 same application version as the index.
 
-## Optional release plans
+## Release impact
 
-`index-release-plans` downloads the public feed behind
-[releaseplans.microsoft.com](https://releaseplans.microsoft.com) and stores the Finance, Supply
-Chain Management, Commerce, Project Operations, Human Resources and F&O cross-app features in the
-local index. It calls the public internet only when you start it.
-The MCP tools read the local copy.
+The [`d365-release-impact` skill](agents/skills/d365-release-impact/SKILL.md) helps you decide what to regression test
+before a service update. It reads the What's new and deprecation pages on Microsoft Learn for each version, takes planned
+features from Microsoft's public roadmap, and uses the d365-fno tools to find the objects in the same area and the custom
+code that extends or uses them. The match is by name, so it gives places to review, not a Microsoft impact analysis.
 
-```text
-d365-fno-mcp-server index-release-plans --db-path ./d365_index.db
-```
-
-The feed returns 100 features per page, so a full download reads about 13 pages and takes around a
-minute. Each import replaces the previous one in one transaction; a failed import keeps the old data.
-Without internet access, save the feed JSON elsewhere (one page, an array of pages, or an array of
-features) and import it with `--from-json`. Release plans are public and may be included in an
-Azure-built production candidate.
-
-`check_feature_impact` is a name-based heuristic: it turns the feature name into AOT prefixes
-(vendor → `Vend`, warehouse → `WHS`, …) or uses the `terms` you pass, and with `packages` lists
-your objects that match or extend, use or reference the matching objects. Use it to decide what to
-regression test, not as a Microsoft impact analysis.
-
-Microsoft announced it would stop publishing release plans after September 2026 in favour of the
-Microsoft AI at Work roadmap. If the feed is gone, the command fails and the last imported copy stays
-in the index; `--from-json` still works with a saved feed. The paging and product scope follow the FastTrack Release Planner Helper
-(MIT License, Copyright (c) Microsoft Corporation).
+Microsoft stopped publishing release plans in September 2026 and moved Dynamics 365 to the
+[AI at Work roadmap](https://aka.ms/AIatWorkroadmap)
+([announcement](https://www.microsoft.com/en-us/dynamics-365/blog/business-leader/2026/08/25/one-always-on-roadmap-dynamics-365-power-platform-and-dataverse-join-the-ai-at-work-roadmap/)).
+The server stores no release data. To let your client read the roadmap, register Microsoft's
+[Release Communications MCP server](https://learn.microsoft.com/microsoft-365/admin/manage/mrc-mcp), which needs no
+sign-in; [docs/local-agents.md](docs/local-agents.md#the-roadmap-server-optional) shows the entry.
 
 ## Local agents (GitHub Copilot and Claude Code)
 

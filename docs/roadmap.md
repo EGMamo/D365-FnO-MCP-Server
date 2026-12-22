@@ -52,7 +52,7 @@ Inspired by: Release Planner Helper MCP (TS + Zod, 1h cache, `search_release_pla
 1. Optional `release-plans` module (off by default; only network feature) or offline snapshot import of `releaseplans.microsoft.com` data.
 2. Tools: `search_release_plans` scoped to Finance/SCM/Commerce; `check_feature_impact` → map a release feature/deprecation keyword to indexed objects/usages in the customer's models.
 
-Shipped: `index-release-plans` (CLI import, the only network feature, with full paging; the FastTrack sample reads only the first 100 of ~1,250 features), `search_release_plans` and `check_feature_impact`. The tools read the local copy, so there is no cache or live call. `get_release_wave_summary` and `list_products` are covered by the product/wave filters. The Learn "removed or deprecated features" list is not imported. Release plans stop after September 2026 (moving to the Microsoft AI at Work roadmap).
+Shipped: `index-release-plans` (CLI import, the only network feature, with full paging; the FastTrack sample reads only the first 100 of ~1,250 features), `search_release_plans` and `check_feature_impact`; all three replaced by the `d365-release-impact` skill (decided 2026-12-17). The tools read a local copy, so there is no cache or live call. `get_release_wave_summary` and `list_products` are covered by the product/wave filters. The Learn "removed or deprecated features" list is not imported. Release plans stop after September 2026 (moving to the Microsoft AI at Work roadmap).
 
 ## Phase 5 — Operational telemetry helpers (generators, not live queries) — ✅ done
 Inspired by: Batch Framework Telemetry Agent (App Insights, 10.0.45+), Store Monitoring Agent (KQL library over Log Analytics), FastTrack MonitoringAndTelemetry / BatchTracing folders.

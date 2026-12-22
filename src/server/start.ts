@@ -27,7 +27,6 @@ import { registerQueryPatternTools } from '../tools/queryPatterns.js';
 import { findQueryPatternsDir, loadQueryPatterns } from '../knowledge/queryPatterns.js';
 import { registerSecurityTools } from '../tools/security.js';
 import { registerEntityTools } from '../tools/entities.js';
-import { registerReleasePlanTools } from '../tools/releasePlans.js';
 import { registerTelemetryTools } from '../tools/telemetry.js';
 import { registerCodeQualityTools } from '../tools/codeQuality.js';
 import { registerGeneratorTools } from '../tools/generators.js';
@@ -147,7 +146,6 @@ export async function startServer(): Promise<void> {
         registerQueryPatternTools(server, db, queryPatterns);
         registerTelemetryTools(server, db);
         registerCodeQualityTools(server, db);
-        registerReleasePlanTools(server, db);
         // Generated files learn where they belong when a custom metadata folder is configured;
         // a server that pulls its bundle from Azure never adds paths of its own machine.
         registerWithFileTargets(server, {

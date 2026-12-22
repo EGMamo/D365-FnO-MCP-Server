@@ -36,8 +36,6 @@
     "get_method_source",
     "find_field_access",
     "search_code",
-    "search_release_plans",
-    "check_feature_impact",
     "get_security_object",
     "find_security_path",
     "analyze_sod_conflicts",

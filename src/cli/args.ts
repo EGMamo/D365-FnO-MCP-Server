@@ -111,12 +111,6 @@ Commands:
       --allow-source-locks   Allow serializable source reads if snapshot isolation is disabled
       --store-raw            Retain raw SQL rows (larger database; off by default)
       --request-timeout-ms <ms> Timeout of each SQL request, 1000 to 3600000 (default 900000)
-  index-release-plans        Store Microsoft release plans for the release plan tools (network; opt-in)
-      --from-json <file>     Import a saved releaseplans.microsoft.com feed instead of downloading
-      --url <url>            Feed URL (default https://releaseplans.microsoft.com/en-US/allreleaseplans/)
-      --products <a,b>       Product names to keep (default: Finance, SCM, Commerce, Project Operations, HR, cross-app)
-      --all-products         Keep every product in the feed
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-odata-metadata       Import a saved OData $metadata file to cross-check get_entity_relationships (offline)
       --file <path>          The saved response of GET https://<environment>/data/$metadata
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)

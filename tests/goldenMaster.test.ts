@@ -24,7 +24,6 @@ import { registerCodeQualityTools } from '../src/tools/codeQuality.js';
 import { registerGeneratorTools } from '../src/tools/generators.js';
 import { registerQueryPatternTools } from '../src/tools/queryPatterns.js';
 import { registerTelemetryTools } from '../src/tools/telemetry.js';
-import { registerReleasePlanTools } from '../src/tools/releasePlans.js';
 
 // glob walks folders concurrently, so files reach the indexer in a different order on every run and
 // row ids (which break ties in several tools' ordering) change with it. Sorting the scan by path
@@ -218,11 +217,9 @@ const CASES: Record<string, Args[]> = {
   create_sys_operation: [{ baseName: 'GoldCustRecalc', description: 'Recalculate gold customers' }],
   // query patterns (none loaded in this test)
   get_query_patterns: [{ objects: ['GoldCustTable'] }],
-  // telemetry, release plans, docs: nothing imported into the fixture index
+  // telemetry, docs: nothing imported into the fixture index
   generate_kql_query: [{ scenario: 'batch-failures', timespan: '1d' }],
   analyze_batch_class: [{ className: 'GoldCustPosting' }],
-  search_release_plans: [{ query: 'customer' }],
-  check_feature_impact: [{ terms: ['customer'] }],
 };
 
 /** Read-only tools left out on purpose, with the reason. */
@@ -248,7 +245,6 @@ function collectTools(db: Database): Map<string, Handler> {
   registerQueryPatternTools(server, db, []);
   registerTelemetryTools(server, db);
   registerCodeQualityTools(server, db);
-  registerReleasePlanTools(server, db);
   registerSecurityTools(server, db);
   registerEntityTools(server, db);
   registerGeneratorTools(server, db);
