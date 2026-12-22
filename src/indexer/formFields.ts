@@ -387,8 +387,8 @@ export class FormFields {
     if (!this.readable) return [];
     let ids = labelIdsWithText(this.db, text, language ?? 'en-US');
     if (ids.length === 0 && language) ids = labelIdsWithText(this.db, text, 'en-US');
-    // A caption can also be plain text instead of a label; the index finds it as typed or with a capital.
-    const references = [...new Set([...ids.flatMap(labelReferences), text, text.charAt(0).toUpperCase() + text.slice(1)])];
+    // A caption can also be plain text instead of a label.
+    const references = [...new Set([...ids.flatMap(labelReferences), text])];
     const hits = new Map<string, ControlHit>();
     const add = (hit: ControlHit | null): void => {
       if (hit && hits.size < MAX_HITS) hits.set(`${lower(hit.form)}|${lower(hit.control)}`, hit);
@@ -401,7 +401,7 @@ export class FormFields {
         for (const hit of controls) if (!hit.captionId && lower(this.captions.field(table, field, hit.arrayIndex)) === wanted) add(hit);
       }
     }
-    const own = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE caption_id IN (${LISTED}) AND caption_id <> '' LIMIT ?`);
+    const own = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE caption_id COLLATE NOCASE IN (${LISTED}) AND caption_id <> '' LIMIT ?`);
     for (const row of own.all(JSON.stringify(references), MAX_HITS) as unknown as LayoutRow[]) add(this.hit(row));
     // A group bound to a field group of the table shows that group's label.
     const grouped = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE data_group = ? COLLATE NOCASE AND data_group <> ''`);
@@ -411,7 +411,22 @@ export class FormFields {
         if (hit?.table && lower(this.captions.group(hit.table, group)) === wanted) add(hit);
       }
     }
+    // A button without a caption shows the one of its menu item.
+    for (const { type, name } of this.labelledWith(references)) {
+      if (!type.startsWith('MenuItem') || lower(this.menuItemCaption(type, name)) !== wanted) continue;
+      for (const hit of this.openersOf(type, name)) if (!hit.captionId && !hit.field) add(hit);
+    }
     return [...hits.values()];
+  }
+
+  /** The objects whose own label is one of these references, or this plain text in any casing. */
+  private labelledWith(references: readonly string[]): Owner[] {
+    const listed = JSON.stringify(references);
+    const rows = [
+      ...prepareCached(this.db, `SELECT object_id FROM ax_properties WHERE key = 'label' AND value IN (${LISTED})`).all(listed),
+      ...prepareCached(this.db, `SELECT object_id FROM ax_properties WHERE key = 'label' AND value COLLATE NOCASE IN (${LISTED}) AND substr(value, 1, 1) <> '@'`).all(listed),
+    ] as { object_id: number }[];
+    return [...new Set(rows.map((row) => row.object_id))].flatMap((id) => this.owner(id) ?? []);
   }
 
   private groupNamesLabelled(references: readonly string[]): Set<string> {
@@ -431,8 +446,8 @@ export class FormFields {
     const edts: string[] = [];
     const enums: string[] = [];
     const fields = prepareCached(db, `SELECT DISTINCT name FROM ax_fields WHERE label_id IN (${LISTED}) AND label_id <> ''`);
-    for (const row of fields.all(JSON.stringify(references)) as { name: string }[]) add(row.name);
-    const labelled = prepareCached(db, `SELECT object_id FROM ax_properties WHERE key = 'label' AND value = ?`);
+    const plain = prepareCached(db, `SELECT DISTINCT name FROM ax_fields WHERE label_id COLLATE NOCASE IN (${LISTED}) AND substr(label_id, 1, 1) <> '@'`);
+    for (const query of [fields, plain]) for (const row of query.all(JSON.stringify(references)) as { name: string }[]) add(row.name);
     const sources = prepareCached(db, `SELECT object_id, kind, name FROM ax_caption_sources WHERE value = ? COLLATE NOCASE`);
     type Source = { object_id: number; kind: string; name: string };
     for (const reference of references) {
@@ -440,15 +455,15 @@ export class FormFields {
         if (row.kind === 'field') add(row.name);
         else if (row.kind === 'element') edts.push(this.owner(row.object_id)?.name ?? '');
       }
-      for (const row of labelled.all(reference) as { object_id: number }[]) {
-        const owner = this.owner(row.object_id);
-        if (owner?.type === 'Edt') edts.push(owner.name);
-        else if (owner?.type === 'Enum') enums.push(owner.name);
-      }
     }
+    for (const owner of this.labelledWith(references)) {
+      if (owner.type === 'Edt') edts.push(owner.name);
+      else if (owner.type === 'Enum') enums.push(owner.name);
+    }
+    const wanted = new Set(references.map(lower));
     for (const extension of prepareCached(db, `SELECT id, name FROM ax_objects WHERE type = 'EdtExtension'`).all() as { id: number; name: string }[]) {
       const changed = prepareCached(db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'modified.Label'`).get(extension.id) as { value: string } | undefined;
-      if (changed && references.includes(changed.value)) edts.push(extension.name.split('.')[0]);
+      if (changed && wanted.has(lower(changed.value))) edts.push(extension.name.split('.')[0]);
     }
     for (const name of enums) {
       for (const row of sources.all(name) as Source[]) {
@@ -471,8 +486,9 @@ export class FormFields {
         if (owner) for (const row of ofEdt.all(owner.id, edt) as { name: string }[]) add(row.name);
       }
     }
-    // A view field shows the caption of the table field it is bound to, under a name of its own.
-    for (const name of [...names.values()]) this.addViewFields(name, add);
+    // A view field shows the caption of the field it is bound to, under a name of its own. The loop also reaches the
+    // names it adds, for a view over a view.
+    for (const name of names.values()) this.addViewFields(name, add);
     return new Set(names.values());
   }
 

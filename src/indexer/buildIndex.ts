@@ -257,9 +257,11 @@ export async function buildIndex(
     stats.errors++;
     stats.errorsByType[file.type] = (stats.errorsByType[file.type] ?? 0) + 1;
     logger.error('Failed to index file', { filePath: file.filePath, message: String(err) });
-    // A signature re-read that failed keeps the old rows; clear the row's mtime so the next run reads it again,
-    // although METHODS_VERSION is recorded at the end of this one.
-    if (rereadMethods && existing && SIGNATURE_TYPES.has(file.type)) {
+    // A re-read for a new version that failed keeps the old rows; clear the row's mtime so the next run reads it again,
+    // although the version is recorded at the end of this one.
+    const reread =
+      (rereadMethods && SIGNATURE_TYPES.has(file.type)) || (rereadMenus && MENU_TYPES.has(file.type)) || (rereadLayout && LAYOUT_TYPES.has(file.type));
+    if (reread && existing) {
       db.prepare(`UPDATE ax_objects SET file_mtime = -1 WHERE id = ?`).run(existing.id);
     }
   };

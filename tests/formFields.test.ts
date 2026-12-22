@@ -78,6 +78,8 @@ beforeAll(async () => {
         field('Dimension', edtOf('Dims')) + field('CreditMax', '<Label>@App:Limit</Label>', 'Real') + field('Unused', '<Label>Unused</Label>'),
       '<Extends>PartyTable</Extends>', group('Payment', '@App:Payment'))],
     ['AxView', 'VendView', file('AxView', 'VendView', `<Fields><AxViewField xmlns="" i:type="AxViewFieldBound"><Name>Terms</Name><DataField>PaymTermId</DataField><DataSource>V</DataSource></AxViewField></Fields><ViewMetadata><DataSources><AxQuerySimpleRootDataSource xmlns=""><Name>V</Name><Table>VendTable</Table></AxQuerySimpleRootDataSource></DataSources></ViewMetadata>`)],
+    ['AxView', 'VendViewTop', file('AxView', 'VendViewTop', `<Fields><AxViewField xmlns="" i:type="AxViewFieldBound"><Name>TopTerms</Name><DataField>Terms</DataField><DataSource>V</DataSource></AxViewField></Fields><ViewMetadata><DataSources><AxQuerySimpleRootDataSource xmlns=""><Name>V</Name><Table>VendView</Table></AxQuerySimpleRootDataSource></DataSources></ViewMetadata>`)],
+    ['AxForm', 'VendTop', form('VendTop', dataSource('VendViewTop'), bound('TopTerms', 'VendViewTop', 'TopTerms'))],
     ['AxForm', 'VendTable', form('VendTable',
       dataSource('Vend', 'VendTable') + dataSource('PartyDs', 'PartyTable', '<DerivedDataSources><AxFormDataSourceDerived><Name>PartyDs_Vend</Name><Table>VendTable</Table></AxFormDataSourceDerived></DerivedDataSources>'),
       control('ActionPane', 'ActionPane', '<Caption>Never shown</Caption>',
@@ -190,8 +192,8 @@ describe('text on a form', () => {
   it('gives the menu entry and every field with that caption, however the field gets it', () => {
     const result = find('terms of payment');
     expect(result.matchedBy).toBe('text');
-    expect(result.matches.map((match) => match.name)).toEqual(['PaymTerm', 'VendTable.PaymTermId', 'VendView.Terms']);
-    expect(result.matchCount).toBe(3);
+    expect(result.matches.map((match) => match.name)).toEqual(['PaymTerm', 'VendTable.PaymTermId', 'VendView.Terms', 'VendViewTop.TopTerms']);
+    expect(result.matchCount).toBe(4);
     expect(find('zahlungsbedingungen', { language: 'de' }).matches.map((match) => match.name)).toContain('VendTable.PaymTermId');
     // The enum behind a field, and the one behind its EDT.
     expect(find('On hold').matches.map((match) => match.name).sort()).toEqual(['VendTable.Blocked', 'VendTable.Hold2']);
@@ -205,6 +207,22 @@ describe('text on a form', () => {
     ]);
     expect(find('own caption').matches.map((match) => match.name)).toEqual(['VendTable.CreditMax']);
     expect(find('Credit limit').matches).toEqual([]);
+  });
+});
+
+describe('a caption that is not on the control', () => {
+  it('is found when a button takes it from its menu item', () => {
+    expect(find('vendor setup').matches).toMatchObject([{ type: 'MenuFunctionButton', name: 'VendTable.SetupButton', forms: [{ shownAt: [{ path: 'Vendor > Set up > Vendor setup' }] }] }]);
+  });
+
+  it('is found in any casing when it is plain text, on the control, its field or its data type', () => {
+    expect(find('oWN cAPTION').matches).toMatchObject([{ name: 'VendTable.CreditMax' }]);
+    expect(find('PARTY NAME').matches).toMatchObject([{ name: 'VendTable.Name' }]);
+    expect(find('dEPARTMENT').matches).toMatchObject([{ name: 'VendTable.Dimension' }]);
+  });
+
+  it('is found through a view over a view', () => {
+    expect(find('Terms of payment').matches.map((match) => match.name)).toContain('VendViewTop.TopTerms');
   });
 });
 
@@ -241,6 +259,30 @@ describe('form layouts in the index', () => {
       expect(sources()).toEqual(before);
       expect(db.prepare('SELECT * FROM touched').all()).toEqual([]);
       expect(getMeta(db, META_KEYS.layoutVersion)).toBe(String(LAYOUT_VERSION));
+    } finally {
+      db.close();
+    }
+  });
+
+  it('are read again when a file could not be read in the run that adds them', async () => {
+    const tree = path.join(root, 'retry');
+    fs.cpSync(standardDir, tree, { recursive: true });
+    const broken = path.join(tree, 'App/App/AxForm/VendSetup.xml');
+    const mtime = new Date('2026-01-01T00:00:00Z');
+    fs.utimesSync(broken, mtime, mtime);
+    const good = fs.readFileSync(broken, 'utf-8');
+    const db = openDb(':memory:');
+    try {
+      await buildIndex(db, tree, true);
+      db.exec(`DELETE FROM ax_form_layout; DELETE FROM ax_caption_sources; DELETE FROM ax_meta WHERE key = 'layout_version'`);
+      // Same size and time, so only the failure itself can bring the file back.
+      fs.writeFileSync(broken, '<'.repeat(Buffer.byteLength(good)));
+      fs.utimesSync(broken, mtime, mtime);
+      expect((await buildIndex(db, tree, false)).errors).toBe(1);
+      fs.writeFileSync(broken, good);
+      fs.utimesSync(broken, mtime, mtime);
+      await buildIndex(db, tree, false);
+      expect(findInClient(db, 'VendTable.PaymTermId', { maxResults: 25 }).matches).toMatchObject([{ formCount: 2 }]);
     } finally {
       db.close();
     }
