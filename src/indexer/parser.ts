@@ -606,9 +606,10 @@ export interface AxCaptionSource {
   /**
    * `group`: a table field group and its label. `enum`: the enum behind a field (or, unnamed, an EDT) with no label of
    * its own. `field`: the label a table extension gives an existing field. `edt`: the EDT of a computed view field.
-   * `bound`: the `Table.Field` a view field shows.
+   * `bound`: the `Table.Field` a view field shows. `element`: the label of a further element of an array EDT, named by
+   * its index.
    */
-  kind: 'group' | 'enum' | 'field' | 'edt' | 'bound';
+  kind: 'group' | 'enum' | 'field' | 'edt' | 'bound' | 'element';
   name: string;
   value: string;
 }
@@ -662,8 +663,10 @@ export interface AxLayoutElement {
   /** The table behind its data source, or empty with `dataSource` set when this file does not declare that data source. */
   dataTable: string;
   dataSource: string;
-  /** The bound field, without the index of an array element. */
+  /** The bound field; of an array field (`Field[2]`) without the index, which `arrayIndex` holds. */
   dataField: string;
+  /** Which element of an array field, counted from 1; 0 when the binding names none. */
+  arrayIndex: number;
   dataGroup: string;
   menuItemType: string;
   menuItemName: string;
@@ -677,7 +680,7 @@ export interface AxLayoutElement {
 export const FORM_PART = 'FormPart';
 
 const LAYOUT_ELEMENT: Omit<AxLayoutElement, 'kind' | 'name'> = {
-  type: '', parent: '', captionId: '', dataTable: '', dataSource: '', dataField: '', dataGroup: '',
+  type: '', parent: '', captionId: '', dataTable: '', dataSource: '', dataField: '', arrayIndex: 0, dataGroup: '',
   menuItemType: '', menuItemName: '', configurationKey: '', countryRegionCodes: '', hidden: false,
 };
 
@@ -721,6 +724,12 @@ function layoutParts(root: XmlNode): AxLayoutElement[] {
     .filter((part) => part.name && part.menuItemName);
 }
 
+/** `Dimension[2]` as its field and element; the element is 0 without an index. */
+export function splitArrayIndex(field: string): { field: string; index: number } {
+  const match = /^(.*)\[(\d+)\]$/.exec(field);
+  return match ? { field: match[1], index: Number(match[2]) } : { field, index: 0 };
+}
+
 /** A control and everything in it, flattened in design order. */
 function layoutControls(ctrl: XmlNode, parent: string, tables: ReadonlyMap<string, string>): AxLayoutElement[] {
   const name = text(ctrl['Name']);
@@ -729,7 +738,7 @@ function layoutControls(ctrl: XmlNode, parent: string, tables: ReadonlyMap<strin
   const embedded = embeddedMenuItem(ctrl);
   const menuItemName = text(ctrl['MenuItemName']) || embedded;
   // A reference group shows the fields of the record its ReferenceField points to.
-  const dataField = (text(ctrl['DataField']) || text(ctrl['ReferenceField'])).replace(/\[\d+\]$/, '');
+  const { field: dataField, index: arrayIndex } = splitArrayIndex(text(ctrl['DataField']) || text(ctrl['ReferenceField']));
   const dataGroup = text(ctrl['DataGroup']);
   if (!('Controls' in ctrl) && !captionId && !menuItemName && !dataField) return [];
   const source = dataField || dataGroup ? text(ctrl['DataSource']) : '';
@@ -744,6 +753,7 @@ function layoutControls(ctrl: XmlNode, parent: string, tables: ReadonlyMap<strin
       dataTable: table,
       dataSource: table ? '' : source,
       dataField,
+      arrayIndex,
       dataGroup,
       menuItemType: menuItemName ? `MenuItem${text(ctrl['MenuItemType']) || 'Display'}` : '',
       menuItemName,
@@ -961,7 +971,12 @@ export function parseAxEdt(xml: string, _name?: string, _pkg?: string) {
     helpText: text(root['HelpText']),
     stringSize: rawSize === '' ? 0 : Number(rawSize) || 0,
     edtType: canonicalFieldType(text(typeAttr(root))),
-    enumType: text(root['EnumType']),
+    captionSources: [
+      ...(text(root['EnumType']) && !text(root['Label']) ? [{ kind: 'enum' as const, name: '', value: text(root['EnumType']) }] : []),
+      ...nodes(node(root['ArrayElements'])['AxEdtArrayElement'])
+        .map((element) => ({ kind: 'element' as const, name: text(element['Index']), value: text(element['Label']) }))
+        .filter((element) => element.name && element.value),
+    ] satisfies AxCaptionSource[],
     properties: root,
   };
 }

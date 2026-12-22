@@ -69,12 +69,13 @@ beforeAll(async () => {
     ['AxMenuItemDisplay', 'VendFactBox', menuItem('VendFactBox', '', 'VendFactBox')],
     ['AxEdt', 'PaymTermId', edt('PaymTermId', '<Label>@App:Terms</Label>')],
     ['AxEdt', 'VendPaymTermId', edt('VendPaymTermId', '<Extends>PaymTermId</Extends>')],
+    ['AxEdt', 'Dims', edt('Dims', '<Label>Department</Label><ArrayElements><AxEdtArrayElement><Name>Dims2</Name><Index>2</Index><Label>Cost centre</Label></AxEdtArrayElement></ArrayElements>')],
     ['AxEdt', 'VendBlockedEdt', edt('VendBlockedEdt', '<EnumType>VendBlocked</EnumType>', 'Enum')],
     ['AxEnum', 'VendBlocked', file('AxEnum', 'VendBlocked', '<Label>@App:Hold</Label><EnumValues />')],
     ['AxTable', 'PartyTable', table('PartyTable', field('Name', '<Label>Party name</Label>'))],
     ['AxTable', 'VendTable', table('VendTable',
       field('PaymTermId', edtOf('VendPaymTermId')) + field('Blocked', '<EnumType>VendBlocked</EnumType>', 'Enum') + field('Hold2', edtOf('VendBlockedEdt'), 'Enum') +
-        field('Dimension', '<Label>Dimension</Label>') + field('CreditMax', '<Label>@App:Limit</Label>', 'Real') + field('Unused', '<Label>Unused</Label>'),
+        field('Dimension', edtOf('Dims')) + field('CreditMax', '<Label>@App:Limit</Label>', 'Real') + field('Unused', '<Label>Unused</Label>'),
       '<Extends>PartyTable</Extends>', group('Payment', '@App:Payment'))],
     ['AxView', 'VendView', file('AxView', 'VendView', `<Fields><AxViewField xmlns="" i:type="AxViewFieldBound"><Name>Terms</Name><DataField>PaymTermId</DataField><DataSource>V</DataSource></AxViewField></Fields><ViewMetadata><DataSources><AxQuerySimpleRootDataSource xmlns=""><Name>V</Name><Table>VendTable</Table></AxQuerySimpleRootDataSource></DataSources></ViewMetadata>`)],
     ['AxForm', 'VendTable', form('VendTable',
@@ -83,7 +84,7 @@ beforeAll(async () => {
         control('ActionPaneTab', 'VendTab', '<Caption>Vendor</Caption>', control('ButtonGroup', 'SetupGroup', '<Caption>Set up</Caption>', button('SetupButton', 'VendSetup') + button('Self', 'VendTable')))) +
         control('Tab', 'Tab', '',
           tab('TabPayment', '@App:Payment', control('Group', 'Payment', '<DataGroup>Payment</DataGroup><DataSource>Vend</DataSource>', bound('Payment_PaymTermId', 'Vend', 'PaymTermId'))) +
-          tab('TabCredit', 'Credit', control('Grid', 'Grid', '', bound('Credit_Max', 'vend', 'CreditMax', '<Label>Own caption</Label><ConfigurationKey>LedgerBasic</ConfigurationKey>') + bound('Dim', 'Vend', 'Dimension[2]')), '<Visible>No</Visible><CountryRegionCodes>RU,PL</CountryRegionCodes>') +
+          tab('TabCredit', 'Credit', control('Grid', 'Grid', '', bound('Credit_Max', 'vend', 'CreditMax', '<Label>Own caption</Label><ConfigurationKey>LedgerBasic</ConfigurationKey>') + bound('Dim1', 'Vend', 'Dimension[1]') + bound('Dim', 'Vend', 'Dimension[2]')), '<Visible>No</Visible><CountryRegionCodes>RU,PL</CountryRegionCodes>') +
           tab('TabParty', 'Party', bound('Party_Name', 'PartyDs_Vend', 'Name') + control('ReferenceGroup', 'BlockedRef', '<DataSource>Vend</DataSource><ReferenceField>Blocked</ReferenceField>', '') + control('String', 'Plain'))),
       part('FactBox', 'VendFactBox'))],
     ['AxForm', 'VendSetup', form('VendSetup', dataSource('VendTable'), tab('General', 'General', bound('PaymTermId', 'VendTable', 'PaymTermId')))],
@@ -160,7 +161,9 @@ describe('a field, by name', () => {
   });
 
   it('finds array elements, reference groups, derived data sources and system fields', () => {
-    expect(placesOf(fieldOf(find('VendTable.Dimension')))).toEqual(['VendTable: Credit > Dimension']);
+    expect(placesOf(fieldOf(find('VendTable.Dimension')))).toEqual(['VendTable: Credit > Department', 'VendTable: Credit > Cost centre']);
+    expect(fieldOf(find('VendTable.Dimension[2]'))).toMatchObject({ name: 'VendTable.Dimension[2]', label: 'Cost centre', forms: [{ shownAt: [{ control: 'Dim' }] }] });
+    expect((find('cost centre').matches[0] as FieldMatch).forms[0].shownAt.map((at) => at.control)).toEqual(['Dim']);
     expect(placesOf(fieldOf(find('VendTable.Blocked')))).toEqual(['VendTable: Party > On hold']);
     expect(placesOf(fieldOf(find('PartyTable.Name')))).toEqual(['VendTable: Party > Party name']);
     expect(fieldOf(find('VendTable.Name'))).toMatchObject({ label: 'Party name', formCount: 1 });
@@ -177,7 +180,9 @@ describe('a field, by name', () => {
     const unused = find('VendTable.Unused');
     expect(fieldOf(unused)).toMatchObject({ forms: [], formCount: 0 });
     expect(unused.notes.join(' ')).toContain('No indexed form shows this field');
-    expect(find('VendTable.NoSuchField')).toMatchObject({ matchedBy: null, matches: [] });
+    const missing = find('VendTable.RecId');
+    expect(missing).toMatchObject({ matchedBy: null, matches: [] });
+    expect(missing.notes.join(' ')).toContain('declares no such field');
   });
 });
 

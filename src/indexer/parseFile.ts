@@ -353,7 +353,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
     }
     case 'Edt': {
       const parsed = parser.parseAxEdt(content, file.name, file.package);
-      out.captionSources = parsed.enumType && !parsed.labelId ? [{ kind: 'enum', name: '', value: parsed.enumType }] : [];
+      out.captionSources = parsed.captionSources;
       out.properties = {
         extends: parsed.extends,
         label: parsed.labelId,

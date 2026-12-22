@@ -1,6 +1,7 @@
 import type { Database } from './db.js';
 import { getMeta, getObjectByName, getObjectHeader, LAYOUT_VERSION, MENUS_VERSION, META_KEYS, prepareCached, resolveLabel } from './db.js';
 import { resolveEntryPoints } from '../security/model.js';
+import { splitArrayIndex } from './parser.js';
 import { FormFields, MAX_HITS, type ControlHit, type FormLocation } from './formFields.js';
 
 /** The menu the client's navigation pane shows; a path that starts here is one a user can click through. */
@@ -352,6 +353,7 @@ const notes = {
   notOnMenu: 'No indexed menu lists the matches without paths. openedFrom names the buttons that open them; without it, they are opened from code or not at all.',
   notFound: 'Nothing in the index has this name, and no menu entry or form shows this text. Give the AOT name of a form, menu item, report, class or menu, a field as Table.Field, or the whole caption as it is on screen.',
   noLayout: 'This index was built by a version that did not read form layouts, so fields and buttons are not found. Run the index command again with this version.',
+  unknownField: 'The table is in this index, but it declares no such field and no form has a control bound to it. For a system field (RecId, DataAreaId, CreatedDateTime) that means no form shows it.',
   notOnForm: 'No indexed form shows this field through a control bound to it. Code can still show it, for example in a display method.',
   tooMany: `More than ${MAX_HITS} controls show this text, so only part of them was looked at. Ask for the field as Table.Field, or for the form.`,
   metadataOnly: 'Paths come from metadata. Security roles, licence and feature settings, and personalisation can hide an entry from a user.',
@@ -496,7 +498,7 @@ export function findInClient(db: Database, query: string, options: { language?: 
       else result.matchCount--;
     }
     result.matches.push(...partial.slice(0, maxResults - result.matches.length).map(capped));
-    result.notes.push(result.matchCount === 0 ? notes.notFound : notes.metadataOnly);
+    result.notes.push(result.matchCount > 0 ? notes.metadataOnly : lookup.fields.captions.isIndexed(wanted.split('.')[0]) && wanted.includes('.') ? notes.unknownField : notes.notFound);
   }
   addMenuNotes();
   return result;
@@ -512,7 +514,8 @@ function hasLayout(db: Database): boolean {
 
 /** `Table.Field`: a field the table has, or one that no index row declares but a control is bound to (a system field). */
 function byField(lookup: Lookup, query: string, maxResults: number): FieldMatch | null {
-  const [table, field, ...rest] = query.split('.').map((part) => part.trim());
+  const [table, name, ...rest] = query.split('.').map((part) => part.trim());
+  const { field, index } = splitArrayIndex(name ?? '');
   if (!table || !field || rest.length > 0) return null;
   const { captions } = lookup.fields;
   const declared = captions.declaration(table, field);
@@ -521,10 +524,12 @@ function byField(lookup: Lookup, query: string, maxResults: number): FieldMatch 
   const owner = declared?.owner.name.split('.')[0] ?? table;
   // An inherited field may be on forms over the table that declares it only.
   if (hits.length === 0 && lower(owner) !== lower(table)) hits = lookup.fields.controlsFor(owner, field);
+  // One element of an array field: the controls that show that one.
+  if (index > 0) hits = hits.filter((hit) => hit.arrayIndex === index);
   return {
     type: 'Field',
-    name: `${getObjectHeader(lookup.db, table, 'Table')?.name ?? getObjectHeader(lookup.db, table, 'View')?.name ?? table}.${declared?.name ?? field}`,
-    label: captions.field(table, field),
+    name: `${getObjectHeader(lookup.db, table, 'Table')?.name ?? getObjectHeader(lookup.db, table, 'View')?.name ?? table}.${declared?.name ?? field}${index > 0 ? `[${index}]` : ''}`,
+    label: captions.field(table, field, index),
     ...(declared ? { model: declared.owner.model } : {}),
     ...lookup.forms(hits, maxResults, table),
   };
