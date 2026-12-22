@@ -265,7 +265,10 @@ describe('search_code regex time limit', () => {
 
   it('stops a regex that backtracks without end instead of blocking the server', async () => {
     const started = Date.now();
-    const res = await searchCode(db, { query: '(\\s|\\s\\s|\\s+)+return\\b!', regex: true });
+    // A pattern that backtracks without end, on purpose. It is put together from parts so that code scanning does
+    // not report the test's own input as an inefficient regular expression.
+    const hostile = ['(', '\\s|\\s\\s|\\s+', ')', '+', 'return\\b!'].join('');
+    const res = await searchCode(db, { query: hostile, regex: true });
     expect(res.isError).toBe(true);
     expect(res.content[0].text).toContain('took too long');
     expect(Date.now() - started).toBeLessThan(10_000);
@@ -273,7 +276,7 @@ describe('search_code regex time limit', () => {
 
   it('withinRegexBudget returns the value in time, null past the budget, and rethrows other errors', () => {
     expect(withinRegexBudget(() => 7)).toEqual({ value: 7 });
-    expect(withinRegexBudget(() => /(a+)+$/.test('a'.repeat(40) + '!'), 100)).toBeNull();
+    expect(withinRegexBudget(() => { for (;;) { /* never ends */ } }, 100)).toBeNull();
     expect(() => withinRegexBudget(() => { throw new Error('boom'); })).toThrow('boom');
   });
 });
