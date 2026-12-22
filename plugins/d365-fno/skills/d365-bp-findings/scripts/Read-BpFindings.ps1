@@ -4,7 +4,8 @@ Reads X++ compiler best-practice logs (Dynamics.AX.<Model>.xppbp.xml) and prints
 
 .DESCRIPTION
 Read-only: opens the logs, writes JSON to standard output and nothing else. Runs in Windows PowerShell 5.1 and
-PowerShell 7. Exits 1 when no log is found or a named log cannot be read.
+PowerShell 7. Exits 1 when no log is found (at all, or for
+-Model) or a named log cannot be read.
 
 .PARAMETER Path
 Log files, or folders to search for *.xppbp.xml: a package folder or the custom metadata folder that holds the packages.
@@ -64,8 +65,12 @@ function ConvertTo-Number([string] $Text) {
     return $null
 }
 
+function Get-LogModel([System.IO.FileInfo] $File) {
+    $File.Name -replace '^Dynamics\.AX\.', '' -replace '\.xppbp\.xml$', '' -replace '\.xml$', ''
+}
+
 function Read-BpLog([System.IO.FileInfo] $File) {
-    $modelName = $File.Name -replace '^Dynamics\.AX\.', '' -replace '\.xppbp\.xml$', '' -replace '\.xml$', ''
+    $modelName = Get-LogModel $File
     $document = New-Object System.Xml.XmlDocument
     $document.XmlResolver = $null
     $document.Load($File.FullName)
@@ -132,6 +137,15 @@ $logs = @($logs | Sort-Object FullName -Unique)
 if ($logs.Count -eq 0) {
     Stop-WithMessage "No *.xppbp.xml log under $($Path -join ', '). Build the model with best-practice checks on, then run this again."
 }
+# A model without a log was not checked, which is not the same as a model without findings.
+if ($Model) {
+    $models = @($logs | ForEach-Object { Get-LogModel $_ } | Sort-Object -Unique)
+    $logs = @($logs | Where-Object { (Get-LogModel $_) -eq $Model })
+    if ($logs.Count -eq 0) {
+        Stop-WithMessage "No best-practice log for model $Model; logs found for: $($models -join ', '). Build $Model with best-practice checks on, then run this again."
+    }
+    $older = @($older | Where-Object { (Get-LogModel $_) -eq $Model })
+}
 
 $all = @()
 $logInfo = @()
@@ -145,7 +159,6 @@ foreach ($log in $logs) {
 }
 
 $match = @($all | Where-Object {
-    (-not $Model -or $_.model -eq $Model) -and
     (-not $Element -or $_.element -eq $Element) -and
     (-not $ElementType -or $_.elementType -eq $ElementType) -and
     (-not $Severity -or $_.severity -eq $Severity) -and
