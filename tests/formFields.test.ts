@@ -72,7 +72,7 @@ beforeAll(async () => {
     ['AxEdt', 'Dims', edt('Dims', '<Label>Department</Label><ArrayElements><AxEdtArrayElement><Name>Dims2</Name><Index>2</Index><Label>Cost centre</Label></AxEdtArrayElement></ArrayElements>')],
     ['AxEdt', 'VendBlockedEdt', edt('VendBlockedEdt', '<EnumType>VendBlocked</EnumType>', 'Enum')],
     ['AxEnum', 'VendBlocked', file('AxEnum', 'VendBlocked', '<Label>@App:Hold</Label><EnumValues />')],
-    ['AxTable', 'PartyTable', table('PartyTable', field('Name', '<Label>Party name</Label>'))],
+    ['AxTable', 'PartyTable', table('PartyTable', field('Name', '<Label>Party name</Label>'), '<SourceCode><Methods><Method><Name>find</Name><Source><![CDATA[public static void find() { }]]></Source></Method></Methods></SourceCode>')],
     ['AxTable', 'VendTable', table('VendTable',
       field('PaymTermId', edtOf('VendPaymTermId')) + field('Blocked', '<EnumType>VendBlocked</EnumType>', 'Enum') + field('Hold2', edtOf('VendBlockedEdt'), 'Enum') +
         field('Dimension', edtOf('Dims')) + field('CreditMax', '<Label>@App:Limit</Label>', 'Real') + field('Unused', '<Label>Unused</Label>'),
@@ -224,10 +224,17 @@ describe('form layouts in the index', () => {
       const count = () => ['ax_form_layout', 'ax_caption_sources'].map((name) => (db.prepare(`SELECT COUNT(*) AS n FROM ${name}`).get() as { n: number }).n);
       const full = count();
       expect(Math.min(...full)).toBeGreaterThan(0);
+      // Code that did not change is left alone, so the re-read does not swell the source search index.
+      const sources = () => db.prepare('SELECT id, method_name FROM ax_method_source').all();
+      db.exec(`CREATE TEMP TABLE touched (id INTEGER); CREATE TEMP TRIGGER watch AFTER INSERT ON main.ax_method_source BEGIN INSERT INTO touched VALUES (new.id); END`);
+      const before = sources();
+      expect(before.length).toBeGreaterThan(0);
       db.exec(`DELETE FROM ax_form_layout; DELETE FROM ax_caption_sources; DELETE FROM ax_meta WHERE key = 'layout_version'`);
       expect(findInClient(db, 'VendTable.PaymTermId', { maxResults: 5 }).notes.join(' ')).toContain('did not read form layouts');
       await buildIndex(db, standardDir, false);
       expect(count()).toEqual(full);
+      expect(sources()).toEqual(before);
+      expect(db.prepare('SELECT * FROM touched').all()).toEqual([]);
       expect(getMeta(db, META_KEYS.layoutVersion)).toBe(String(LAYOUT_VERSION));
     } finally {
       db.close();

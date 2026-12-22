@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   metadata are marked, not left out. Form designs go to the index at their full depth (`ax_form_layout`), with what gives
   a field its caption (`ax_caption_sources`): the next index run reads them, without a rebuild. Fields shown by a display
   method or moved by code are not covered.
+- An index run that reads unchanged code again no longer rewrites its rows, which left old entries in the code search
+  index (85 MB on 10.0.2790.105).
 - Labels resolved without a language are English again when Microsoft's file spells it `en-us` (over half of the English
   labels of 10.0.2790.105). They could come out in another indexed language, such as Arabic.
 - `setup` offers the standard local index: it asks about `~/.d365/standard_index.db` when `index-standard` has built it,

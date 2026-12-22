@@ -1029,6 +1029,8 @@ export function createIndexWriter(db: Database) {
   const deleteMethodSources = prepareCached(db, `DELETE FROM ax_method_source WHERE object_id = ?`);
   const insertMethodSource = prepareCached(db, `INSERT INTO ax_method_source
     (object_id, kind, ord, method_name, owner_kind, owner_name, owner_type, source, line_offset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const readMethodSources = prepareCached(db, `SELECT kind, ord, method_name, owner_kind, owner_name, owner_type, source, line_offset
+    FROM ax_method_source WHERE object_id = ? ORDER BY id`);
   const deleteLabelRefs = prepareCached(db, `DELETE FROM ax_label_refs WHERE object_id = ?`);
   const insertLabelRef = prepareCached(db, `INSERT INTO ax_label_refs (object_id, label_id, method, line) VALUES (?, ?, ?, ?)`);
   const insertLabelRefs = (objectId: number | bigint, refs: LabelRefInput[]) => {
@@ -1161,12 +1163,16 @@ export function createIndexWriter(db: Database) {
     upsertLabelRefs(objectId: number | bigint, refs: LabelRefInput[]): void {
       insertLabelRefs(objectId, refs || []);
     },
-    /** Replaces the object's ax_method_source rows. */
+    /**
+     * Replaces the object's ax_method_source rows, unless they are the same: each row rewritten leaves its old terms
+     * behind in the trigram index, and a run that reads every form or table again for one new column would add 3% to it.
+     */
     upsertMethodSources(objectId: number | bigint, rows: MethodSourceRow[]): void {
+      const wanted = rows.map((r) => [r.kind, r.ord, r.method, r.ownerKind, r.ownerName, r.ownerType, r.source, r.line]);
+      const held = (readMethodSources.all(objectId) as Record<string, unknown>[]).map((row) => Object.values(row));
+      if (held.length === wanted.length && held.every((row, i) => row.every((value, column) => value === wanted[i][column]))) return;
       deleteMethodSources.run(objectId);
-      for (const r of rows) {
-        insertMethodSource.run(objectId, r.kind, r.ord, r.method, r.ownerKind, r.ownerName, r.ownerType, r.source, r.line);
-      }
+      for (const r of wanted) insertMethodSource.run(objectId, ...r);
     },
     upsertLabels(labels: LabelInput[], sourceFile: string): void {
       if (!labels || labels.length === 0) {
