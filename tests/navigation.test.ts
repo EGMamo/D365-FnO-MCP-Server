@@ -268,6 +268,48 @@ describe('find_in_client through the gateway', () => {
     }
   });
 
+  it('asks for a rebuild of a standard index from before menus were read, and keeps the custom paths', async () => {
+    const old = path.join(root, 'old-standard.db');
+    fs.copyFileSync(standardDb, old);
+    const writable = openDb(old);
+    writable.exec(`DROP TABLE ax_menu_elements; DELETE FROM ax_meta WHERE key = 'menus_version'`);
+    writable.close();
+    const layered = openLayeredIndex(old, index.attachUri);
+    try {
+      const ctx = contextOf({ layered: captureLocalTools(layered.db, index, workspace()) });
+      const standard = readPayload(await executeToolCall('find_in_client', { query: 'VendParameters' }, ctx));
+      expect(standard.notes.join(' ')).toContain('Run the index command again');
+      expect(standard.notes.join(' ')).not.toContain('No indexed menu lists');
+      expect(pathsOf(readPayload(await executeToolCall('find_in_client', { query: 'ContosoVendorRating' }, ctx)))).toHaveLength(1);
+    } finally {
+      layered.close();
+    }
+  });
+
+  describe('with a hosted answer that does not fit the local one', () => {
+    const hostedAnswer = (result: unknown, isError = false): UpstreamPort => ({
+      configured: true, isAvailable: () => true, listTools: async () => [], serverVersion: '1.0.0',
+      callTool: async () => ({ content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }], isError }),
+    });
+
+    it('says name when a custom object replaces hosted text matches', async () => {
+      const text = { query: 'ContosoVendorRating', matchedBy: 'text', matches: [{ type: 'Submenu', name: 'Other', label: 'ContosoVendorRating', paths: [], pathCount: 0 }], matchCount: 1, notes: ['A hosted note.'] };
+      const merged = readPayload(await executeToolCall('find_in_client', { query: 'ContosoVendorRating' }, contextOf({ upstream: hostedAnswer(text) })));
+      expect(merged).toMatchObject({ matchedBy: 'name', matches: [{ name: 'ContosoVendorRating' }], matchCount: 1 });
+      expect(merged.notes).not.toContain('A hosted note.');
+    });
+
+    it('keeps the custom answer when the hosted tool fails, and says that it did', async () => {
+      const upstream = hostedAnswer('Tool find_in_client not found', true);
+      const result = await executeToolCall('find_in_client', { query: 'ContosoVendorRating' }, contextOf({ upstream }));
+      expect(result.isError).not.toBe(true);
+      expect(pathsOf(readPayload(result))).toEqual(['AccountsPayable > Setup > Contoso > Vendor rating']);
+      expect(JSON.stringify(result.content)).toContain('hosted unavailable');
+      // With nothing found here either, the failure is the answer.
+      expect((await executeToolCall('find_in_client', { query: 'NoSuchThing' }, contextOf({ upstream }))).isError).toBe(true);
+    });
+  });
+
   it('adds custom paths to the hosted answer and sends only the question upstream', async () => {
     const db = openDb(standardDb);
     const sent: unknown[] = [];
