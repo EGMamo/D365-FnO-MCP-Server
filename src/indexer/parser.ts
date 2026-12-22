@@ -371,8 +371,10 @@ function splitParams(raw: string): AxParam[] {
 
 // The parameter list may hold calls in default values, nested two deep: `container _roles = conNull()`,
 // `SalesType _type = SalesParameters::find().OrderType`.
+// Keywords are matched in any case (`Static public`), a return type may carry a length or an array (`str 30`,
+// `System.String[]`), and a short body may follow on the same line (`static void typenew() { }`).
 const METHOD_RE =
-  /^((?:(?:public|protected|private|internal|default|static|abstract|final|server|client|display|edit)\s+)*)([A-Za-z_][\w.]*(?:\s*<[^>]*>)?\s+)?([A-Za-z_]\w*)\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*\{?$/;
+  /^((?:(?:public|protected|private|internal|default|static|abstract|final|server|client|display|edit|delegate)\s+)*)([a-z_][\w.]*(?:\s*<[^>]*>)?(?:\s*\[\s*\])?(?:\s+\d+)?\s+)?([a-z_]\w*)\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*(?:\{.*)?$/i;
 
 function matchMethodDeclaration(signature: string): AxMethod | null {
   const s = signature.replace(/\s+/g, ' ').trim();
