@@ -54,7 +54,9 @@ function startServe(extraEnv: Record<string, string> = {}): Serve {
       ...inherited,
       MCP_API_KEY: apiKey,
       MCP_PORT: '0',
-      D365_INDEX_DB_PATH: path.join(root, 'index.db'),
+      // A store without a bundle: enough to listen.
+      D365_ARTIFACT_STORE_PATH: path.join(root, 'empty-artifacts'),
+      D365_INDEX_DB_PATH: path.join(root, 'active', 'd365_index.db'),
       D365_KNOWLEDGE_FILTER: '0',
       ...extraEnv,
     },
@@ -104,14 +106,7 @@ async function stop(serve: Serve): Promise<void> {
   await closed;
 }
 
-/** The pretty-printed JSON object in the output: it starts on a line of its own and ends at the first `}` in column 0. */
-function printedEntry(stdout: string): { servers: Record<string, unknown> } {
-  const match = /^\{$[\s\S]*?^\}$/m.exec(stdout);
-  if (!match) throw new Error('No client entry found in the output.');
-  return JSON.parse(match[0]) as { servers: Record<string, unknown> };
-}
-
-/** The structured log must stay one JSON object per line: the entry belongs on stdout, never between them. */
+/** The structured log must stay one JSON object per line: log collectors parse it line by line. */
 function expectStructuredLog(stderr: string): void {
   const objects = completeLines(stderr).filter((line) => line.startsWith('{'));
   expect(objects.length).toBeGreaterThan(0);
@@ -119,57 +114,8 @@ function expectStructuredLog(stderr: string): void {
 }
 
 describe('serve startup output', () => {
-  it('serve prints the MCP URL and a paste-ready entry once listening', async () => {
+  it('stays live but unready, and prints nothing on stdout, while no bundle is available', async () => {
     const serve = startServe();
-    const port = await waitFor(serve, () => listeningPort(serve.stderr()), 'the listening log line');
-    const url = `http://localhost:${port}/mcp`;
-
-    // The last line of the output: a server on every interface also says what to do from another machine.
-    const stdout = await waitFor(
-      serve,
-      () => (serve.stdout().includes('when connecting from another machine.') ? serve.stdout() : null),
-      'the printed client entry'
-    );
-    await stop(serve);
-
-    expect(stdout).toContain(`D365 MCP server listening on ${url}`);
-    expect(stdout).toContain('Bearer ${input:d365-mcp-api-key}');
-    expect(stdout).toContain('The key is MCP_API_KEY (setup saves it in your .env file), or the key named default in MCP_API_KEYS; it is not printed.');
-    expect(printedEntry(stdout).servers['d365-fno']).toEqual({
-      type: 'http',
-      url,
-      headers: { Authorization: 'Bearer ${input:d365-mcp-api-key}' },
-    });
-    expect(serve.stdout().includes(apiKey)).toBe(false);
-    expect(serve.stderr().includes(apiKey)).toBe(false);
-    expectStructuredLog(serve.stderr());
-  }, TIMEOUT_MS);
-
-  it('prints the host the server was told to bind', async () => {
-    const serve = startServe({ MCP_HOST: '127.0.0.1' });
-    const port = await waitFor(serve, () => listeningPort(serve.stderr()), 'the listening log line');
-    const url = `http://127.0.0.1:${port}/mcp`;
-
-    const stdout = await waitFor(
-      serve,
-      () => (serve.stdout().includes('(X-API-Key also works).') ? serve.stdout() : null),
-      'the printed client entry'
-    );
-    await stop(serve);
-
-    expect(stdout).toContain(`D365 MCP server listening on ${url}`);
-    expect(printedEntry(stdout).servers['d365-fno']).toMatchObject({ url });
-    // Bound to one interface, so the URL is already the one to use.
-    expect(stdout).not.toContain('replace localhost');
-    expect(serve.stdout().includes(apiKey)).toBe(false);
-    expect(serve.stderr().includes(apiKey)).toBe(false);
-  }, TIMEOUT_MS);
-
-  it('keeps hosted artifact mode live but unready while no bundle is available', async () => {
-    const serve = startServe({
-      D365_ARTIFACT_STORE_PATH: path.join(root, 'empty-artifacts'),
-      D365_INDEX_DB_PATH: path.join(root, 'hosted', 'd365_index.db'),
-    });
 
     const port = await waitFor(serve, () => listeningPort(serve.stderr()), 'the listening log line');
     const url = `http://localhost:${port}`;
@@ -196,7 +142,10 @@ describe('serve startup output', () => {
     expect(await refused.json()).toMatchObject({
       error: { code: -32000, message: 'Server is starting: the index is not ready' },
     });
+    await stop(serve);
     expect(serve.stdout()).toBe('');
+    expect(serve.stderr()).not.toContain(apiKey);
+    expectStructuredLog(serve.stderr());
   }, TIMEOUT_MS);
 
   it('prints nothing when the port is already taken', async () => {

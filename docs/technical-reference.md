@@ -97,7 +97,7 @@ registry, `keys`, `deploy`, the worker commands, the knowledge filter, the artif
 | `src/index.ts`, `src/clientIndex.ts` | CLI entry points (operator, developer). Commands are imported lazily so `doctor` and `setup` never load the server or its strict config validation |
 | `src/config.ts`, `src/configLoader.ts` | Server environment, validated with `zod`. Validation is eager and exits the process on error, so gateway code must never import it |
 | `src/server/` | Express app and Streamable HTTP transport, API-key auth, key registry (file / Azure Blob), `/admin` page and routes, `/status`, artifact start-up, session tool guidance |
-| `src/indexer/` | SQLite schema and queries (`db.ts`), AOT XML scanner and parser, index build, label parsing, artifact contract / bundle / pointers, Azure Blob store, acquisition worker, all optional importers (XRef, BP, docs, release plans, OData metadata), glossary and semantic layer |
+| `src/indexer/` | SQLite schema and queries (`db.ts`), AOT XML scanner and parser, index build, label parsing, artifact contract / bundle / pointers, Azure Blob store, acquisition worker, all optional importers (XRef, release plans, OData metadata), glossary and semantic layer |
 | `src/tools/` | MCP tool handlers, one file per area. Handlers stay thin; queries live in `src/indexer/` |
 | `src/gateway/` | Hybrid gateway: `config.ts` (its own zod config), `localIndex.ts`, `layeredIndex.ts`, `localTools.ts`, `upstream.ts`, `router.ts`, `merge.ts`, `strategies/` |
 | `src/knowledge/` | Knowledge-base filter: local ONNX embedding model, topic matching, `digest` |
@@ -124,13 +124,11 @@ are additive: an older index keeps working and is upgraded by the next increment
 | Core AOT | `ax_objects` (one row per element; optional `raw_xml`), `ax_fields`, `ax_methods`, `ax_properties`, `ax_relations`, `ax_enum_values`, `ax_datasources`, `ax_form_controls`, `ax_extension_points`, `ax_xref` (references derived from XML) | Index build |
 | Labels | `ax_labels`, `ax_label_sources`, `ax_label_refs` | Index build |
 | Security | `ax_security_grants` | Index build |
-| Full-text search | `ax_fts`, `ax_labels_fts`, `ax_doc_sections_fts` (FTS5 virtual tables kept current by triggers) | Index build / `index-docs` |
+| Full-text search | `ax_fts`, `ax_labels_fts` (FTS5 virtual tables kept current by triggers) | Index build |
 | Metadata | `ax_meta` (schema version, build time, application version and its source, …) | Index build |
 | Compiler usages | `ax_usage_refs`, `ax_usage_snapshot` | `index-xref` |
-| Best practices | `ax_bp_findings`, `ax_bp_snapshot` | `index-bp` |
 | OData metadata | `ax_odata_imports`, `ax_odata_entity_types`, `ax_odata_navigation` | `index-odata-metadata` |
 | Release plans | `ax_release_plan_imports`, `ax_release_plans` | `index-release-plans` |
-| Documentation | `ax_doc_sources`, `ax_doc_pages`, `ax_doc_sections` | `index-docs` |
 
 ### How an index pass works
 
@@ -239,17 +237,16 @@ All tools are registered with MCP annotations (`readOnlyHint`, `destructiveHint`
 | Security | `get_security_object`, `find_security_path`, `analyze_sod_conflicts`, `diff_roles`, `convert_security_customizations` | `tools/security.ts` |
 | Data entities / agent exposure | `check_entity_odata_readiness`, `create_data_entity`, `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action` | `tools/entities.ts` |
 | X++ generators | `create_coc_extension`, `create_table_extension`, `create_class_extension`, `create_event_handler`, `create_form_event_handler`, `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation` | `tools/generators.ts` |
-| Code quality | `get_method_source`, `check_xpp_best_practices`, `verify_xpp_names`, `find_field_access`, `get_bp_findings` | `tools/codeQuality.ts` |
+| Code quality | `get_method_source`, `check_xpp_best_practices`, `verify_xpp_names`, `find_field_access` | `tools/codeQuality.ts` |
 | Batch and telemetry | `analyze_batch_class`, `generate_kql_query` | `tools/telemetry.ts` |
 | Release plans | `search_release_plans`, `check_feature_impact` | `tools/releasePlans.ts` |
-| Documentation | `search_docs`, `get_doc_page` | `tools/docs.ts` |
 | Knowledge base | `get_task_guidance` (when `D365_KNOWLEDGE_FILTER=1`), resource `d365kb://{slug}`, prompt `d365_pattern_assistant` | `tools/knowledge.ts`, `src/knowledge/` |
 | Workspace | `get_visual_studio_workspace` | `tools/workspace.ts` |
 | Write (opt-in) | `write_table_extension`, `apply_table_extension_change` (only with `D365_ENABLE_WRITE_TOOLS=1`; never hosted) | `tools/writers.ts` |
 | Gateway-only | `local_index_status` | `gateway/localTools.ts` |
 | VS extension-only | `workspace_get_context`, `workspace_add_to_project`, `workspace_build_project` | `vs-extension/` |
 
-Tools that depend on an optional import (BP findings, docs, release plans, XRef usages) only have data
+Tools that depend on an optional import (release plans, XRef usages) only have data
 after the matching `index-*` command has run against that index. Check before trusting an empty answer:
 `get_usage_snapshot_status` reports whether compiler usages exist
 (`not-imported` on every hosted bundle today).

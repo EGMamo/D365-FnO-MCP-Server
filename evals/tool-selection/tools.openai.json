@@ -1056,7 +1056,7 @@
     "type": "function",
     "function": {
       "name": "check_xpp_best_practices",
-      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. 17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). Reports rule, severity, method and line. Heuristic, runs now on the code; for compiler BP results imported from build logs use get_bp_findings.",
+      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. 17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). Reports rule, severity, method and line. Heuristic, runs now on the code; to read the code itself use get_method_source.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1343,43 +1343,6 @@
   {
     "type": "function",
     "function": {
-      "name": "get_bp_findings",
-      "description": "Compiler best-practice findings imported with `index-bp` from xppbp XML logs (Visual Studio BP build or d365fo.tools Invoke-D365BestPractice); empty when none were imported. Filter by element, type, rule moniker, severity or model; returns counts by severity, rule and element plus the findings. To check code now use check_xpp_best_practices.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "element": {
-            "description": "Element name, e.g. CustTable.",
-            "type": "string"
-          },
-          "elementType": {
-            "description": "Element type, e.g. Table, Class, Form.",
-            "type": "string"
-          },
-          "moniker": {
-            "description": "Rule moniker (substring match), e.g. BPErrorLabelIsText.",
-            "type": "string"
-          },
-          "severity": {
-            "description": "Error, Warning or Info.",
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 500
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema"
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
       "name": "search_release_plans",
       "description": "Search Microsoft release plans (Dynamics 365 Finance, SCM, Commerce, Project Operations, HR) imported with `index-release-plans`. Filter by keywords, product, release wave (e.g. \"2025 release wave 2\") or status as of today. Pass planId for the full feature description.",
       "parameters": {
@@ -1464,72 +1427,6 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 200
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema"
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "search_docs",
-      "description": "Full-text search over documentation sites imported with `index-docs` (for example Dynamics 365 finance and operations development, integration and administration guides). Returns matching pages with their matching sections. Use it for how-to and concepts; documentation describes the product, so resolve object names with search_symbols before relying on them.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Words to find; pages containing every word rank first, with stemming (post/posting)."
-          },
-          "source": {
-            "description": "Only this imported source (the label given to index-docs).",
-            "type": "string"
-          },
-          "limit": {
-            "default": 10,
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 50
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "$schema": "https://json-schema.org/draft/2020-12/schema"
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "get_doc_page",
-      "description": "Read an imported documentation page found with search_docs, as markdown. Long pages are returned in parts.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "pageId": {
-            "description": "Page number from search_docs.",
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "url": {
-            "description": "Page URL from search_docs, instead of pageId.",
-            "type": "string"
-          },
-          "fromSection": {
-            "description": "Continue a long page from this section.",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "maxChars": {
-            "default": 12000,
-            "type": "integer",
-            "minimum": 1000,
-            "maximum": 50000
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema"

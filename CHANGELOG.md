@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   script (sessions, top methods, N+1 queries, slow SQL, search) and ties each finding to the code through the d365-fno
   tools. User names are left out unless asked for. `install-guidance`, the agent plugin and the skills served over MCP
   carry every file of a skill, not only its `SKILL.md`.
+- Skill `d365-bp-findings`: reads the best-practice findings the compiler reported from the
+  `Dynamics.AX.<Model>.xppbp.xml` logs of the developer's own build, with a read-only PowerShell script that prints
+  JSON. `install-guidance`, the agent plugin and the skills served over MCP now carry every file of a skill, not only
+  its `SKILL.md`.
 - `setup` offers the standard local index: it asks about `~/.d365/standard_index.db` when `index-standard` has built it,
   and `--standard-index <file>` names one. It writes `D365_GATEWAY_STANDARD_INDEX_DB_PATH`.
 - GitHub Copilot agent plugin `plugins/d365-fno` (Agent Plugins 1.0: GitHub Copilot app, Copilot CLI, VS Code) and a
@@ -230,7 +234,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `search_trace` (decided 2026-12-17, `docs/architecture.md` 2.1). The `d365-trace-analysis` skill replaces them; the
   command prints that and exits 1. An index that still holds the `ax_trace_*` tables keeps working: they are ignored,
   and publishing an index still empties them.
-
+- `index-bp` and `get_bp_findings` (decided 2026-12-17, `docs/architecture.md` 2.1): no supported setup could fill
+  them any more. The `d365-bp-findings` skill replaces them; the command prints that and exits 1. An index that still
+  holds the `ax_bp_*` tables keeps working; they are ignored. `check_xpp_best_practices` no longer returns
+  `compilerBestPractice`.
+- `serve` no longer opens `D365_INDEX_DB_PATH` directly (decided 2026-12-17, `docs/architecture.md` 2.2). It runs from a
+  bundle store only and refuses to start without `D365_ARTIFACT_STORE_PATH`: a mounted store folder, or Azure Blob with
+  `D365_ARTIFACT_SOURCE=azure-blob`. The write tools stay, off by default, for a server run from a mounted store; Azure
+  Blob mode still refuses them. `serve` no longer prints a client entry.
+- `index-status` (it prints why and exits 1), `D365_PACKAGES_DIR`, and the `packages-dir`, `db-dir` and `db-open` checks of
+  `doctor`, which now checks the bundle store instead (`artifact-store`).
+- `index-docs`, `search_docs` and `get_doc_page` (decided 2026-12-17, `docs/architecture.md` 2.1): no supported setup
+  could fill the local documentation copy any more. Use Microsoft's public Learn MCP server
+  (`https://learn.microsoft.com/api/mcp`), which the agent plugin and the prebuilt agents already register. The command
+  now prints that pointer and exits 1. An index that still holds the `ax_doc_*` tables keeps working; they are ignored.
 - Visual Studio extension (0.2.4): the **Select Tools...** command, the tool picker in Configure Connection and
   the gateway's allow list. The gateway now offers every tool, and you turn tools off in Visual Studio's own
   MCP Servers > Tools list. A saved `AllowedTools` setting is ignored, so tools you had unchecked come back

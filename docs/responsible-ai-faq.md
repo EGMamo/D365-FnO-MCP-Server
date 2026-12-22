@@ -56,7 +56,8 @@ It sends no telemetry and doesn't call any other external service.
 
 By default, no. All tools are read-only. The generator tools (`create_*`, `generate_xpp_class`)
 return **previews** as text. Writing files takes two steps and needs
-`D365_ENABLE_WRITE_TOOLS=1` on a local server: `write_table_extension` prepares a preview and a
+`D365_ENABLE_WRITE_TOOLS=1` on a server you run yourself from a mounted
+bundle store (the Azure server refuses it): `write_table_extension` prepares a preview and a
 short-lived change ID, and `apply_table_extension_change` then writes the new table extension
 into an existing model (and optionally adds it to the Visual Studio project). It refuses to
 overwrite existing files. No tool can add or change knowledge base topics; only the server owner
