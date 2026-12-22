@@ -10,6 +10,7 @@ import {
   copilotAgentForInstall,
   guidanceCommand,
   instructionsBlock,
+  listSkillFiles,
   listSkills,
   parseGuidanceFlags,
   withBlock,
@@ -50,8 +51,8 @@ const gatewayTools = new Set(['local_index_status']);
 describe('shipped skills', () => {
   const skills = listSkills(root);
 
-  it('ships the two skills', () => {
-    expect(skills).toEqual(['d365-code-lookup', 'd365-xpp-code']);
+  it('ships the skills', () => {
+    expect(skills).toEqual(expect.arrayContaining(['d365-bp-findings', 'd365-code-lookup', 'd365-xpp-code']));
   });
 
   it.each(skills)('%s follows the Agent Skills format and names only real tools', (name) => {
@@ -161,10 +162,14 @@ describe('guidanceCommand', () => {
     const skill = fs.readFileSync(path.join(repo, '.github/skills/d365-xpp-code/SKILL.md'), 'utf8');
     expect(skill.startsWith('---\nname: d365-xpp-code\n')).toBe(true);
     expect(skill).toContain(FILE_MARKER);
+    // A skill's scripts come along, marked in a way PowerShell still parses.
+    const script = fs.readFileSync(path.join(repo, '.github/skills/d365-bp-findings/scripts/Read-BpFindings.ps1'), 'utf8');
+    expect(script.startsWith(`# ${FILE_MARKER}`)).toBe(true);
+    expect(script).toContain('\n<#\n.SYNOPSIS');
     expect(fs.existsSync(path.join(repo, 'CLAUDE.md'))).toBe(false);
     const second = await run(flags({}));
     expect(second.out).not.toContain('created');
-    expect(second.out.match(/unchanged/g)).toHaveLength(4);
+    expect(second.out.match(/unchanged/g)).toHaveLength(2 + listSkills(root).flatMap((name) => listSkillFiles(root, name)).length);
   });
 
   it('keeps the team text of an existing instruction file and never overwrites a foreign file', async () => {

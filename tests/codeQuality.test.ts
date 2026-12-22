@@ -8,9 +8,7 @@ import { buildIndex } from '../src/indexer/buildIndex.js';
 import { checkXppMethods, extensionTarget } from '../src/xpp/bestPractices.js';
 import { extractMethodSources, findLoops, findSelects, maskXpp } from '../src/xpp/scanner.js';
 import { findFieldAccess } from '../src/xpp/fieldAccess.js';
-import { parseBpLog, parseBpPath, modelFromFileName, publishBpFindings } from '../src/indexer/bpFindings.js';
 import { registerCodeQualityTools } from '../src/tools/codeQuality.js';
-import { indexBpCommand } from '../src/cli/index-bp-command.js';
 import { fakeToolServer, type ToolResult } from './helpers/toolHarness.js';
 
 type Handler = (args: Record<string, unknown>) => Promise<ToolResult>;
@@ -176,46 +174,6 @@ describe('field access classification', () => {
   });
 });
 
-describe('xppbp log import', () => {
-  const LOG = `<?xml version="1.0"?><Diagnostics><Items>
-<Diagnostic><DiagnosticType>BestPractices</DiagnosticType><Moniker>BPErrorLabelIsText</Moniker><Severity>Error</Severity>
-<Path>dynamics://Table/MyTable/Field/Qty</Path><Message>Label is text</Message><Line>0</Line><Column>0</Column></Diagnostic>
-<Diagnostic><Moniker>BPUpgradeCodeToday</Moniker><Severity>Warning</Severity>
-<Path>dynamics://Class/MyClass/Method/run</Path><Message>Use DateTimeUtil</Message><Line>12</Line><Column>5</Column></Diagnostic>
-</Items></Diagnostics>`;
-
-  it('parses paths, model names and diagnostics', () => {
-    expect(parseBpPath('dynamics://Class/MyClass/Method/run')).toMatchObject({ elementType: 'Class', elementName: 'MyClass', method: 'run' });
-    expect(modelFromFileName('C:\\x\\Dynamics.AX.MyModel.xppbp.xml')).toBe('MyModel');
-    const rows = parseBpLog(LOG, 'Dynamics.AX.MyModel.xppbp.xml');
-    expect(rows).toHaveLength(2);
-    expect(rows[1]).toMatchObject({ model: 'MyModel', severity: 'Warning', moniker: 'BPUpgradeCodeToday', elementName: 'MyClass', line: 12 });
-  });
-
-  it('imports through the CLI and rejects empty logs unless allowed', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-cli-'));
-    const log = path.join(dir, 'Dynamics.AX.MyModel.xppbp.xml');
-    const empty = path.join(dir, 'empty.xml');
-    fs.writeFileSync(log, LOG);
-    fs.writeFileSync(empty, '<Diagnostics/>');
-    const dbPath = path.join(dir, 'idx.db');
-    const quiet = { log: console.log, error: console.error };
-    console.log = () => {};
-    console.error = () => {};
-    try {
-      expect(await indexBpCommand({ files: [log], dbPath })).toBe(0);
-      expect(await indexBpCommand({ files: [empty], dbPath })).toBe(1);
-      expect(await indexBpCommand({ files: [], dbPath })).toBe(1);
-    } finally {
-      Object.assign(console, quiet);
-    }
-    const db = openDb(dbPath);
-    expect((db.prepare('SELECT COUNT(*) AS n FROM ax_bp_findings').get() as { n: number }).n).toBe(2);
-    db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-});
-
 describe('code quality tools', () => {
   let dir: string;
   let db: Database;
@@ -294,16 +252,5 @@ describe('code quality tools', () => {
     expect(where.filter((w: string) => w.startsWith('MyJob.run:Write'))).toHaveLength(2);
     const writesOnly = await call('find_field_access', { table: 'MyTable', field: 'Qty', access: 'Write' });
     expect(writesOnly.json.summary.reads).toBe(0);
-  });
-
-  it('get_bp_findings reports status before import and filters after', async () => {
-    const before = await call('get_bp_findings', {});
-    expect(before.json.status.status).toBe('not-imported');
-    publishBpFindings(db, parseBpLog(`<Diagnostics><Diagnostic><Moniker>BPErrorX</Moniker><Severity>Error</Severity>
-      <Path>dynamics://Class/MyJob/Method/run</Path><Message>m</Message></Diagnostic></Diagnostics>`, 'Dynamics.AX.TestModel.xppbp.xml'), ['x']);
-    const after = await call('get_bp_findings', { element: 'MyJob' });
-    expect(after.json.total).toBe(1);
-    const review = await call('check_xpp_best_practices', { objectName: 'MyJob' });
-    expect(review.json.compilerBestPractice.importedFindings).toBe(1);
   });
 });

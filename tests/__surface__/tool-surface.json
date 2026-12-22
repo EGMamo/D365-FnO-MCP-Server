@@ -253,16 +253,6 @@
         "isAbstract"
       ]
     },
-    "get_bp_findings": {
-      "input": [
-        "element",
-        "elementType",
-        "limit",
-        "model",
-        "moniker",
-        "severity"
-      ]
-    },
     "get_class_hierarchy": {
       "input": [
         "childLimit",
@@ -553,7 +543,6 @@
     "find_usages",
     "generate_kql_query",
     "generate_xpp_class",
-    "get_bp_findings",
     "get_class_hierarchy",
     "get_data_entity_details",
     "get_edt_details",

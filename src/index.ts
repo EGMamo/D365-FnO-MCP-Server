@@ -15,6 +15,9 @@ const FULL_LOCAL_INDEX_REMOVED =
 
 /** Commands that were removed, and where their job went. */
 const REMOVED_COMMANDS: Record<string, string> = {
+  'index-bp':
+    'index-bp was removed, with get_bp_findings. The d365-bp-findings skill reads the Dynamics.AX.<Model>.xppbp.xml logs ' +
+    'of your build directly; install-guidance writes it, and the server serves it to clients that load skills over MCP.',
   'index-status':
     'index-status was removed: serve runs from a bundle store only, so there is no index to compare with a packages folder. ' +
     'artifact status shows the active bundle; index-standard updates a standard local index and does nothing when it is current.',
@@ -140,17 +143,6 @@ async function run(argv: string[]): Promise<CliResult> {
           allowSourceLocks: flags['allow-source-locks'] === true || flags['allow-source-locks'] === 'true',
           storeRaw: flags['store-raw'] === true || flags['store-raw'] === 'true',
           requestTimeoutMs: flags['request-timeout-ms'] === true ? '' : flagString(flags, 'request-timeout-ms'),
-        }),
-      };
-    }
-    case 'index-bp': {
-      const { indexBpCommand } = await import('./cli/index-bp-command.js');
-      return {
-        code: await indexBpCommand({
-          files: positionals,
-          model: flagString(flags, 'model'),
-          dbPath: flagString(flags, 'db-path'),
-          allowEmpty: flagBool(flags, 'allow-empty'),
         }),
       };
     }

@@ -102,6 +102,21 @@ export function listSkills(assetsDir: string): string[] {
     .sort();
 }
 
+/** Every file of a skill folder, by path relative to it: SKILL.md first, then the scripts and references it names. */
+export function listSkillFiles(assetsDir: string, skill: string): string[] {
+  const dir = path.join(assetsDir, 'agents', 'skills', skill);
+  return fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)))
+    .sort((a, b) => Number(b === 'SKILL.md') - Number(a === 'SKILL.md') || a.localeCompare(b));
+}
+
+/** Puts the ownership marker on the first line of a PowerShell script, where a Markdown comment would not parse. */
+function markScript(text: string, note: string): string {
+  return `# ${FILE_MARKER} (${note}). Run it again to update; a file without this line is never overwritten.\n${text}`;
+}
+
 /** Puts the ownership marker after the front matter (front matter must stay first). */
 function markFile(text: string, note: string): string {
   const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text);
@@ -155,10 +170,12 @@ export function planGuidance(options: GuidanceOptions): PlannedFile[] {
   const assets = options.assetsDir ?? findAssetsDir();
   const home = options.home ?? os.homedir();
   const block = instructionsBlock();
-  const skills = listSkills(assets).map((name) => ({
-    name,
-    content: markFile(fs.readFileSync(path.join(assets, 'agents', 'skills', name, 'SKILL.md'), 'utf8'), 'skill'),
-  }));
+  const skillFiles = listSkills(assets).flatMap((name) =>
+    listSkillFiles(assets, name).map((file) => {
+      const text = fs.readFileSync(path.join(assets, 'agents', 'skills', name, file), 'utf8');
+      return { file: path.join('skills', name, file), content: file.endsWith('.ps1') ? markScript(text, 'skill') : markFile(text, 'skill') };
+    })
+  );
   const plan: PlannedFile[] = [];
   for (const client of options.clients) {
     if (client === 'copilot') {
@@ -171,13 +188,13 @@ export function planGuidance(options: GuidanceOptions): PlannedFile[] {
       plan.push({ kind: 'file', path: path.join(base, 'agents', `${AGENT}.agent.md`), content: agent });
       // Visual Studio looks for personal agents in %USERPROFILE%\.github\agents, not ~/.copilot/agents.
       if (options.user) plan.push({ kind: 'file', path: path.join(home, '.github', 'agents', `${AGENT}.agent.md`), content: agent });
-      for (const skill of skills) plan.push({ kind: 'file', path: path.join(base, 'skills', skill.name, 'SKILL.md'), content: skill.content, skill: true });
+      for (const { file, content } of skillFiles) plan.push({ kind: 'file', path: path.join(base, file), content, skill: true });
     } else {
       const agent = markFile(claudeAgentForInstall(fs.readFileSync(path.join(assets, 'agents', 'claude-code', `${AGENT}.md`), 'utf8')), 'agent');
       const base = options.user ? path.join(home, '.claude') : path.join(options.repo, '.claude');
       plan.push({ kind: 'block', path: options.user ? path.join(base, 'CLAUDE.md') : path.join(options.repo, 'CLAUDE.md'), block });
       plan.push({ kind: 'file', path: path.join(base, 'agents', `${AGENT}.md`), content: agent });
-      for (const skill of skills) plan.push({ kind: 'file', path: path.join(base, 'skills', skill.name, 'SKILL.md'), content: skill.content, skill: true });
+      for (const { file, content } of skillFiles) plan.push({ kind: 'file', path: path.join(base, file), content, skill: true });
     }
   }
   return plan;
