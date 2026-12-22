@@ -56,7 +56,7 @@ describe('developer package (d365-fno-mcp-client)', () => {
     expect(pkg.version).toBe(rootPkg.version);
     expect(pkg.bin).toEqual({ 'd365-fno-mcp': 'src/clientIndex.js' });
     expect(Object.keys(pkg.dependencies).sort()).toEqual(
-      ['@modelcontextprotocol/client', '@modelcontextprotocol/node', '@modelcontextprotocol/server', 'dotenv', 'express', 'express-rate-limit', 'fast-xml-parser', 'glob', 'yaml', 'zod'].sort()
+      ['@modelcontextprotocol/client', '@modelcontextprotocol/node', '@modelcontextprotocol/server', 'dotenv', 'express', 'express-rate-limit', 'fast-xml-parser', 'glob', 'zod'].sort()
     );
     for (const [name, version] of Object.entries(pkg.dependencies)) expect(version).toBe(rootPkg.dependencies[name]);
   });
