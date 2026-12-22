@@ -702,13 +702,13 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 57 | 4,239 | 7,158 | 11,396 |
-| `core` (server) | 29 | 2,212 | 3,633 | 5,845 |
-| `full` (gateway, adds `local_index_status`) | 58 | 4,293 | 7,180 | 11,472 |
-| `core` (gateway) | 30 | 2,265 | 3,656 | 5,921 |
+| `full` (server) | 58 | 4,304 | 7,266 | 11,570 |
+| `core` (server) | 30 | 2,277 | 3,742 | 6,018 |
+| `full` (gateway, adds `local_index_status`) | 59 | 4,358 | 7,289 | 11,646 |
+| `core` (gateway) | 31 | 2,331 | 3,764 | 6,095 |
 
 The 58 counts every tool the server can register (write tools and the knowledge filter on); a server with the
-default `D365_ENABLE_WRITE_TOOLS=0` lists 55. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
+default `D365_ENABLE_WRITE_TOOLS=0` lists 56. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
 input keys is removed, renamed or added without updating `tests/__surface__/tool-surface.json`, and when the
 full profile's descriptions grow past 4,800 tokens. The tool-selection benchmark that measures the descriptions
 lives in [`evals/tool-selection`](evals/tool-selection/README.md).
