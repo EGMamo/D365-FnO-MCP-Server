@@ -37,7 +37,6 @@ export function toolCalls(probe, units, packages = Math.max(1, Math.ceil(units /
     ['check_entity_odata_readiness', 'hit', (i) => ({ entityName: `Bench${unit(i)}Entity` })],
     ['find_field_access', 'hit', () => ({ table: probe.hotTable, field: 'AccountNum' })],
     ['find_usages', 'hit', (i) => ({ name: i % 2 ? probe.hotTable : `Bench${unit(i)}Table`, type: 'Table' })],
-    ['search_release_plans', 'hit', (i) => ({ query: ['ledger', 'warehouse', 'approval workflow'][i % 3] })],
     ['get_task_guidance', 'hit', () => ({ task: 'Add a batch job that posts vendor invoice journals and sends a workflow approval.' })],
     // Full packages only (the last one may hold a single unit), at offsets inside a full package's tables.
     ['list_objects', 'hit', (i) => (packages > 1
@@ -69,7 +68,7 @@ export function isEmptyAnswer(text) {
   if (trimmed === '' || trimmed === '[]' || trimmed === '{}') return true;
   // A short plain-text refusal ("No labels found", "Method x not found in Y."); JSON answers are checked below.
   if (!/^[[{]/.test(trimmed) && trimmed.length < 300 && /^no |\bnot found\b/i.test(trimmed)) return true;
-  // A text answer that opens with a zero count ("0 release plan feature(s). ...") of any length.
+  // A text answer that opens with a zero count ("0 matches. ...") of any length.
   if (/^0 [a-z]/i.test(trimmed)) return true;
   try {
     const json = JSON.parse(trimmed);
@@ -97,7 +96,7 @@ export async function connectToolServer(dist, dbFile, repoRoot) {
  */
 export async function connectToolServers(dist, dbFile, repoRoot, count) {
   const [db, knowledge, filter, toolWrapper, fileTargets, codeQuality, entities, generators, labels, metadata,
-    releasePlans, security, semantic, queryPatterns, qp, telemetry, traces] = await Promise.all([
+    security, semantic, queryPatterns, qp, telemetry] = await Promise.all([
     load(dist, 'src/indexer/db.js'),
     load(dist, 'src/tools/knowledge.js'),
     load(dist, 'src/knowledge/filter.js'),
@@ -108,13 +107,11 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
     load(dist, 'src/tools/generators.js'),
     load(dist, 'src/tools/labels.js'),
     load(dist, 'src/tools/metadata.js'),
-    load(dist, 'src/tools/releasePlans.js'),
     load(dist, 'src/tools/security.js'),
     load(dist, 'src/tools/semantic.js'),
     load(dist, 'src/tools/queryPatterns.js'),
     load(dist, 'src/knowledge/queryPatterns.js'),
     load(dist, 'src/tools/telemetry.js'),
-    load(dist, 'src/tools/traces.js'),
   ]);
 
   // The result budget wrapper (src/tools/result.ts) exists from Wave 2 on; an older build is measured without it.
@@ -135,10 +132,8 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
       labels.registerLabelsTools(server, handle);
       semantic.registerSemanticTools(server, handle);
       queryPatterns.registerQueryPatternTools(server, handle, qp.loadQueryPatterns(qp.findQueryPatternsDir(knowledgeDir)));
-      traces.registerTraceTools(server, handle);
       telemetry.registerTelemetryTools(server, handle);
       codeQuality.registerCodeQualityTools(server, handle);
-      releasePlans.registerReleasePlanTools(server, handle);
       fileTargets.registerWithFileTargets(server, {
         customMetadataDir: '', targetModel: '', targetPackage: '', writableModels: [],
         workspaceDir: '', targetSolution: '', targetProject: '',

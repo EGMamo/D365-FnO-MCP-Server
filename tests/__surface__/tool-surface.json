@@ -34,15 +34,6 @@
         "includeRelationships"
       ]
     },
-    "check_feature_impact": {
-      "input": [
-        "limit",
-        "packages",
-        "planId",
-        "terms",
-        "types"
-      ]
-    },
     "check_xpp_best_practices": {
       "input": [
         "methods",
@@ -199,15 +190,6 @@
         "usageLimit"
       ]
     },
-    "find_n_plus_one": {
-      "input": [
-        "limit",
-        "maxAvgMs",
-        "minCalls",
-        "sessionId",
-        "source"
-      ]
-    },
     "find_references": {
       "input": [
         "limit",
@@ -220,15 +202,6 @@
         "maxPaths",
         "objectName*",
         "objectType*"
-      ]
-    },
-    "find_slow_sql": {
-      "input": [
-        "limit",
-        "metric",
-        "minMs",
-        "sessionId",
-        "source"
       ]
     },
     "find_usages": {
@@ -258,16 +231,6 @@
         "extends",
         "implements",
         "isAbstract"
-      ]
-    },
-    "get_bp_findings": {
-      "input": [
-        "element",
-        "elementType",
-        "limit",
-        "model",
-        "moniker",
-        "severity"
       ]
     },
     "get_class_hierarchy": {
@@ -375,14 +338,6 @@
         "task*"
       ]
     },
-    "get_top_methods": {
-      "input": [
-        "limit",
-        "orderBy",
-        "sessionId",
-        "source"
-      ]
-    },
     "get_usage_snapshot_status": {
       "input": []
     },
@@ -405,12 +360,6 @@
     },
     "list_packages": {
       "input": []
-    },
-    "list_trace_sessions": {
-      "input": [
-        "limit",
-        "source"
-      ]
     },
     "resolve_business_term": {
       "input": [
@@ -453,30 +402,12 @@
         "query*"
       ]
     },
-    "search_release_plans": {
-      "input": [
-        "limit",
-        "planId",
-        "product",
-        "query",
-        "status",
-        "wave"
-      ]
-    },
     "search_symbols": {
       "input": [
         "explain",
         "limit",
         "query*",
         "type"
-      ]
-    },
-    "search_trace": {
-      "input": [
-        "keyword*",
-        "limit",
-        "sessionId",
-        "source"
       ]
     },
     "verify_xpp_names": {
@@ -536,7 +467,6 @@
     "analyze_sod_conflicts",
     "apply_table_extension_change",
     "check_entity_odata_readiness",
-    "check_feature_impact",
     "check_xpp_best_practices",
     "convert_security_customizations",
     "create_class_extension",
@@ -555,14 +485,11 @@
     "find_field_access",
     "find_in_client",
     "find_message_source",
-    "find_n_plus_one",
     "find_references",
     "find_security_path",
-    "find_slow_sql",
     "find_usages",
     "generate_kql_query",
     "generate_xpp_class",
-    "get_bp_findings",
     "get_class_hierarchy",
     "get_data_entity_details",
     "get_edt_details",
@@ -579,13 +506,11 @@
     "get_security_object",
     "get_table_schema",
     "get_task_guidance",
-    "get_top_methods",
     "get_usage_snapshot_status",
     "get_visual_studio_workspace",
     "list_models",
     "list_objects",
     "list_packages",
-    "list_trace_sessions",
     "local_index_status",
     "resolve_business_term",
     "resolve_label",
@@ -593,9 +518,7 @@
     "search_code",
     "search_labels",
     "search_labels_fts",
-    "search_release_plans",
     "search_symbols",
-    "search_trace",
     "verify_xpp_names",
     "write_table_extension"
   ]

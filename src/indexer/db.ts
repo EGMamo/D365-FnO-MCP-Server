@@ -4,9 +4,6 @@ import type { AxCaptionSource, AxLayoutElement, AxMenuElement, AxParam, AxRelati
 import type { ExtensionPoint } from '../xpp/extensionPoints.js';
 import type { LabelRef } from '../xpp/labelRefs.js';
 import { createUsageSchema } from './xrefUsage.js';
-import { createTraceSchema } from './traces.js';
-import { createReleasePlanSchema } from './releasePlans.js';
-import { createBpSchema } from './bpFindings.js';
 import { searchGlossary } from './glossary.js';
 import { closestMemberNames } from './memberHints.js';
 import { fuzzyNameMatches } from './fuzzyNames.js';
@@ -420,9 +417,6 @@ export function openDb(dbPath: string): Database {
   createObjectFtsTriggers(db);
   createLabelFtsTriggers(db);
   createUsageSchema(db);
-  createTraceSchema(db);
-  createReleasePlanSchema(db);
-  createBpSchema(db);
   createMethodSourceSchema(db);
   createObjectRankSchema(db);
 

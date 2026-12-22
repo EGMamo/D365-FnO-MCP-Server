@@ -370,9 +370,9 @@ describe('bench probes', () => {
   });
 
   it('recognises an empty answer', () => {
-    const releasePlansNone = `0 release plan feature(s). ${'Imported from the release planner; this source is being retired. '.repeat(6)}`;
+    const longZeroCount = `0 matches. ${'Nothing in the index fits this query; try another word. '.repeat(6)}`;
     for (const text of ['', '[]', '{}', '{"query":"x","matches":[]}', '{"paths":{"total":0,"items":[]}}', 'Method x not found in Y.', 'No labels found',
-      '{"class":"A","children":[]}', '{"table":"T","accesses":[]}', releasePlansNone]) {
+      '{"class":"A","children":[]}', '{"table":"T","accesses":[]}', longZeroCount]) {
       expect(tools.isEmptyAnswer(text), text).toBe(true);
     }
     for (const text of ['[{"name":"A"}]', '{"matches":[{"object":"A"}]}', '{"name":"CustTable","fields":[]}', '{"paths":{"total":1,"items":[{}]}}']) {
