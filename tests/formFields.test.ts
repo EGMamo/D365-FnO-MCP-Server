@@ -103,12 +103,15 @@ beforeAll(async () => {
       ['TabPayment', bound('ConRating', 'Vend', 'ConRating')],
       ['TabCredit', bound('ConLimit', 'Vend', 'CreditMax')],
       ['', tab('ConTab', 'Contoso', button('ConButton', 'ConForm', '<Text>Open Contoso</Text>'))],
-    ], modification('TabCredit', 'Visible', 'Yes') + modification('TabParty', 'Caption', 'Address book'))],
+    ], modification('TabCredit', 'Visible', 'Yes') + modification('TabParty', 'Caption', 'Address book') + modification('Plain', 'Label', 'Now captioned'))],
     // Its data source is named like its table, so it can be placed without the standard form at hand.
     ['AxFormExtension', 'VendSetup.Contoso', formExtension('VendSetup.Contoso', [['General', bound('ConTerms', 'VendTable', 'PaymTermId')], ['General', bound('ConRating2', 'VendTable', 'ConRating')], ['General', button('ConFactBox', 'VendFactBox')]])],
     // A caption cleared: the control shows the one of its field again.
     ['AxFormExtension', 'VendFactBox.Contoso', formExtension('VendFactBox.Contoso', [], modification('Limit', 'Label', ''))],
     ['AxMenuItemDisplay', 'ConForm', menuItem('ConForm', 'Contoso form', 'ConForm')],
+    // A custom way to a standard form.
+    ['AxMenuItemDisplay', 'ConSetup', menuItem('ConSetup', 'Contoso setup', 'VendSetup')],
+    ['AxMenu', 'ConMenu', menu('ConMenu', 'Contoso menu', ['ConSetup'])],
     ['AxForm', 'ConForm', form('ConForm', '', '')],
   ]);
   standardDb = path.join(root, 'standard.db');
@@ -209,6 +212,8 @@ describe('text on a form', () => {
     ]);
     expect(find('own caption').matches.map((match) => match.name)).toEqual(['VendTable.CreditMax']);
     expect(find('Credit limit').matches).toEqual([]);
+    // The client does not show the caption of an action pane.
+    expect(find('Never shown').matches).toEqual([]);
   });
 });
 
@@ -375,6 +380,8 @@ describe('fields through the gateway', () => {
       const ceiling = fieldOf(await ask('ceiling', ctx));
       expect(ceiling.forms.map((form) => form.form).sort()).toEqual(['VendFactBox', 'VendTable']);
       expect((await ask('Old caption', ctx)).matches).toEqual([]);
+      // A control without anything to show until the extension gave it a caption.
+      expect((await ask('now captioned', ctx)).matches).toMatchObject([{ name: 'VendTable.Plain', forms: [{ shownAt: [{ path: 'Address book > Now captioned' }] }] }]);
       expect((await ask('address book', ctx)).matches).toMatchObject([{ type: 'TabPage', name: 'VendTable.TabParty' }]);
       expect((await ask('Party', ctx)).matches).toEqual([]);
       expect((await ask('ConForm', ctx)).matches).toMatchObject([{ openedFrom: [{ form: 'VendTable', path: 'Contoso > Open Contoso', menuPath: 'All vendors' }] }]);
@@ -408,6 +415,9 @@ describe('fields through the gateway', () => {
     const terms = fieldOf(await ask('VendTable.PaymTermId', ctx));
     expect(terms).toMatchObject({ formCount: 2, forms: [{ form: 'VendTable', menuPaths: ['All vendors'] }, { form: 'VendSetup' }] });
     expect(terms.forms[1].shownAt).toMatchObject([{ path: 'General > Terms of payment', source: 'hosted' }, { path: 'General > PaymTermId', incomplete: true, source: 'local' }]);
+    // The hosted server knows no menu path to the form, the custom menu gives one.
+    expect(terms.forms[1]).toMatchObject({ menuPaths: ['Contoso menu > Contoso setup'], menuPathCount: 1 });
+    expect(terms.forms[1]).not.toHaveProperty('openedFrom');
     const rating = fieldOf(await ask('VendTable.ConRating', ctx));
     expect(rating).toMatchObject({ source: 'local', forms: [{ form: 'VendSetup', shownAt: [{ path: 'General > Contoso rating', incomplete: true }] }] });
     expect(sent).toEqual([{ query: 'VendTable.PaymTermId' }, { query: 'VendTable.ConRating' }]);

@@ -380,7 +380,18 @@ const inClientSchema = z.looseObject({
       pathCount: z.number().optional(),
       openedFrom: z.array(controlSchema).optional(),
       // A field, or a control found by its caption.
-      forms: z.array(z.looseObject({ form: z.string(), shownAt: z.array(controlSchema), source: z.string().optional() })).optional(),
+      forms: z
+        .array(
+          z.looseObject({
+            form: z.string(),
+            shownAt: z.array(controlSchema),
+            menuPaths: z.array(z.string()).default([]),
+            menuPathCount: z.number().default(0),
+            openedFrom: z.array(controlSchema).optional(),
+            source: z.string().optional(),
+          })
+        )
+        .optional(),
       formCount: z.number().optional(),
     })
   ),
@@ -389,6 +400,7 @@ const inClientSchema = z.looseObject({
 });
 type InClient = z.infer<typeof inClientSchema>;
 type InClientMatch = InClient['matches'][number];
+type InClientForm = NonNullable<InClientMatch['forms']>[number];
 
 /** Hosted menu items looked up again in the custom menu extensions; a local read each, but a text search can return many. */
 const MAX_ITEM_LOOKUPS = 50;
@@ -405,6 +417,20 @@ function joinRows<T>(held: readonly T[] | undefined, more: readonly T[] | undefi
 /** The total of two capped lists, given their own totals and the rows left when they are joined: less what both show. */
 function joinedCount(heldCount = 0, held: readonly unknown[] = [], moreCount = 0, more: readonly unknown[] = [], joined: readonly unknown[] = []): number {
   return heldCount + moreCount - (held.length + more.length - joined.length);
+}
+
+/** One form as both sides see it. Buttons are listed for a form on no menu only, as in either answer. */
+function joinForm(held: InClientForm, added: InClientForm): InClientForm {
+  const { openedFrom: heldOpeners, ...form } = held;
+  const menuPaths = joinRows(held.menuPaths, added.menuPaths, (path) => path) ?? [];
+  const openedFrom = menuPaths.length === 0 ? joinRows(heldOpeners, added.openedFrom, controlKey) : undefined;
+  return {
+    ...form,
+    shownAt: joinRows(held.shownAt, added.shownAt, controlKey) ?? [],
+    menuPaths,
+    menuPathCount: joinedCount(held.menuPathCount, held.menuPaths, added.menuPathCount, added.menuPaths, menuPaths),
+    ...(openedFrom ? { openedFrom } : {}),
+  };
 }
 
 /**
@@ -446,7 +472,7 @@ const inClient: MergeFn = async (args, ctx, raw) => {
         ...match,
         ...(match.paths ? { paths: from(match.paths) } : {}),
         ...(match.openedFrom ? { openedFrom: from(match.openedFrom) } : {}),
-        ...(match.forms ? { forms: from(match.forms)?.map((form) => ({ ...form, shownAt: from(form.shownAt) ?? [] })) } : {}),
+        ...(match.forms ? { forms: from(match.forms)?.map((form) => ({ ...form, shownAt: from(form.shownAt) ?? [], ...(form.openedFrom ? { openedFrom: from(form.openedFrom) } : {}) })) } : {}),
         source,
       };
       const held = merged.get(keyOfMatch(match));
@@ -461,10 +487,10 @@ const inClient: MergeFn = async (args, ctx, raw) => {
       const forms = joinRows(held.forms, tagged.forms, (form) => form.form);
       if (forms) {
         Object.assign(held, { formCount: joinedCount(held.formCount, held.forms, match.formCount, match.forms, forms) });
-        // A custom extension of a standard form: its controls join the ones the hosted server found there.
+        // A custom extension of a standard form: its controls, and the custom ways to the form, join the hosted ones.
         held.forms = forms.map((form) => {
           const added = tagged.forms?.find((row) => row.form.toLowerCase() === form.form.toLowerCase());
-          return added && added !== form ? { ...form, shownAt: joinRows(form.shownAt, added.shownAt, controlKey) ?? [] } : form;
+          return added && added !== form ? joinForm(form, added) : form;
         });
       }
     }
