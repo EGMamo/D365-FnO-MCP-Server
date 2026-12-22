@@ -4,9 +4,12 @@ import { DEFAULT_REQUIRED_CAPABILITIES } from '../src/indexer/capabilityCoverage
 
 const key = (char: string) => char.repeat(40);
 
+/** A mounted bundle store, which `serve` cannot start without. */
+const store = { D365_ARTIFACT_STORE_PATH: '/artifacts' };
+
 function issuesOf(env: NodeJS.ProcessEnv): string[] {
   try {
-    loadConfig(env);
+    loadConfig({ ...store, ...env });
     return [];
   } catch (err) {
     if (err instanceof ConfigError) return err.issues;
@@ -28,13 +31,13 @@ describe('loadConfig', () => {
   });
 
   it('parses MCP_API_KEYS and the legacy MCP_API_KEY into named entries', () => {
-    const config = loadConfig({ MCP_API_KEYS: `alice=${key('a')},bob=${key('b')}`, MCP_API_KEY: key('z') });
+    const config = loadConfig({ ...store, MCP_API_KEYS: `alice=${key('a')},bob=${key('b')}`, MCP_API_KEY: key('z') });
     expect(config.apiKeys.map((entry) => entry.name)).toEqual(['alice', 'bob', 'default']);
   });
 
   it('defaults MAX_SESSIONS_PER_API_KEY to 0 and rejects negative values', () => {
-    expect(loadConfig({ MCP_API_KEY: key('a') }).maxSessionsPerApiKey).toBe(0);
-    expect(loadConfig({ MCP_API_KEY: key('a'), MAX_SESSIONS_PER_API_KEY: '5' }).maxSessionsPerApiKey).toBe(5);
+    expect(loadConfig({ ...store, MCP_API_KEY: key('a') }).maxSessionsPerApiKey).toBe(0);
+    expect(loadConfig({ ...store, MCP_API_KEY: key('a'), MAX_SESSIONS_PER_API_KEY: '5' }).maxSessionsPerApiKey).toBe(5);
     expect(issuesOf({ MCP_API_KEY: key('a'), MAX_SESSIONS_PER_API_KEY: '-1' })).toEqual([
       expect.stringMatching(/^MAX_SESSIONS_PER_API_KEY:/),
     ]);
@@ -55,18 +58,29 @@ describe('loadConfig', () => {
     ]);
   });
 
-  it('makes hosted artifact mode read-only', () => {
+  it('requires a bundle store', () => {
+    expect(issuesOf({ MCP_API_KEY: key('a'), D365_ARTIFACT_STORE_PATH: ' ' })).toEqual([
+      expect.stringMatching(/^D365_ARTIFACT_STORE_PATH: is required: serve runs from a bundle store only/),
+    ]);
+  });
+
+  it('allows write tools with a mounted store and refuses them on a server that pulls its bundle from Azure', () => {
+    const write = { MCP_API_KEY: key('a'), D365_ENABLE_WRITE_TOOLS: '1', D365_CUSTOM_METADATA_DIR: '/metadata' };
+    expect(loadConfig({ ...store, ...write }).enableWriteTools).toBe(true);
     expect(issuesOf({
       MCP_TRANSPORT: 'http',
       MCP_API_KEY: 'a'.repeat(32),
-      D365_ARTIFACT_STORE_PATH: '/artifacts',
+      D365_ARTIFACT_SOURCE: 'azure-blob',
+      D365_ARTIFACT_ACCOUNT_URL: 'https://account.blob.core.windows.net',
+      D365_ARTIFACT_CONTAINER: 'd365-artifacts',
       D365_ENABLE_WRITE_TOOLS: '1',
       D365_CUSTOM_METADATA_DIR: '/metadata',
     })).toEqual([
-      expect.stringMatching(/D365_ENABLE_WRITE_TOOLS must be 0 when D365_ARTIFACT_STORE_PATH/),
+      expect.stringMatching(/D365_ENABLE_WRITE_TOOLS must be 0 when D365_ARTIFACT_SOURCE=azure-blob/),
     ]);
 
     const config = loadConfig({
+      ...store,
       MCP_TRANSPORT: 'http',
       MCP_API_KEY: 'a'.repeat(32),
       D365_ARTIFACT_STORE_PATH: ' /artifacts ',
@@ -78,6 +92,7 @@ describe('loadConfig', () => {
   it('requires a local directory, HTTPS account and container for Azure Blob artifacts', () => {
     expect(issuesOf({
       MCP_API_KEY: key('a'),
+      D365_ARTIFACT_STORE_PATH: '',
       D365_ARTIFACT_SOURCE: 'azure-blob',
       D365_ARTIFACT_ACCOUNT_URL: 'http://account.blob.core.windows.net/?sig=secret',
     })).toEqual([
@@ -87,6 +102,7 @@ describe('loadConfig', () => {
     ]);
 
     const config = loadConfig({
+      ...store,
       MCP_API_KEY: key('a'),
       D365_ARTIFACT_SOURCE: 'azure-blob',
       D365_ARTIFACT_STORE_PATH: '/data/artifacts',
@@ -99,10 +115,11 @@ describe('loadConfig', () => {
   });
 
   it('requires the indexer-complete artifact capabilities unless D365_ARTIFACT_REQUIRED_CAPABILITIES overrides them', () => {
-    expect(loadConfig({ MCP_API_KEY: key('a') }).artifactRequiredCapabilities).toEqual([
+    expect(loadConfig({ ...store, MCP_API_KEY: key('a') }).artifactRequiredCapabilities).toEqual([
       ...DEFAULT_REQUIRED_CAPABILITIES,
     ]);
     expect(loadConfig({
+      ...store,
       MCP_API_KEY: key('a'),
       D365_ARTIFACT_REQUIRED_CAPABILITIES: 'securityGraphs, codeMetadata',
     }).artifactRequiredCapabilities).toEqual(['securityGraphs', 'codeMetadata']);
@@ -119,7 +136,7 @@ describe('key registry settings', () => {
   const base = { MCP_TRANSPORT: 'http' } as NodeJS.ProcessEnv;
   const problems = (env: NodeJS.ProcessEnv): string[] => {
     try {
-      loadConfig(env);
+      loadConfig({ ...store, ...env });
       return [];
     } catch (error) {
       return (error as ConfigError).issues;
@@ -127,15 +144,15 @@ describe('key registry settings', () => {
   };
 
   it('lets a server start with a registry and no fixed keys', () => {
-    const config = loadConfig({ ...base, MCP_KEY_REGISTRY: 'file', MCP_KEY_REGISTRY_PATH: '/srv/keys.json' });
+    const config = loadConfig({ ...store, ...base, MCP_KEY_REGISTRY: 'file', MCP_KEY_REGISTRY_PATH: '/srv/keys.json' });
     expect(config.apiKeys).toEqual([]);
     expect(config.keyRegistry).toEqual({ kind: 'file', path: '/srv/keys.json' });
-    expect(loadConfig({ ...base, MCP_KEY_REGISTRY: 'azure-blob', MCP_KEY_REGISTRY_ACCOUNT_URL: 'https://acct.blob.core.windows.net' }).keyRegistry).toEqual({
+    expect(loadConfig({ ...store, ...base, MCP_KEY_REGISTRY: 'azure-blob', MCP_KEY_REGISTRY_ACCOUNT_URL: 'https://acct.blob.core.windows.net' }).keyRegistry).toEqual({
       kind: 'azure-blob',
       accountUrl: 'https://acct.blob.core.windows.net',
       container: 'd365-keys',
     });
-    expect(loadConfig({ ...base, MCP_API_KEY: 'k'.repeat(40) }).keyRegistry).toBeNull();
+    expect(loadConfig({ ...store, ...base, MCP_API_KEY: 'k'.repeat(40) }).keyRegistry).toBeNull();
   });
 
   it('names what is missing or wrong', () => {

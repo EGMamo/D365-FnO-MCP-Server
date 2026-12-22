@@ -114,7 +114,7 @@ difference is a warning, and an older hosted server without `/status` adds nothi
 for beside the configured MCP URL (`https://<host>/d365/mcp` gives `https://<host>/d365/status`); a URL
 that does not end in `/mcp` is not asked, so the key never goes to a path you did not configure. It reports no key
 or token. On a machine that sets the hosted URL but
-not `D365_PACKAGES_DIR`, the packages-folder, index and API-key checks of `serve` are skipped.
+not `D365_ARTIFACT_STORE_PATH`, the bundle-store and API-key checks of `serve` are skipped.
 
 With `D365_GATEWAY_STANDARD_INDEX_DB_PATH` set, `doctor` opens that file read-only the way the gateway
 does and reports its object count and application version, or fails with the reason the gateway would

@@ -154,14 +154,15 @@ The hosted API needs:
 - `MCP_KEY_REGISTRY=azure-blob`, `MCP_KEY_REGISTRY_ACCOUNT_URL=<blob endpoint>` and
   `MCP_KEY_REGISTRY_CONTAINER=d365-keys`: where the developer keys live (see [Developer keys](#developer-keys))
 - `MCP_API_KEYS=name=<32+ character key>,...` for fixed keys (the template keeps the deploy smoke key `ci-smoke` here)
-- `D365_INDEX_DB_PATH=<path to the promoted active database>`
-- `D365_ARTIFACT_STORE_PATH=<mounted or synchronized immutable artifact-store root>`
+- `D365_ARTIFACT_STORE_PATH=<mounted or synchronized immutable artifact-store root>` (required; `serve` does not
+  start without it)
+- `D365_INDEX_DB_PATH=<container-local path where the active database is placed>`
 - `D365_ENABLE_WRITE_TOOLS=0`
 - `TRUST_PROXY_HOPS=<actual trusted proxy hop count>`
 
 It does not accept `D365_INDEX_URL`, upload keys, publish SAS URLs or index packages from clients.
 Health becomes ready only after a valid active database is available.
-When `D365_ARTIFACT_STORE_PATH` is configured, startup validates the entire bundle referenced by the
+Startup validates the entire bundle referenced by the
 active pointer, stages its database at `D365_INDEX_DB_PATH`, and opens that local file read-only. If
 there is no active validated bundle yet, the API keeps its listener live but unready and retries
 activation every 10 seconds; health remains 503 and authenticated MCP requests are refused until

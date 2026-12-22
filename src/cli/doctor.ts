@@ -3,13 +3,13 @@ import path from 'path';
 import { discoverVisualStudioWorkspace, selectVisualStudioProject } from '../workspace/visualStudio.js';
 import { resolveModelTarget } from '../workspace/models.js';
 import { metadataProvenance, workspaceCapabilities } from '../workspace/capabilities.js';
-import { canonicalRoot, contained, errorMessage } from '../workspace/safety.js';
+import { canonicalRoot, errorMessage } from '../workspace/safety.js';
 import { describeApiKeys, parseApiKeys } from '../server/apiKeys.js';
 import { z } from 'zod';
 import { gatewayConfigSchema } from '../gateway/config.js';
 import { classifySdkDrift } from '../indexer/appVersion.js';
 import { VERSION } from '../version.js';
-import { checkCustomMetadataDir, checkPackagesDir, type CheckResult } from './checks.js';
+import { checkCustomMetadataDir, type CheckResult } from './checks.js';
 
 export type { CheckResult } from './checks.js';
 
@@ -34,89 +34,6 @@ function checkDirWritable(dirPath: string): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-function checkDb(dbPath: string): CheckResult[] {
-  const results: CheckResult[] = [];
-  const dir = path.resolve(path.dirname(dbPath));
-
-  if (!fs.existsSync(dir)) {
-    results.push({
-      name: 'db-dir',
-      status: 'fail',
-      message: `Index DB directory "${dir}" does not exist. Create it or change D365_INDEX_DB_PATH.`,
-    });
-    return results;
-  }
-
-  if (!checkDirWritable(dir)) {
-    results.push({
-      name: 'db-dir',
-      status: 'fail',
-      message: `Index DB directory "${dir}" is not writable.`,
-    });
-    return results;
-  }
-
-  results.push({ name: 'db-dir', status: 'pass', message: `Writable: ${dir}` });
-  return results;
-}
-
-async function checkDbOpen(dbPath: string): Promise<CheckResult[]> {
-  let objects = 0;
-  let glossary: CheckResult | null = null;
-  try {
-    const { openDb } = await import('../indexer/db.js');
-    const db = openDb(dbPath);
-    try {
-      objects = Number((db.prepare('SELECT COUNT(*) AS n FROM ax_objects').get() as { n: number | bigint }).n);
-      if (objects > 0) glossary = await checkGlossary(db);
-    } finally {
-      db.close();
-    }
-  } catch (err) {
-    return [{ name: 'db-open', status: 'fail', message: `Cannot open SQLite DB: ${String(err)}` }];
-  }
-  return [
-    { name: 'db-open', status: 'pass', message: `Opened SQLite DB at ${dbPath}` },
-    objects > 0
-      ? { name: 'db-objects', status: 'pass', message: `${objects} objects indexed` }
-      : {
-          name: 'db-objects',
-          status: 'warn',
-          message: 'No objects indexed yet. serve needs an index built by the hosted worker; full local indexes are no longer supported.',
-        },
-    ...(glossary ? [glossary] : []),
-  ];
-}
-
-/** Whether every object the curated business glossary names is in the index; missing ones are dropped at run time. */
-async function checkGlossary(db: import('../indexer/db.js').Database): Promise<CheckResult> {
-  try {
-    const { glossaryHealth } = await import('../indexer/glossary.js');
-    const health = glossaryHealth(db);
-    if (health.missing.length === 0) {
-      return { name: 'glossary', status: 'pass', message: `${health.entries} glossary terms; every object they name is indexed` };
-    }
-    // An index of a few models (custom code, a test package) holds few of the standard objects the glossary
-    // names; that is expected, not a glossary fault. Warn only for an index that holds most of them.
-    if (health.grounded * 2 < health.entries) {
-      return {
-        name: 'glossary',
-        status: 'pass',
-        message: `${health.grounded}/${health.entries} glossary terms resolve in this index; the rest name standard objects it does not hold and are left out of results`,
-      };
-    }
-    const shown = health.missing.slice(0, 10).join('; ');
-    const more = health.missing.length > 10 ? ` (and ${health.missing.length - 10} more)` : '';
-    return {
-      name: 'glossary',
-      status: 'warn',
-      message: `${health.missing.length} glossary references are not in the index and are left out of results: ${shown}${more}. ${health.grounded}/${health.entries} terms still resolve.`,
-    };
-  } catch (err) {
-    return { name: 'glossary', status: 'warn', message: `Glossary not checked: ${String(err)}` };
   }
 }
 
@@ -195,12 +112,6 @@ export function checkVisualStudioIntegration(env: NodeJS.ProcessEnv): CheckResul
           message: `Active or retained write lock: ${lock}. Do not remove it while a writer is running; inspect journal/backups for manual recovery.`,
         });
       }
-    }
-    if (env.D365_PACKAGES_DIR && customRoot && contained(canonicalRoot(env.D365_PACKAGES_DIR), customRoot)) {
-      results.push({
-        name: 'metadata-separation', status: 'warn',
-        message: 'Custom metadata overlaps the configured package/index root. Index presence is NOT write authorization; only D365_WRITABLE_MODELS permits existing unlocked targets.',
-      });
     }
   } catch (error) {
     results.push({ name: 'visual-studio-workspace', status: 'fail', message: errorMessage(error) });
@@ -631,25 +542,26 @@ function gatewayConfiguredIn(env: NodeJS.ProcessEnv): boolean {
   return Boolean(env.D365_HOSTED_MCP_URL?.trim() || env.D365_CUSTOM_METADATA_DIR?.trim() || env.D365_PROJECT_DIR?.trim());
 }
 
+/** Checks the bundle store `serve` runs from. The operator entry passes it in: the developer package has no artifact code. */
+export type StoreCheck = (env: NodeJS.ProcessEnv) => Promise<CheckResult[]>;
+
+/** True when the environment sets up `serve`: a bundle store. */
+function storeConfiguredIn(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.D365_ARTIFACT_STORE_PATH?.trim());
+}
+
 export async function runChecks(
   env: NodeJS.ProcessEnv = process.env,
-  edition: DoctorEdition = 'operator'
+  edition: DoctorEdition = 'operator',
+  checkStore: StoreCheck = async () => []
 ): Promise<CheckResult[]> {
-  const dbPath = env.D365_INDEX_DB_PATH ?? './d365_index.db';
   const results: CheckResult[] = [checkNode()];
 
-  // A machine set up for the gateway but with no packages folder runs the gateway only; `serve` is not set up on it.
+  // A machine set up for the gateway but with no bundle store runs the gateway only; `serve` is not set up on it.
   const gatewayConfigured = gatewayConfiguredIn(env);
-  const serveConfigured = edition === 'operator' && (!gatewayConfigured || Boolean(env.D365_PACKAGES_DIR?.trim()));
+  const serveConfigured = edition === 'operator' && (!gatewayConfigured || storeConfiguredIn(env));
   if (serveConfigured) {
-    results.push(...(await checkPackagesDir(env.D365_PACKAGES_DIR)));
-
-    const dbDirResults = checkDb(dbPath);
-    results.push(...dbDirResults);
-    if (dbDirResults.every((r) => r.status === 'pass')) {
-      results.push(...(await checkDbOpen(dbPath)));
-    }
-
+    results.push(...(await checkStore(env)));
     results.push(checkApiKeys(env));
   } else {
     results.push({
@@ -657,8 +569,8 @@ export async function runChecks(
       status: 'pass',
       message:
         edition === 'developer'
-          ? 'Skipped the packages-dir, index and api-keys checks: this package runs the gateway only.'
-          : 'Skipped the packages-dir, index and api-keys checks: the gateway is set up and D365_PACKAGES_DIR is not, so only the gateway runs here.',
+          ? 'Skipped the artifact-store and api-keys checks: this package runs the gateway only.'
+          : 'Skipped the artifact-store and api-keys checks: the gateway is set up and D365_ARTIFACT_STORE_PATH is not, so only the gateway runs here.',
     });
   }
   results.push(...checkVisualStudioIntegration(env));
@@ -668,9 +580,9 @@ export async function runChecks(
 
 /**
  * What to run next, judged from the results; the first rule that applies wins.
- * Serve rules key on `packages-dir` and gateway rules on `gateway-config`, because a gateway-only machine
- * gets a `serve-checks` pass in place of the serve checks. A warning blocks only when it names a missing
- * index or a hosted server that is still starting.
+ * Serve rules key on `artifact-store` and gateway rules on `gateway-config`, because a gateway-only machine
+ * gets a `serve-checks` pass in place of the serve checks. A warning blocks only when it names a store
+ * without an active bundle or a hosted server that is still starting.
  */
 export function nextStep(
   results: readonly CheckResult[],
@@ -681,7 +593,7 @@ export function nextStep(
   const has = (name: string): boolean => results.some((r) => r.name === name);
   const warned = (name: string): boolean => results.some((r) => r.name === name && r.status === 'warn');
 
-  if (!env.D365_PACKAGES_DIR?.trim() && !gatewayConfiguredIn(env)) {
+  if (!storeConfiguredIn(env) && !gatewayConfiguredIn(env)) {
     // `setup` refuses to replace a .env, so it is no way forward for a folder that already has one.
     return options.envFileExists
       ? `Next: run \`${bin} setup --force\` to write a new .env (it replaces the current one).`
@@ -711,14 +623,14 @@ export function nextStep(
   if (warned('gateway-hosted-health')) {
     return `Next: the hosted server is still starting; run \`${bin} doctor\` again in a moment.`;
   }
-  if (warned('db-objects')) {
-    const gateway = has('gateway-config') ? ' The gateway needs no index and can start now.' : '';
-    return `Next: point D365_INDEX_DB_PATH at an index built by the hosted worker before running \`${bin} serve\`.${gateway}`;
+  if (warned('artifact-store')) {
+    const gateway = has('gateway-config') ? ' The gateway needs no bundle and can start now.' : '';
+    return `Next: publish a bundle to the store; \`${bin} serve\` starts now but answers only once one is active.${gateway}`;
   }
-  if (has('packages-dir') && has('gateway-config')) {
+  if (has('artifact-store') && has('gateway-config')) {
     return `Next: run \`${bin} serve\` (server) or \`${bin} gateway\` (custom models, with or without a hosted server).`;
   }
-  if (has('packages-dir')) return `Next: run \`${bin} serve\`.`;
+  if (has('artifact-store')) return `Next: run \`${bin} serve\`.`;
   if (has('gateway-config')) return `Next: run \`${bin} gateway\`.`;
   return null;
 }
@@ -730,9 +642,9 @@ export function nextStep(
  */
 export async function doctorCommand(
   env: NodeJS.ProcessEnv = process.env,
-  options: { showNext?: boolean; envFileExists?: boolean; bin?: string; edition?: DoctorEdition } = {}
+  options: { showNext?: boolean; envFileExists?: boolean; bin?: string; edition?: DoctorEdition; checkStore?: StoreCheck } = {}
 ): Promise<number> {
-  const results = await runChecks(env, options.edition ?? 'operator');
+  const results = await runChecks(env, options.edition ?? 'operator', options.checkStore);
   const icon = { pass: 'PASS', warn: 'WARN', fail: 'FAIL' } as const;
 
   console.log('D365 FnO MCP Server — environment check\n');
