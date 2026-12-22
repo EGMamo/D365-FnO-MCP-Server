@@ -320,6 +320,22 @@ describe('fields through the gateway', () => {
     }
   });
 
+  it('asks for a rebuild of a standard index from before layouts were read, whatever the custom one holds', async () => {
+    const old = path.join(root, 'old-standard.db');
+    fs.copyFileSync(standardDb, old);
+    const writable = openDb(old);
+    writable.exec(`DROP TABLE ax_form_layout; DROP TABLE ax_caption_sources; DELETE FROM ax_meta WHERE key = 'layout_version'`);
+    writable.close();
+    const layered = openLayeredIndex(old, index.attachUri);
+    try {
+      const ctx = contextOf({ layered: captureLocalTools(layered.db, index, workspace()) });
+      expect((await ask('VendTable.CreditMax', ctx)).notes.join(' ')).toContain('did not read form layouts');
+      expect(fieldOf(await ask('VendTable.ConRating', ctx)).formCount).toBeGreaterThan(0);
+    } finally {
+      layered.close();
+    }
+  });
+
   it('adds custom locations to the hosted answer and sends only the question upstream', async () => {
     const sent: unknown[] = [];
     const hosted = captureLocalTools(standard, index, workspace());

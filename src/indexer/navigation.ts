@@ -136,8 +136,11 @@ interface EntryRow {
 /** Every menu with its extensions merged in, read once per lookup (about 9,000 entries on the standard application). */
 class MenuGraph {
   readonly menus = new Map<string, Menu>();
-  /** False for an index built before menus were read: a served index is opened read-only, so the table is not added. */
-  readonly hasEntries: boolean;
+  /**
+   * False when the index, or the standard one under the gateway's custom index, was built before menus were read.
+   * Menu objects and custom entries can be there all the same, so only the marker tells.
+   */
+  readonly complete: boolean;
   /** Entries by what they open: a menu item, or a menu for a menu reference. */
   private readonly byTarget = new Map<string, MenuEntry[]>();
   private readonly labels = new Map<string, string>();
@@ -165,9 +168,10 @@ class MenuGraph {
         else if (row.key === 'configurationKey' || row.key === 'featureClass' || row.key === 'countryRegionCodes') menu[row.key] = value;
       }
     }
-    // Not sqlite_master: over the gateway's layered index this is a temporary view.
-    this.hasEntries = prepareCached(db, `SELECT 1 FROM pragma_table_info('ax_menu_elements')`).get() !== undefined;
-    if (!this.hasEntries) return;
+    this.complete = Number(getMeta(db, META_KEYS.menusVersion) ?? 0) >= MENUS_VERSION;
+    // A served index is opened read-only, so an old one does not get the table. Not sqlite_master: over the gateway's
+    // layered index it is a temporary view.
+    if (prepareCached(db, `SELECT 1 FROM pragma_table_info('ax_menu_elements')`).get() === undefined) return;
     const rows = (prepareCached(db, `SELECT * FROM ax_menu_elements`).all() as unknown as (Omit<EntryRow, 'owner' | 'owner_type' | 'model'> & { id: number; object_id: number })[])
       .flatMap((row) => {
         const owner = owners.get(row.object_id);
@@ -353,11 +357,11 @@ class MenuGraph {
 }
 
 const notes = {
-  rebuild: 'This index was built by a version that did not read menus. Run the index command again with this version.',
+  rebuild: 'This index, or the standard index under it, was built by a version that did not read menus, so menu paths are missing. Run the index command again with this version.',
   noMainMenu: 'The main menu is not in this index (it holds custom models only, or its standard part predates menu support), so paths start at the first menu it knows and may show AOT names.',
   notOnMenu: 'No indexed menu lists the matches without paths. openedFrom names the buttons that open them; without it, they are opened from code or not at all.',
   notFound: 'Nothing in the index has this name, and no menu entry or form shows this text. Give the AOT name of a form, menu item, report, class or menu, a field as Table.Field, or the whole caption as it is on screen.',
-  noLayout: 'This index was built by a version that did not read form layouts, so fields and buttons are not found. Run the index command again with this version.',
+  noLayout: 'This index, or the standard index under it, was built by a version that did not read form layouts, so fields and buttons are not found. Run the index command again with this version.',
   unknownField: 'The table is in this index, but it declares no such field and no form has a control bound to it. For a system field (RecId, DataAreaId, CreatedDateTime) that means no form shows it.',
   notOnForm: 'No indexed form shows this field through a control bound to it. Code can still show it, for example in a display method.',
   tooMany: `More than ${MAX_HITS} controls show this text, so only part of them was looked at. Ask for the field as Table.Field, or for the form.`,
@@ -462,9 +466,9 @@ export function findInClient(db: Database, query: string, options: { language?: 
   const result: NavigationResult = { query: wanted, matchedBy: null, matches: [], matchCount: 0, notes: [] };
   const lookup = new Lookup(db, options.language);
   const { graph } = lookup;
-  const version = (key: string): number => Number(getMeta(db, key) ?? 0);
-  if (!graph.hasEntries || (graph.menus.size === 0 && version(META_KEYS.menusVersion) < MENUS_VERSION)) result.notes.push(notes.rebuild);
-  const layoutRead = version(META_KEYS.layoutVersion) >= LAYOUT_VERSION || lookup.fields.hasRows();
+  if (!graph.complete) result.notes.push(notes.rebuild);
+  // As with menus, rows of the custom index say nothing about the standard one under it, so only the marker tells.
+  const layoutRead = Number(getMeta(db, META_KEYS.layoutVersion) ?? 0) >= LAYOUT_VERSION;
   if (!layoutRead) result.notes.push(notes.noLayout);
 
   const field = byField(lookup, wanted, maxResults);
@@ -486,7 +490,7 @@ export function findInClient(db: Database, query: string, options: { language?: 
     result.matchedBy = 'name';
     result.matchCount = named.length;
     result.matches = named.slice(0, maxResults).map(capped);
-    if (graph.hasEntries && named.some((match) => match.pathCount === 0)) result.notes.push(notes.notOnMenu);
+    if (graph.complete && named.some((match) => match.pathCount === 0)) result.notes.push(notes.notOnMenu);
     if (named.some((match) => match.pathCount > 0)) result.notes.push(notes.metadataOnly);
   } else {
     const menu = byText(db, graph, wanted);
@@ -505,7 +509,7 @@ export function findInClient(db: Database, query: string, options: { language?: 
       else result.matchCount--;
     }
     result.matches.push(...partial.slice(0, maxResults - result.matches.length).map(capped));
-    result.notes.push(result.matchCount > 0 ? notes.metadataOnly : lookup.fields.captions.isIndexed(wanted.split('.')[0]) && wanted.includes('.') ? notes.unknownField : notes.notFound);
+    result.notes.push(result.matchCount > 0 ? notes.metadataOnly : layoutRead && wanted.includes('.') && lookup.fields.captions.isIndexed(wanted.split('.')[0]) ? notes.unknownField : notes.notFound);
   }
   addMenuNotes();
   return result;

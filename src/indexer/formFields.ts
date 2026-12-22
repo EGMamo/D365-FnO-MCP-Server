@@ -307,11 +307,6 @@ export class FormFields {
     this.readable = hasTables(db);
   }
 
-  /** Whether any form layout is indexed. */
-  hasRows(): boolean {
-    return this.readable && prepareCached(this.db, `SELECT 1 FROM ax_form_layout LIMIT 1`).get() !== undefined;
-  }
-
   private owner(id: number): Owner | null {
     let owner = this.owners.get(id);
     if (owner === undefined) {
