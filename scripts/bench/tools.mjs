@@ -134,7 +134,6 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
       queryPatterns.registerQueryPatternTools(server, handle, qp.loadQueryPatterns(qp.findQueryPatternsDir(knowledgeDir)));
       telemetry.registerTelemetryTools(server, handle);
       codeQuality.registerCodeQualityTools(server, handle);
-      releasePlans.registerReleasePlanTools(server, handle);
       fileTargets.registerWithFileTargets(server, {
         customMetadataDir: '', targetModel: '', targetPackage: '', writableModels: [],
         workspaceDir: '', targetSolution: '', targetProject: '',
