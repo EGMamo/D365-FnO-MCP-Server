@@ -95,6 +95,8 @@ interface EntryRow {
 /** Every menu with its extensions merged in, read once per lookup (about 9,000 entries on the standard application). */
 class MenuGraph {
   readonly menus = new Map<string, Menu>();
+  /** False for an index built before menus were read: a served index is opened read-only, so the table is not added. */
+  readonly hasEntries: boolean;
   /** Entries by what they open: a menu item, or a menu for a menu reference. */
   private readonly byTarget = new Map<string, MenuEntry[]>();
   private readonly labels = new Map<string, string>();
@@ -122,6 +124,9 @@ class MenuGraph {
         else if (row.key === 'configurationKey' || row.key === 'featureClass' || row.key === 'countryRegionCodes') menu[row.key] = value;
       }
     }
+    // Not sqlite_master: over the gateway's layered index this is a temporary view.
+    this.hasEntries = prepareCached(db, `SELECT 1 FROM pragma_table_info('ax_menu_elements')`).get() !== undefined;
+    if (!this.hasEntries) return;
     const rows = (prepareCached(db, `SELECT * FROM ax_menu_elements`).all() as unknown as (Omit<EntryRow, 'owner' | 'owner_type' | 'model'> & { id: number; object_id: number })[])
       .flatMap((row) => {
         const owner = owners.get(row.object_id);
@@ -323,7 +328,7 @@ export function findInClient(db: Database, query: string, options: { language?: 
   const wanted = query.trim();
   const result: NavigationResult = { query: wanted, matchedBy: null, matches: [], matchCount: 0, notes: [] };
   const graph = new MenuGraph(db, options.language);
-  if (graph.menus.size === 0 && Number(getMeta(db, META_KEYS.menusVersion) ?? 0) < MENUS_VERSION) result.notes.push(notes.rebuild);
+  if (!graph.hasEntries || (graph.menus.size === 0 && Number(getMeta(db, META_KEYS.menusVersion) ?? 0) < MENUS_VERSION)) result.notes.push(notes.rebuild);
 
   let matches = byName(db, graph, wanted);
   if (matches.length > 0) result.matchedBy = 'name';
@@ -339,7 +344,7 @@ export function findInClient(db: Database, query: string, options: { language?: 
 
   if (matches.length === 0) result.notes.push(notes.notFound);
   else {
-    if (matches.some((match) => match.pathCount === 0)) result.notes.push(notes.notOnMenu);
+    if (graph.hasEntries && matches.some((match) => match.pathCount === 0)) result.notes.push(notes.notOnMenu);
     if (matches.some((match) => match.pathCount > 0)) result.notes.push(notes.metadataOnly);
   }
   if (!graph.menus.get(MAIN_MENU)?.indexed && !result.notes.includes(notes.rebuild)) result.notes.push(notes.noMainMenu);
@@ -403,7 +408,9 @@ function byText(db: Database, graph: MenuGraph, query: string): NavigationMatch[
     const rank = caption.length === query.length ? 0 : at === 0 ? 1 : 2;
     const menu = entry.kind === 'reference' ? graph.menus.get(lower(entry.targetName)) : undefined;
     const id = entry.targetName && entry.kind !== 'submenu' ? key(entry.targetType, entry.targetName) : `submenu|${lower(entry.menu.name)}|${lower(entry.name)}`;
-    if (found.has(id)) continue;
+    // Several entries can show the same target under different captions; the best match decides its place.
+    const held = found.get(id);
+    if (held && held.rank <= rank) continue;
     found.set(id, {
       rank,
       caption,

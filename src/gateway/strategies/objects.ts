@@ -394,8 +394,16 @@ const inClient: MergeFn = async (args, ctx, raw) => {
 
   const keyOfMatch = (match: InClientMatch): string => `${match.type}|${match.name}`.toLowerCase();
   const merged = new Map<string, InClientMatch>();
+  // Both sides cap their rows and paths but count them all, so the totals add up the counts, less what both sides show.
+  // Duplicates beyond a cap cannot be seen; the total is then an upper bound, which still says that there is more.
+  let matchCount = 0;
+  const customAdded = new Set<string>();
   const add = (matches: readonly InClientMatch[], source: ResultSource): void => {
     for (const match of matches) {
+      if (source === 'local') {
+        if (customAdded.has(keyOfMatch(match))) continue;
+        customAdded.add(keyOfMatch(match));
+      }
       const paths = match.paths.map((path) => ({ ...path, source }));
       const held = merged.get(keyOfMatch(match));
       if (!held) {
@@ -405,17 +413,24 @@ const inClient: MergeFn = async (args, ctx, raw) => {
       const known = new Set(held.paths.map((path) => path.elements.join('/').toLowerCase()));
       const fresh = paths.filter((path) => !known.has(path.elements.join('/').toLowerCase()));
       held.paths.push(...fresh);
-      held.pathCount += fresh.length;
+      held.pathCount += match.pathCount - (paths.length - fresh.length);
     }
   };
   // An object the custom index holds is answered from it; hosted text matches do not belong next to a name match.
   const sameKind = !local?.matchedBy || !answer.matchedBy || local.matchedBy === answer.matchedBy;
-  if (sameKind || answer.matchedBy === 'name') add(answer.matches, 'hosted');
+  if (sameKind || answer.matchedBy === 'name') {
+    add(answer.matches, 'hosted');
+    matchCount += answer.matchCount;
+  }
+  const hostedKeys = new Set(merged.keys());
   for (const match of [...merged.values()].filter((row) => row.type.startsWith('MenuItem')).slice(0, MAX_ITEM_LOOKUPS)) {
     const custom = await askLocal(match.name);
     if (custom?.matchedBy === 'name') add(custom.matches.filter((row) => keyOfMatch(row) === keyOfMatch(match) && row.pathCount > 0), 'local');
   }
-  if (local && (sameKind || local.matchedBy === 'name')) add(local.matches, 'local');
+  if (local && (sameKind || local.matchedBy === 'name')) {
+    add(local.matches, 'local');
+    matchCount += local.matchCount - local.matches.filter((match) => hostedKeys.has(keyOfMatch(match))).length;
+  }
 
   const rows = [...merged.values()].sort((a, b) => Number(a.pathCount === 0) - Number(b.pathCount === 0));
   const matches = limitKeepingLocal(rows, maxResults).map((match) => ({ ...match, paths: limitKeepingLocal(match.paths, maxResults) }));
@@ -425,7 +440,7 @@ const inClient: MergeFn = async (args, ctx, raw) => {
       ...answer,
       matchedBy: answer.matchedBy ?? local?.matchedBy ?? null,
       matches,
-      matchCount: Math.max(rows.length, sameKind || answer.matchedBy === 'name' ? answer.matchCount : 0),
+      matchCount,
       // A side that found nothing says so in its notes; the other side's matches make that untrue.
       notes: rows.length > 0 && !answer.matchedBy ? (local?.notes ?? []) : notes,
     },
