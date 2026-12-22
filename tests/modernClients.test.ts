@@ -61,8 +61,12 @@ function options() {
   };
 }
 
-async function listen(contexts: (SessionContext | undefined)[], registryKeys?: RegistryKeys) {
-  const app = createHttpApp(factory(contexts), { ...options(), ...(registryKeys ? { registryKeys } : {}) });
+async function listen(
+  contexts: (SessionContext | undefined)[],
+  registryKeys?: RegistryKeys,
+  limits: { maxOpenRequests?: number; maxOpenRequestsPerApiKey?: number } = {}
+) {
+  const app = createHttpApp(factory(contexts), { ...options(), ...limits, ...(registryKeys ? { registryKeys } : {}) });
   const server = await new Promise<Server>((resolve) => {
     const created = app.listen(0, '127.0.0.1', () => resolve(created));
   });
@@ -144,6 +148,39 @@ describe('2026-07-28 clients over HTTP', () => {
     await changed;
     await subscription.close();
     running.closeAllSessions();
+  });
+
+  it('counts the open requests of a key: an open event stream at the cap refuses that key, not another', async () => {
+    const { url } = await listen([], undefined, { maxOpenRequestsPerApiKey: 1 });
+    const client = await connect(url, API_KEY, true);
+    const subscription = await client.listen({ toolsListChanged: true });
+
+    const refused = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-API-Key': API_KEY, 'MCP-Protocol-Version': '2026-07-28' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/list', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } } }),
+    });
+    await expect(client.callTool({ name: 'count', arguments: { by: 1 } })).rejects.toThrow();
+    const other = await connect(url, SECOND_KEY, true);
+    expect(text(await other.callTool({ name: 'count', arguments: { by: 1 } }))).toBe('1');
+
+    await subscription.close();
+    // The slot is free once the stream has closed on the server.
+    await expect.poll(async () => client.callTool({ name: 'count', arguments: { by: 1 } }).then(text, () => 'refused')).toBe('1');
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('2');
+  });
+
+  it('refuses every key with 503 once the total of open requests is reached', async () => {
+    const { url } = await listen([], undefined, { maxOpenRequests: 1, maxOpenRequestsPerApiKey: 0 });
+    const client = await connect(url, API_KEY, true);
+    const subscription = await client.listen({ toolsListChanged: true });
+    const other = new Client({ name: 'modern-client', version: '1.0.0' }, MODERN);
+    clients.push(other);
+    await expect(
+      other.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { 'X-API-Key': SECOND_KEY } } })).then(() => other.listTools())
+    ).rejects.toThrow();
+    await subscription.close();
   });
 
   it('ends the open subscription stream of a registry key once the key is revoked', async () => {
