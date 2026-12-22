@@ -231,6 +231,11 @@ describe('form layouts in the index', () => {
       expect(before.length).toBeGreaterThan(0);
       db.exec(`DELETE FROM ax_form_layout; DELETE FROM ax_caption_sources; DELETE FROM ax_meta WHERE key = 'layout_version'`);
       expect(findInClient(db, 'VendTable.PaymTermId', { maxResults: 5 }).notes.join(' ')).toContain('did not read form layouts');
+      // A scan of part of the tree leaves the re-read to the next full one.
+      const part = path.join(root, 'part');
+      stage(part, 'App', [['AxMenu', 'PartMenu', menu('PartMenu', '', [])]]);
+      await buildIndex(db, part, false);
+      expect(getMeta(db, META_KEYS.layoutVersion)).toBeNull();
       await buildIndex(db, standardDir, false);
       expect(count()).toEqual(full);
       expect(sources()).toEqual(before);

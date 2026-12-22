@@ -23,10 +23,10 @@ const reference = (name: string, menu = name, tag?: string) => entry('MenuRefere
 const menu = (name: string, label: string, elements: string, body = '') =>
   `<?xml version="1.0" encoding="utf-8"?><AxMenu ${NS}><Name>${name}</Name><Label>${label}</Label>${body}<Elements>${elements}</Elements></AxMenu>`;
 /** [parent, MenuElement] pairs; an empty parent is the top level, which the file expresses by leaving Parent out. */
-const extension = (name: string, added: [string, string][], changes = '') =>
+const extension = (name: string, added: [string, string][], changes = '', properties = '') =>
   `<?xml version="1.0" encoding="utf-8"?><AxMenuExtension ${NS}><Name>${name}</Name><Elements>${added
     .map(([parent, element]) => `<AxMenuExtensionElement xmlns="">${parent ? `<Parent>${parent}</Parent>` : ''}${element}</AxMenuExtensionElement>`)
-    .join('')}</Elements><MenuElementModifications>${changes}</MenuElementModifications><PropertyModifications /></AxMenuExtension>`;
+    .join('')}</Elements><MenuElementModifications>${changes}</MenuElementModifications><PropertyModifications>${properties}</PropertyModifications></AxMenuExtension>`;
 const added = (xml: string) => xml.replace(/^<AxMenuElement /, '<MenuElement ').replace(/<\/AxMenuElement>$/, '</MenuElement>');
 const display = (name: string, label: string, form: string, body = '') =>
   `<?xml version="1.0" encoding="utf-8"?><AxMenuItemDisplay ${NS}><Name>${name}</Name><Label>${label}</Label><Object>${form}</Object>${body}</AxMenuItemDisplay>`;
@@ -40,8 +40,9 @@ function stage(root: string, pkg: string, files: [string, string, string][]) {
   }
 }
 
-const change = (name: string, property: string, value: string) =>
-  `<AxExtensionModification xmlns=""><Name>${name}</Name><PropertyModifications><AxPropertyModification><Name>${property}</Name><Value>${value}</Value></AxPropertyModification></PropertyModifications></AxExtensionModification>`;
+const property = (name: string, value: string) => `<AxPropertyModification xmlns=""><Name>${name}</Name><Value>${value}</Value></AxPropertyModification>`;
+const change = (name: string, changed: string, value: string) =>
+  `<AxExtensionModification xmlns=""><Name>${name}</Name><PropertyModifications>${property(changed, value)}</PropertyModifications></AxExtensionModification>`;
 
 let root: string;
 let standardDir: string;
@@ -65,6 +66,9 @@ beforeAll(async () => {
     // One item under two captions, the exact one second, beside another item whose caption only starts with it.
     ['AxMenu', 'TwiceMenu', menu('TwiceMenu', 'Twice', reference('TwiceLong', 'TwiceTarget') + reference('TwiceShort', 'TwiceTarget').replace('<MenuName>', '<Label>Quota</Label><MenuName>') + item('TwiceOther', 'QuotaSetup'))],
     ['AxMenu', 'TwiceTarget', menu('TwiceTarget', 'All quota', '')],
+    // An extension that renames its menu and puts it behind a feature.
+    ['AxMenu', 'RenamedMenu', menu('RenamedMenu', 'Old caption', item('RenamedItem', 'RenamedForm'), '<FeatureClass>OldFeature</FeatureClass>')],
+    ['AxMenuExtension', 'renamedmenu.App', extension('renamedmenu.App', [], '', property('Label', 'New caption') + property('FeatureClass', 'NewFeature'))],
     ['AxMenuItemDisplay', 'QuotaSetup', display('QuotaSetup', 'Quota setup', 'QuotaSetup')],
     ['AxMenu', 'OrphanMenu', menu('OrphanMenu', 'Orphan', item('OrphanItem', 'VendOrphan'))],
     ['AxMenuItemDisplay', 'VendTableListPage', display('VendTableListPage', '@App:AllVendors', 'VendTable')],
@@ -85,12 +89,15 @@ beforeAll(async () => {
     // Lower-case target menu, as 37 Microsoft extensions of NavPaneMenu have it.
     ['AxMenuExtension', 'accountspayable.Contoso', extension('accountspayable.Contoso', [
       ['Setup', added(submenu('ContosoSetup', 'Contoso', item('ContosoVendorRating')))],
+      ['Setup', added(submenu('ContosoTwin', 'Contoso twin', ''))],
       ['Setup', added(submenu('ContosoBatches', 'Batches', ['One', 'Two', 'Three'].map((n) => item(`ContosoBatch${n}`)).join('')))],
     ])],
     // Its parent is a submenu another extension adds.
     ['AxMenuExtension', 'AccountsPayable.ContosoMore', extension('AccountsPayable.ContosoMore', [
       ['ContosoSetup', added(item('ContosoVendors', 'VendTableListPage'))],
     ], change('Vendors', 'Label', 'Suppliers') + change('VendParameters', 'Visible', 'Yes'))],
+    // A submenu named like one of another menu.
+    ['AxMenu', 'ContosoMenu', menu('ContosoMenu', 'Contoso menu', submenu('ContosoTwin', 'Contoso twin', ''))],
     ['AxMenuItemDisplay', 'ContosoVendorRating', display('ContosoVendorRating', 'Vendor rating', 'ContosoVendorRating')],
     ...['One', 'Two', 'Three'].map((n): [string, string, string] => ['AxMenuItemDisplay', `ContosoBatch${n}`, display(`ContosoBatch${n}`, `Contoso batch ${n}`, `ContosoBatch${n}`)]),
     ['AxForm', 'ContosoVendorRating', form('ContosoVendorRating')],
@@ -151,6 +158,11 @@ describe('findInClient', () => {
     expect(find('quota', { maxResults: 1 })).toMatchObject({ matches: [{ type: 'Menu', name: 'TwiceTarget' }], matchCount: 2 });
   });
 
+  it('applies what an extension changes on the menu itself', () => {
+    expect(find('RenamedForm').matches[0].paths).toMatchObject([{ path: 'New caption > RenamedForm', requires: { features: ['NewFeature'] } }]);
+    expect(find('RenamedMenu').matches[0]).toMatchObject({ label: 'New caption' });
+  });
+
   it('says when a path is not on the main menu, and survives a menu that refers to itself', () => {
     expect(find('VendOrphan').matches[0].paths).toMatchObject([{ path: 'Orphan > Orphan entry', onMainMenu: false }]);
     expect(pathsOf(find('VendLoop'))).toEqual(['Loop > Loop entry']);
@@ -200,6 +212,23 @@ describe('menu entries in the index', () => {
       fs.rmSync(path.join(dir, 'App/App/AxMenu/OrphanMenu.xml'));
       await buildIndex(db, dir, false);
       expect(count()).toBe(full - 1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('stay pending after a scan that does not cover the index', async () => {
+    const db = openDb(':memory:');
+    const part = path.join(root, 'part');
+    stage(part, 'App', [['AxForm', 'VendTable', form('VendTable')]]);
+    try {
+      await buildIndex(db, standardDir, true);
+      db.exec(`DELETE FROM ax_menu_elements; DELETE FROM ax_meta WHERE key = 'menus_version'`);
+      await buildIndex(db, part, false);
+      expect(getMeta(db, META_KEYS.menusVersion)).toBeNull();
+      await buildIndex(db, standardDir, false);
+      expect(getMeta(db, META_KEYS.menusVersion)).toBe(String(MENUS_VERSION));
+      expect(pathsOf(findInClient(db, 'VendTable', { maxResults: 25 }) as MenuResult)).toHaveLength(2);
     } finally {
       db.close();
     }
@@ -350,6 +379,8 @@ describe('find_in_client through the gateway', () => {
         const { matchCount, matches } = readPayload(await executeToolCall('find_in_client', { query, maxResults }, contextOf({ upstream })));
         return { matchCount, shown: matches.length, pathCounts: matches.map((match) => match.pathCount) };
       };
+      // Submenus of the same name in two menus are two matches.
+      expect(await total('Contoso twin', 10)).toEqual({ matchCount: 2, shown: 2, pathCounts: [1, 1] });
       // Only the custom index has these, then both sides have some.
       expect(await total('Contoso batch', 1)).toEqual({ matchCount: 3, shown: 1, pathCounts: [1] });
       const all = await total('vend', 100);
