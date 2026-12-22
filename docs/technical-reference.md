@@ -270,7 +270,7 @@ from three kinds of route, defined in `src/gateway/router.ts`:
 | Local-only | Answered from the custom index alone | `local_index_status`, `get_visual_studio_workspace` |
 | Owner-routed | Answered locally when the custom index holds the named object, by the hosted server otherwise | `get_enum_values`, `get_edt_details`, `get_method_signature`, `get_method_source`, `get_element_xml`, `get_data_entity_details`, `get_security_object`, the CoC / extension / event-handler generators; `check_xpp_best_practices` (always local when given pasted source) |
 | Merged | Asked of both sides; rows tagged `local` / `hosted`, de-duplicated and ranked | `search_symbols`, `list_objects`, label tools, `get_table_schema`, `get_class_hierarchy`, `find_references`, `find_extensions`, `find_usages`, `find_field_access`, `analyze_impact` |
-| Forwarded | Everything else goes to the hosted server with the caller's original arguments | security paths, release plans, docs, telemetry |
+| Forwarded | Everything else goes to the hosted server with the caller's original arguments | security paths, release plans, telemetry |
 
 Privacy rules enforced in code and covered by tests: the gateway sends upstream only the caller's own arguments,
 never anything read from the local index or files, and never sends a name that starts with one of
