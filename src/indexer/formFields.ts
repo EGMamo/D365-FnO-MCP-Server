@@ -340,7 +340,26 @@ export class FormFields {
       return element ? { form, control: element.name, table: lower(element.table), field: element.field, arrayIndex: element.arrayIndex, type: element.type, captionId: element.captionId, hidden: element.hidden } : null;
     }
     const table = row.data_table || (row.data_source ? this.design(form).tableOf(row.data_source) : '');
-    return { form, control: row.name, table: lower(table), field: row.data_field, arrayIndex: row.array_index, type: row.type, captionId: row.caption_id ?? '', hidden: row.hidden === 1 };
+    // An extension may have changed or cleared the caption, or shown the control again.
+    const now = this.changedControls().has(`${lower(form)}|${lower(row.name)}`) ? this.design(form).elements.get(lower(row.name)) : undefined;
+    return {
+      form, control: row.name, table: lower(table), field: row.data_field, arrayIndex: row.array_index, type: row.type,
+      captionId: now?.captionId ?? row.caption_id ?? '', hidden: now?.hidden ?? row.hidden === 1,
+    };
+  }
+
+  private changed: Set<string> | undefined;
+
+  /** The controls some form extension changes, as `form|control` in lower case. */
+  private changedControls(): Set<string> {
+    if (!this.changed) {
+      this.changed = new Set();
+      const extensions = prepareCached(this.db, `SELECT id, name FROM ax_objects WHERE type = 'FormExtension'`).all() as { id: number; name: string }[];
+      const forms = new Map(extensions.map(({ id, name }) => [id, lower(name.split('.')[0])]));
+      const rows = prepareCached(this.db, `SELECT object_id, name FROM ax_form_layout WHERE object_id IN (${LISTED}) AND kind = 'change'`);
+      for (const row of rows.all(JSON.stringify([...forms.keys()])) as { object_id: number; name: string }[]) this.changed.add(`${forms.get(row.object_id)}|${lower(row.name)}`);
+    }
+    return this.changed;
   }
 
   /** Every control bound to a field of this name, by lower-case table. */
@@ -385,8 +404,8 @@ export class FormFields {
   /** The controls whose caption is `text`, whether the control sets it or the field, data type or enum behind it does. */
   controlsShowing(text: string, language: string | undefined): ControlHit[] {
     if (!this.readable) return [];
-    let ids = labelIdsWithText(this.db, text, language ?? 'en-US');
-    if (ids.length === 0 && language) ids = labelIdsWithText(this.db, text, 'en-US');
+    // A label without a translation shows its English text; one with another text in the language is sorted out below.
+    const ids = [language ?? 'en-US', 'en-US'].flatMap((shown) => labelIdsWithText(this.db, text, shown));
     // A caption can also be plain text instead of a label.
     const references = [...new Set([...ids.flatMap(labelReferences), text])];
     const hits = new Map<string, ControlHit>();
@@ -402,13 +421,16 @@ export class FormFields {
       }
     }
     const own = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE caption_id COLLATE NOCASE IN (${LISTED}) AND caption_id <> '' LIMIT ?`);
-    for (const row of own.all(JSON.stringify(references), MAX_HITS) as unknown as LayoutRow[]) add(this.hit(row));
+    for (const row of own.all(JSON.stringify(references), MAX_HITS) as unknown as LayoutRow[]) {
+      const hit = this.hit(row);
+      if (hit && lower(this.text(hit.captionId)) === wanted) add(hit);
+    }
     // A group bound to a field group of the table shows that group's label.
     const grouped = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE data_group = ? COLLATE NOCASE AND data_group <> ''`);
     for (const group of this.groupNamesLabelled(references)) {
       for (const row of grouped.all(group) as unknown as LayoutRow[]) {
-        const hit = row.caption_id ? null : this.hit(row);
-        if (hit?.table && lower(this.captions.group(hit.table, group)) === wanted) add(hit);
+        const hit = this.hit(row);
+        if (hit?.table && !hit.captionId && lower(this.captions.group(hit.table, group)) === wanted) add(hit);
       }
     }
     // A button without a caption shows the one of its menu item.

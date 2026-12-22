@@ -501,7 +501,11 @@ export function findInClient(db: Database, query: string, options: { language?: 
 
   // Paths first, then the main menu; the sort is stable, so better text matches stay ahead within each group.
   const rank = (match: NavigationMatch): number => (match.pathCount === 0 ? 2 : match.paths.some((p) => p.onMainMenu) ? 0 : 1);
-  const capped = (match: NavigationMatch): NavigationMatch => ({ ...match, paths: match.paths.slice(0, maxResults) });
+  const capped = (match: NavigationMatch): NavigationMatch => ({
+    ...match,
+    paths: match.paths.slice(0, maxResults),
+    ...(match.openedFrom ? { openedFrom: match.openedFrom.slice(0, maxResults) } : {}),
+  });
   const named = byName(lookup, wanted).sort((a, b) => rank(a) - rank(b));
   if (named.length > 0) {
     result.matchedBy = 'name';
@@ -513,7 +517,7 @@ export function findInClient(db: Database, query: string, options: { language?: 
     const menu = byText(db, graph, wanted);
     const hits = lookup.fields.controlsShowing(wanted, options.language);
     if (hits.length >= MAX_HITS) result.notes.push(notes.tooMany);
-    const onForms = byFormText(lookup, hits, wanted);
+    const onForms = byFormText(lookup, hits, wanted, maxResults);
     const whole = menu.filter((hit) => hit.rank === 0).map((hit) => hit.match()).sort((a, b) => rank(a) - rank(b));
     const partial = menu.filter((hit) => hit.rank > 0).map((hit) => hit.match()).sort((a, b) => rank(a) - rank(b));
     result.matchCount = whole.length + onForms.length + partial.length;
@@ -560,7 +564,7 @@ function byField(lookup: Lookup, query: string, maxResults: number): FieldMatch 
 }
 
 /** The fields, tabs, groups and buttons behind controls that show `text`; each is read from its forms only when it is shown. */
-function byFormText(lookup: Lookup, hits: readonly ControlHit[], text: string): (() => FieldMatch | null)[] {
+function byFormText(lookup: Lookup, hits: readonly ControlHit[], text: string, maxResults: number): (() => FieldMatch | null)[] {
   const groups = new Map<string, ControlHit[]>();
   for (const hit of hits) {
     const id = lower(hit.field && hit.table ? `${hit.table}.${hit.field}` : `${hit.form}|${hit.control}`);
@@ -579,7 +583,7 @@ function byFormText(lookup: Lookup, hits: readonly ControlHit[], text: string): 
     })
     .sort((a, b) => a.rank - b.rank || b.forms - a.forms || (a.first.form < b.first.form ? -1 : 1))
     .map(({ hits, first, field }) => (): FieldMatch | null => {
-      const found = lookup.forms(hits, TEXT_FORMS, field ? first.table : '', text);
+      const found = lookup.forms(hits, Math.min(TEXT_FORMS, maxResults), field ? first.table : '', text);
       if (found.forms.length === 0) return null;
       const table = field ? (getObjectHeader(lookup.db, first.table, 'Table') ?? getObjectHeader(lookup.db, first.table, 'View'))?.name ?? first.table : '';
       const model = field ? lookup.fields.captions.declaration(first.table, first.field)?.owner.model : undefined;
@@ -624,8 +628,8 @@ function byName(lookup: Lookup, name: string): NavigationMatch[] {
   const { db, graph } = lookup;
   const items = new Map<string, { type: string; name: string }>();
   for (const type of MENU_ITEM_TYPES) {
-    // An index of the custom models alone lists standard items in its menu extensions without holding the items.
-    if (getObjectHeader(db, name, type) || graph.entriesFor(type, name).length > 0) items.set(key(type, name), { type, name });
+    // An index of the custom models alone lists standard items in its menu and form extensions without holding the items.
+    if (getObjectHeader(db, name, type) || graph.entriesFor(type, name).length > 0 || lookup.fields.openersOf(type, name).length > 0) items.set(key(type, name), { type, name });
   }
   for (const type of TARGET_TYPES) for (const item of resolveEntryPoints(db, type, name)) items.set(key(item.type, item.name), item);
   const matches = [...items.values()].map((item) => {

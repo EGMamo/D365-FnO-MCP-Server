@@ -90,10 +90,10 @@ beforeAll(async () => {
           tab('TabParty', 'Party', bound('Party_Name', 'PartyDs_Vend', 'Name') + control('ReferenceGroup', 'BlockedRef', '<DataSource>Vend</DataSource><ReferenceField>Blocked</ReferenceField>', '') + control('String', 'Plain'))),
       part('FactBox', 'VendFactBox'))],
     ['AxForm', 'VendSetup', form('VendSetup', dataSource('VendTable'), tab('General', 'General', bound('PaymTermId', 'VendTable', 'PaymTermId')))],
-    ['AxForm', 'VendFactBox', form('VendFactBox', dataSource('VendView') + dataSource('VendTable'), bound('Terms', 'VendView', 'Terms') + bound('Hold2', 'VendTable', 'Hold2') + bound('RecId', 'VendView', 'RecId'))],
-    ['AxForm', 'PaymTerm', form('PaymTerm', '', '')],
-    ['AxLabelFile/LabelResources/en-us', 'App.en-us.label.txt', 'AllVendors=All vendors\nTerms=Terms of payment\nPayment=Payment\nHold=On hold\nLimit=Credit limit\n'],
-    ['AxLabelFile/LabelResources/de', 'App.de.label.txt', 'Terms=Zahlungsbedingungen\nPayment=Zahlung\n'],
+    ['AxForm', 'VendFactBox', form('VendFactBox', dataSource('VendView') + dataSource('VendTable'), bound('Terms', 'VendView', 'Terms') + bound('Hold2', 'VendTable', 'Hold2') + bound('RecId', 'VendView', 'RecId') + bound('Limit', 'VendTable', 'CreditMax', '<Label>Old caption</Label>'))],
+    ['AxForm', 'PaymTerm', form('PaymTerm', dataSource('VendTable'), tab('Waiting', '@App:Waiting', bound('Department', 'VendTable', 'Dimension[1]')))],
+    ['AxLabelFile/LabelResources/en-us', 'App.en-us.label.txt', 'AllVendors=All vendors\nTerms=Terms of payment\nPayment=Payment\nHold=On hold\nLimit=Credit limit\nWaiting=Waiting\n'],
+    ['AxLabelFile/LabelResources/de', 'App.de.label.txt', 'Terms=Zahlungsbedingungen\nPayment=Zahlung\nWaiting=On hold\n'],
   ]);
   stage(customDir, 'Contoso', [
     ['AxTableExtension', 'VendTable.Contoso', file('AxTableExtension', 'VendTable.Contoso',
@@ -105,7 +105,9 @@ beforeAll(async () => {
       ['', tab('ConTab', 'Contoso', button('ConButton', 'ConForm', '<Text>Open Contoso</Text>'))],
     ], modification('TabCredit', 'Visible', 'Yes') + modification('TabParty', 'Caption', 'Address book'))],
     // Its data source is named like its table, so it can be placed without the standard form at hand.
-    ['AxFormExtension', 'VendSetup.Contoso', formExtension('VendSetup.Contoso', [['General', bound('ConTerms', 'VendTable', 'PaymTermId')], ['General', bound('ConRating2', 'VendTable', 'ConRating')]])],
+    ['AxFormExtension', 'VendSetup.Contoso', formExtension('VendSetup.Contoso', [['General', bound('ConTerms', 'VendTable', 'PaymTermId')], ['General', bound('ConRating2', 'VendTable', 'ConRating')], ['General', button('ConFactBox', 'VendFactBox')]])],
+    // A caption cleared: the control shows the one of its field again.
+    ['AxFormExtension', 'VendFactBox.Contoso', formExtension('VendFactBox.Contoso', [], modification('Limit', 'Label', ''))],
     ['AxMenuItemDisplay', 'ConForm', menuItem('ConForm', 'Contoso form', 'ConForm')],
     ['AxForm', 'ConForm', form('ConForm', '', '')],
   ]);
@@ -163,7 +165,7 @@ describe('a field, by name', () => {
   });
 
   it('finds array elements, reference groups, derived data sources and system fields', () => {
-    expect(placesOf(fieldOf(find('VendTable.Dimension')))).toEqual(['VendTable: Credit > Department', 'VendTable: Credit > Cost centre']);
+    expect(placesOf(fieldOf(find('VendTable.Dimension')))).toEqual(['VendTable: Credit > Department', 'VendTable: Credit > Cost centre', 'PaymTerm: Waiting > Department']);
     expect(fieldOf(find('VendTable.Dimension[2]'))).toMatchObject({ name: 'VendTable.Dimension[2]', label: 'Cost centre', forms: [{ shownAt: [{ control: 'Dim' }] }] });
     expect((find('cost centre').matches[0] as FieldMatch).forms[0].shownAt.map((at) => at.control)).toEqual(['Dim']);
     expect(placesOf(fieldOf(find('VendTable.Blocked')))).toEqual(['VendTable: Party > On hold']);
@@ -219,6 +221,16 @@ describe('a caption that is not on the control', () => {
     expect(find('oWN cAPTION').matches).toMatchObject([{ name: 'VendTable.CreditMax' }]);
     expect(find('PARTY NAME').matches).toMatchObject([{ name: 'VendTable.Name' }]);
     expect(find('dEPARTMENT').matches).toMatchObject([{ name: 'VendTable.Dimension' }]);
+  });
+
+  it('is found through a label without a translation beside one whose translation is the same text', () => {
+    expect(find('On hold', { language: 'de' }).matches.map((match) => match.name).sort()).toEqual(['PaymTerm.Waiting', 'VendTable.Blocked', 'VendTable.Hold2']);
+    expect(find('Waiting', { language: 'de' }).matches).toEqual([]);
+  });
+
+  it('gives no more forms than asked for, and says how many there are', () => {
+    expect(find('Department').matches).toMatchObject([{ name: 'VendTable.Dimension', forms: [{ form: 'VendTable' }, { form: 'PaymTerm' }], formCount: 2 }]);
+    expect(find('Department', { maxResults: 1 }).matches).toMatchObject([{ forms: [{ form: 'VendTable' }], formCount: 2 }]);
   });
 
   it('is found through a view over a view', () => {
@@ -359,6 +371,10 @@ describe('fields through the gateway', () => {
       expect(placesOf(fieldOf(await ask('PartyTable.Name', ctx)))).toEqual(['VendTable: Address book > Party name']);
       expect((await ask('contoso rating', ctx)).matches.map((match) => match.name)).toEqual(['VendTable.ConRating']);
       expect((await ask('terms of payment', ctx)).matches.map((match) => match.name)).toContain('VendTable.PaymTermId');
+      // An extension cleared the caption of the control on the fact box, which now shows its field's.
+      const ceiling = fieldOf(await ask('ceiling', ctx));
+      expect(ceiling.forms.map((form) => form.form).sort()).toEqual(['VendFactBox', 'VendTable']);
+      expect((await ask('Old caption', ctx)).matches).toEqual([]);
       expect((await ask('address book', ctx)).matches).toMatchObject([{ type: 'TabPage', name: 'VendTable.TabParty' }]);
       expect((await ask('Party', ctx)).matches).toEqual([]);
       expect((await ask('ConForm', ctx)).matches).toMatchObject([{ openedFrom: [{ form: 'VendTable', path: 'Contoso > Open Contoso', menuPath: 'All vendors' }] }]);
@@ -395,5 +411,9 @@ describe('fields through the gateway', () => {
     const rating = fieldOf(await ask('VendTable.ConRating', ctx));
     expect(rating).toMatchObject({ source: 'local', forms: [{ form: 'VendSetup', shownAt: [{ path: 'General > Contoso rating', incomplete: true }] }] });
     expect(sent).toEqual([{ query: 'VendTable.PaymTermId' }, { query: 'VendTable.ConRating' }]);
+    // The custom index knows the standard menu item only from the button that opens it.
+    const factBox = (await ask('VendFactBox', ctx)).matches.filter((match) => match.type === 'MenuItemDisplay');
+    expect(factBox).toHaveLength(1);
+    expect(factBox[0]).toMatchObject({ openedFrom: [{ form: 'VendTable', source: 'hosted' }, { form: 'VendSetup', control: 'ConFactBox', source: 'local' }] });
   });
 });
