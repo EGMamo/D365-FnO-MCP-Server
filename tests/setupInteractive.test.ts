@@ -131,6 +131,8 @@ describe('setup (interactive)', () => {
       output,
       terminal: tty,
       runDoctor,
+      // Never the real one in the home folder of the machine that runs the tests.
+      defaultStandardIndex: path.join(root, 'no-standard-index.db'),
       ...rest,
     });
     const envPath = path.join(cwd, '.env');
@@ -187,6 +189,17 @@ describe('setup (interactive)', () => {
       const session = await runSetup(['3', '1', custom, '', 'n']);
       expect(session.code).toBe(0);
       expect(session.out).toContain('Answer 1 or 2.');
+    });
+
+    it('offers the standard index that index-standard built, and leaves it out on no', async () => {
+      const custom = stageMetadata(path.join(root, 'Metadata'));
+      const file = path.join(root, 'standard_index.db');
+      fs.writeFileSync(file, '');
+      const yes = await runSetup(['1', custom, '', '', 'n'], { defaultStandardIndex: file });
+      expect(yes.out).toContain(`Use the standard index at ${file}?`);
+      expect(yes.env.D365_GATEWAY_STANDARD_INDEX_DB_PATH).toBe(file);
+      const no = await runSetup(['1', custom, '', 'n', 'n'], { defaultStandardIndex: file, force: true });
+      expect(no.env).toEqual({ D365_CUSTOM_METADATA_DIR: custom });
     });
 
     it('takes the developer package command name in every printed step', async () => {
@@ -480,6 +493,7 @@ describe('setup (interactive)', () => {
         output: new PassThrough(),
         terminal: false,
         runDoctor: vi.fn().mockResolvedValue(0),
+        defaultStandardIndex: path.join(root, 'no-standard-index.db'),
       });
 
       expect(code).toBe(0);

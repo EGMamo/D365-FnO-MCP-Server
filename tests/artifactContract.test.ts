@@ -15,7 +15,6 @@ import {
 import {
   artifactBundleDirectory,
   createArtifactBundle,
-  stageAndActivateArtifactBundle,
   stageAndActivateArtifactBundleAsync,
   validateArtifactBundle,
   validateArtifactBundleAsync,
@@ -23,8 +22,7 @@ import {
 import {
   promoteArtifactBundle,
   readArtifactPointers,
-  rollbackArtifactBundle,
-  clearArtifactRollbackHold,
+  writePinnedArtifactPointers,
 } from '../src/indexer/artifactPointers.js';
 import {
   INDEX_SCHEMA_VERSION,
@@ -32,8 +30,8 @@ import {
   openDb,
   openDbReadOnly,
   setMeta,
-  upsertObject,
 } from '../src/indexer/db.js';
+import { upsertObject } from './helpers/seedRows.js';
 import { prepareArtifactBackedIndex } from '../src/server/artifactStartup.js';
 import { DEFAULT_REQUIRED_CAPABILITIES } from '../src/indexer/capabilityCoverage.js';
 
@@ -172,11 +170,11 @@ describe('Azure artifact contract', () => {
     }).success).toBe(false);
   });
 
-  it('creates, validates, stages, and atomically activates a complete immutable bundle', () => {
+  it('creates, validates, stages, and atomically activates a complete immutable bundle', async () => {
     const bundle = createBundle();
     const target = path.join(root, 'runtime', 'active.db');
 
-    const activated = stageAndActivateArtifactBundle(bundle.directory, target, policy);
+    const activated = await stageAndActivateArtifactBundleAsync(bundle.directory, target, policy);
 
     expect(activated.manifest.bundleId).toMatch(/^sha256:[a-f0-9]{64}$/);
     expect(activated.manifest.index.stats.objects).toBe(1);
@@ -325,7 +323,7 @@ describe('Azure artifact contract', () => {
     ).toThrow(/reports is not complete/);
   });
 
-  it('promotes only validated bundles, rejects stale revisions, and rolls back by pointer swap', () => {
+  it('promotes only validated bundles, and rejects stale revisions', () => {
     const first = createBundle(FIRST_TIME);
     const second = createBundle(SECOND_TIME);
 
@@ -338,23 +336,26 @@ describe('Azure artifact contract', () => {
     expect(() => promoteArtifactBundle(root, first.manifest.bundleId, 1, policy)).toThrow(
       /revision changed/
     );
-
-    const rolledBack = rollbackArtifactBundle(root, 2, policy, '2026-10-03T12:00:00.000Z');
-    expect(rolledBack.revision).toBe(3);
-    expect(rolledBack.active?.bundleId).toBe(first.manifest.bundleId);
-    expect(rolledBack.previous?.bundleId).toBe(second.manifest.bundleId);
-    expect(readArtifactPointers(root)).toEqual(rolledBack);
   });
 
-  it('keeps a rollback in place against unattended promotion until an intentional promote or a clear', () => {
+  it('keeps a rollback in place against unattended promotion until an intentional promote', () => {
     const first = createBundle(FIRST_TIME);
     const second = createBundle(SECOND_TIME);
     const third = createBundle('2026-10-03T12:00:00.000Z');
     const fourth = createBundle('2026-10-03T13:00:00.000Z');
     promoteArtifactBundle(root, first.manifest.bundleId, 0, policy, FIRST_TIME);
-    promoteArtifactBundle(root, second.manifest.bundleId, 1, policy, SECOND_TIME);
-    const rolledBack = rollbackArtifactBundle(root, 2, policy, '2026-10-03T12:30:00.000Z');
-    expect(rolledBack.rollbackHold?.supersededBundleId).toBe(second.manifest.bundleId);
+    const active = promoteArtifactBundle(root, second.manifest.bundleId, 1, policy, SECOND_TIME);
+    // The pointers `artifact rollback` writes to the blob store (AzureBlobArtifactStore.rollback).
+    const heldAt = '2026-10-03T12:30:00.000Z';
+    writePinnedArtifactPointers(root, {
+      ...active,
+      revision: 3,
+      updatedAt: heldAt,
+      active: { bundleId: first.manifest.bundleId, promotedAt: heldAt },
+      previous: active.active,
+      rollbackHold: { supersededBundleId: second.manifest.bundleId, heldAt },
+    });
+    const rolledBack = readArtifactPointers(root);
 
     // The nightly run: refused, pointers untouched.
     expect(() => promoteArtifactBundle(root, third.manifest.bundleId, 3, policy)).toThrow(RollbackHoldError);
@@ -368,25 +369,6 @@ describe('Azure artifact contract', () => {
     expect(promoted.rollbackHold).toBeUndefined();
     expect(promoteArtifactBundle(root, fourth.manifest.bundleId, 4, policy).active?.bundleId).toBe(
       fourth.manifest.bundleId
-    );
-  });
-
-  it('clears a rollback hold explicitly, rejecting a stale revision', () => {
-    const first = createBundle(FIRST_TIME);
-    const second = createBundle(SECOND_TIME);
-    const third = createBundle('2026-10-03T12:00:00.000Z');
-    promoteArtifactBundle(root, first.manifest.bundleId, 0, policy, FIRST_TIME);
-    promoteArtifactBundle(root, second.manifest.bundleId, 1, policy, SECOND_TIME);
-    rollbackArtifactBundle(root, 2, policy);
-
-    expect(() => clearArtifactRollbackHold(root, 2)).toThrow(/expected 2, current 3/);
-    const cleared = clearArtifactRollbackHold(root, 3);
-    expect(cleared.revision).toBe(4);
-    expect(cleared.rollbackHold).toBeUndefined();
-    expect(cleared.active?.bundleId).toBe(first.manifest.bundleId);
-    expect(clearArtifactRollbackHold(root, 4).revision).toBe(4);
-    expect(promoteArtifactBundle(root, third.manifest.bundleId, 4, policy).active?.bundleId).toBe(
-      third.manifest.bundleId
     );
   });
 

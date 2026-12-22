@@ -77,7 +77,7 @@ async function main(storePath) {
   try {
     const dbPath = path.join(work, 'source.db');
     const db = modules.openDb(dbPath);
-    modules.upsertObject(db, {
+    modules.createIndexWriter(db).upsertObject({
       type: 'Class', name: 'SmokeClass', package: 'SmokePackage', model: 'SmokeModel',
       file_path: path.join(work, 'SmokeClass.xml'), raw_xml: '<AxClass><Name>SmokeClass</Name></AxClass>', file_mtime: 1,
     });

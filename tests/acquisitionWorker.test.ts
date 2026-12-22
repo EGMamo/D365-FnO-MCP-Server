@@ -20,8 +20,8 @@ import {
   META_KEYS,
   openDb,
   setMeta,
-  upsertObject,
 } from '../src/indexer/db.js';
+import { upsertObject } from './helpers/seedRows.js';
 import type {
   ArtifactCompatibilityPolicy,
   ArtifactProvenance,

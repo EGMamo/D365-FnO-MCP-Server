@@ -210,8 +210,7 @@ required, but it waits for an active Azure subscription. Until then the walkthro
     `adminRoutes.ts`, `httpTransport.ts` and `index.ts`; a `messages.ts` per area keeps wording changes to one place.
 13. **Add `npm run build:client` to CI** as its own step. The boundary and pack tests cover it today, but a
     build step makes a broken developer build fail fast and obviously.
-14. **Adopt `knip`** (or keep the script used for section 4) in `npm run check`, so unused exports cannot build up
-    again.
+14. **Adopt `knip`** in `npm run check`, so unused exports cannot build up again. Done: `npm run lint:exports`.
 15. **Run CI on Windows for Node 24 too**; the Windows-only failures in the last PR were all in tests, which
     means Windows behaviour is only as good as that one job.
 
@@ -252,17 +251,15 @@ shape, which is fine). Remove `export` from the values that no test needs: for e
 (`xpp/scanner.ts`), `declaredTypes` (`fieldAccess.ts`). `runClient` stays exported on purpose: it is the developer entry's
 importable function. A rescan after step 1 found no test that imports any of the others.
 
-### Step 3: test-only exports, decide each
+### Step 3: test-only exports, decide each — done
 
-13 exports are referenced by tests and by nothing in `src/`, not even their own file:
-
-- **Test fixtures in disguise**: `upsertObject`, `upsertFields`, `upsertProperties`, `upsertMethods`,
-  `upsertLabels` (`db.ts`). Tests seed databases with them; production uses the batched writer. Move them to
-  `tests/helpers/` so the production module stops carrying a second write path.
-- **Probably dead features**: `rollbackArtifactBundle` (`artifactPointers.ts:132`; check whether
-  `artifact rollback` uses the Azure store's own rollback and this local one is a leftover), `readKnowledgeEntry`
-  (`tools/knowledge.ts:65`), `isMiss` and `textResult` (`gateway/merge.ts`), `xrefPageQuery` (`xrefSql.ts:68`),
-  `LAYERED_TABLES` (no longer: 2.3 keeps the layered index, so check whether it should be used, not deleted). Delete each with its test unless a caller turns up.
+- **Second write path**: `upsertObject`, `upsertFields`, `upsertProperties`, `upsertMethods`, `upsertLabels` left
+  `db.ts`. Tests seed through `tests/helpers/seedRows.ts`, which uses the index run's own batched writer.
+- **Leftovers, deleted**: the local `rollbackArtifactBundle` and `clearArtifactRollbackHold` (`artifact rollback` and
+  `artifact clear-rollback` use the Azure store's own), the synchronous bundle activation, `readKnowledgeEntry`,
+  `isMiss`, `textResult` and `containsPrivatePayload` (`gateway/merge.ts`), `jsonResult` (`tools/result.ts`),
+  `xrefPageQuery`, `parseAxTableRelations`, and re-exports nobody imported.
+- **Kept for tests**, tagged `@internal`: `LAYERED_TABLES`, `cachedStatementCount`, `resetRuntimeTuning`.
 
 ### Step 4: act on the section 2 decisions (behaviour changes)
 
@@ -281,4 +278,4 @@ importable function. A rescan after step 1 found no test that imports any of the
    tests.
 2. Step 3 in a second PR.
 3. Step 4 lands as one PR per decision, each with its README rewrite.
-4. Add the unused-export check to CI last, so it guards the cleaned state.
+4. The unused-export check (`npm run lint:exports`, part of `npm run check`) is in: it fails on an export only tests use.
