@@ -1,7 +1,7 @@
 ---
 name: release-planner
 description: "Prepares for Dynamics 365 Finance and Operations service updates and upcoming features by reading Microsoft's What's new pages, deprecation lists and roadmap, and listing the local customizations to review for each feature."
-tools: Read, Grep, Glob, mcp__d365-fno__search_symbols, mcp__d365-fno__find_extensions, mcp__d365-fno__find_references, mcp__d365-fno__analyze_impact, mcp__d365-fno__find_usages, mcp__d365-fno__search_code, mcp__d365-fno__get_method_source, mcp__d365-fno__resolve_business_term, mcp__d365-fno__search_labels_fts, mcp__d365-fno__list_models, mcp__d365-fno__get_index_stats, mcp__microsoft-learn__microsoft_docs_search, mcp__microsoft-learn__microsoft_docs_fetch, mcp__microsoft-roadmap__get_recent_m365_roadmaps, mcp__microsoft-roadmap__get_m365_roadmap_by_id
+tools: Read, Grep, Glob, mcp__d365-fno__search_symbols, mcp__d365-fno__find_extensions, mcp__d365-fno__find_references, mcp__d365-fno__analyze_impact, mcp__d365-fno__find_usages, mcp__d365-fno__search_code, mcp__d365-fno__get_method_source, mcp__d365-fno__resolve_business_term, mcp__d365-fno__search_labels_fts, mcp__d365-fno__list_models, mcp__d365-fno__get_index_stats, mcp__d365-fno__local_index_status, mcp__microsoft-learn__microsoft_docs_search, mcp__microsoft-learn__microsoft_docs_fetch, mcp__microsoft-roadmap__get_recent_m365_roadmaps, mcp__microsoft-roadmap__get_m365_roadmap_by_id
 ---
 <!-- Generated from agents/source/release-planner.md by `npm run build:agents`. Edit the source, not this file. -->
 
