@@ -295,14 +295,38 @@ function chainOf(db: Database, name: string, type: string): Pick<Owner, 'chain' 
     if (!header) break;
     chain.push(header.id);
     names.push(header.name);
-    const rows = dbUtils
-      .prepareCached(db, `SELECT o.id FROM ax_xref x JOIN ax_objects o ON o.type = 'Class' AND o.name = x.from_name
-         WHERE x.xref_kind = 'extension_of' AND x.to_name = ? COLLATE NOCASE AND x.to_type IN (?, ?)`)
-      .all(header.name, type, cocTargetType(type)) as { id: number | bigint }[];
-    extensions.push(...rows.map((row) => row.id));
+    extensions.push(...cocClassIds(db, header.name, type));
     current = extendsOf(db, header.id) ?? undefined;
   }
   return { chain, names, extensions };
+}
+
+// The lookups below read one table per statement and join here: over the gateway's layered index every table is a
+// UNION ALL view, and SQLite cannot push a join key into one, so a joined statement reads both tables whole.
+
+/** Ids of the Chain of Command classes that extend the element `name` of `type`. */
+function cocClassIds(db: Database, name: string, type: string): (number | bigint)[] {
+  const targets = dbUtils
+    .prepareCached(db, `SELECT DISTINCT from_name FROM ax_xref WHERE xref_kind = 'extension_of' AND to_name = ? COLLATE NOCASE AND to_type IN (?, ?)`)
+    .all(name, type, cocTargetType(type)) as { from_name: string }[];
+  const select = dbUtils.prepareCached(db, `SELECT id FROM ax_objects WHERE type = 'Class' AND name = ?`);
+  return targets.flatMap((row) => (select.all(row.from_name) as { id: number | bigint }[]).map((o) => o.id));
+}
+
+/** Ids of the extension elements of `name` (`Name.Suffix`) of one type, e.g. TableExtension. */
+function extensionIds(db: Database, name: string, extensionType: string): (number | bigint)[] {
+  // '/' is the character after '.', so the range holds exactly the names that start with `Name.`, in any casing. The
+  // unary + keeps SQLite on the name index: there are thousands of extensions of a type and a few of one element.
+  const rows = dbUtils
+    .prepareCached(db, `SELECT id FROM ax_objects WHERE name >= ? COLLATE NOCASE AND name < ? COLLATE NOCASE AND +type = ?`)
+    .all(`${name}.`, `${name}/`, extensionType) as { id: number | bigint }[];
+  return rows.map((row) => row.id);
+}
+
+/** Distinct member names of the given objects. */
+function memberNames(db: Database, table: 'ax_fields' | 'ax_enum_values', ids: readonly (number | bigint)[]): string[] {
+  const select = dbUtils.prepareCached(db, `SELECT name FROM ${table} WHERE object_id = ?`);
+  return [...new Set(ids.flatMap((id) => (select.all(id) as { name: string }[]).map((row) => row.name)))];
 }
 
 /** How a CoC class names its target: `tableStr` for every table-like element, so those are recorded as Table. */
@@ -378,46 +402,30 @@ const methodNames = (db: Database, owner: Owner): string[] => methodRows(db, own
 const fieldNames = (db: Database, owner: Owner): string[] => (owner.fields ??= loadFieldNames(db, owner));
 
 function loadFieldNames(db: Database, owner: Owner): string[] {
-  const select = dbUtils.prepareCached(db, `SELECT name FROM ax_fields WHERE object_id = ?`);
-  const own = owner.chain.flatMap((id) => (select.all(id) as { name: string }[]).map((row) => row.name));
   const extensionType = owner.type === 'Table' ? 'TableExtension' : owner.type === 'DataEntity' ? 'DataEntityExtension' : null;
-  if (!extensionType) return own;
   // Extensions (`Owner.Suffix`) of the element and of every base table it inherits from.
-  const selectAdded = dbUtils.prepareCached(db, `SELECT DISTINCT f.name FROM ax_fields f JOIN ax_objects o ON o.id = f.object_id
-       WHERE o.type = ? AND lower(o.name) LIKE ? ESCAPE '\\'`);
-  const added = owner.names.flatMap((name) => {
-    const escaped = name.replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase();
-    return (selectAdded.all(extensionType, `${escaped}.%`) as { name: string }[]).map((row) => row.name);
-  });
-  return [...own, ...added];
+  const added = extensionType ? owner.names.flatMap((name) => extensionIds(db, name, extensionType)) : [];
+  return memberNames(db, 'ax_fields', [...owner.chain, ...added]);
 }
 
 /** Values of the enum and of its indexed extensions (`Enum.Suffix`). */
 function enumValueNames(db: Database, enumName: string): string[] {
-  const escaped = enumName.replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase();
-  const rows = dbUtils
-    .prepareCached(db, `SELECT v.name FROM ax_enum_values v JOIN ax_objects o ON o.id = v.object_id
-       WHERE (o.type = 'Enum' AND o.name = ? COLLATE NOCASE) OR (o.type = 'EnumExtension' AND lower(o.name) LIKE ? ESCAPE '\\')`)
-    .all(enumName, `${escaped}.%`) as { name: string }[];
-  return rows.map((row) => row.name);
+  const enums = dbUtils.prepareCached(db, `SELECT id FROM ax_objects WHERE type = 'Enum' AND name = ? COLLATE NOCASE`).all(enumName) as {
+    id: number | bigint;
+  }[];
+  return memberNames(db, 'ax_enum_values', [...enums.map((row) => row.id), ...extensionIds(db, enumName, 'EnumExtension')]);
 }
 
 /** Members that extensions in this index add to `owner` without the owner itself being indexed: fields of table and
  * entity extensions (`Owner.Suffix`), methods of Chain of Command classes. */
 function extensionMemberNames(db: Database, owner: string, kind: NameRef['kind'], types: readonly string[]): string[] {
   if (kind === 'field') {
-    const escaped = owner.replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase();
-    const rows = dbUtils
-      .prepareCached(db, `SELECT DISTINCT f.name FROM ax_fields f JOIN ax_objects o ON o.id = f.object_id
-         WHERE o.type IN ('TableExtension', 'DataEntityExtension') AND lower(o.name) LIKE ? ESCAPE '\\'`)
-      .all(`${escaped}.%`) as { name: string }[];
-    return rows.map((row) => row.name);
+    return memberNames(db, 'ax_fields', ['TableExtension', 'DataEntityExtension'].flatMap((type) => extensionIds(db, owner, type)));
   }
   if (kind !== 'method' && kind !== 'staticMethod') return [];
-  const select = dbUtils.prepareCached(db, `SELECT DISTINCT m.name FROM ax_xref x JOIN ax_objects o ON o.type = 'Class' AND o.name = x.from_name
-       JOIN ax_methods m ON m.object_id = o.id
-       WHERE x.xref_kind = 'extension_of' AND x.to_name = ? COLLATE NOCASE AND x.to_type IN (?, ?) AND lower(coalesce(m.access_modifier, '')) <> 'private'
-         AND (? = 0 OR m.is_static = 1)`);
+  const select = dbUtils.prepareCached(db, `SELECT name FROM ax_methods
+       WHERE object_id = ? AND lower(coalesce(access_modifier, '')) <> 'private' AND (? = 0 OR is_static = 1)`);
   const isStatic = kind === 'staticMethod' ? 1 : 0;
-  return types.flatMap((type) => (select.all(owner, type, cocTargetType(type), isStatic) as { name: string }[]).map((row) => row.name));
+  const ids = new Set(types.flatMap((type) => cocClassIds(db, owner, type)));
+  return [...new Set([...ids].flatMap((id) => (select.all(id, isStatic) as { name: string }[]).map((row) => row.name)))];
 }

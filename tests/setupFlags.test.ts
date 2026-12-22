@@ -17,6 +17,7 @@ describe('parseSetupFlags', () => {
       'non-interactive': true,
       mode: 'hosted',
       'index-path': './idx.db',
+      'standard-index': '/s.db',
       'hosted-url': HOSTED_URL,
       'hosted-api-key': 'hk',
       'hosted-api-key-file': '/k',
@@ -29,6 +30,7 @@ describe('parseSetupFlags', () => {
         nonInteractive: true,
         mode: 'hosted',
         indexPath: './idx.db',
+        standardIndex: '/s.db',
         hostedUrl: HOSTED_URL,
         hostedApiKey: 'hk',
         hostedApiKeyFile: '/k',
@@ -46,6 +48,7 @@ describe('parseSetupFlags', () => {
         nonInteractive: false,
         mode: undefined,
         indexPath: undefined,
+        standardIndex: undefined,
         hostedUrl: undefined,
         hostedApiKey: undefined,
         hostedApiKeyFile: undefined,
@@ -140,6 +143,20 @@ describe('setupCommand --non-interactive', () => {
       fs.mkdirSync(path.join(cwd, 'afolder'));
       expect(await run({ mode: 'local', customDir, indexPath: './afolder' })).toBe(1);
       expect(errored.join('\n')).toContain('--index-path:');
+    });
+
+    it('writes the standard index file, and refuses one that is missing or is the local index', async () => {
+      const customDir = stageMetadata(path.join(root, 'Metadata'));
+      const file = path.join(cwd, 'standard.db');
+      expect(await run({ mode: 'local', customDir, standardIndex: './standard.db' })).toBe(1);
+      expect(errored.join('\n')).toContain('--standard-index: There is no file at');
+      fs.writeFileSync(file, '');
+      expect(await run({ mode: 'local', customDir, standardIndex: './standard.db', indexPath: './standard.db' })).toBe(1);
+      expect(errored.join('\n')).toContain('are the same file');
+      expect(hasEnv()).toBe(false);
+      expect(await run({ mode: 'local', customDir, standardIndex: './standard.db' })).toBe(0);
+      expect(parse(envText()).D365_GATEWAY_STANDARD_INDEX_DB_PATH).toBe(file);
+      expect(envText()).toContain('custom models over a standard index file');
     });
 
     it('requires --custom-dir', async () => {

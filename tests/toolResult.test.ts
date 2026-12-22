@@ -10,7 +10,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { KnowledgeFilter } from '../src/knowledge/filter.js';
 import { resetRuntimeTuning } from '../src/runtimeTuning.js';
-import { enforceResultBudget, jsonResult, jsonText, registerWithResultBudget, takeJsonPayload } from '../src/tools/result.js';
+import { enforceResultBudget, jsonText, registerWithResultBudget, takeJsonPayload } from '../src/tools/result.js';
+
+/** A tool result as the tools build it. */
+const jsonResult = (value: unknown) => ({ content: [{ type: 'text' as const, text: jsonText(value) }] });
 
 const texts = (result: CallToolResult) => result.content.map((item) => (item.type === 'text' ? item.text : ''));
 const size = (result: CallToolResult) => texts(result).reduce((sum, text) => sum + Buffer.byteLength(text), 0);

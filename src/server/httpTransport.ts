@@ -1,7 +1,7 @@
 import { createMcpHandler, isLegacyRequest, type AuthInfo, type McpHttpHandler, type McpServer, type Server as McpLowLevelServer } from '@modelcontextprotocol/server';
 import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '@modelcontextprotocol/node';
 import express, { type Express, type NextFunction, type Request, type Response, type Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { createServer, type Server } from 'http';
 import { logger } from '../utils/logger.js';
