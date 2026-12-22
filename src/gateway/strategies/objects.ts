@@ -389,7 +389,11 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   };
   const [hosted, local] = await Promise.all([askHosted('find_in_client', raw, ctx), askLocal(query)]);
   const parsed = hosted.kind === 'answer' ? inClientSchema.safeParse(hosted.payload) : null;
-  if (!parsed?.success) return withoutMerge(hosted, 'find_in_client', args, ctx);
+  if (!parsed?.success) {
+    // A failed hosted tool must not hide what the custom index knows.
+    if (hosted.kind === 'miss' && local?.matchedBy) return withWarnings(await ctx.local.call('find_in_client', args), legWarnings(hosted));
+    return withoutMerge(hosted, 'find_in_client', args, ctx);
+  }
   const answer = parsed.data;
 
   const keyOfMatch = (match: InClientMatch): string => `${match.type}|${match.name}`.toLowerCase();
@@ -418,7 +422,9 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   };
   // An object the custom index holds is answered from it; hosted text matches do not belong next to a name match.
   const sameKind = !local?.matchedBy || !answer.matchedBy || local.matchedBy === answer.matchedBy;
-  if (sameKind || answer.matchedBy === 'name') {
+  const hostedKept = sameKind || answer.matchedBy === 'name';
+  const localKept = local !== null && (sameKind || local.matchedBy === 'name');
+  if (hostedKept) {
     add(answer.matches, 'hosted');
     matchCount += answer.matchCount;
   }
@@ -427,22 +433,24 @@ const inClient: MergeFn = async (args, ctx, raw) => {
     const custom = await askLocal(match.name);
     if (custom?.matchedBy === 'name') add(custom.matches.filter((row) => keyOfMatch(row) === keyOfMatch(match) && row.pathCount > 0), 'local');
   }
-  if (local && (sameKind || local.matchedBy === 'name')) {
+  if (localKept) {
     add(local.matches, 'local');
     matchCount += local.matchCount - local.matches.filter((match) => hostedKeys.has(keyOfMatch(match))).length;
   }
 
   const rows = [...merged.values()].sort((a, b) => Number(a.pathCount === 0) - Number(b.pathCount === 0));
   const matches = limitKeepingLocal(rows, maxResults).map((match) => ({ ...match, paths: limitKeepingLocal(match.paths, maxResults) }));
-  const notes = [...new Set([...answer.notes, ...(local?.matchedBy ? local.notes : [])])];
+  // A side that found nothing says so in its notes; the other side's matches make that untrue.
+  const notes = [
+    ...new Set([...(hostedKept && (answer.matchedBy || rows.length === 0) ? answer.notes : []), ...(localKept && local.matchedBy ? local.notes : [])]),
+  ];
   return jsonResult(
     {
       ...answer,
-      matchedBy: answer.matchedBy ?? local?.matchedBy ?? null,
+      matchedBy: (hostedKept ? answer.matchedBy : null) ?? local?.matchedBy ?? null,
       matches,
       matchCount,
-      // A side that found nothing says so in its notes; the other side's matches make that untrue.
-      notes: rows.length > 0 && !answer.matchedBy ? (local?.notes ?? []) : notes,
+      notes,
     },
     hosted.kind === 'answer' ? hosted.extras : [],
     legWarnings(hosted)
