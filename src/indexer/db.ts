@@ -387,7 +387,7 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_form_layout_field ON ax_form_layout(data_field COLLATE NOCASE) WHERE data_field <> '';
     CREATE INDEX IF NOT EXISTS idx_ax_form_layout_menu_item ON ax_form_layout(menu_item_name COLLATE NOCASE) WHERE menu_item_name <> '';
     CREATE INDEX IF NOT EXISTS idx_ax_form_layout_group ON ax_form_layout(data_group COLLATE NOCASE) WHERE data_group <> '';
-    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_caption ON ax_form_layout(caption_id) WHERE caption_id <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_caption ON ax_form_layout(caption_id COLLATE NOCASE) WHERE caption_id <> '';
     CREATE INDEX IF NOT EXISTS idx_ax_caption_sources_object_id ON ax_caption_sources(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_caption_sources_value ON ax_caption_sources(value COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_from ON ax_xref(from_type, from_name);
@@ -400,6 +400,9 @@ export function openDb(dbPath: string): Database {
     -- Label lookups by reference for resolve_business_term; partial, so they skip unlabelled rows.
     CREATE INDEX IF NOT EXISTS idx_ax_fields_label_id ON ax_fields(label_id) WHERE label_id <> '';
     CREATE INDEX IF NOT EXISTS idx_ax_properties_label ON ax_properties(value) WHERE key = 'label';
+    -- The few labels that are plain text instead of a reference, found in any casing (find_in_client).
+    CREATE INDEX IF NOT EXISTS idx_ax_fields_label_text ON ax_fields(label_id COLLATE NOCASE) WHERE substr(label_id, 1, 1) <> '@';
+    CREATE INDEX IF NOT EXISTS idx_ax_properties_label_text ON ax_properties(value COLLATE NOCASE) WHERE key = 'label' AND substr(value, 1, 1) <> '@';
     CREATE INDEX IF NOT EXISTS idx_ax_relations_object_id ON ax_relations(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_owner ON ax_relations(kind, owner COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_related ON ax_relations(kind, related COLLATE NOCASE);
