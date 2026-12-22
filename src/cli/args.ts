@@ -61,7 +61,8 @@ export function flagString(flags: Record<string, string | boolean>, name: string
 export const HELP_TEXT = `d365-fno-mcp-server <command> [options]
 
 Commands:
-  serve                     Start the MCP server (default command)
+  serve                     Start the MCP server (default command) from a bundle store: Azure Blob or a mounted folder
+                            (D365_ARTIFACT_STORE_PATH, D365_ARTIFACT_SOURCE)
   connect                   Serve MCP on stdin/stdout and forward to the running gateway, for clients that start
                             a command instead of calling a URL (the Copilot agent plugin uses it). Finds the
                             gateway and its token itself; set D365_GATEWAY_URL and D365_GATEWAY_TOKEN to override
@@ -110,10 +111,6 @@ Commands:
       --allow-source-locks   Allow serializable source reads if snapshot isolation is disabled
       --store-raw            Retain raw SQL rows (larger database; off by default)
       --request-timeout-ms <ms> Timeout of each SQL request, 1000 to 3600000 (default 900000)
-  index-bp <file...>         Import compiler best-practice logs (Dynamics.AX.<Model>.xppbp.xml) for get_bp_findings
-      --model <name>         Model name (default: taken from the file name)
-      --allow-empty          Replace the previous import even if the logs contain no diagnostics
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-release-plans        Store Microsoft release plans for the release plan tools (network; opt-in)
       --from-json <file>     Import a saved releaseplans.microsoft.com feed instead of downloading
       --url <url>            Feed URL (default https://releaseplans.microsoft.com/en-US/allreleaseplans/)
@@ -123,24 +120,8 @@ Commands:
   index-odata-metadata       Import a saved OData $metadata file to cross-check get_entity_relationships (offline)
       --file <path>          The saved response of GET https://<environment>/data/$metadata
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
-  index-docs                 Store a documentation site for search_docs and get_doc_page (network unless --from-dir)
-      --url <url>            Start page to crawl (same site, HTML pages, robots.txt respected)
-      --scope <prefix>       Only crawl URLs starting with this (default: the start page's folder)
-      --sitemap <url>        Also queue the pages listed in this sitemap.xml
-      --max-pages <n>        Stop after this many requests (default 2000)
-      --delay-ms <n>         Pause between requests (default 500)
-      --from-dir <folder>    Import local .md/.html files instead of crawling
-      --base-url <url>       With --from-dir: site URL the folder's files map to
-      --include <a,b>        Only store these folders (relative to --from-dir or --scope), e.g. dev-tools,sysadmin
-      --source <label>       Label for this import; re-importing a label replaces it (default: site host or folder name)
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   doctor                    Validate environment and report issues (exit 1 on failure)
                             Also checks the gateway settings and the hosted server when D365_HOSTED_MCP_URL is set
-  index-status              Report whether the local index is current for the packages folder
-      --packages-dir <dir>  PackagesLocalDirectory to check (default D365_PACKAGES_DIR)
-      --db-path <path>      Local SQLite index (default D365_INDEX_DB_PATH or ./d365_index.db)
-      --list <n>            Changed files to list (default 20)
-      --json                Print one JSON object on stdout
   digest --file <path>      Validate a draft knowledge base article and add it if it passes
       --slug <slug>          Filename slug override (kebab-case, no number prefix)
       --dry-run              Validate only, do not write the file

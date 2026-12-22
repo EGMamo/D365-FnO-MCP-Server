@@ -52,7 +52,7 @@ describe('shipped skills', () => {
   const skills = listSkills(root);
 
   it('ships the skills', () => {
-    expect(skills).toEqual(expect.arrayContaining(['d365-code-lookup', 'd365-trace-analysis', 'd365-xpp-code']));
+    expect(skills).toEqual(expect.arrayContaining(['d365-bp-findings', 'd365-code-lookup', 'd365-trace-analysis', 'd365-xpp-code']));
   });
 
   it.each(skills)('%s follows the Agent Skills format and names only real tools', (name) => {
@@ -163,7 +163,7 @@ describe('guidanceCommand', () => {
     expect(skill.startsWith('---\nname: d365-xpp-code\n')).toBe(true);
     expect(skill).toContain(FILE_MARKER);
     // A skill's scripts come along, marked in a way PowerShell still parses.
-    const script = fs.readFileSync(path.join(repo, '.github/skills/d365-trace-analysis/scripts/Read-Trace.ps1'), 'utf8');
+    const script = fs.readFileSync(path.join(repo, '.github/skills/d365-bp-findings/scripts/Read-BpFindings.ps1'), 'utf8');
     expect(script.startsWith(`# ${FILE_MARKER}`)).toBe(true);
     expect(script).toContain('\n<#\n.SYNOPSIS');
     expect(fs.existsSync(path.join(repo, 'CLAUDE.md'))).toBe(false);

@@ -840,7 +840,7 @@ describe('gateway with private prefixes', () => {
     expect(warningsOf(search)).toEqual([expect.stringContaining('hosted lookup skipped')]);
 
     // A tool only the hosted server can answer is refused outright.
-    const refused = await call('get_bp_findings', { element: 'ContosoLoyaltyCard' });
+    const refused = await call('check_entity_odata_readiness', { entityName: 'ContosoLoyaltyCard' });
     expect(refused.isError).toBe(true);
     expect(textsOf(refused)[0]).toContain('private prefix');
 
@@ -891,8 +891,8 @@ describe('gateway with a standard index', () => {
     expect(textsOf(entity).join('')).toContain('CardNum');
 
     // A name with a private prefix is no reason to refuse: nothing would leave the machine anyway.
-    const findings = await call('get_bp_findings', { element: 'ContosoLoyaltyCard' });
-    expect(findings.isError).toBeFalsy();
+    const generated = await call('generate_xpp_class', { className: 'ContosoLoyaltyAudit', extends: 'ContosoLoyaltyService' });
+    expect(generated.isError).toBeFalsy();
 
     expect(hosted.toolCalls(mark)).toEqual([]);
   }, TEST_TIMEOUT_MS);
@@ -1130,7 +1130,7 @@ describe('gateway started while the hosted server is down', () => {
     expect(names).toEqual(expect.arrayContaining(['local_index_status', 'search_symbols', 'get_table_schema', 'get_method_source']));
     // Tools only the hosted server can answer are not offered.
     expect(names).not.toContain('get_index_stats');
-    expect(names).not.toContain('get_bp_findings');
+    expect(names).not.toContain('check_entity_odata_readiness');
     expect(listed.find((tool) => tool.name === 'search_symbols')?.description).toMatch(/^\[hosted unavailable\] /);
     expect(client.getInstructions()).toContain('were not available');
 

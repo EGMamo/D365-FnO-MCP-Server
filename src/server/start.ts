@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import fsSync from 'fs';
 import path from 'path';
 import { config, VERSION } from '../config.js';
-import { openDb, openDbReadOnly, getMeta, INDEX_SCHEMA_VERSION, META_KEYS, type Database } from '../indexer/db.js';
+import { openDbReadOnly, getMeta, INDEX_SCHEMA_VERSION, META_KEYS, type Database } from '../indexer/db.js';
 import { buildSessionInstructions } from '../indexer/appVersion.js';
 import { TOOL_FIRST_GUIDANCE } from './toolGuidance.js';
 import { readIndexApplicationVersion } from '../indexer/buildIndex.js';
@@ -18,7 +18,6 @@ import { createSharedRegistrations } from './sharedRegistrations.js';
 import { createKeyAdminRouter } from './adminRoutes.js';
 import { openKeyRegistry } from './keyRegistryOpen.js';
 import { createStatusProvider, describeArtifact, type ArtifactDescription } from './serverStatus.js';
-import { printServeClientEntry } from '../utils/clientEntry.js';
 import { logger } from '../utils/logger.js';
 import { loadShippedSkills } from '../skills/servedSkills.js';
 import { registerMetadataTools } from '../tools/metadata.js';
@@ -29,7 +28,6 @@ import { findQueryPatternsDir, loadQueryPatterns } from '../knowledge/queryPatte
 import { registerSecurityTools } from '../tools/security.js';
 import { registerEntityTools } from '../tools/entities.js';
 import { registerReleasePlanTools } from '../tools/releasePlans.js';
-import { registerDocsTools } from '../tools/docs.js';
 import { registerTelemetryTools } from '../tools/telemetry.js';
 import { registerCodeQualityTools } from '../tools/codeQuality.js';
 import { registerGeneratorTools } from '../tools/generators.js';
@@ -58,66 +56,30 @@ export async function startServer(): Promise<void> {
     transport: 'http',
   });
 
-  if (config.indexDbPath !== ':memory:') {
-    fsSync.mkdirSync(path.dirname(path.resolve(config.indexDbPath)), { recursive: true });
-  }
-  const hosted = config.artifactStorePath.length > 0;
-  let sourceFilesAvailable = false;
-  try {
-    sourceFilesAvailable =
-      !hosted &&
-      config.packagesDir.trim().length > 0 &&
-      fsSync.statSync(config.packagesDir).isDirectory();
-  } catch {
-    sourceFilesAvailable = false;
-  }
-  setSourceFileReads(sourceFilesAvailable, config.packagesDir);
+  fsSync.mkdirSync(path.dirname(path.resolve(config.indexDbPath)), { recursive: true });
+  // Source files live where the bundle was built, never here.
+  setSourceFileReads(false);
 
-  /** The served index. Hosted mode opens it only after the artifact bundle is activated. */
+  /** The served index: the active bundle's database, opened read-only once the bundle is validated and activated. */
   let db: Database | null = null;
   const openIndex = () => {
-    let opened: Database;
-    let readOnly = false;
-    if (hosted) {
-      opened = openDbReadOnly(config.indexDbPath);
-      readOnly = true;
-      // A representative read proves the activated snapshot is queryable before readiness.
-      opened.prepare('SELECT name FROM ax_objects LIMIT 1').get();
-    } else if (config.indexDbPath === ':memory:' || config.enableWriteTools) {
-      // An in-memory index needs creating; a legacy local setup with write tools may still build here.
-      opened = openDb(config.indexDbPath);
-    } else if (!fsSync.existsSync(config.indexDbPath)) {
-      // Local serve has always been able to start before an index exists (the entry is printed and
-      // the client connects to an empty index). Keep that, but say so — an empty index serves no
-      // objects, and the warning names the build path.
-      opened = openDb(config.indexDbPath);
-      logger.warn('The index database did not exist and was created empty; no objects are served until one is built', {
-        path: config.indexDbPath,
-        hint: 'The gateway indexes custom models; the hosted worker builds the standard index',
-      });
-    } else {
-      // The serving process never writes an existing index (the indexer and the gateway do), so it is
-      // opened read-only; a deployment that mounts the file read-only keeps working.
-      opened = openDbReadOnly(config.indexDbPath);
-      readOnly = true;
-    }
+    const opened = openDbReadOnly(config.indexDbPath);
+    // A representative read proves the activated snapshot is queryable before readiness.
+    opened.prepare('SELECT name FROM ax_objects LIMIT 1').get();
     db = opened;
-    logger.info('Opened SQLite DB', { path: config.indexDbPath, readOnly });
+    logger.info('Opened SQLite DB', { path: config.indexDbPath, readOnly: true });
   };
   const requireDb = (): Database => {
     if (!db) throw new Error('The index is not open yet.');
     return db;
   };
-  if (!hosted) openIndex();
 
-  /** The bundle a hosted server was activated from at startup; set before the index opens, so before readiness. */
+  /** The bundle this server was activated from at startup; set before the index opens, so before readiness. */
   let servedArtifact: ArtifactDescription | null = null;
 
   /**
-   * Application version the served index describes. A locally built index on a
-   * path that does not name the version (classic AOS layouts) falls back to the
-   * configured version, which describes this host's own SDK. The same function
-   * feeds `/status` and `get_index_stats`, so the three cannot disagree.
+   * Application version the served index describes. The same function feeds `/status` and `get_index_stats`,
+   * so the three cannot disagree.
    */
   function resolveIndexAppVersion(): string | null {
     return readIndexApplicationVersion(requireDb(), config.appVersion).version;
@@ -176,7 +138,7 @@ export async function startServer(): Promise<void> {
     registerWithToolProfile(server, config.toolProfile, () => registerWithResultBudget(server, () => {
       registerWithKnowledgeFilter(server, knowledgeFilter.current, () => sharedIndexTools(server, (server) => {
         registerMetadataTools(server, db, {
-          sourceFilesAvailable,
+          sourceFilesAvailable: false,
           configuredApplicationVersion: config.appVersion,
           artifact: servedArtifact,
         });
@@ -186,11 +148,10 @@ export async function startServer(): Promise<void> {
         registerTelemetryTools(server, db);
         registerCodeQualityTools(server, db);
         registerReleasePlanTools(server, db);
-        registerDocsTools(server, db);
         // Generated files learn where they belong when a custom metadata folder is configured;
-        // a hosted server (artifact mode) never adds paths of its own machine.
+        // a server that pulls its bundle from Azure never adds paths of its own machine.
         registerWithFileTargets(server, {
-          customMetadataDir: config.artifactStorePath ? '' : config.customMetadataDir || config.projectDir,
+          customMetadataDir: config.artifactSource === 'azure-blob' ? '' : config.customMetadataDir || config.projectDir,
           targetModel: config.targetModel,
           targetPackage: config.targetPackage,
           writableModels: config.writableModels,
@@ -313,53 +274,33 @@ export async function startServer(): Promise<void> {
     }),
   });
 
-  try {
-    await http.listening;
-  } catch (error) {
-    if (!hosted) requireDb().close();
-    throw error;
-  }
+  await http.listening;
 
-  if (!hosted) {
-    // Stdout, not the logger: the structured log lines on stderr are one JSON object each, and the entry is for a person.
-    // Printed only now, so a port that was taken never gets an entry; hosted mode listens unready and prints none.
-    const address = http.server.address();
-    const bound = address !== null && typeof address === 'object' ? address : null;
-    printServeClientEntry({
-      host: config.host,
-      port: bound?.port ?? config.port,
-      boundAddress: bound?.address,
-      apiKeyNames: config.apiKeys.map((entry) => entry.name),
-    });
-  }
-
-  if (hosted) {
-    // Listen first so the platform sees a live but unready replica while the
-    // bundle is materialized and validated. An empty store may be populated later.
-    const activateWhenAvailable = async () => {
-      for (;;) {
-        try {
-          await activateArtifactIndex();
-          openIndex();
-          logger.info('MCP server ready', { indexDbPath: config.indexDbPath });
-          return;
-        } catch (error) {
-          if (!(error instanceof NoActiveArtifactBundleError)) throw error;
-          logger.warn('No active validated artifact bundle; retrying startup', {
-            retryAfterMs: ARTIFACT_STARTUP_RETRY_MS,
-          });
-          await new Promise((resolve) => setTimeout(resolve, ARTIFACT_STARTUP_RETRY_MS));
-        }
-      }
-    };
-    void activateWhenAvailable()
-      .catch((error: unknown) => {
-        logger.fatal('Artifact startup failed; refusing to serve', {
-          error: error instanceof Error ? error.message : String(error),
+  // Listen first so the platform sees a live but unready replica while the
+  // bundle is materialized and validated. An empty store may be populated later.
+  const activateWhenAvailable = async () => {
+    for (;;) {
+      try {
+        await activateArtifactIndex();
+        openIndex();
+        logger.info('MCP server ready', { indexDbPath: config.indexDbPath });
+        return;
+      } catch (error) {
+        if (!(error instanceof NoActiveArtifactBundleError)) throw error;
+        logger.warn('No active validated artifact bundle; retrying startup', {
+          retryAfterMs: ARTIFACT_STARTUP_RETRY_MS,
         });
-        process.exit(1);
+        await new Promise((resolve) => setTimeout(resolve, ARTIFACT_STARTUP_RETRY_MS));
+      }
+    }
+  };
+  void activateWhenAvailable()
+    .catch((error: unknown) => {
+      logger.fatal('Artifact startup failed; refusing to serve', {
+        error: error instanceof Error ? error.message : String(error),
       });
-  }
+      process.exit(1);
+    });
 
   /** Best-effort close on an abnormal exit path; the process exits regardless. */
   const closeDbQuietly = () => {
