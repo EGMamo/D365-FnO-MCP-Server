@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { openDb, upsertObject, type Database, type XrefInput } from '../src/indexer/db.js';
+import { openDb, type Database, type XrefInput } from '../src/indexer/db.js';
+import { upsertObject } from './helpers/seedRows.js';
 import { analyzeImpact } from '../src/tools/impact.js';
 import { collectMetadataTools } from './helpers/toolHarness.js';
 
