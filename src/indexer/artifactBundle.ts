@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { activateIndexFile, activateIndexFileAsync } from './indexActivation.js';
+import { activateIndexFileAsync } from './indexActivation.js';
 import { snapshotIndex } from './indexSnapshot.js';
 import {
   ARTIFACT_CONTRACT_NAME,
@@ -465,14 +465,6 @@ export async function validateArtifactBundleAsync(
   return { directory: files.directory, manifest, validationReport: files.validationReport };
 }
 
-export function stageAndActivateArtifactBundle(
-  directory: string,
-  targetDatabase: string,
-  policy: ArtifactCompatibilityPolicy
-): ValidatedArtifactBundle {
-  return activateValidatedArtifactBundle(validateArtifactBundle(directory, policy), targetDatabase);
-}
-
 export interface ActivateArtifactBundleOptions {
   /**
    * Hard-link the bundle's database into place instead of copying it, so the
@@ -544,15 +536,6 @@ function acquireActivationLock(target: string): () => void {
   };
 }
 
-function withActivationLock<T>(target: string, action: () => T): T {
-  const release = acquireActivationLock(target);
-  try {
-    return action();
-  } finally {
-    release();
-  }
-}
-
 async function withActivationLockAsync<T>(target: string, action: () => Promise<T>): Promise<T> {
   const release = acquireActivationLock(target);
   try {
@@ -567,46 +550,9 @@ function activationCandidate(target: string): string {
 }
 
 /**
- * Places an already validated bundle's database next to `targetDatabase`,
- * by hard link when `options.link` allows it or else by a re-verified copy,
- * and atomically activates it.
- */
-export function activateValidatedArtifactBundle(
-  validated: ValidatedArtifactBundle,
-  targetDatabase: string,
-  options: ActivateArtifactBundleOptions = {}
-): ValidatedArtifactBundle {
-  const target = path.resolve(targetDatabase);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const source = path.join(validated.directory, ARTIFACT_DATABASE_FILE);
-  const candidate = activationCandidate(target);
-  withActivationLock(target, () => {
-    try {
-      if (options.link && tryHardLink(source, candidate)) {
-        // A link shares the bytes validation just hashed, so the multi-GB re-hash is skipped;
-        // the size check is a cheap guard against the bundle file being rewritten since.
-        if (fs.statSync(candidate).size !== validated.manifest.index.bytes) {
-          throw new Error('Artifact database size changed after validation.');
-        }
-      } else {
-        options.beforeCopy?.();
-        fs.copyFileSync(source, candidate, fs.constants.COPYFILE_EXCL);
-        if (sha256File(candidate) !== validated.manifest.index.sha256) {
-          throw new Error('Staged artifact database SHA-256 changed during local copy.');
-        }
-      }
-      activateIndexFile(candidate, target);
-    } finally {
-      // Also covers rename() leaving the candidate in place when it is already a link to the target.
-      fs.rmSync(candidate, { force: true });
-    }
-  });
-  return validated;
-}
-
-/**
- * `activateValidatedArtifactBundle` for a serving process: the fallback copy, its re-hash and the
- * fsync before the rename all run off the event loop, so a replica stays live while it activates.
+ * Places an already validated bundle's database next to `targetDatabase`, by hard link when `options.link` allows it
+ * or else by a re-verified copy, and atomically activates it. The copy, its re-hash and the fsync before the rename
+ * all run off the event loop, so a replica stays live while it activates.
  */
 export async function activateValidatedArtifactBundleAsync(
   validated: ValidatedArtifactBundle,
@@ -620,7 +566,8 @@ export async function activateValidatedArtifactBundleAsync(
   await withActivationLockAsync(target, async () => {
     try {
       if (options.link && tryHardLink(source, candidate)) {
-        // As in the synchronous path: a link shares the bytes validation just hashed.
+        // A link shares the bytes validation just hashed, so the multi-GB re-hash is skipped;
+        // the size check is a cheap guard against the bundle file being rewritten since.
         if ((await fs.promises.stat(candidate)).size !== validated.manifest.index.bytes) {
           throw new Error('Artifact database size changed after validation.');
         }

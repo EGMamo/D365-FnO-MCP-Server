@@ -161,6 +161,8 @@ Commands:
       --mode <local|hosted> local: index only your custom models here. hosted: use a hosted server too
       --custom-dir <dir>    Folder with your custom models (both modes)
       --index-path <path>   Where to keep the local index (local; default ./.d365/custom_index.db)
+      --standard-index <file>  Index of the standard application the gateway answers from (both modes). Without it, setup
+                            offers ~/.d365/standard_index.db when index-standard has built it
       --hosted-url <url>    Hosted MCP endpoint, https:// unless loopback (hosted, already deployed)
       --hosted-api-key-file <file>  File holding your developer key (hosted; preferred)
       --hosted-api-key <key>        Your developer key (hosted; visible in the process list, so prefer the file)

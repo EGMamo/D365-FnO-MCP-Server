@@ -3,14 +3,12 @@
  *
  *   npm run bench:sdk                                    # inventory only: find the SDK, count what an index would read
  *   npm run bench:sdk -- --build                         # also build a throwaway index and time it
- *   npm run bench:sdk -- --path "D:\\FnO\\PackagesLocalDirectory" --build --out sdk-cost.json
+ *   npm run bench:sdk -- --packages "D:\\FnO\\PackagesLocalDirectory" --build --out sdk-cost.json
  *   npm run bench:sdk -- --xppconfig MyEnv___10.0.2345.67 --build
  *
- * Where the SDK is: an explicit --path wins. Otherwise the script reads the Visual Studio metadata configurations in
- * %LOCALAPPDATA%\Microsoft\Dynamics365\XPPConfig\*.json (the "Configure Metadata" dialog writes them) and takes that
- * configuration's "Folders for reference metadata" (ReferencePackagesPaths, else FrameworkDirectory). So a moved SDK
- * is found again once Visual Studio points at its new folder, or by passing --path. With several configurations it
- * stops and lists them rather than guessing (the same rule as the Visual Studio extension).
+ * Where the SDK is: an explicit --packages wins (repeat it for several folders). Otherwise the script finds it as
+ * index-standard does, from the Visual Studio metadata configuration (src/indexer/sdkLocation.ts), and stops when that
+ * leaves a choice.
  *
  * It only reads the SDK folder. The custom metadata folder (ModelStoreFolder) is never scanned, and the scan is
  * confined: a package folder that is a link to somewhere else (how custom models get mapped in) is skipped. With
@@ -35,6 +33,8 @@ export function parseArgs(argv) {
       return value;
     };
     switch (key) {
+      // --path is the older name; the messages of sdkLocation.ts say --packages.
+      case 'packages':
       case 'path': opts.paths.push(take()); break;
       case 'xppconfig': opts.xppconfig = take(); break;
       case 'build': opts.build = true; break;
@@ -48,94 +48,18 @@ export function parseArgs(argv) {
   return opts;
 }
 
-/** The folder Visual Studio keeps metadata configurations in, or null off Windows without LOCALAPPDATA. */
-export function xppConfigDir(env = process.env) {
-  return env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Microsoft', 'Dynamics365', 'XPPConfig') : null;
-}
-
-/**
- * The application version in a configuration file name: <name>__<version>, which Visual Studio can also write with
- * three underscores. Null when the part after the last separator is not a dotted version (the VS extension's rule).
- */
-export function configVersion(fileName) {
-  const m = /__+(\d+(?:\.\d+)+)$/.exec(fileName);
-  return m ? m[1] : null;
-}
-
-/** Real path when it resolves, else the absolute path; lower-cased on Windows and macOS, whose file systems ignore case. */
-export function canonicalPath(p, realpath = fs.realpathSync.native) {
-  let out;
-  try {
-    out = realpath(p);
-  } catch {
-    out = path.resolve(p);
-  }
-  return process.platform === 'win32' || process.platform === 'darwin' ? out.toLowerCase() : out;
-}
-
-/** Reads one configuration file into the fields this script needs. Tolerates a UTF-8 byte order mark. */
-export function readXppConfig(file) {
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-  const refs = Array.isArray(raw.ReferencePackagesPaths) ? raw.ReferencePackagesPaths.map(text).filter(Boolean) : [];
-  const framework = text(raw.FrameworkDirectory);
-  const name = path.basename(file, '.json');
-  return {
-    name,
-    applicationVersion: configVersion(name),
-    referencePaths: refs.length ? refs : framework ? [framework] : [],
-    modelStore: text(raw.ModelStoreFolder) ?? text(raw.DebugSourceFolder),
-  };
-}
-
 /**
  * Decides which folders to measure. Returns { roots, config, note } or throws with a message that says what to pass.
- * `configDir` and `exists` are parameters so the choice is testable off Windows.
+ * `locateStandardSdk` is the server's own (src/indexer/sdkLocation.ts, from the build), so both follow the same rules.
  */
-export function resolveSdkRoots(opts, configDir = xppConfigDir(), exists = fs.existsSync) {
+export function resolveSdkRoots(opts, locateStandardSdk, configDir) {
   if (opts.paths.length) {
-    const missing = opts.paths.filter((p) => !exists(p));
-    if (missing.length) throw new Error(`--path does not exist: ${missing.join(', ')}`);
-    return { roots: opts.paths, config: null, note: 'from --path' };
+    const missing = opts.paths.filter((p) => !fs.existsSync(p));
+    if (missing.length) throw new Error(`--packages does not exist: ${missing.join(', ')}`);
+    return { roots: opts.paths, config: null, note: 'from --packages' };
   }
-  if (!configDir || !exists(configDir)) {
-    throw new Error('No Visual Studio metadata configuration found (XPPConfig). Pass the SDK folder with --path "<...>\\PackagesLocalDirectory".');
-  }
-  const files = fs.readdirSync(configDir).filter((f) => f.toLowerCase().endsWith('.json')).sort();
-  if (!files.length) throw new Error(`No configuration in ${configDir}. Pass the SDK folder with --path.`);
-  let chosen;
-  if (opts.xppconfig) {
-    const wanted = opts.xppconfig.toLowerCase().replace(/\.json$/, '');
-    chosen = files.find((f) => f.toLowerCase().replace(/\.json$/, '') === wanted);
-    if (!chosen) throw new Error(`No configuration named ${opts.xppconfig}. Found: ${files.map((f) => f.replace(/\.json$/i, '')).join(', ')}`);
-  } else if (files.length === 1) {
-    chosen = files[0];
-  } else {
-    throw new Error(`Several metadata configurations; pick one with --xppconfig <name>: ${files.map((f) => f.replace(/\.json$/i, '')).join(', ')}`);
-  }
-  const config = readXppConfig(path.join(configDir, chosen));
-  // Compared by real path, so a reference folder that is a link or junction to the custom folder is excluded too. A
-  // reference that is the custom folder or inside it is dropped; one that contains it would pull custom models into the
-  // scan, so the run stops and asks for --path instead.
-  const custom = config.modelStore ? canonicalPath(config.modelStore) : null;
-  const inside = (child, parent) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
-  const roots = config.referencePaths.filter((p) => !(custom && inside(canonicalPath(p), custom)));
-  const containing = custom ? roots.filter((p) => inside(custom, canonicalPath(p))) : [];
-  if (containing.length) {
-    throw new Error(
-      `Reference folder ${containing.join(', ')} contains the custom metadata folder, so a scan would read custom models. ` +
-        'Pass the standard SDK folder with --path.',
-    );
-  }
-  if (!roots.length) throw new Error(`Configuration ${config.name} lists no reference metadata folder. Pass --path.`);
-  const missing = roots.filter((p) => !exists(p));
-  if (missing.length) {
-    throw new Error(
-      `Configuration ${config.name} points at a folder that is not there (moved?): ${missing.join(', ')}. ` +
-        'Update "Folders for reference metadata" in Visual Studio (Extensions > Dynamics 365 > Configure Metadata), or pass --path.',
-    );
-  }
-  return { roots, config, note: `from XPPConfig ${config.name}` };
+  const { root, config, note } = locateStandardSdk({ xppConfig: opts.xppconfig ?? undefined }, configDir);
+  return { roots: [root], config, note };
 }
 
 const log = (msg) => process.stderr.write(`[sdk-cost] ${msg}\n`);
@@ -201,7 +125,7 @@ async function main() {
   const load = (rel) => import(pathToFileURL(path.join(opts.dist, rel)).href);
   const scanner = await load('src/indexer/scanner.js');
 
-  const { roots, config, note } = resolveSdkRoots(opts);
+  const { roots, config, note } = resolveSdkRoots(opts, (await load('src/indexer/sdkLocation.js')).locateStandardSdk);
   log(`${roots.length} folder(s) ${note}`);
 
   const inventories = [];

@@ -4,7 +4,7 @@ import { openDb } from '../indexer/db.js';
 import { importXrefSnapshotInto, safeError, type XrefImportOptions } from '../indexer/xrefSnapshotImport.js';
 import { createMssqlClient, type XrefSqlClient } from '../indexer/xrefSql.js';
 
-export { importXrefSnapshotInto, safeError, type XrefImportOptions } from '../indexer/xrefSnapshotImport.js';
+export type { XrefImportOptions } from '../indexer/xrefSnapshotImport.js';
 export type { XrefSqlClient } from '../indexer/xrefSql.js';
 
 /** Each SQL request of index-xref gives up after this unless --request-timeout-ms says otherwise. */
