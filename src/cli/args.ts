@@ -61,7 +61,8 @@ export function flagString(flags: Record<string, string | boolean>, name: string
 export const HELP_TEXT = `d365-fno-mcp-server <command> [options]
 
 Commands:
-  serve                     Start the MCP server (default command)
+  serve                     Start the MCP server (default command) from a bundle store: Azure Blob or a mounted folder
+                            (D365_ARTIFACT_STORE_PATH, D365_ARTIFACT_SOURCE)
   connect                   Serve MCP on stdin/stdout and forward to the running gateway, for clients that start
                             a command instead of calling a URL (the Copilot agent plugin uses it). Finds the
                             gateway and its token itself; set D365_GATEWAY_URL and D365_GATEWAY_TOKEN to override
@@ -110,33 +111,11 @@ Commands:
       --allow-source-locks   Allow serializable source reads if snapshot isolation is disabled
       --store-raw            Retain raw SQL rows (larger database; off by default)
       --request-timeout-ms <ms> Timeout of each SQL request, 1000 to 3600000 (default 900000)
-  index-trace                Import Trace Parser (AxTrace) aggregates for the trace tools
-      --connection-string    Trace database connection string (prefer D365_TRACE_CONNECTION_STRING)
-      --from-json <file>     Import aggregates from a JSON file instead of SQL Server
-      --source <label>       Label for this import; re-importing a label replaces it (default: database or file name)
-      --trace <name>         Only this TraceName (default: every trace in the database)
-      --max-rows <n>         Per-session cap for methods and SQL statements (default 1000)
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
-  index-bp <file...>         Import compiler best-practice logs (Dynamics.AX.<Model>.xppbp.xml) for get_bp_findings
-      --model <name>         Model name (default: taken from the file name)
-      --allow-empty          Replace the previous import even if the logs contain no diagnostics
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
-  index-release-plans        Store Microsoft release plans for the release plan tools (network; opt-in)
-      --from-json <file>     Import a saved releaseplans.microsoft.com feed instead of downloading
-      --url <url>            Feed URL (default https://releaseplans.microsoft.com/en-US/allreleaseplans/)
-      --products <a,b>       Product names to keep (default: Finance, SCM, Commerce, Project Operations, HR, cross-app)
-      --all-products         Keep every product in the feed
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-odata-metadata       Import a saved OData $metadata file to cross-check get_entity_relationships (offline)
       --file <path>          The saved response of GET https://<environment>/data/$metadata
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   doctor                    Validate environment and report issues (exit 1 on failure)
                             Also checks the gateway settings and the hosted server when D365_HOSTED_MCP_URL is set
-  index-status              Report whether the local index is current for the packages folder
-      --packages-dir <dir>  PackagesLocalDirectory to check (default D365_PACKAGES_DIR)
-      --db-path <path>      Local SQLite index (default D365_INDEX_DB_PATH or ./d365_index.db)
-      --list <n>            Changed files to list (default 20)
-      --json                Print one JSON object on stdout
   digest --file <path>      Validate a draft knowledge base article and add it if it passes
       --slug <slug>          Filename slug override (kebab-case, no number prefix)
       --dry-run              Validate only, do not write the file
@@ -167,8 +146,8 @@ Commands:
       --force               Replace an existing .env
   install-guidance          Write the files AI clients read first, so they call the d365-fno tools: an instruction
                             block in .github/copilot-instructions.md (or CLAUDE.md), the xpp-developer agent and
-                            the d365-xpp-code and d365-code-lookup skills. Only when you run it; a file it did not
-                            write is never replaced, and in an existing instruction file only its own block changes
+                            the d365 skills (agents/skills). Only when you run it; a file it did not write is never
+                            replaced, and in an existing instruction file only its own block changes
       --client <name>       copilot (Visual Studio 2026, VS Code, Copilot CLI; default), claude, or all
       --repo <dir>          Repository root to write into (default: the current folder, which must be a git root)
       --user                Write your personal files in the home folder instead (every repository)

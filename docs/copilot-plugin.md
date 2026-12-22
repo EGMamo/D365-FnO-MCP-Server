@@ -7,7 +7,7 @@ index instead of from memory, as one [Agent Plugins 1.0](https://agent-plugins.o
 | --- | --- | --- |
 | MCP server `d365-fno` | `mcp.json` | Starts `d365-fno-mcp connect`, which forwards to your running gateway |
 | MCP server `microsoft-learn` | `mcp.json` | Microsoft's public Learn endpoint, which the agent uses for documentation |
-| Skills | `skills/d365-xpp-code`, `skills/d365-code-lookup` | The same skills `install-guidance` writes |
+| Skills | `skills/d365-*` (every skill in `agents/skills`) | The same skills `install-guidance` writes |
 | Agent | `com.github.copilot/agents/xpp-developer.agent.md` | The X++ developer agent, without a tools list |
 | Rule | `com.github.copilot/rules/d365-fno.mdc` | The `install-guidance` instruction block, in every session |
 

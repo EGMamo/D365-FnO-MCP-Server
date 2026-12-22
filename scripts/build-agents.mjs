@@ -23,9 +23,11 @@ const PLUGIN_AGENTS = ['xpp-developer'];
 
 export const D365_SERVER = 'd365-fno';
 export const LEARN_SERVER = 'microsoft-learn';
+/** Microsoft's public Release Communications server (roadmap items); optional, an agent without it skips the roadmap. */
+export const ROADMAP_SERVER = 'microsoft-roadmap';
 
-const copilotFileTools = { read: ['read'], search: ['search'], edit: ['edit'] };
-const claudeFileTools = { read: ['Read'], search: ['Grep', 'Glob'], edit: ['Edit', 'Write'] };
+const copilotFileTools = { read: ['read'], search: ['search'], edit: ['edit'], run: ['execute'] };
+const claudeFileTools = { read: ['Read'], search: ['Grep', 'Glob'], edit: ['Edit', 'Write'], run: ['Bash', 'Skill'] };
 
 export function parseAgentSource(text, file = 'agent') {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text);
@@ -43,6 +45,7 @@ export function parseAgentSource(text, file = 'agent') {
     fileTools: list('file-tools'),
     d365Tools: list('d365-tools'),
     learnTools: list('learn-tools'),
+    roadmapTools: list('roadmap-tools'),
     body: match[2].trim() + '\n',
   };
   if (!/^[a-z][a-z0-9-]*$/.test(agent.name ?? '')) throw new Error(`${file}: name must be lowercase-hyphenated`);
@@ -62,6 +65,7 @@ export function renderCopilot(agent) {
     ...agent.fileTools.flatMap((t) => copilotFileTools[t]),
     ...agent.d365Tools.map((t) => `${D365_SERVER}/${t}`),
     ...agent.learnTools.map((t) => `${LEARN_SERVER}/${t}`),
+    ...agent.roadmapTools.map((t) => `${ROADMAP_SERVER}/${t}`),
   ];
   return [
     '---',
@@ -79,6 +83,7 @@ export function renderClaude(agent) {
     ...agent.fileTools.flatMap((t) => claudeFileTools[t]),
     ...agent.d365Tools.map((t) => `mcp__${D365_SERVER}__${t}`),
     ...agent.learnTools.map((t) => `mcp__${LEARN_SERVER}__${t}`),
+    ...agent.roadmapTools.map((t) => `mcp__${ROADMAP_SERVER}__${t}`),
   ];
   return [
     '---',
@@ -172,8 +177,9 @@ export async function expectedPluginFiles(agents = loadAgents()) {
     },
   }));
   for (const name of fs.readdirSync(skillsDir).sort()) {
-    const skill = path.join(skillsDir, name, 'SKILL.md');
-    if (fs.existsSync(skill)) files.set(path.join(pluginDir, 'skills', name, 'SKILL.md'), fs.readFileSync(skill, 'utf8'));
+    const skill = path.join(skillsDir, name);
+    if (!fs.existsSync(path.join(skill, 'SKILL.md'))) continue;
+    for (const file of listFiles(skill)) files.set(path.join(pluginDir, 'skills', name, path.relative(skill, file)), fs.readFileSync(file, 'utf8'));
   }
   for (const agent of agents.filter((a) => PLUGIN_AGENTS.includes(a.name))) {
     files.set(path.join(pluginDir, 'com.github.copilot', 'agents', `${agent.name}.agent.md`), renderPluginAgent(agent));

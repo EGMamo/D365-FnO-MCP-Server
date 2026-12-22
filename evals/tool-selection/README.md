@@ -26,7 +26,7 @@ they differ from the source.
 | `references-usages-impact` | `find_references`, `find_usages`, `analyze_impact` | 9 | 3 | 3 |
 | `discovery-search-vs-list` | `search_symbols`, `list_objects` (and `list_packages`) | 9 | 3 | 3 |
 | `typed-details-vs-raw-xml` | `get_table_schema`, `get_enum_values`, `get_edt_details`, `get_data_entity_details`, `get_form_datasources`, `get_element_xml` | 9 | 3 | 3 |
-| `code-source-access-bp` | `get_method_source`, `find_field_access`, `check_xpp_best_practices`, `get_bp_findings` | 9 | 3 | 3 |
+| `code-source-access-bp` | `get_method_source`, `find_field_access`, `check_xpp_best_practices` | 9 | 3 | 3 |
 | `labels` | `resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`, `find_message_source` | 9 | 3 | 3 |
 | `entities` | `get_entity_relationships`, `get_data_entity_details`, `check_entity_odata_readiness` | 9 | 3 | 3 |
 | `security` | `get_security_object`, `find_security_path`, `analyze_sod_conflicts`, `diff_roles` | 9 | 3 | 3 |
@@ -67,8 +67,8 @@ of the 10 are both tools in the same family above:
 | `get_class_hierarchy` / `get_method_signature` | 49% |
 | `create_data_entity` / `create_odata_action` | 47% |
 
-The other 26 warnings are 24 undocumented parameters, plus the word "best" in `check_xpp_best_practices` and
-`get_bp_findings` (from "best practice", which `tests/toolEvalDataset.test.ts` allows). The 135 eval cases predate
+The other 26 warnings are 24 undocumented parameters, plus the word "best" in `check_xpp_best_practices`
+(from "best practice", which `tests/toolEvalDataset.test.ts` allows). The 135 eval cases predate
 `search_code` and do not test it.
 
 ## Running with a model (needs approval)

@@ -81,7 +81,7 @@ function hideDirectory(text: string, dir: string, label: string): string {
 
 /**
  * Captures the read-only tool handlers registered against the LOCAL database, so the gateway can
- * answer from them directly. Trace, telemetry, release-plan and writer tools are hosted only and the
+ * answer from them directly. Trace, telemetry and writer tools are hosted only and the
  * knowledge filter is not applied. Captured handlers skip the SDK's input validation, so `call` and
  * `parseArgs` run the tool's zod shape first.
  */
