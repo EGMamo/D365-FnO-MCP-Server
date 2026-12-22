@@ -8,7 +8,7 @@ tools and the Microsoft Learn MCP server:
 | `xpp-developer` | Questions about the code base; drafting CoC, table/class extensions, SysOperation jobs, data entities; best-practice and field-access checks | Yes, after you agree |
 | `performance-reviewer` | Analyzing Trace Parser captures, read from your own machine by the `d365-trace-analysis` skill | No |
 | `security-reviewer` | Roles, duties, privileges, access paths, segregation of duties, least-privilege drafts, converting Security configuration exports to AOT | No |
-| `release-planner` | Release-wave features imported with `index-release-plans` and the customizations to retest | No |
+| `release-planner` | What a service update or a planned feature changes, and the customizations to retest | No |
 
 The same agents come in two formats, generated from [`agents/source/`](../agents/source):
 
@@ -96,6 +96,19 @@ solution, same shape.
 
 The agents work the same way against a local or [hosted server](hosted-deployment.md#client-connection).
 
+### The roadmap server (optional)
+
+`release-planner` and the `d365-release-impact` skill read planned features from Microsoft's public
+[Release Communications MCP server](https://learn.microsoft.com/microsoft-365/admin/manage/mrc-mcp), which needs no
+sign-in. Register it as **`microsoft-roadmap`**, next to the other two. Without it the agent covers only what Microsoft
+Learn says about each version, and tells you so.
+
+```json
+"microsoft-roadmap": { "type": "http", "url": "https://www.microsoft.com/releasecommunications/mcp" }
+```
+
+It is a third-party service: never put custom names into a roadmap search.
+
 ### Option: the hybrid gateway
 
 A hosted server knows only standard metadata, so an agent connected to it alone cannot see your
@@ -155,6 +168,7 @@ d365-fno-mcp install-guidance --no-skills     # everything but the skills (your 
 | Skills `d365-xpp-code` (writing X++ for a business process) and `d365-code-lookup` (questions about existing code) | `.github/skills/<name>/` | `.claude/skills/<name>/` | `~/.copilot/skills`, `~/.claude/skills` |
 | Skill `d365-bp-findings` (the compiler's best-practice findings, read from your build's logs by a PowerShell script) | same | same | same |
 | Skill `d365-trace-analysis` (slow code from a Trace Parser database, read by a PowerShell script) | same | same | same |
+| Skill `d365-release-impact` (what a version or a planned feature means for your custom code) | same | same | same |
 
 In an instruction file that already exists it adds or replaces only its own block between the
 `BEGIN/END d365-fno-mcp guidance` markers. It never replaces or removes a file it did not write unless you pass
@@ -238,6 +252,7 @@ description: One sentence.    # no double quotes
 file-tools: read, search      # read, search, edit, run (a terminal, for a skill's script)
 d365-tools: search_symbols, get_table_schema
 learn-tools: microsoft_docs_search
+roadmap-tools: get_recent_m365_roadmaps   # optional, see "The roadmap server"
 ---
 Instructions in Markdown.
 ```

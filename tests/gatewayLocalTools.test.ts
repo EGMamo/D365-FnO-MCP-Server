@@ -164,8 +164,6 @@ describe('captureLocalTools', () => {
     }
     for (const name of [
       'generate_kql_query',
-      'search_release_plans',
-      'check_feature_impact',
       'write_table_extension',
       'apply_table_extension_change',
       'get_task_guidance',

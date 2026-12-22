@@ -15,6 +15,10 @@ const FULL_LOCAL_INDEX_REMOVED =
 
 /** Commands that were removed, and where their job went. */
 const REMOVED_COMMANDS: Record<string, string> = {
+  'index-release-plans':
+    'index-release-plans was removed, with the release plan tools: Microsoft stopped publishing release plans in September ' +
+    '2026. The d365-release-impact skill reads the current sources and maps features to your code; install-guidance writes ' +
+    'it, and the server serves it to clients that load skills over MCP.',
   'index-trace':
     'index-trace was removed, with the trace tools. The d365-trace-analysis skill reads your own Trace Parser (AxTrace) ' +
     'database directly; install-guidance writes it, and the server serves it to clients that load skills over MCP.',
@@ -102,19 +106,6 @@ async function run(argv: string[]): Promise<CliResult> {
           dbPath: flagString(flags, 'db-path'),
           bundleOptions: flagString(flags, 'bundle-options'),
           releaseId: flagString(flags, 'release-id'),
-        }),
-      };
-    }
-    case 'index-release-plans': {
-      const { indexReleasePlansCommand } = await import('./cli/index-release-plans-command.js');
-      const products = flagString(flags, 'products');
-      return {
-        code: await indexReleasePlansCommand({
-          fromJson: flagString(flags, 'from-json'),
-          url: flagString(flags, 'url'),
-          allProducts: flagBool(flags, 'all-products'),
-          products: products?.split(',').map((p) => p.trim()).filter(Boolean),
-          dbPath: flagString(flags, 'db-path'),
         }),
       };
     }

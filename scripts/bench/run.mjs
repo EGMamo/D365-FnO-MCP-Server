@@ -164,7 +164,7 @@ function assertClean(name, stats) {
   if (stats.errors > 0) throw new Error(`${name}: the index run reported ${stats.errors} errors (${JSON.stringify(stats.errorsByType)}).`);
 }
 
-/** Usage rows (find_usages) and release plans (search_release_plans) come from imports, not the scan; seed both. */
+/** Usage rows (find_usages) come from an import, not the scan; seed them. */
 function seedImports(mod, dbFile, corpus) {
   const db = mod.db.openDb(dbFile);
   try {
@@ -182,26 +182,7 @@ function seedImports(mod, dbFile, corpus) {
     mod.usage.stageUsageSnapshot(db);
     for (let i = 0; i < refs.length; i += 10_000) mod.usage.stageUsageBatch(db, refs.slice(i, i + 10_000));
     mod.usage.publishUsageSnapshot(db, version, 'bench', refs.length, { kind: 'synthetic' });
-
-    const products = ['Dynamics 365 Finance', 'Dynamics 365 Supply Chain Management', 'Dynamics 365 Commerce'];
-    const areas = ['General ledger', 'Warehouse management', 'Procurement and sourcing', 'Accounts payable', 'Workflow'];
-    const plans = Array.from({ length: 1500 }, (_, i) => ({
-      plan_id: `bench-${i}`,
-      product: products[i % products.length],
-      feature_name: `${areas[i % areas.length]} improvement ${i}`,
-      investment_area: areas[i % areas.length],
-      business_value: `Reduces manual ledger and approval workflow effort for scenario ${i}.`,
-      feature_details: `Synthetic release plan ${i} touching ${areas[(i * 7) % areas.length].toLowerCase()} and warehouse posting.`,
-      enabled_for: 'Users by admins, makers, or analysts',
-      early_access_date: null,
-      public_preview_date: '2026-03-01',
-      ga_date: i % 2 ? '2026-04-01' : null,
-      preview_wave: '2026 release wave 1',
-      ga_wave: '2026 release wave 1',
-      last_updated: '2026-01-15',
-    }));
-    mod.releasePlans.publishReleasePlans(db, 'bench', plans);
-    return { usageRows: refs.length, releasePlans: plans.length };
+    return { usageRows: refs.length };
   } finally {
     db.close();
   }
@@ -382,7 +363,6 @@ async function main() {
     buildIndex: await load('src/indexer/buildIndex.js'),
     snapshot: await load('src/indexer/indexSnapshot.js'),
     usage: await load('src/indexer/xrefUsage.js'),
-    releasePlans: await load('src/indexer/releasePlans.js'),
   };
 
   const work = opts.workdir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'd365-bench-'));

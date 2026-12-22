@@ -4,7 +4,6 @@ import type { AxParam, AxRelationConstraint } from './parser.js';
 import type { ExtensionPoint } from '../xpp/extensionPoints.js';
 import type { LabelRef } from '../xpp/labelRefs.js';
 import { createUsageSchema } from './xrefUsage.js';
-import { createReleasePlanSchema } from './releasePlans.js';
 import { searchGlossary } from './glossary.js';
 import { closestMemberNames } from './memberHints.js';
 import { fuzzyNameMatches } from './fuzzyNames.js';
@@ -362,7 +361,6 @@ export function openDb(dbPath: string): Database {
   createObjectFtsTriggers(db);
   createLabelFtsTriggers(db);
   createUsageSchema(db);
-  createReleasePlanSchema(db);
   createMethodSourceSchema(db);
   createObjectRankSchema(db);
 

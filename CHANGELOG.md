@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Skill `d365-release-impact`: reads what a version changes (What's new and deprecation pages on Microsoft Learn) and what
+  is planned (Microsoft's public roadmap), then maps each feature through the d365-fno tools to indexed objects and the
+  custom code that extends or uses them. The `release-planner` agent works the same way and can use Microsoft's Release
+  Communications MCP server, registered as `microsoft-roadmap` (new `roadmap-tools` line in `agents/source`).
 - Skill `d365-trace-analysis`: reads the developer's own Trace Parser (`AxTrace`) database with a read-only PowerShell
   script (sessions, top methods, N+1 queries, slow SQL, search) and ties each finding to the code through the d365-fno
   tools. User names are left out unless asked for. `install-guidance`, the agent plugin and the skills served over MCP
@@ -230,6 +234,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `index-release-plans`, `search_release_plans` and `check_feature_impact` (decided 2026-12-17, `docs/architecture.md`
+  2.1). Microsoft stopped publishing release plans in September 2026 and the feed the command downloaded now redirects to
+  the Microsoft roadmap page. The `d365-release-impact` skill replaces them; the command prints that and exits 1. An index
+  that still holds the `ax_release_plan*` tables keeps working: they are ignored.
 - `index-trace` and the trace tools `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`, `get_top_methods` and
   `search_trace` (decided 2026-12-17, `docs/architecture.md` 2.1). The `d365-trace-analysis` skill replaces them; the
   command prints that and exits 1. An index that still holds the `ax_trace_*` tables keeps working: they are ignored,

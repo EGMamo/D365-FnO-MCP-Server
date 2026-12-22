@@ -162,6 +162,14 @@ describe('CLI', () => {
     expect(res.stdout).toContain('[PASS] api-keys: 2 API key(s) configured: alice, bob');
   }, 120_000);
 
+  it('index-release-plans says that it was removed and names the skill', async () => {
+    const res = await runCli(['index-release-plans', '--all-products'], baseEnv, workDir);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('index-release-plans was removed');
+    expect(res.stderr).toContain('d365-release-impact');
+    expect(res.stderr).not.toContain('Unknown command');
+  });
+
   it('index-trace says that it was removed and names the skill', async () => {
     const res = await runCli(['index-trace', '--trace', 'Posting'], baseEnv, workDir);
     expect(res.code).toBe(1);
