@@ -69,7 +69,6 @@ export const CORE_DESCRIPTION_EDITS: Readonly<Record<string, readonly (readonly 
   get_data_entity_details: [['; for OData exposure, keys and granting roles use check_entity_odata_readiness.', '.']],
   get_entity_relationships: [['; for OData exposure check_entity_odata_readiness.', '.']],
   resolve_label: [['For another language use resolve_label_by_language; to find', 'To find']],
-  check_xpp_best_practices: [['; for compiler BP results imported from build logs use get_bp_findings.', '.']],
   get_security_object: [['; to compare two roles diff_roles.', '.']],
   get_method_source: [['Finding code by text: search_code; field reads and writes', 'Field reads and writes']],
 });

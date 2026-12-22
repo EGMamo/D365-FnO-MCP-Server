@@ -109,7 +109,6 @@ These imports feed extra tools. The server itself reads only its local index; `i
 
 - `index-xref`: compiler cross-references, for `find_usages`.
 - `index-trace`: Trace Parser data, for the performance tools.
-- `index-bp <Dynamics.AX.<Model>.xppbp.xml>`: compiler best-practice logs, for `get_bp_findings`.
 - `index-release-plans`: Microsoft release plans.
 
 See README.md for the flags each import takes.

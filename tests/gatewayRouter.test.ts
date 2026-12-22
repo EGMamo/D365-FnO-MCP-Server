@@ -394,7 +394,7 @@ describe('owner-routed tools', () => {
 
   it('refuses a hosted-only tool when a name is outside the standard allowlist', async () => {
     const { ctx, upstream } = setup({ standardNames: (chain) => chain[0].toLowerCase() === 'custtable' });
-    const result = await executeToolCall('get_bp_findings', { element: 'ContosoLoyaltyCard' }, ctx);
+    const result = await executeToolCall('check_entity_odata_readiness', { entityName: 'ContosoLoyaltyCard' }, ctx);
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain('standard index');
     expect(upstream.callTool).not.toHaveBeenCalled();
@@ -402,7 +402,7 @@ describe('owner-routed tools', () => {
 
   it('treats every name as unlisted when the allowlist has no standard index', async () => {
     const { ctx, upstream } = setup({ standardNames: () => false });
-    const result = await executeToolCall('get_bp_findings', { element: 'CustTable' }, ctx);
+    const result = await executeToolCall('check_entity_odata_readiness', { entityName: 'CustTable' }, ctx);
     expect(result.isError).toBe(true);
     expect(upstream.callTool).not.toHaveBeenCalled();
   });

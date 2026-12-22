@@ -177,17 +177,17 @@ describe('compiled MCP server over http', () => {
 
   it('passes index tool results through the knowledge filter', async () => {
     const client = await connect('http');
-    const result = await client.callTool({ name: 'get_bp_findings', arguments: {} });
+    const result = await client.callTool({ name: 'check_xpp_best_practices', arguments: { source: 'void m()\n{\n    ttsbegin;\n}' } });
     if (!Array.isArray(result.content)) throw new Error('Expected content.');
     const knowledge = JSON.parse((result.content.at(-1) as { text: string }).text) as {
       knowledge: { notes: Array<{ topic: string }> };
     };
     expect(knowledge.knowledge.notes.map((note) => note.topic)).toEqual(
-      expect.arrayContaining(['d365kb://07-label-files', 'd365kb://11-best-practice-warnings'])
+      expect.arrayContaining(['d365kb://11-best-practice-warnings'])
     );
 
     const raw = await connect('http', { ...environment, D365_KNOWLEDGE_FILTER: '0' });
-    const unfiltered = await raw.callTool({ name: 'get_bp_findings', arguments: {} });
+    const unfiltered = await raw.callTool({ name: 'check_xpp_best_practices', arguments: { source: 'void m()\n{\n    ttsbegin;\n}' } });
     expect(unfiltered.content).toHaveLength(1);
   }, 30_000);
 

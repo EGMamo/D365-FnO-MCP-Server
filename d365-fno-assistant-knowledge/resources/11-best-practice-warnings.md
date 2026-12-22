@@ -1,8 +1,8 @@
 ---
 appliesTo:
-  tools: [get_bp_findings, check_xpp_best_practices]
+  tools: [check_xpp_best_practices]
 match:
-  tools: [get_bp_findings, check_xpp_best_practices]
+  tools: [check_xpp_best_practices]
 note: "Most BP messages are warnings that still matter; the quick reference maps each rule to its cause and fix."
 ---
 # Best Practice (BP) Warnings — Quick Reference
