@@ -105,7 +105,7 @@ export function runtimeTuning(): RuntimeTuning {
   return cached;
 }
 
-/** Forgets the cached tuning so the next read sees process.env again (tests, and `serve` after dotenv). */
+/** Forgets the cached tuning so the next read sees process.env again. @internal For tests. */
 export function resetRuntimeTuning(): void {
   cached = null;
 }

@@ -116,18 +116,6 @@ export function xrefCustomIdPredicate(table: XrefTableSchema, idType: string): s
   return `(EXISTS (${ids}r.${quote(column(table, 'SourceId'))}) OR EXISTS (${ids}r.${quote(column(table, 'TargetId'))}))`;
 }
 
-/** Only schemas we can map and page deterministically may use the legacy paging query. */
-export function xrefPageQuery(table: XrefTableSchema, names?: XrefTableSchema): string {
-  const { projection, joins } = xrefSelect(table, names);
-  const key = table.keys.find((candidate) => candidate.length > 0 &&
-    candidate.every((name) => table.columns.includes(name)));
-  if (!key) throw new Error(`Unsupported xref schema: ${table.name} needs an unfiltered unique key for paging.`);
-
-  return `SELECT ${projection} FROM [dbo].${quote(table.name)} r${joins}
-    ORDER BY ${key.map((name) => `r.${quote(name)}`).join(', ')}
-    OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`;
-}
-
 /**
  * True for connection strings that sign in as the current Windows user
  * (`Trusted_Connection=yes` or `Integrated Security=SSPI|true`), which the

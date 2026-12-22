@@ -7,7 +7,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { INDEX_SCHEMA_VERSION, META_KEYS, openDb, setMeta, upsertObject } from '../src/indexer/db.js';
+import { INDEX_SCHEMA_VERSION, META_KEYS, openDb, setMeta } from '../src/indexer/db.js';
+import { upsertObject } from './helpers/seedRows.js';
 import { VERSION } from '../src/version.js';
 import { publishBundle } from './helpers/bundleStore.js';
 

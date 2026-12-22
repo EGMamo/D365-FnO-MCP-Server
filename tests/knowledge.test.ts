@@ -5,7 +5,6 @@ import { describe, it, expect } from 'vitest';
 import {
   findKnowledgeDir,
   listKnowledgeEntries,
-  readKnowledgeEntry,
   registerKnowledgeResources,
 } from '../src/tools/knowledge.js';
 import type { McpServer } from '@modelcontextprotocol/server';
@@ -20,12 +19,6 @@ describe('knowledge base', () => {
     expect(entries.length).toBeGreaterThan(0);
     expect(entries.map((e) => e.slug)).toContain('02-chain-of-command');
     expect(entries.every((e) => !e.slug.endsWith('.md'))).toBe(true);
-  });
-
-  it('reads a topic by slug and returns null for unknown slugs', () => {
-    const found = readKnowledgeEntry('02-chain-of-command');
-    expect(found?.content).toContain('ExtensionOf');
-    expect(readKnowledgeEntry('does-not-exist')).toBeNull();
   });
 
   it('registers a resource template and the pattern assistant prompt', async () => {

@@ -115,7 +115,7 @@ Read path rules:
 
 - Prepare SQL with `prepareCached(db, sql)` from `src/indexer/db.ts` (a bounded per-connection cache; never a
   module-wide statement map). Do not `.iterate()` a cached statement; use `db.prepare` for that.
-- Build JSON tool results with `jsonText` / `jsonResult` from `src/tools/result.ts` (one serialization, compact by
+- Build JSON tool results with `jsonText` from `src/tools/result.ts` (one serialization, compact by
   default, read back by the knowledge filter without a parse). Every server tool is capped by
   `D365_MAX_RESULT_BYTES`.
 - New performance settings go in `src/runtimeTuning.ts` (zod), not `config.ts`, so the indexer and gateway read them.
