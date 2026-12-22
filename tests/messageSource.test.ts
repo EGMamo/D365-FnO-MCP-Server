@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { extractLabelRefs } from '../src/xpp/labelRefs.js';
-import { findMessageSource } from '../src/indexer/messageSource.js';
+import { findMessageSource, labelPattern, matchLabel } from '../src/indexer/messageSource.js';
 import { openDb, getMeta, META_KEYS, LABEL_REFS_VERSION } from '../src/indexer/db.js';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { seedDb } from './helpers/toolHarness.js';
@@ -137,5 +137,61 @@ public boolean validateWrite()
     await buildIndex(db, root, false);
     expect(usages()).toHaveLength(2);
     db.close();
+  });
+});
+
+describe('matchLabel', () => {
+  /** The matcher this replaced: one regex with a lazy group per placeholder. Correct, but it backtracks without bound. */
+  const byRegex = (label: string, text: string, whole: boolean): string[] | null => {
+    const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const source = label
+      .split(/(%[1-9])/)
+      .map((part) => (/^%[1-9]$/.test(part) ? '([\\s\\S]*?)' : part.split(' ').map(escape).join('\\s+')))
+      .join('');
+    const found = new RegExp(whole ? `^${source}$` : source, 'iu').exec(text);
+    return found ? found.slice(1) : null;
+  };
+
+  it('captures what each placeholder stands for', () => {
+    const pattern = labelPattern('Account %1 does not exist in %2');
+    expect(matchLabel(pattern, 'account 1001 does not exist in USMF', true)).toEqual(['1001', 'USMF']);
+    expect(matchLabel(pattern, 'Error: Account 1001 does not exist in USMF now', false)).toEqual(['1001', '']);
+    expect(matchLabel(pattern, 'Account 1001 does not exist', true)).toBeNull();
+    expect(matchLabel(labelPattern('Posted'), 'Posted twice', true)).toBeNull();
+    expect(matchLabel(labelPattern('%1%2 failed'), 'Job failed', true)).toEqual(['', 'Job']);
+  });
+
+  it('agrees with the lazy-group regex on generated labels and texts', () => {
+    let seed = 12345;
+    const random = (n: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed % n;
+    };
+    const words = ['a', 'b', 'ab', 'x', 'not', 'a.b', '(a)'];
+    const pick = <T>(items: T[]) => items[random(items.length)];
+    let compared = 0;
+    for (let round = 0; round < 4000; round++) {
+      const label = Array.from({ length: 1 + random(5) }, () => (random(3) === 0 ? `%${1 + random(3)}` : pick(words)))
+        .join(random(4) === 0 ? '' : ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const text = Array.from({ length: random(9) }, () => pick(words)).join(' ');
+      if (label === '') continue;
+      for (const whole of [true, false]) {
+        expect(matchLabel(labelPattern(label), text, whole), `${JSON.stringify(label)} on ${JSON.stringify(text)} whole=${whole}`).toEqual(
+          byRegex(label, text, whole)
+        );
+        compared++;
+      }
+    }
+    expect(compared).toBeGreaterThan(7000);
+  });
+
+  it('stays fast where the regex took the cube of the text length', () => {
+    const db = seedDb([], [{ labelId: 'ZZ:Slow', value: '%1 %2 %3 %4 does not exist' }]);
+    const text = `${'a '.repeat(980)}does not exis`;
+    const started = Date.now();
+    findMessageSource(db, { text, limit: 5, usageLimit: 5 });
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

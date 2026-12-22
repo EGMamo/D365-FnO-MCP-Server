@@ -71,25 +71,72 @@ function wordsOf(text: string): string[] {
 
 const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The label as a pattern: literal text (any run of whitespace matches any other) with `%1`..`%9` as groups. */
-function labelPattern(value: string): { source: string; placeholders: string[]; literalLength: number } {
+/**
+ * The label as literal parts with a `%1`..`%9` placeholder between each two: `literals` has one entry more than
+ * `placeholders`, and an entry is empty where the label starts or ends with a placeholder (or has two in a row).
+ * Whitespace is collapsed to single spaces; `matchLabel` expects the same of the text.
+ */
+interface LabelPattern {
+  literals: string[];
+  placeholders: string[];
+  literalLength: number;
+}
+
+export function labelPattern(value: string): LabelPattern {
   const parts = collapse(value).split(/(%[1-9])/);
+  const literals: string[] = [];
   const placeholders: string[] = [];
-  let source = '';
   let literalLength = 0;
   for (const part of parts) {
-    if (/^%[1-9]$/.test(part)) {
-      placeholders.push(part);
-      source += '([\\s\\S]*?)';
-    } else {
+    if (/^%[1-9]$/.test(part)) placeholders.push(part);
+    else {
       literalLength += part.length;
-      source += part
-        .split(' ')
-        .map(escapeRe)
-        .join('\\s+');
+      literals.push(part);
     }
   }
-  return { source, placeholders, literalLength };
+  return { literals, placeholders, literalLength };
+}
+
+const literalSource = (literal: string) => literal.split(' ').map(escapeRe).join('\\s+');
+
+/**
+ * Matches the label against the text (whitespace collapsed, as `collapse` does) and returns what each placeholder stands for, or null. `whole`: the label
+ * must explain the whole text; otherwise it may sit anywhere inside it.
+ *
+ * Each literal part is looked up once, at its first place after the one before it, so the work grows with the
+ * length of the text. One regex with a lazy group per placeholder gives the same answer (the first place of each
+ * part is what the lazy groups settle on), but when the text does not match it tries every combination of places:
+ * three placeholders already cost the cube of the text's length, on the thread that serves every caller.
+ */
+export function matchLabel(pattern: LabelPattern, text: string, whole: boolean): string[] | null {
+  const { literals } = pattern;
+  const last = literals.length - 1;
+  const groups: string[] = [];
+  let position = 0;
+  for (let i = 0; i <= last; i++) {
+    const literal = literals[i];
+    const anchoredStart = whole && i === 0;
+    const anchoredEnd = whole && i === last;
+    let start = position;
+    let end = position;
+    if (literal === '') {
+      // Nothing to find: a placeholder at the very start, at the very end, or right after another one.
+      if (anchoredEnd) start = end = text.length;
+    } else {
+      const re = new RegExp(`${literalSource(literal)}${anchoredEnd ? '$' : ''}`, anchoredStart ? 'iuy' : 'iug');
+      re.lastIndex = position;
+      const found = re.exec(text);
+      if (!found) return null;
+      start = found.index;
+      end = start + found[0].length;
+    }
+    if (i > 0) groups.push(text.slice(position, start));
+    else if (anchoredStart && start !== 0) return null;
+    position = end;
+  }
+  // A label that is one literal and explains the whole text must also end where the text ends.
+  if (whole && position !== text.length) return null;
+  return groups;
 }
 
 interface Scored {
@@ -111,14 +158,16 @@ function scoreLabel(value: string, text: string, messageWords: string[]): Scored
   // A closing period or exclamation mark on either side does not decide a match.
   const pattern = labelPattern(value.replace(/[\s.!]+$/, ''));
   if (pattern.literalLength === 0) return null; // "%1" alone matches anything
-  const exact = new RegExp(`^${pattern.source}$`, 'iu').exec(text.replace(/[\s.!]+$/, ''));
-  if (exact) return { match: 'exact', score: 1, placeholders: captured(exact.slice(1), pattern.placeholders) };
-  const inside = new RegExp(pattern.source, 'iu').exec(text);
+  // One space for every run of whitespace, as in the label: a literal part then has one place to match, not several.
+  const plain = collapse(text);
+  const exact = matchLabel(pattern, plain.replace(/[\s.!]+$/, ''), true);
+  if (exact) return { match: 'exact', score: 1, placeholders: captured(exact, pattern.placeholders) };
+  const inside = matchLabel(pattern, plain, false);
   // One word ("Customer") inside a message proves nothing; a phrase does.
   if (inside && wordsOf(value.replace(/%[1-9]/g, ' ')).length >= 2) {
     // The label is part of a longer message (a prefix, a concatenation): the larger its share, the better.
     const share = Math.min(1, pattern.literalLength / text.length);
-    return { match: 'contained', score: 0.5 + 0.4 * share, placeholders: captured(inside.slice(1), pattern.placeholders) };
+    return { match: 'contained', score: 0.5 + 0.4 * share, placeholders: captured(inside, pattern.placeholders) };
   }
   const labelWords = wordsOf(value.replace(/%[1-9]/g, ' '));
   if (labelWords.length === 0 || messageWords.length === 0) return null;
