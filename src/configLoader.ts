@@ -29,15 +29,13 @@ const configSchema = z.object({
   MCP_KEY_REGISTRY_ACCOUNT_URL: z.string().default(''),
   /** The container of the registry blob (key-registry.json). */
   MCP_KEY_REGISTRY_CONTAINER: z.string().default('d365-keys'),
-  /** Required only for the offline `index` command. */
-  D365_PACKAGES_DIR: z.string().default(''),
   /**
-   * Four-part D365 application version for this host's PackagesLocalDirectory.
-   * On the server it labels an index whose path does not name the version.
+   * Four-part D365 application version, used when the served index records none.
    */
   D365_APP_VERSION: z.string().default(''),
+  /** Where `serve` puts the active bundle's database before it opens it. Never opened as an index of its own. */
   D365_INDEX_DB_PATH: z.string().default('./d365_index.db'),
-  /** Optional immutable artifact store. The active bundle is validated into D365_INDEX_DB_PATH. */
+  /** Immutable artifact store, required: `serve` runs from a bundle store only. */
   D365_ARTIFACT_STORE_PATH: z.string().default(''),
   /**
    * Where `serve` reads the active bundle from. `local`: D365_ARTIFACT_STORE_PATH is the
@@ -130,10 +128,17 @@ const configSchemaWithGuards = configSchema.superRefine((env, ctx) => {
       'D365_CUSTOM_METADATA_DIR (or legacy D365_PROJECT_DIR) is required when D365_ENABLE_WRITE_TOOLS=1'
     );
   }
-  if (env.D365_ARTIFACT_STORE_PATH.trim().length > 0 && env.D365_ENABLE_WRITE_TOOLS === 1) {
+  if (env.D365_ARTIFACT_SOURCE === 'azure-blob' && env.D365_ENABLE_WRITE_TOOLS === 1) {
     issue(
       'D365_ENABLE_WRITE_TOOLS',
-      'D365_ENABLE_WRITE_TOOLS must be 0 when D365_ARTIFACT_STORE_PATH enables hosted artifact mode'
+      'D365_ENABLE_WRITE_TOOLS must be 0 when D365_ARTIFACT_SOURCE=azure-blob: a hosted server is read-only'
+    );
+  }
+  if (env.D365_ARTIFACT_SOURCE === 'local' && env.D365_ARTIFACT_STORE_PATH.trim().length === 0) {
+    issue(
+      'D365_ARTIFACT_STORE_PATH',
+      'is required: serve runs from a bundle store only. Set it to a mounted store folder (with deployment-pointers.json and bundles/), ' +
+        'or set D365_ARTIFACT_SOURCE=azure-blob. For custom models on a developer machine, run gateway instead'
     );
   }
   if (env.D365_ARTIFACT_SOURCE === 'azure-blob') {
@@ -201,7 +206,6 @@ function buildConfig(env: ParsedEnv) {
           ? { kind: 'file' as const, path: env.MCP_KEY_REGISTRY_PATH.trim() }
           : { kind: 'azure-blob' as const, accountUrl: env.MCP_KEY_REGISTRY_ACCOUNT_URL.trim(), container: env.MCP_KEY_REGISTRY_CONTAINER.trim() },
     transport: env.MCP_TRANSPORT,
-    packagesDir: env.D365_PACKAGES_DIR,
     appVersion: env.D365_APP_VERSION.trim(),
     indexDbPath: env.D365_INDEX_DB_PATH,
     artifactStorePath: env.D365_ARTIFACT_STORE_PATH.trim(),

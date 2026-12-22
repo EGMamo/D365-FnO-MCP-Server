@@ -93,7 +93,7 @@ describe('read-only workspace provenance and capabilities', () => {
   });
 });
 
-// runChecks opens a real SQLite index; slow Windows runners can exceed vitest's 5s default.
+// Slow Windows runners can exceed vitest's 5s default.
 const DOCTOR_TIMEOUT_MS = 30_000;
 
 describe('workspace doctor checks', () => {
@@ -102,8 +102,7 @@ describe('workspace doctor checks', () => {
     Object.defineProperty(process.versions, 'node', { ...original, value: version });
     try {
       const checks = await runChecks({
-        D365_PACKAGES_DIR: fixture.metadataDir,
-        D365_INDEX_DB_PATH: path.join(fixture.root, 'doctor.db'),
+        D365_ARTIFACT_STORE_PATH: path.join(fixture.root, 'store'),
       });
       expect(checks.find((check) => check.name === 'node')).toMatchObject({ status });
       if (status === 'fail') expect(checks[0].message).toContain('>= 24');
@@ -219,8 +218,7 @@ describe('workspace doctor checks', () => {
     Object.defineProperty(process.versions, 'node', { ...original, value: '24.0.0' });
     try {
       const httpChecks = await runChecks({
-        D365_PACKAGES_DIR: fixture.metadataDir,
-        D365_INDEX_DB_PATH: path.join(fixture.root, 'doctor-http.db'),
+        D365_ARTIFACT_STORE_PATH: path.join(fixture.root, 'store'),
       });
       expect(httpChecks.find((check) => check.name === 'api-keys')).toMatchObject({ status: 'fail' });
 
@@ -236,8 +234,7 @@ describe('workspace doctor checks', () => {
       const checks = await runChecks({
         MCP_TRANSPORT: 'http',
         MCP_API_KEY: 'shortkey',
-        D365_PACKAGES_DIR: fixture.metadataDir,
-        D365_INDEX_DB_PATH: path.join(fixture.root, 'doctor-bad-key.db'),
+        D365_ARTIFACT_STORE_PATH: path.join(fixture.root, 'store'),
       });
       expect(checks.find((check) => check.name === 'api-keys')).toMatchObject({ status: 'fail' });
     } finally {
@@ -248,20 +245,20 @@ describe('workspace doctor checks', () => {
 
 describe('doctor next step', () => {
   const check = (name: string, status: CheckResult['status'] = 'pass'): CheckResult => ({ name, status, message: `${name} ${status}` });
-  const local = { D365_PACKAGES_DIR: '/packages' };
+  const local = { D365_ARTIFACT_STORE_PATH: '/artifacts' };
   const hosted = { D365_HOSTED_MCP_URL: 'https://hosted.example.com/mcp' };
 
   it.each<[string, CheckResult[], NodeJS.ProcessEnv, string | null]>([
     // (0) nothing configured yet: setup comes before anything the checks say.
-    ['setup on a fresh clone', [check('node'), check('packages-dir', 'fail'), check('api-keys', 'fail')], {},
+    ['setup on a fresh clone', [check('node'), check('artifact-store', 'fail'), check('api-keys', 'fail')], {},
       'Next: run `d365-fno-mcp-server setup`.'],
-    ['setup when the packages folder is only whitespace', [check('packages-dir', 'fail')], { D365_PACKAGES_DIR: '   ' },
+    ['setup when the store path is only whitespace', [check('artifact-store', 'fail')], { D365_ARTIFACT_STORE_PATH: '   ' },
       'Next: run `d365-fno-mcp-server setup`.'],
-    ['setup when the hosted URL is blank', [check('packages-dir', 'fail')], { D365_HOSTED_MCP_URL: '' },
+    ['setup when the hosted URL is blank', [check('artifact-store', 'fail')], { D365_HOSTED_MCP_URL: '' },
       'Next: run `d365-fno-mcp-server setup`.'],
     // (1) failures, named once, ahead of every warning.
-    ['the failed checks, in order', [check('node'), check('packages-dir', 'fail'), check('metadata-files', 'fail'), check('db-objects', 'warn')], local,
-      'Next: fix the failed checks above (packages-dir, metadata-files), then run `d365-fno-mcp-server doctor` again.'],
+    ['the failed checks, in order', [check('node'), check('artifact-store', 'fail'), check('api-keys', 'fail'), check('glossary', 'warn')], local,
+      'Next: fix the failed checks above (artifact-store, api-keys), then run `d365-fno-mcp-server doctor` again.'],
     ['a repeated failed check once', [check('visual-studio-workspace', 'warn'), check('visual-studio-workspace', 'fail'), check('api-keys', 'fail'), check('visual-studio-workspace', 'fail')], local,
       'Next: fix the failed checks above (visual-studio-workspace, api-keys), then run `d365-fno-mcp-server doctor` again.'],
     // (1a) only the hosted server is down: the gateway still runs, so say that rather than a bare "fix it".
@@ -278,22 +275,22 @@ describe('doctor next step', () => {
     ['failures before a hosted server that is still starting', [check('gateway-config'), check('gateway-hosted-health', 'warn'), check('api-keys', 'fail')], { ...local, ...hosted },
       'Next: fix the failed checks above (api-keys), then run `d365-fno-mcp-server doctor` again.'],
     // (2) hosted answered 503.
-    ['another doctor run while the hosted server starts', [check('gateway-config'), check('gateway-hosted-health', 'warn'), check('gateway-hosted-key', 'warn'), check('db-objects', 'warn'), check('packages-dir')], { ...local, ...hosted },
+    ['another doctor run while the hosted server starts', [check('gateway-config'), check('gateway-hosted-health', 'warn'), check('gateway-hosted-key', 'warn'), check('artifact-store', 'warn')], { ...local, ...hosted },
       'Next: the hosted server is still starting; run `d365-fno-mcp-server doctor` again in a moment.'],
-    // (3) no index yet.
-    ['a worker-built index for serve when nothing is indexed', [check('packages-dir'), check('db-open'), check('db-objects', 'warn')], local,
-      'Next: point D365_INDEX_DB_PATH at an index built by the hosted worker before running `d365-fno-mcp-server serve`.'],
-    ['a worker-built index for serve, noting the gateway needs no index', [check('packages-dir'), check('db-objects', 'warn'), check('gateway-config')], { ...local, ...hosted },
-      'Next: point D365_INDEX_DB_PATH at an index built by the hosted worker before running `d365-fno-mcp-server serve`. The gateway needs no index and can start now.'],
+    // (3) no active bundle yet.
+    ['a bundle for serve when the store has none', [check('artifact-store', 'warn')], local,
+      'Next: publish a bundle to the store; `d365-fno-mcp-server serve` starts now but answers only once one is active.'],
+    ['a bundle for serve, noting the gateway needs none', [check('artifact-store', 'warn'), check('gateway-config')], { ...local, ...hosted },
+      'Next: publish a bundle to the store; `d365-fno-mcp-server serve` starts now but answers only once one is active. The gateway needs no bundle and can start now.'],
     // (4)-(6) everything clear.
-    ['serve or gateway when both are set up', [check('packages-dir'), check('db-objects'), check('gateway-config')], { ...local, ...hosted },
+    ['serve or gateway when both are set up', [check('artifact-store'), check('gateway-config')], { ...local, ...hosted },
       'Next: run `d365-fno-mcp-server serve` (server) or `d365-fno-mcp-server gateway` (custom models, with or without a hosted server).'],
-    ['serve when only the local index is set up', [check('node'), check('packages-dir'), check('metadata-files'), check('db-objects'), check('api-keys')], local,
+    ['serve when only the store is set up', [check('node'), check('artifact-store'), check('glossary'), check('api-keys')], local,
       'Next: run `d365-fno-mcp-server serve`.'],
     ['gateway on a gateway-only machine', [check('node'), check('serve-checks'), check('gateway-config'), check('gateway-hosted-health'), check('gateway-hosted-key')], hosted,
       'Next: run `d365-fno-mcp-server gateway`.'],
-    // Warnings that are not about a missing index or a starting server never block.
-    ['serve despite unrelated warnings', [check('packages-dir'), check('sample-parse', 'warn'), check('workspace-capabilities', 'warn'), check('visual-studio-workspace', 'warn'), check('db-objects')], local,
+    // Warnings that are not about a missing bundle or a starting server never block.
+    ['serve despite unrelated warnings', [check('artifact-store'), check('glossary', 'warn'), check('workspace-capabilities', 'warn'), check('visual-studio-workspace', 'warn')], local,
       'Next: run `d365-fno-mcp-server serve`.'],
     ['gateway despite unrelated warnings', [check('serve-checks'), check('gateway-config'), check('gateway-custom-dir', 'warn'), check('gateway-version', 'warn')], hosted,
       'Next: run `d365-fno-mcp-server gateway`.'],
@@ -325,19 +322,17 @@ describe('doctor next step', () => {
 
   describe('doctorCommand', () => {
     const doctorEnv = () => ({
-      D365_PACKAGES_DIR: fixture.metadataDir,
-      D365_INDEX_DB_PATH: path.join(fixture.root, 'doctor-next.db'),
-      MCP_API_KEY: 'a'.repeat(40),
+      D365_ARTIFACT_STORE_PATH: path.join(fixture.root, 'store'),
+      MCP_API_KEY: 'shortkey',
     });
     const printed = (log: { mock: { calls: unknown[][] } }) => log.mock.calls.map((call) => String(call[0]));
 
     it('ends with the next step by default', async () => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-      // The fixture folder holds no D365 metadata XML, so metadata-files fails.
       expect(await doctorCommand(doctorEnv())).toBe(1);
       const lines = printed(log);
       expect(lines.at(-2)).toMatch(/^\n\d+ checks, 1 failed, \d+ warning\(s\)\.$/);
-      expect(lines.at(-1)).toBe('\nNext: fix the failed checks above (metadata-files), then run `d365-fno-mcp-server doctor` again.');
+      expect(lines.at(-1)).toBe('\nNext: fix the failed checks above (api-keys), then run `d365-fno-mcp-server doctor` again.');
     }, DOCTOR_TIMEOUT_MS);
 
     it('leaves the next step out when asked, for a caller that prints its own', async () => {
@@ -357,8 +352,8 @@ describe('doctor next step', () => {
       await doctorCommand(env, { envFileExists: true, bin: 'd365-fno-mcp', edition: 'developer' });
       const lines = printed(log).join('\n');
       expect(lines).toContain('[PASS] gateway-hosted: local mode, no hosted server configured: custom models only; standard objects need a hosted server or a standard index file (D365_GATEWAY_STANDARD_INDEX_DB_PATH)');
-      expect(lines).toContain('[PASS] serve-checks: Skipped the packages-dir, index and api-keys checks: this package runs the gateway only.');
-      expect(lines).not.toMatch(/\[[A-Z]+\] (gateway-hosted-(health|key|index)|packages-dir|api-keys):/);
+      expect(lines).toContain('[PASS] serve-checks: Skipped the artifact-store and api-keys checks: this package runs the gateway only.');
+      expect(lines).not.toMatch(/\[[A-Z]+\] (gateway-hosted-(health|key|index)|artifact-store|api-keys):/);
     }, DOCTOR_TIMEOUT_MS);
 
     const localModeWith = (standardFile: string) =>
@@ -602,7 +597,7 @@ describe('gateway doctor checks', () => {
     await hosted.stop();
   });
 
-  /** A complete gateway environment confined to the fixture; no packages folder, so only the gateway runs. */
+  /** A complete gateway environment confined to the fixture; no bundle store, so only the gateway runs. */
   function gatewayEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     return {
       D365_HOSTED_MCP_URL: hosted.url,
@@ -615,12 +610,9 @@ describe('gateway doctor checks', () => {
   }
 
   it('adds no gateway checks without D365_HOSTED_MCP_URL', async () => {
-    const checks = await runChecks({
-      D365_PACKAGES_DIR: fixture.metadataDir,
-      D365_INDEX_DB_PATH: path.join(fixture.root, 'doctor-no-gateway.db'),
-    });
+    const checks = await runChecks({ D365_ARTIFACT_STORE_PATH: path.join(fixture.root, 'store') });
     expect(checks.filter((check) => check.name.startsWith('gateway-'))).toEqual([]);
-    expect(byName(checks, 'packages-dir')).toBeDefined();
+    expect(byName(checks, 'api-keys')).toBeDefined();
   }, DOCTOR_TIMEOUT_MS);
 
   it('passes against a healthy hosted server and replaces the serve checks on a gateway-only machine', async () => {
@@ -641,15 +633,14 @@ describe('gateway doctor checks', () => {
     expect(byName(checks, 'gateway-hosted-index')?.message).toContain('10.0.2428.63');
     expect(hosted.statusRequests).toHaveLength(1);
     expect(byName(checks, 'serve-checks')).toMatchObject({ status: 'pass' });
-    for (const skipped of ['packages-dir', 'db-dir', 'db-open', 'api-keys']) expect(byName(checks, skipped)).toBeUndefined();
+    for (const skipped of ['artifact-store', 'api-keys']) expect(byName(checks, skipped)).toBeUndefined();
     // Read-only: no local index folder, no token file and no main index were created.
     expect(treeSnapshot(fixture.root)).toEqual(before);
     expect(fs.existsSync(path.join(fixture.root, 'state'))).toBe(false);
   }, DOCTOR_TIMEOUT_MS);
 
-  it('runs the serve checks as well when D365_PACKAGES_DIR is set', async () => {
-    const checks = await runChecks(gatewayEnv({ D365_PACKAGES_DIR: fixture.metadataDir }));
-    expect(byName(checks, 'packages-dir')).toBeDefined();
+  it('runs the serve checks as well when D365_ARTIFACT_STORE_PATH is set', async () => {
+    const checks = await runChecks(gatewayEnv({ D365_ARTIFACT_STORE_PATH: path.join(fixture.root, 'store') }));
     expect(byName(checks, 'api-keys')).toBeDefined();
     expect(byName(checks, 'gateway-config')).toMatchObject({ status: 'pass' });
     expect(byName(checks, 'serve-checks')).toBeUndefined();
@@ -1130,7 +1121,7 @@ describe('workspace configuration', () => {
   it('exposes solution/authorization mapping and preserves default legacy alias with spaces', async () => {
     vi.resetModules();
     vi.stubEnv('MCP_API_KEY', 'x'.repeat(32));
-    vi.stubEnv('D365_PACKAGES_DIR', fixture.metadataDir);
+    vi.stubEnv('D365_ARTIFACT_STORE_PATH', path.join(fixture.root, 'store'));
     vi.stubEnv('D365_ENABLE_WRITE_TOOLS', '1');
     vi.stubEnv('D365_PROJECT_DIR', fixture.metadataDir);
     vi.stubEnv('D365_CUSTOM_METADATA_DIR', '');

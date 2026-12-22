@@ -15,6 +15,9 @@ const FULL_LOCAL_INDEX_REMOVED =
 
 /** Commands that were removed, and where their job went. */
 const REMOVED_COMMANDS: Record<string, string> = {
+  'index-status':
+    'index-status was removed: serve runs from a bundle store only, so there is no index to compare with a packages folder. ' +
+    'artifact status shows the active bundle; index-standard updates a standard local index and does nothing when it is current.',
   'index-docs':
     'index-docs was removed, with search_docs and get_doc_page. For product documentation add the Microsoft Learn ' +
     'MCP server (https://learn.microsoft.com/api/mcp) to your client; docs/local-agents.md shows the entry.',
@@ -153,18 +156,8 @@ async function run(argv: string[]): Promise<CliResult> {
     }
     case 'doctor': {
       const { doctorCommand } = await import('./cli/doctor.js');
-      return { code: await doctorCommand(process.env, { bin: 'd365-fno-mcp-server', edition: 'operator' }) };
-    }
-    case 'index-status': {
-      const { indexStatusCommand } = await import('./cli/index-status-command.js');
-      return {
-        code: await indexStatusCommand({
-          packagesDir: flagString(flags, 'packages-dir'),
-          dbPath: flagString(flags, 'db-path'),
-          json: flagBool(flags, 'json'),
-          list: flagString(flags, 'list'),
-        }),
-      };
+      const { checkArtifactStore } = await import('./cli/storeCheck.js');
+      return { code: await doctorCommand(process.env, { bin: 'd365-fno-mcp-server', edition: 'operator', checkStore: checkArtifactStore }) };
     }
     case 'digest': {
       const { digestCommand } = await import('./cli/digest.js');
