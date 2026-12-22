@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import { loadObjectXml } from '../indexer/sourceFiles.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -447,6 +448,32 @@ const CODE_SEARCH_METHOD_CAP = 2000;
 const CODE_SEARCH_XML_OBJECT_CAP = 200;
 const EXCERPT_CHARS = 200;
 const REGEX_LINE_CHARS = 2000;
+/**
+ * How long the lines of one search may be matched against a caller's regex. A pattern with nested quantifiers
+ * can backtrack for minutes on one short line, and tools run on the thread that serves every caller.
+ */
+const REGEX_BUDGET_MS = 2000;
+const REGEX_TOO_SLOW =
+  'The regex took too long to match and was stopped. Nested or overlapping repeats such as (\\s+)+ or (a|a)* backtrack without end: ' +
+  'simplify the pattern, or search for a literal part of it with regex=false.';
+const regexSandbox = vm.createContext(Object.create(null) as object);
+
+/**
+ * Runs `work` and stops it after `budgetMs`: V8 can interrupt a regex in the middle of its backtracking, which a
+ * timer on this thread cannot. Returns null when the time ran out.
+ */
+export function withinRegexBudget<T>(work: () => T, budgetMs: number = REGEX_BUDGET_MS): { value: T } | null {
+  const sandbox = regexSandbox as { work?: () => T };
+  sandbox.work = work;
+  try {
+    return { value: vm.runInContext('work()', regexSandbox, { timeout: budgetMs }) as T };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return null;
+    throw error;
+  } finally {
+    delete sandbox.work;
+  }
+}
 
 const asciiLower = (text: string): string => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
@@ -582,6 +609,7 @@ export async function searchCode(db: Database, args: CodeSearchArgs): Promise<To
   const matches: CodeSearchMatch[] = [];
   let truncated = cappedMethods;
   let methodsMatched = 0;
+  const scan = (): void => {
   outer: for (const c of candidates) {
     const lines = c.source.replace(/\r\n?/g, '\n').split('\n');
     let hit = false;
@@ -604,6 +632,9 @@ export async function searchCode(db: Database, args: CodeSearchArgs): Promise<To
     }
     if (hit) methodsMatched++;
   }
+  };
+  if (!args.regex) scan();
+  else if (withinRegexBudget(scan) === null) return fail(REGEX_TOO_SLOW);
   if (truncated) notes.push(`More matches exist than shown; narrow with objectType, objectName or a longer query (limit ${limit}).`);
   if (matches.length === 0 && candidates.length > 0 && !args.regex) notes.push('The text only occurs across line breaks; search for a part of one line.');
 
