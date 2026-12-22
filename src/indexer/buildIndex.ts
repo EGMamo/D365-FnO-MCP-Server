@@ -536,8 +536,12 @@ export async function buildIndex(
   }
 
   stats.durationMs = Date.now() - startTime;
-  // A partial scan left objects this run did not re-read: keep the signature re-read pending for the next run.
-  recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs, !rereadMethods || scanCoversIndex);
+  // A partial scan left objects this run did not re-read: keep the signature, menu and layout re-reads pending for the next run.
+  recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs, {
+    methods: !rereadMethods || scanCoversIndex,
+    menus: !rereadMenus || scanCoversIndex,
+    layout: !rereadLayout || scanCoversIndex,
+  });
   dbUtils.recordIndexCounts(db);
   logger.info('Indexing complete', { ...stats });
 
@@ -567,7 +571,7 @@ export function packagesDirHash(packagesDir: string): string {
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
 
-function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, methodsDone: boolean): void {
+function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, done: { methods: boolean; menus: boolean; layout: boolean }): void {
   const resolved = path.resolve(packagesDir);
   const hash = packagesDirHash(resolved);
   db.exec('BEGIN');
@@ -589,9 +593,9 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     dbUtils.setMeta(db, dbUtils.META_KEYS.relationsVersion, String(dbUtils.RELATIONS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.extensionsVersion, String(dbUtils.EXTENSIONS_VERSION));
     dbUtils.setMeta(db, dbUtils.META_KEYS.labelRefsVersion, String(dbUtils.LABEL_REFS_VERSION));
-    dbUtils.setMeta(db, dbUtils.META_KEYS.menusVersion, String(dbUtils.MENUS_VERSION));
-    dbUtils.setMeta(db, dbUtils.META_KEYS.layoutVersion, String(dbUtils.LAYOUT_VERSION));
-    if (methodsDone) dbUtils.setMeta(db, dbUtils.META_KEYS.methodsVersion, String(dbUtils.METHODS_VERSION));
+    if (done.menus) dbUtils.setMeta(db, dbUtils.META_KEYS.menusVersion, String(dbUtils.MENUS_VERSION));
+    if (done.layout) dbUtils.setMeta(db, dbUtils.META_KEYS.layoutVersion, String(dbUtils.LAYOUT_VERSION));
+    if (done.methods) dbUtils.setMeta(db, dbUtils.META_KEYS.methodsVersion, String(dbUtils.METHODS_VERSION));
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');

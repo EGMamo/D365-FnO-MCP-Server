@@ -372,6 +372,8 @@ const inClientSchema = z.looseObject({
     z.looseObject({
       type: z.string(),
       name: z.string(),
+      // The menu a submenu is in.
+      menu: z.string().optional(),
       source: z.string().optional(),
       // A menu item, report, class or menu.
       paths: z.array(z.looseObject({ elements: z.array(z.string()), source: z.string().optional() })).optional(),
@@ -427,7 +429,7 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   }
   const answer = parsed.data;
 
-  const keyOfMatch = (match: InClientMatch): string => `${match.type}|${match.name}`.toLowerCase();
+  const keyOfMatch = (match: InClientMatch): string => `${match.type}|${match.menu ?? ''}|${match.name}`.toLowerCase();
   const merged = new Map<string, InClientMatch>();
   // Both sides cap their rows and paths but count them all, so the totals add up the counts, less what both sides show.
   // Duplicates beyond a cap cannot be seen; the total is then an upper bound, which still says that there is more.
