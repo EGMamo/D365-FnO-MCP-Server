@@ -417,7 +417,7 @@ describe('router with a standard index', () => {
   it('lists the forwarded tools it can run, without the hosted index tools', () => {
     setup();
     const names = layerableToolNames(ctx.layered!);
-    expect(names).toEqual(expect.arrayContaining(['find_security_path', 'analyze_sod_conflicts', 'diff_roles', 'get_bp_findings']));
+    expect(names).toEqual(expect.arrayContaining(['find_security_path', 'analyze_sod_conflicts', 'diff_roles', 'check_entity_odata_readiness']));
     expect(names).not.toContain('get_index_stats');
     expect(names).not.toContain('search_symbols');
   });

@@ -12,7 +12,6 @@ import { KnowledgeSession } from '../src/knowledge/filter.js';
 import { registerWithKnowledgeFilter } from '../src/knowledge/toolWrapper.js';
 import { registerWithFileTargets } from '../src/workspace/fileTargets.js';
 import { registerCodeQualityTools } from '../src/tools/codeQuality.js';
-import { registerDocsTools } from '../src/tools/docs.js';
 import { registerEntityTools } from '../src/tools/entities.js';
 import { registerGeneratorTools } from '../src/tools/generators.js';
 import { registerLabelsTools } from '../src/tools/labels.js';
@@ -22,7 +21,6 @@ import { registerSecurityTools } from '../src/tools/security.js';
 import { registerSemanticTools } from '../src/tools/semantic.js';
 import { registerQueryPatternTools } from '../src/tools/queryPatterns.js';
 import { registerTelemetryTools } from '../src/tools/telemetry.js';
-import { registerTraceTools } from '../src/tools/traces.js';
 import { registerWorkspaceTools } from '../src/tools/workspace.js';
 import { registerWriterTools } from '../src/tools/writers.js';
 
@@ -184,10 +182,8 @@ function createServer(db: Database, root: string): McpServer {
     registerLabelsTools(server, db);
     registerSemanticTools(server, db);
     registerQueryPatternTools(server, db, []);
-    registerTraceTools(server, db);
     registerTelemetryTools(server, db);
     registerCodeQualityTools(server, db);
-    registerDocsTools(server, db);
     // A custom metadata folder switches the file-target wrapper on, as it is on a local server.
     registerWithFileTargets(server, {
       customMetadataDir: root,

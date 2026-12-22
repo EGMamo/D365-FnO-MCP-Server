@@ -104,12 +104,10 @@ check the artifact-store configuration and startup logs.
 
 ## Optional data
 
-These imports feed extra tools. The server itself reads only its local index; `index-xref` and
-`index-trace` read SQL Server.
+These imports feed extra tools. The server itself reads only its local index; `index-xref`
+reads SQL Server.
 
 - `index-xref`: compiler cross-references, for `find_usages`.
-- `index-trace`: Trace Parser data, for the performance tools.
-- `index-bp <Dynamics.AX.<Model>.xppbp.xml>`: compiler best-practice logs, for `get_bp_findings`.
 
 See README.md for the flags each import takes.
 
