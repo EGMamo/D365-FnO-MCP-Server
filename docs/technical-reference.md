@@ -121,7 +121,7 @@ are additive: an older index keeps working and is upgraded by the next increment
 
 | Group | Tables | Filled by |
 | --- | --- | --- |
-| Core AOT | `ax_objects` (one row per element; optional `raw_xml`), `ax_fields`, `ax_methods`, `ax_properties`, `ax_relations`, `ax_enum_values`, `ax_datasources`, `ax_form_controls`, `ax_extension_points`, `ax_xref` (references derived from XML) | Index build |
+| Core AOT | `ax_objects` (one row per element; optional `raw_xml`), `ax_fields`, `ax_methods`, `ax_properties`, `ax_relations`, `ax_enum_values`, `ax_datasources`, `ax_form_controls`, `ax_menu_elements` (entries of menus and menu extensions), `ax_extension_points`, `ax_xref` (references derived from XML) | Index build |
 | Labels | `ax_labels`, `ax_label_sources`, `ax_label_refs` | Index build |
 | Security | `ax_security_grants` | Index build |
 | Full-text search | `ax_fts`, `ax_labels_fts` (FTS5 virtual tables kept current by triggers) | Index build |
@@ -233,6 +233,7 @@ All tools are registered with MCP annotations (`readOnlyHint`, `destructiveHint`
 | Metadata | `search_symbols`, `list_objects`, `list_packages`, `list_models`, `get_table_schema`, `get_class_hierarchy`, `get_method_signature`, `get_enum_values`, `get_edt_details`, `get_form_datasources`, `get_query_datasources`, `get_data_entity_details`, `get_element_xml`, `find_references`, `find_extensions`, `analyze_impact`, `find_usages`, `get_usage_snapshot_status`, `get_index_stats`, `get_index_staleness` | `tools/metadata.ts`, `tools/impact.ts` |
 | Labels | `resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`, `find_message_source` | `tools/labels.ts` |
 | Semantic layer | `get_entity_relationships`, `resolve_business_term`, `get_query_patterns` | `tools/semantic.ts`, `tools/queryPatterns.ts` |
+| Navigation | `find_in_client` | `tools/navigation.ts` |
 | Security | `get_security_object`, `find_security_path`, `analyze_sod_conflicts`, `diff_roles`, `convert_security_customizations` | `tools/security.ts` |
 | Data entities / agent exposure | `check_entity_odata_readiness`, `create_data_entity`, `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action` | `tools/entities.ts` |
 | X++ generators | `create_coc_extension`, `create_table_extension`, `create_class_extension`, `create_event_handler`, `create_form_event_handler`, `generate_xpp_class`, `create_runbase_batch`, `create_sys_operation` | `tools/generators.ts` |

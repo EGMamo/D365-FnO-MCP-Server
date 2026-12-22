@@ -50,6 +50,7 @@ export const MERGE_TOOL_NAMES: readonly string[] = [
   'find_message_source',
   'analyze_impact',
   'find_usages',
+  'find_in_client',
 ];
 
 /** The object a tool names, and the indexed types it may be. */
@@ -791,6 +792,8 @@ export async function executeToolCall(
       case 'owner':
         return await runOwner(name, args, ctx, payloadVerdict(name, args));
       case 'merge': {
+        // One menu path runs through standard and custom menus, so with a standard index here it is read over both layers at once.
+        if (name === 'find_in_client' && ctx.layered?.has(name)) return await runLayered(name, args, ctx.layered, ctx);
         // The arguments are scanned for custom content once per call; every path below reuses the verdict.
         const payload = payloadVerdict(name, args);
         // Custom content is never forwarded, so a skewed tool given some is answered by the local merge path instead.

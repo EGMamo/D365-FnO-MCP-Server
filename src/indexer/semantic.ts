@@ -99,7 +99,7 @@ function labelText(db: Database, ref: string, language: string): string {
   const ids = legacy ? [clean, `${legacy[1]}:${clean}`] : [clean];
   const row = prepareCached(db, 
       `SELECT value FROM ax_labels WHERE label_id IN (${ids.map(() => '?').join(', ')})
-       ORDER BY language = ? COLLATE NOCASE DESC, language = 'en-US' DESC LIMIT 1`
+       ORDER BY language = ? COLLATE NOCASE DESC, language = 'en-US' COLLATE NOCASE DESC LIMIT 1`
     )
     .get(...ids, language) as { value: string } | undefined;
   return row?.value ?? '';

@@ -1,6 +1,7 @@
 {
   "version": 1,
   "toolNames": [
+    "find_in_client",
     "get_usage_snapshot_status",
     "search_symbols",
     "get_table_schema",

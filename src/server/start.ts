@@ -21,6 +21,7 @@ import { createStatusProvider, describeArtifact, type ArtifactDescription } from
 import { logger } from '../utils/logger.js';
 import { loadShippedSkills } from '../skills/servedSkills.js';
 import { registerMetadataTools } from '../tools/metadata.js';
+import { registerNavigationTools } from '../tools/navigation.js';
 import { registerLabelsTools } from '../tools/labels.js';
 import { registerSemanticTools } from '../tools/semantic.js';
 import { registerQueryPatternTools } from '../tools/queryPatterns.js';
@@ -136,6 +137,7 @@ export async function startServer(): Promise<void> {
     // (D365_MAX_RESULT_BYTES) after the knowledge filter has added to it.
     registerWithToolProfile(server, config.toolProfile, () => registerWithResultBudget(server, () => {
       registerWithKnowledgeFilter(server, knowledgeFilter.current, () => sharedIndexTools(server, (server) => {
+        registerNavigationTools(server, db);
         registerMetadataTools(server, db, {
           sourceFilesAvailable: false,
           configuredApplicationVersion: config.appVersion,
