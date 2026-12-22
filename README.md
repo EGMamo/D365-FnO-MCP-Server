@@ -9,7 +9,6 @@ A Model Context Protocol (MCP) server that gives AI coding assistants first-clas
 - **Exposing F&O to AI agents**: checks whether a data entity is OData-ready and generates read-only entities, privileges, read-only roles and OData actions, all grounded against the index.
 - **Performance trace analysis**: imports Trace Parser (`AxTrace`) aggregates and reports N+1 queries, slow SQL and top methods, each linked back to the X++ object, and the table indexes and table group involved.
 - **Batch and telemetry helpers**: classifies batch classes (RunBaseBatch / SysOperation), checks batch capability, `BatchRetryable`, pack/unpack versioning and idempotency, and generates ready-to-run KQL for F&O batch telemetry, X++ exceptions, slow SQL and Commerce store health.
-- **Documentation search** (optional): imports a documentation site (crawled, or a local folder of markdown/HTML) into the local index and searches it offline with `search_docs` and `get_doc_page`.
 - **Release plan awareness** (optional): imports Microsoft release plans for Finance, SCM, Commerce, Project Operations and HR, searches them offline, and maps a feature to the indexed objects and your packages' customizations that it may affect.
 - **Label lookup** — resolve label IDs and full-text search label files across packages.
 - **X++ generators with grounding** — Chain of Command extensions, table/class extensions, plain classes, RunBase batch jobs, and SysOperation classes. Generators validate their inputs against the index and fail closed rather than emit code for objects that do not exist.
@@ -139,7 +138,7 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `D365_PRETTY_JSON` | `0` | `1` indents JSON tool results. The default is compact JSON, which costs a client fewer tokens. |
 | `D365_MAX_RESULT_BYTES` | `262144` | Largest tool result, in bytes of text (256 KiB). A larger JSON result loses list items from the end (and long strings are shortened) so it stays valid JSON; other text is cut at a line break. A `{"truncated": ...}` item says what was left out. |
 | `D365_KNOWLEDGE_FILTER` | `1` | Passes index tool results through the knowledge base filter (see [Knowledge filter](#knowledge-filter)). Set to `0` for raw results. |
-| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 30 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, docs search, workspace and task guidance) and leaves out the trace, telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 6,000 instead of 12,200 tokens on them (see [Tool profiles](#tool-profiles)). |
+| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 29 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, workspace and task guidance) and leaves out the trace, telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 5,800 instead of 12,800 tokens on them (see [Tool profiles](#tool-profiles)). |
 | `D365_EMBEDDING_MODEL_DIR` | _(empty)_ | Folder holding the embedding model files. Empty uses `models/all-MiniLM-L6-v2` at the package root, where `fetch-model` puts it. |
 | `D365_ENABLE_WRITE_TOOLS` | `0` | Set to `1` to register metadata preview/apply tools. Model writes also require `D365_WRITABLE_MODELS`. |
 | `D365_CUSTOM_METADATA_DIR` | _(empty)_ | The **Folder for your own custom metadata** configured in the Finance Operations Visual Studio extension. Required for write tools. |
@@ -301,17 +300,6 @@ Commands:
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-odata-metadata       Import a saved OData $metadata file to cross-check get_entity_relationships (offline)
       --file <path>          The saved response of GET https://<environment>/data/$metadata
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
-  index-docs                 Store a documentation site for search_docs and get_doc_page (network unless --from-dir)
-      --url <url>            Start page to crawl (same site, HTML pages, robots.txt respected)
-      --scope <prefix>       Only crawl URLs starting with this (default: the start page's folder)
-      --sitemap <url>        Also queue the pages listed in this sitemap.xml
-      --max-pages <n>        Stop after this many requests (default 2000)
-      --delay-ms <n>         Pause between requests (default 500)
-      --from-dir <folder>    Import local .md/.html files instead of crawling
-      --base-url <url>       With --from-dir: site URL the folder's files map to
-      --include <a,b>        Only store these folders (relative to --from-dir or --scope), e.g. dev-tools,sysadmin
-      --source <label>       Label for this import; re-importing a label replaces it (default: site host or folder name)
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   doctor                    Validate environment and report issues (exit 1 on failure)
                             Also checks the gateway settings and the hosted server when D365_HOSTED_MCP_URL is set
@@ -734,13 +722,13 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 66 | 4,797 | 8,066 | 12,862 |
-| `core` (server) | 30 | 2,314 | 3,606 | 5,920 |
-| `full` (gateway, adds `local_index_status`) | 67 | 4,851 | 8,087 | 12,937 |
-| `core` (gateway) | 31 | 2,367 | 3,628 | 5,995 |
+| `full` (server) | 65 | 4,683 | 8,138 | 12,821 |
+| `core` (server) | 29 | 2,200 | 3,633 | 5,833 |
+| `full` (gateway, adds `local_index_status`) | 66 | 4,737 | 8,160 | 12,897 |
+| `core` (gateway) | 30 | 2,254 | 3,656 | 5,909 |
 
-The 66 counts every tool the server can register (write tools and the knowledge filter on); a server with the
-default `D365_ENABLE_WRITE_TOOLS=0` lists 64. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
+The 65 counts every tool the server can register (write tools and the knowledge filter on); a server with the
+default `D365_ENABLE_WRITE_TOOLS=0` lists 63. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
 input keys is removed, renamed or added without updating `tests/__surface__/tool-surface.json`, and when the
 full profile's descriptions grow past 4,800 tokens. The tool-selection benchmark that measures the descriptions
 lives in [`evals/tool-selection`](evals/tool-selection/README.md).
@@ -768,9 +756,6 @@ Batch and telemetry:
 
 Release plans (after `index-release-plans`; see below):
 `search_release_plans` (keywords, product, wave and status as of today, or full details by plan ID), `check_feature_impact` (maps a feature or AOT name fragments to indexed objects, and to the objects in your packages that match or reference them)
-
-Documentation (after `index-docs`; see below):
-`search_docs` (full-text search with stemming over imported documentation pages, best sections first), `get_doc_page` (one page as markdown, in parts for long pages)
 
 Code quality (heuristic checks modelled on AppChecker and TRUDUtils; not a replacement for the compiler):
 `get_method_source` (one method's X++ from the method source index, or stored XML on older indexes, case-insensitive, size-capped; omit `methodName` to list methods, and on forms name data source or control methods as `Owner.method`), `search_code` (a text or regex across indexed X++ method source, with object, method and line), `check_xpp_best_practices` (tts balance, breakpoints, direct SQL, row-by-row DML in loops, nested `while select`, unused `forupdate`, CoC without `next`, empty `catch`, missing docs; on an indexed object or pasted source), `verify_xpp_names` (checks draft X++ before it is shown: every type, `Class::method`, `Enum::Value`, `tableNum`/`fieldNum` name and member of a declared variable is looked up in the index, and missing names come back with the closest real ones; takes `source` or `references` as parts), `find_field_access` (read vs write uses of a table field across indexed code; reads the method source index, or raw XML on older indexes), `get_bp_findings` (compiler best-practice results after `index-bp`)
@@ -956,7 +941,7 @@ same application version as the index.
 `index-release-plans` downloads the public feed behind
 [releaseplans.microsoft.com](https://releaseplans.microsoft.com) and stores the Finance, Supply
 Chain Management, Commerce, Project Operations, Human Resources and F&O cross-app features in the
-local index. It and `index-docs` are the only commands that call the public internet, and they run only when you start them.
+local index. It calls the public internet only when you start it.
 The MCP tools read the local copy.
 
 ```text
@@ -978,49 +963,6 @@ Microsoft announced it would stop publishing release plans after September 2026 
 Microsoft AI at Work roadmap. If the feed is gone, the command fails and the last imported copy stays
 in the index; `--from-json` still works with a saved feed. The paging and product scope follow the FastTrack Release Planner Helper
 (MIT License, Copyright (c) Microsoft Corporation).
-
-## Optional documentation sites
-
-`index-docs` stores a documentation site, such as guides for finance and operations development,
-integration and administration, in the local index. `search_docs` and `get_doc_page` read that copy,
-so the server never calls the site. Imported pages are reference material. They are separate from
-the curated [knowledge base](#knowledge-filter): they never filter or annotate other tools' results,
-and the digester is not involved.
-
-```text
-# Crawl a site: same host, under the start page's folder (or --scope), robots.txt respected
-d365-fno-mcp-server index-docs --url https://docs.example.com/fno/ --source fno-docs --db-path ./d365_index.db
-
-# Or import a local copy (for example a cloned docs repository) of .md/.html files
-d365-fno-mcp-server index-docs --from-dir ./docs-repo/articles --base-url https://docs.example.com/fno --source fno-docs
-```
-
-For the finance and operations docs on Microsoft Learn, import a sparse clone of the public
-`MicrosoftDocs/Dynamics-365-Unified-Operations-Public` repository instead of crawling the site.
-`--include` keeps only the folders you want:
-
-```text
-git clone --depth 1 --filter=blob:none --sparse https://github.com/MicrosoftDocs/Dynamics-365-Unified-Operations-Public
-cd Dynamics-365-Unified-Operations-Public
-git sparse-checkout set articles/fin-ops-core/dev-itpro
-d365-fno-mcp-server index-docs --from-dir articles/fin-ops-core/dev-itpro \
-  --base-url https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro --source fno-learn \
-  --include dev-tools,extensibility,dev-ref,perf-test,user-interface,data-entities,business-events,power-platform,sysadmin,deployment,database,lifecycle-services,migration-upgrade,organization-administration \
-  --db-path ./d365_index.db
-```
-
-Folder imports skip `includes` and `media` folders, map `index.md` to its folder URL, and drop
-Learn-only markup (`[!INCLUDE]`, `:::image`, `[!div]`) while keeping `[!NOTE]`-style alerts as
-labels. An `--include` name that matches no files is reported.
-
-The crawler fetches one page at a time with `--delay-ms` between requests (default 500), follows
-links on HTML pages, skips pages marked `noindex` and non-HTML files, and stops at `--max-pages`
-(default 2000), saying so when links were left. With `--include`, pages outside those folders are
-still read for their links but are not stored. Each page is split into its `##`/`###` sections, and
-long sections are split again, so a search hit points at the part of the page that matched.
-Re-importing a `--source` label replaces that source in one transaction and keeps the others; a run
-that finds no pages leaves the old copy in place. Check the site's terms before importing it,
-and keep private documentation out of a hosted index that other people can query.
 
 ## Local agents (GitHub Copilot and Claude Code)
 

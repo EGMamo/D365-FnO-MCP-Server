@@ -44,8 +44,6 @@
     "get_bp_findings",
     "search_release_plans",
     "check_feature_impact",
-    "search_docs",
-    "get_doc_page",
     "get_security_object",
     "find_security_path",
     "analyze_sod_conflicts",
@@ -512,65 +510,65 @@
       "split": "train"
     },
     {
-      "id": "generators-and-docs-01",
+      "id": "generators-01",
       "text": "Generate a Chain of Command extension wrapping CustTable.validateWrite.",
       "expected": "create_coc_extension",
       "kind": "direct",
       "split": "train"
     },
     {
-      "id": "generators-and-docs-02",
+      "id": "generators-02",
       "text": "Draft SysOperation classes for a nightly batch that recalculates credit limits.",
       "expected": "create_sys_operation",
       "kind": "direct",
       "split": "train"
     },
     {
-      "id": "generators-and-docs-03",
+      "id": "generators-03",
       "text": "Add two new fields to SalesTable via a table extension, typed by existing EDTs.",
       "expected": "create_table_extension",
       "kind": "direct",
       "split": "train"
     },
     {
-      "id": "generators-and-docs-06",
+      "id": "generators-06",
       "text": "Generate a new plain X++ class that extends RunBase and implements SysPackable.",
       "expected": "generate_xpp_class",
       "kind": "direct",
       "split": "train"
     },
     {
-      "id": "generators-and-docs-07",
+      "id": "generators-07",
       "text": "We still use RunBaseBatch in this model. Create the boilerplate for a batch class.",
       "expected": "create_runbase_batch",
       "kind": "near-miss",
       "split": "train"
     },
     {
-      "id": "generators-and-docs-08",
-      "text": "Find documentation about configuring batch job retries.",
-      "expected": "search_docs",
+      "id": "generators-08",
+      "text": "Create an event handler class for the onValidatedWrite event of the VendTable table.",
+      "expected": "create_event_handler",
       "kind": "direct",
       "split": "train"
     },
     {
-      "id": "generators-and-docs-11",
+      "id": "generators-11",
       "text": "Create a form event handler for the Clicked event of a button on the CustTable form.",
       "expected": "create_form_event_handler",
       "kind": "direct",
       "split": "train"
     },
     {
-      "id": "generators-and-docs-12",
+      "id": "generators-12",
       "text": "Wrap SalesLine.insert with next() in a CoC class.",
       "expected": "create_coc_extension",
       "kind": "direct",
       "split": "train"
     },
     {
-      "id": "generators-and-docs-13",
-      "text": "What do the docs say about extensible enums?",
-      "expected": "search_docs",
+      "id": "generators-13",
+      "text": "Scaffold a class extension of CustPostInvoice with no methods in it yet.",
+      "expected": "create_class_extension",
       "kind": "direct",
       "split": "train"
     },
@@ -722,21 +720,21 @@
       "split": "validate"
     },
     {
-      "id": "generators-and-docs-04",
-      "text": "How does the Data management framework handle staging tables? I want the Microsoft docs.",
-      "expected": "search_docs",
+      "id": "generators-04",
+      "text": "Give me a table extension of PurchLine with one new field based on the ItemId EDT.",
+      "expected": "create_table_extension",
       "kind": "direct",
       "split": "validate"
     },
     {
-      "id": "generators-and-docs-09",
+      "id": "generators-09",
       "text": "Subscribe to the Inserted data event of CustTable.",
       "expected": "create_event_handler",
       "kind": "direct",
       "split": "validate"
     },
     {
-      "id": "generators-and-docs-14",
+      "id": "generators-14",
       "text": "Draft a data entity over my table ContosoRiskScore.",
       "expected": "create_data_entity",
       "kind": "direct",
@@ -890,21 +888,21 @@
       "split": "test"
     },
     {
-      "id": "generators-and-docs-05",
+      "id": "generators-05",
       "text": "Create an empty [ExtensionOf] class for SalesFormLetter that I will fill in myself.",
       "expected": "create_class_extension",
       "kind": "direct",
       "split": "test"
     },
     {
-      "id": "generators-and-docs-10",
+      "id": "generators-10",
       "text": "Find the class named BatchHeader in the index.",
       "expected": "search_symbols",
       "kind": "near-miss",
       "split": "test"
     },
     {
-      "id": "generators-and-docs-15",
+      "id": "generators-15",
       "text": "Generate a batch job using the recommended framework for a new posting routine.",
       "expected": "create_sys_operation",
       "kind": "near-miss",
