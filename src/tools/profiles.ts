@@ -10,7 +10,7 @@ export type ToolProfile = (typeof TOOL_PROFILES)[number];
 
 /**
  * The core read tools: discovery, typed details, method source, references, labels, entities, security
- * paths, the best-practice check and docs search. Trace, telemetry, release-plan, generator and writer
+ * paths and the best-practice check. Trace, telemetry, release-plan, generator and writer
  * tools are left out. get_task_guidance is listed only when the knowledge filter registers it.
  *
  * Every tool named in TOOL_FIRST_GUIDANCE must stay in this list (tests/toolProfile.test.ts).
@@ -51,9 +51,7 @@ export const CORE_TOOL_NAMES: readonly string[] = Object.freeze([
   'find_security_path',
   // Navigation
   'find_in_client',
-  // Docs, workspace and knowledge
-  'search_docs',
-  'get_doc_page',
+  // Workspace and knowledge
   'get_visual_studio_workspace',
   'get_task_guidance',
 ]);
