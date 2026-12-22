@@ -718,8 +718,10 @@ Limits of `allowlist`:
   `Authorization: Bearer <token>` or `X-API-Key: <token>`. It is compared in constant time. The
   token is never logged or printed; logs record only the key name `gateway`.
 - **Token file.** `gateway-token` is created with mode `0600` (owner read and write), and the mode
-  is set again on every start. Windows ignores POSIX modes, so keep the folder in your user profile
-  there. Keep the file, and the whole `.d365/` folder, out of source control and shared drives.
+  is set again on every start. Windows ignores POSIX modes, so there the gateway limits the file to
+  your account with `icacls` (entries for other accounts and inherited access removed) on every start; if that fails, the start
+  line says the file could not be limited, and you should keep the folder in your user profile.
+  Keep the file, and the whole `.d365/` folder, out of source control and shared drives.
 - **The custom index holds your code.** `custom_index.db` has the same sensitivity as your source.
 - **Hosted key.** It is sent only as the `X-API-Key` header to `D365_HOSTED_MCP_URL`, over HTTPS
   (plain HTTP only for loopback hosts), and is removed from every error message. Prefer

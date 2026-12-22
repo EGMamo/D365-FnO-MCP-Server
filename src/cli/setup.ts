@@ -6,6 +6,7 @@ import { defaultStandardIndexPath } from '../indexer/sdkLocation.js';
 import { checkCustomMetadataDir } from './checks.js';
 import { EnvFileError, quoteEnvValue, renderEnvFile } from './envFile.js';
 import { createPrompt, PromptEndedError, type Prompt } from './prompt.js';
+import { restrictToOwner } from '../utils/ownerOnly.js';
 
 export type SetupMode = 'local' | 'hosted';
 
@@ -658,7 +659,10 @@ export async function setupCommand(options: SetupOptions): Promise<number> {
       if (options.force && fs.existsSync(envPath)) fs.chmodSync(envPath, 0o600);
       // Without --force the file is created exclusively, so one that appeared while the questions were being answered survives.
       fs.writeFileSync(envPath, text, { mode: 0o600, flag: options.force ? 'w' : 'wx' });
-      fs.chmodSync(envPath, 0o600);
+      // The file can hold the hosted API key. A mode does nothing on Windows; there the access list is set.
+      if (!restrictToOwner(envPath)) {
+        console.warn(`Warning: ${envPath} could not be limited to your user; check who can read that folder, because the file can hold your API key.`);
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') fail(`${envPath} already exists; pass --force to replace it.`);
       fail(`Setup could not write its files: ${error instanceof Error ? error.message : String(error)}`);

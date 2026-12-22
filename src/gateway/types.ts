@@ -62,6 +62,8 @@ export interface GatewayConfig {
   token: string;
   /** File the token was read from or persisted to; null when it came from the environment. */
   tokenFile: string | null;
+  /** Whether the token file is known to be readable by its owner alone (mode 0600, or an owner-only access list on Windows). */
+  tokenFileOwnerOnly?: boolean;
   appVersion: string;
   /** Object-name prefixes that must never be sent upstream. */
   privatePrefixes: string[];
