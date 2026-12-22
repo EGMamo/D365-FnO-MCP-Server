@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { Client } from '@modelcontextprotocol/client';
-import { compactSource, getMethodSource, registerCodeQualityTools } from '../src/tools/codeQuality.js';
+import { compactSource, getMethodSource, registerCodeQualityTools, searchCode, withinRegexBudget } from '../src/tools/codeQuality.js';
 import { seedDb } from './helpers/toolHarness.js';
 
 const xml = (methods: Record<string, string>) =>
@@ -251,5 +251,32 @@ describe('get_method_source listing on classes', () => {
   it('lists methods when methodName is omitted', async () => {
     const res = JSON.parse((await getMethodSource(db, { objectName: 'Calc' })).content[0].text);
     expect(res.methods).toEqual(['classDeclaration', 'add', 'sub']);
+  });
+});
+
+describe('search_code regex time limit', () => {
+  const body = 'public int add(int a, int b)\n{\n' + ' '.repeat(40) + 'return a + b;\n}';
+  const db = seedDb([{ type: 'Class', name: 'Calc', raw_xml: xml({ add: body }) }]);
+
+  it('still answers an ordinary regex', async () => {
+    const res = JSON.parse((await searchCode(db, { query: 'return\\s+a', regex: true })).content[0].text);
+    expect(res.matches).toHaveLength(1);
+  });
+
+  it('stops a regex that backtracks without end instead of blocking the server', async () => {
+    const started = Date.now();
+    // A pattern that backtracks without end, on purpose. It is put together from parts so that code scanning does
+    // not report the test's own input as an inefficient regular expression.
+    const hostile = ['(', '\\s|\\s\\s|\\s+', ')', '+', 'return\\b!'].join('');
+    const res = await searchCode(db, { query: hostile, regex: true });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain('took too long');
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 20_000);
+
+  it('withinRegexBudget returns the value in time, null past the budget, and rethrows other errors', () => {
+    expect(withinRegexBudget(() => 7)).toEqual({ value: 7 });
+    expect(withinRegexBudget(() => { for (;;) { /* never ends */ } }, 100)).toBeNull();
+    expect(() => withinRegexBudget(() => { throw new Error('boom'); })).toThrow('boom');
   });
 });

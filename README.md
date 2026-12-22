@@ -76,8 +76,9 @@ d365-fno-mcp-server setup     # or, with the developer package: d365-fno-mcp set
 ```
 
 `setup` asks how you will use it, checks each answer as you give it (and asks again when one is wrong),
-writes a `.env` file, and offers to run the checks. The file gets owner-only permissions on macOS and Linux; on
-Windows it keeps the folder's access rules, so keep the project folder private, because the file can hold a key:
+writes a `.env` file, and offers to run the checks. The file is limited to your user, because it can
+hold a key: by file mode on macOS and Linux, and with `icacls` on Windows. If that fails, `setup` prints a warning;
+keep the project folder private then:
 
 1. **Local only.** Only your custom models are indexed, on this machine, by the gateway itself. There is no
    hosted server, no URL and no key; standard Microsoft objects are not known in this mode. It asks for the
@@ -155,6 +156,8 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `TRUST_PROXY_HOPS` | `0` | Number of trusted reverse-proxy hops. `0` ignores `X-Forwarded-For`; set this to the real hop count **only** when behind a trusted proxy. Even with hops set, the forwarded headers are believed only when the direct socket peer is loopback or a private address (where a proxy can actually sit). |
 | `D365_ALLOWED_HOSTS` | _(empty)_ | Comma-separated Host header values the server answers. Empty answers any Host; set it to the public hostname(s) the server sits behind to refuse DNS-rebinding requests. |
 | `MAX_CONCURRENT_SESSIONS` | `100` | Max simultaneous MCP sessions; further sessions receive HTTP `503`. |
+| `MAX_OPEN_REQUESTS` | `200` | Max requests of 2026-era (sessionless) MCP clients open at once, event streams included; further requests receive HTTP `503`. The session limits do not count these clients. |
+| `MAX_OPEN_REQUESTS_PER_API_KEY` | `32` | The same for one API key; further requests for that key receive HTTP `429`. `0` applies only `MAX_OPEN_REQUESTS`. |
 | `MAX_SESSIONS_PER_API_KEY` | `0` | Max simultaneous sessions one API key may hold; further sessions for that key receive HTTP `429`. `0` applies only `MAX_CONCURRENT_SESSIONS`. Set it when several named keys share a server, so one client cannot lock the others out. |
 | `SESSION_IDLE_TIMEOUT_MS` | `1800000` | Idle sessions are closed after this period (swept every 60s). |
 | `MCP_LOG_LEVEL` | `INFO` | Lowest level written to the structured stderr log: `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL` or `SILENT`. |
@@ -976,7 +979,7 @@ database. Set `D365_RUN_SQL_INTEGRATION=1` and `D365_XREF_CONNECTION_STRING`, th
 - **Rate limiting** — requests are limited per client IP (`RATE_LIMIT_MAX_REQUESTS` per `RATE_LIMIT_WINDOW_MS`). Limiting is deliberately keyed on IP only, so rotating credentials cannot bypass the limit.
 - **Trust proxy** — `TRUST_PROXY_HOPS` defaults to `0`, meaning `X-Forwarded-For` is ignored and the socket address is used. Only raise it when the server genuinely sits behind that many trusted proxies; otherwise clients can spoof their IP and evade rate limiting. Even with hops set, the forwarded headers are believed only when the direct socket peer is loopback or a private address, and the key-administration HTTPS guard never accepts a forged `X-Forwarded-Proto` from a remote client that connects directly.
 - **Host allowlist** — set `D365_ALLOWED_HOSTS` to the public hostname(s) the server sits behind to refuse requests with any other `Host` header (DNS-rebinding protection) before rate limiting and auth.
-- **Session limits** — `MAX_CONCURRENT_SESSIONS`, `MAX_SESSIONS_PER_API_KEY` and `SESSION_IDLE_TIMEOUT_MS` bound memory use and clean up abandoned sessions.
+- **Session limits** — `MAX_CONCURRENT_SESSIONS`, `MAX_SESSIONS_PER_API_KEY` and `SESSION_IDLE_TIMEOUT_MS` bound memory use and clean up abandoned sessions. Clients of the 2026-07-28 protocol have no session; `MAX_OPEN_REQUESTS` and `MAX_OPEN_REQUESTS_PER_API_KEY` bound their open requests and event streams instead.
 - **Exposure** — the server grants read access to your source metadata and should not be exposed to untrusted networks. It binds every interface unless `MCP_HOST` says otherwise; set `MCP_HOST=127.0.0.1` for a local server, and front a shared one with TLS (App Service terminates HTTPS in hosted mode).
 - **Write tools over HTTP** — with `D365_ENABLE_WRITE_TOOLS=1` every API key can use the write tools. Enable them only on a local or single-user server. No tool adds or changes knowledge base topics.
 - **Data and AI use** — see the [Responsible AI and security FAQ](docs/responsible-ai-faq.md) for what the server reads, stores and sends, and how to review AI output that uses it.

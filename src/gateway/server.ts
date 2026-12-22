@@ -983,7 +983,12 @@ function printConfigProblems(error: GatewayConfigError): void {
 /** Says where the token lives; the token itself is never printed. */
 function describeToken(config: GatewayConfig, env: NodeJS.ProcessEnv): string {
   if (env.D365_GATEWAY_TOKEN?.trim()) return 'The token is the value of D365_GATEWAY_TOKEN.';
-  if (config.tokenFile) return `The token is stored in ${config.tokenFile} (owner-only); paste its contents when the client asks for it.`;
+  if (config.tokenFile) {
+    const access = config.tokenFileOwnerOnly
+      ? ' (owner-only)'
+      : ' (it could not be limited to your user: check who can read that folder)';
+    return `The token is stored in ${config.tokenFile}${access}; paste its contents when the client asks for it.`;
+  }
   return 'The token was generated for this run only because the local index is in memory; set D365_GATEWAY_TOKEN to use a fixed one.';
 }
 

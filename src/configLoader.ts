@@ -81,6 +81,10 @@ const configSchema = z.object({
   MAX_CONCURRENT_SESSIONS: z.coerce.number().int().positive().default(100),
   MAX_SESSIONS_PER_API_KEY: z.coerce.number().int().min(0).default(0),
   SESSION_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(30 * 60 * 1000),
+  /** Requests of 2026-era clients (which have no session) open at once, event streams included; further ones get 503. */
+  MAX_OPEN_REQUESTS: z.coerce.number().int().positive().default(200),
+  /** The same per API key (429); 0 applies only MAX_OPEN_REQUESTS. */
+  MAX_OPEN_REQUESTS_PER_API_KEY: z.coerce.number().int().min(0).default(32),
 });
 
 type ParsedEnv = z.output<typeof configSchema>;
@@ -235,6 +239,8 @@ function buildConfig(env: ParsedEnv) {
     maxConcurrentSessions: env.MAX_CONCURRENT_SESSIONS,
     maxSessionsPerApiKey: env.MAX_SESSIONS_PER_API_KEY,
     sessionIdleTimeoutMs: env.SESSION_IDLE_TIMEOUT_MS,
+    maxOpenRequests: env.MAX_OPEN_REQUESTS,
+    maxOpenRequestsPerApiKey: env.MAX_OPEN_REQUESTS_PER_API_KEY,
     version: VERSION,
   };
 }

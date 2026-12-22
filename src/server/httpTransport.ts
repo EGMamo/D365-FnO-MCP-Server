@@ -60,6 +60,14 @@ export interface HttpTransportOptions {
   sessionIdleTimeoutMs?: number;
   sessionSweepIntervalMs?: number;
   /**
+   * Most requests of 2026-era clients that may be open at once, event streams (subscriptions/listen) included.
+   * Those clients have no session, so the session caps above never count them; without this a single key could
+   * hold any number of streams open. Further requests get 503. Default 200.
+   */
+  maxOpenRequests?: number;
+  /** The same per API key; further requests of that key get 429. 0 applies only the total. Default 32. */
+  maxOpenRequestsPerApiKey?: number;
+  /**
    * Opt-in, for a single-user loopback listener (the gateway): when the session cap is reached, an `initialize` closes
    * the least recently used session of the SAME API key that has no request or event stream open and has been idle at
    * least this long, instead of being refused. For clients that never end their sessions (headless runs). Omitted or 0
@@ -125,6 +133,10 @@ interface SessionEntry {
 }
 
 const SESSION_SWEEP_INTERVAL_MS = 60_000;
+const DEFAULT_MAX_OPEN_REQUESTS = 200;
+const DEFAULT_MAX_OPEN_REQUESTS_PER_API_KEY = 32;
+/** Seconds a 2026-era client is asked to wait when too many of its requests are open; a request usually ends within one. */
+const OPEN_REQUEST_RETRY_AFTER_SECONDS = 2;
 
 function jsonRpcError(code: number, message: string, id: string | number | null = null): JsonRpcErrorBody {
   return { jsonrpc: '2.0', id, error: { code, message } };
@@ -187,6 +199,8 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   const sessionIdleTimeoutMs = options.sessionIdleTimeoutMs ?? 30 * 60 * 1000;
   const sessionSweepIntervalMs = options.sessionSweepIntervalMs ?? SESSION_SWEEP_INTERVAL_MS;
   const evictIdleAfterMs = options.evictIdleSessionsAtCapAfterMs ?? 0;
+  const maxOpenRequests = options.maxOpenRequests ?? DEFAULT_MAX_OPEN_REQUESTS;
+  const maxOpenRequestsPerApiKey = options.maxOpenRequestsPerApiKey ?? DEFAULT_MAX_OPEN_REQUESTS_PER_API_KEY;
   const idleMinutes = Math.max(1, Math.round(sessionIdleTimeoutMs / 60_000));
   const serverBusy = `Server busy: the maximum number of concurrent sessions is open. Retry shortly; idle sessions end after ${idleMinutes} minutes.`;
   const keyAtCap = `Too many sessions: this API key already holds its maximum number of sessions. Close one you no longer use, or wait: idle sessions end after ${idleMinutes} minutes.`;
@@ -423,6 +437,9 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   app.locals.sessions = sessions;
   /** 2026-era exchanges still open (a subscriptions/listen stream can stay open for hours), by registry key digest. */
   const modernExchanges = new Map<Response, string>();
+  /** Every 2026-era exchange still open, by the digest of the key that sent it: what the open-request caps count. */
+  const openModernRequests = new Map<Response, string>();
+  app.locals.openModernRequests = openModernRequests;
   // ── Revocation ────────────────────────────────────────────────────────────
   // A registry key that is gone ends every session it opened, open event stream included, and every 2026-era
   // exchange it still has open.
@@ -526,6 +543,35 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
 
       if (await isModernRequest(req)) {
         const apiKeyDigest = res.locals.apiKeyDigest as string;
+        // No session to count, so open requests are: checked and reserved in one synchronous step, before a server is built.
+        if (openModernRequests.size >= maxOpenRequests) {
+          logger.warn('Open request limit reached', { open: openModernRequests.size, max: maxOpenRequests });
+          res
+            .status(503)
+            .set('Retry-After', String(OPEN_REQUEST_RETRY_AFTER_SECONDS))
+            .json(jsonRpcError(-32000, 'Server busy: the maximum number of open requests is reached. Retry shortly.', firstId(req.body)));
+          return;
+        }
+        if (maxOpenRequestsPerApiKey > 0) {
+          let held = 0;
+          for (const digest of openModernRequests.values()) if (digest === apiKeyDigest) held++;
+          if (held >= maxOpenRequestsPerApiKey) {
+            logger.warn('Per-key open request limit reached', { apiKey: res.locals.apiKeyName as string, open: held, max: maxOpenRequestsPerApiKey });
+            res
+              .status(429)
+              .set('Retry-After', String(OPEN_REQUEST_RETRY_AFTER_SECONDS))
+              .json(
+                jsonRpcError(
+                  -32000,
+                  'Too many open requests: this API key already has its maximum number of requests and event streams open. Wait for one to finish or close a stream.',
+                  firstId(req.body)
+                )
+              );
+            return;
+          }
+        }
+        openModernRequests.set(res, apiKeyDigest);
+        res.once('close', () => openModernRequests.delete(res));
         // The digest, never the key: the SDK hands authInfo to the server factory and its handlers.
         const auth: AuthInfo = {
           token: apiKeyDigest,

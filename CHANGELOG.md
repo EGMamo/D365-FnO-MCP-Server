@@ -223,6 +223,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `search_code` with `regex: true` stops a pattern that takes more than 2 seconds and returns an error that says so.
+  Before, a pattern with nested repeats (`(\s+\s*)+x`) could hold the whole server for minutes, for every client.
+- `find_message_source` matches a message against a label in one pass. A label with several placeholders in a row
+  (`%1 %2 %3 does not exist`) could take seconds to minutes on a long message, on the server's only thread.
+- Hosted server: requests from 2026-era clients, which have no session, now count against limits too.
+  `MAX_OPEN_REQUESTS` (default 200) caps the requests and event streams open at once, and
+  `MAX_OPEN_REQUESTS_PER_API_KEY` (default 32, `0` for the total only) caps them per key. Over the total the answer
+  is 503, over the key's share 429, both with `Retry-After`. Before, the session caps did not apply to these clients.
+- Windows: the gateway's token file and the `.env` file that `setup` writes are limited to your account with `icacls`.
+  Before, they kept the folder's access rules while the messages called them owner-only. When the limit cannot be
+  set, the gateway's start line and `setup` say so.
 - Static delegates, static methods returning an array or a sized string (`System.String[]`, `str 30`), methods whose
   modifiers are capitalized (`Static`) and methods with a one-line body were indexed as public instance methods without
   parameters, so `verify_xpp_names` rejected valid `Class::method` calls. The next index run reads all method signatures

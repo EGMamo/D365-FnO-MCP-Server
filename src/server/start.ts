@@ -264,6 +264,8 @@ export async function startServer(): Promise<void> {
     maxConcurrentSessions: config.maxConcurrentSessions,
     maxSessionsPerApiKey: config.maxSessionsPerApiKey,
     sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,
+    maxOpenRequests: config.maxOpenRequests,
+    maxOpenRequestsPerApiKey: config.maxOpenRequestsPerApiKey,
     readiness: { isReady: () => db !== null },
     status: createStatusProvider({
       version: VERSION,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { parseApiKeys } from '../server/apiKeys.js';
 import { canonicalRoot, errorMessage, isMissing, safeSegment } from '../workspace/safety.js';
+import { restrictToOwner } from '../utils/ownerOnly.js';
 import type { ForwardPolicy, GatewayConfig } from './types.js';
 import { TOOL_PROFILES, type ToolProfile } from '../tools/profiles.js';
 
@@ -427,16 +428,15 @@ export const gatewayConfigSchema = gatewayEnvSchema.transform((env, ctx): Valida
  * A stored file that fails the token rules is replaced. An in-memory index has
  * no directory to hold the file, so its token lives only for this process.
  */
-function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile: string | null } {
-  if (localIndexDbPath === IN_MEMORY_DB) return { token: randomBytes(32).toString('hex'), tokenFile: null };
+function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile: string | null; tokenFileOwnerOnly: boolean } {
+  if (localIndexDbPath === IN_MEMORY_DB) return { token: randomBytes(32).toString('hex'), tokenFile: null, tokenFileOwnerOnly: false };
 
   const tokenFile = path.join(path.dirname(localIndexDbPath), TOKEN_FILE_NAME);
   try {
     const stored = fs.readFileSync(tokenFile, 'utf8').trim();
     if (tokenProblems(stored).length === 0) {
       // A file created by hand or by an older tool may be readable by others.
-      if (process.platform !== 'win32') fs.chmodSync(tokenFile, 0o600);
-      return { token: stored, tokenFile };
+      return { token: stored, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
     }
   } catch {
     // Missing or unreadable: fall through and write a fresh token.
@@ -460,8 +460,7 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
     // the instant between this read and a competing rename — far smaller than a whole startup.
     const winner = fs.readFileSync(tokenFile, 'utf8').trim();
     if (winner.length > 0 && tokenProblems(winner).length === 0) {
-      if (process.platform !== 'win32') fs.chmodSync(tokenFile, 0o600);
-      return { token: winner, tokenFile };
+      return { token: winner, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
     }
   } catch (err) {
     try {
@@ -474,7 +473,7 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
         'make that folder writable or set D365_GATEWAY_TOKEN',
     ]);
   }
-  return { token, tokenFile };
+  return { token, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
 }
 
 /**
@@ -489,6 +488,6 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
     throw new GatewayConfigError(parsed.error.issues.map((problem) => `${problem.path.join('.')}: ${problem.message}`));
   }
   const { token, ...settings } = parsed.data;
-  const stored = token === null ? loadOrCreateToken(settings.localIndexDbPath) : { token, tokenFile: null };
+  const stored = token === null ? loadOrCreateToken(settings.localIndexDbPath) : { token, tokenFile: null, tokenFileOwnerOnly: false };
   return { ...settings, ...stored };
 }
