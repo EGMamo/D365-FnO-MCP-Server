@@ -2,7 +2,7 @@
 name: release-planner
 description: Prepares for Dynamics 365 Finance and Operations service updates and upcoming features by reading Microsoft's What's new pages, deprecation lists and roadmap, and listing the local customizations to review for each feature.
 file-tools: read, search
-d365-tools: search_symbols, find_extensions, find_references, analyze_impact, find_usages, search_code, get_method_source, resolve_business_term, search_labels_fts, list_models, get_index_stats
+d365-tools: search_symbols, find_extensions, find_references, analyze_impact, find_usages, search_code, get_method_source, resolve_business_term, search_labels_fts, list_models, get_index_stats, local_index_status
 learn-tools: microsoft_docs_search, microsoft_docs_fetch
 roadmap-tools: get_recent_m365_roadmaps, get_m365_roadmap_by_id
 ---

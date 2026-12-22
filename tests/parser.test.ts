@@ -122,6 +122,33 @@ describe('parseXppMethods', () => {
     ]);
   });
 
+  it.each([
+    ['static delegate void rowBuilt(TableId _tableId, EventHandlerResult _result)\n{\n}', 'rowBuilt', 'void', 'public', 2],
+    ['internal static System.String[] getTableNames()\n{\n}', 'getTableNames', 'System.String[]', 'internal', 0],
+    ['public static str 30 getDocumentNum(RecId _recId)\n{\n}', 'getDocumentNum', 'str 30', 'public', 1],
+    ['Static public ClassDescription description()\n{\n}', 'description', 'ClassDescription', 'public', 0],
+    ['private static void typenew() { }', 'typenew', 'void', 'private', 0],
+    ['static int one(int _a) { return max(_a, 1); }', 'one', 'int', 'public', 1],
+  ])('reads the static method %j', (source, name, returnType, accessModifier, params) => {
+    const methods = parser.parseXppMethods(source);
+    expect(methods).toHaveLength(1);
+    expect(methods[0]).toMatchObject({ name, returnType, accessModifier, isStatic: true });
+    expect(methods[0].params).toHaveLength(params);
+  });
+
+  it('does not read one-line statements of a body as methods', () => {
+    const methods = parser.parseXppMethods(`
+      void run()
+      {
+          if (this.ready()) { this.go(); }
+          else if (x) { this.stop(); }
+          while (this.next()) { count++; }
+          this.go();
+      }
+    `);
+    expect(methods.map((m) => m.name)).toEqual(['run']);
+  });
+
   it('reads parameters whose default values call methods', () => {
     const methods = parser.parseXppMethods(`
       public DirPartyPostalAddressView createOrUpdatePostalAddress(DirPartyPostalAddressView _partyPostalAddressView, container _roles = conNull(), ValidTimeStateUpdate _validTimeStateUpdate = ValidTimeStateUpdate::CreateNewTimePeriod)
