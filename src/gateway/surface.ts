@@ -27,6 +27,7 @@ export const KNOWN_HOSTED_TOOL_NAMES: readonly string[] = Object.freeze([
   'diff_roles',
   'find_extensions',
   'find_field_access',
+  'find_in_client',
   'find_message_source',
   'find_references',
   'find_security_path',

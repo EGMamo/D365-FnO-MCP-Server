@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `find_in_client`: where something is in the client's menus. Give an AOT name (form, report, class, menu item, menu) or
+  the text on screen; it returns every path from the main menu (`Accounts payable > Vendors > All vendors`), the AOT
+  names behind it, the menu extension that adds it, and the configuration keys, features and countries it depends on.
+  Custom menu extensions are included; the gateway joins them to the standard menus when it has a standard index. Menus
+  and menu extensions now go to the index (`ax_menu_elements`): the next index run reads them, without a rebuild.
+  Tiles and menus built in code are not covered.
+- Labels resolved without a language are English again when Microsoft's file spells it `en-us` (over half of the English
+  labels of 10.0.2790.105). They could come out in another indexed language, such as Arabic.
 - Skill `d365-release-impact`: reads what a version changes (What's new and deprecation pages on Microsoft Learn) and what
   is planned (Microsoft's public roadmap), then maps each feature through the d365-fno tools to indexed objects and the
   custom code that extends or uses them. The `release-planner` agent works the same way and can use Microsoft's Release

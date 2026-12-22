@@ -13,6 +13,7 @@ import { registerEntityTools } from '../../src/tools/entities.js';
 import { registerGeneratorTools } from '../../src/tools/generators.js';
 import { registerLabelsTools } from '../../src/tools/labels.js';
 import { registerMetadataTools } from '../../src/tools/metadata.js';
+import { registerNavigationTools } from '../../src/tools/navigation.js';
 import { registerTaskGuidanceTool } from '../../src/tools/knowledge.js';
 import { registerWithToolProfile, type ToolProfile } from '../../src/tools/profiles.js';
 import { registerSecurityTools } from '../../src/tools/security.js';
@@ -43,6 +44,7 @@ export async function listSurface({ profile = 'full', writeTools = true, knowled
     const session = new KnowledgeSession();
     registerWithToolProfile(server, profile, () => {
       registerWithKnowledgeFilter(server, () => null, () => {
+        registerNavigationTools(server, db);
         registerMetadataTools(server, db, { sourceFilesAvailable: true });
         registerLabelsTools(server, db);
         registerSemanticTools(server, db);

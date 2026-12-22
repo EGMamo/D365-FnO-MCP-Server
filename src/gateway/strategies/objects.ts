@@ -360,7 +360,105 @@ const fieldAccess: MergeFn = async (args, ctx, raw) => {
   );
 };
 
+const inClientArgs = z.object({ query: z.string(), language: z.string().optional(), maxResults: z.number().int().min(1).default(25) });
+
+/** A find_in_client answer, narrowed to what the merge touches; everything else in a row is passed through. */
+const inClientSchema = z.looseObject({
+  matchedBy: z.enum(['name', 'text']).nullable(),
+  matches: z.array(z.looseObject({ type: z.string(), name: z.string(), menu: z.string().optional(), paths: z.array(z.looseObject({ elements: z.array(z.string()), source: z.string().optional() })), pathCount: z.number(), source: z.string().optional() })),
+  matchCount: z.number(),
+  notes: z.array(z.string()),
+});
+type InClient = z.infer<typeof inClientSchema>;
+type InClientMatch = InClient['matches'][number];
+
+/** Hosted menu items looked up again in the custom menu extensions; a local read each, but a text search can return many. */
+const MAX_ITEM_LOOKUPS = 50;
+
+/**
+ * find_in_client without a standard index on this machine: the hosted paths, plus the ones custom menu extensions add.
+ * Custom entries under a standard menu start at that menu's AOT name, because the custom index does not hold the menu
+ * and nothing read from it may be sent upstream to ask. The hosted server resolves a standard form to its menu items,
+ * so each of those is looked up locally as well: a custom menu may list a standard item.
+ */
+const inClient: MergeFn = async (args, ctx, raw) => {
+  const { query, language, maxResults } = inClientArgs.parse(args);
+  const askLocal = async (name: string): Promise<InClient | null> => {
+    const checked = inClientSchema.safeParse(parsePayload(await ctx.local.call('find_in_client', { query: name, language, maxResults })).json);
+    return checked.success ? checked.data : null;
+  };
+  const [hosted, local] = await Promise.all([askHosted('find_in_client', raw, ctx), askLocal(query)]);
+  const parsed = hosted.kind === 'answer' ? inClientSchema.safeParse(hosted.payload) : null;
+  if (!parsed?.success) {
+    // A failed hosted tool must not hide what the custom index knows.
+    if (hosted.kind === 'miss' && local?.matchedBy) return withWarnings(await ctx.local.call('find_in_client', args), legWarnings(hosted));
+    return withoutMerge(hosted, 'find_in_client', args, ctx);
+  }
+  const answer = parsed.data;
+
+  const keyOfMatch = (match: InClientMatch): string => `${match.type}|${match.menu ?? ''}|${match.name}`.toLowerCase();
+  const merged = new Map<string, InClientMatch>();
+  // Both sides cap their rows and paths but count them all, so the totals add up the counts, less what both sides show.
+  // Duplicates beyond a cap cannot be seen; the total is then an upper bound, which still says that there is more.
+  let matchCount = 0;
+  const customAdded = new Set<string>();
+  const add = (matches: readonly InClientMatch[], source: ResultSource): void => {
+    for (const match of matches) {
+      if (source === 'local') {
+        if (customAdded.has(keyOfMatch(match))) continue;
+        customAdded.add(keyOfMatch(match));
+      }
+      const paths = match.paths.map((path) => ({ ...path, source }));
+      const held = merged.get(keyOfMatch(match));
+      if (!held) {
+        merged.set(keyOfMatch(match), { ...match, paths, source });
+        continue;
+      }
+      const known = new Set(held.paths.map((path) => path.elements.join('/').toLowerCase()));
+      const fresh = paths.filter((path) => !known.has(path.elements.join('/').toLowerCase()));
+      held.paths.push(...fresh);
+      held.pathCount += match.pathCount - (paths.length - fresh.length);
+    }
+  };
+  // An object the custom index holds is answered from it; hosted text matches do not belong next to a name match.
+  const sameKind = !local?.matchedBy || !answer.matchedBy || local.matchedBy === answer.matchedBy;
+  const hostedKept = sameKind || answer.matchedBy === 'name';
+  const localKept = local !== null && (sameKind || local.matchedBy === 'name');
+  if (hostedKept) {
+    add(answer.matches, 'hosted');
+    matchCount += answer.matchCount;
+  }
+  const hostedKeys = new Set(merged.keys());
+  for (const match of [...merged.values()].filter((row) => row.type.startsWith('MenuItem')).slice(0, MAX_ITEM_LOOKUPS)) {
+    const custom = await askLocal(match.name);
+    if (custom?.matchedBy === 'name') add(custom.matches.filter((row) => keyOfMatch(row) === keyOfMatch(match) && row.pathCount > 0), 'local');
+  }
+  if (localKept) {
+    add(local.matches, 'local');
+    matchCount += local.matchCount - local.matches.filter((match) => hostedKeys.has(keyOfMatch(match))).length;
+  }
+
+  const rows = [...merged.values()].sort((a, b) => Number(a.pathCount === 0) - Number(b.pathCount === 0));
+  const matches = limitKeepingLocal(rows, maxResults).map((match) => ({ ...match, paths: limitKeepingLocal(match.paths, maxResults) }));
+  // A side that found nothing says so in its notes; the other side's matches make that untrue.
+  const notes = [
+    ...new Set([...(hostedKept && (answer.matchedBy || rows.length === 0) ? answer.notes : []), ...(localKept && local.matchedBy ? local.notes : [])]),
+  ];
+  return jsonResult(
+    {
+      ...answer,
+      matchedBy: (hostedKept ? answer.matchedBy : null) ?? local?.matchedBy ?? null,
+      matches,
+      matchCount,
+      notes,
+    },
+    hosted.kind === 'answer' ? hosted.extras : [],
+    legWarnings(hosted)
+  );
+};
+
 export const objectStrategies: Record<string, MergeFn> = {
+  find_in_client: inClient,
   get_table_schema: tableSchema,
   get_class_hierarchy: classHierarchy,
   find_field_access: fieldAccess,

@@ -49,7 +49,7 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
     counts: ['Form'],
     note:
       'Forms are indexed with data sources, control tree, design pattern, pattern version and caption. ' +
-      'Form extensions are indexed by name and link only (see extensions); menus (AxMenu) and tiles (AxTile) are not.',
+      'Form extensions are indexed by name and link only (see extensions); menus and menu extensions are indexed with their entries, tiles (AxTile) are not.',
   },
   workflowServiceMetadata: {
     completeness: 'partial',

@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import type { GatewayWorkspaceConfig, LocalIndex, LocalIndexStatus } from '../src/gateway/types.js';
 import { registerMetadataTools } from '../src/tools/metadata.js';
+import { registerNavigationTools } from '../src/tools/navigation.js';
 import { registerLabelsTools } from '../src/tools/labels.js';
 import { registerSecurityTools } from '../src/tools/security.js';
 import { registerSemanticTools } from '../src/tools/semantic.js';
@@ -226,6 +227,7 @@ describe('definitions and shapeKeys', () => {
     registerLabelsTools(server, db);
     registerSemanticTools(server, db);
     registerSecurityTools(server, db);
+    registerNavigationTools(server, db);
     registerEntityTools(server, db);
     registerCodeQualityTools(server, db);
     registerGeneratorTools(server, db);

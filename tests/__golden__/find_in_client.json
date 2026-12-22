@@ -1,0 +1,49 @@
+[
+  {
+    "args": {
+      "query": "GoldCustTable"
+    },
+    "content": [
+      {
+        "query": "GoldCustTable",
+        "matchedBy": "name",
+        "matches": [
+          {
+            "type": "MenuItemDisplay",
+            "name": "GoldCustTable",
+            "label": "Gold customers",
+            "opens": {
+              "type": "Form",
+              "name": "GoldCustTable"
+            },
+            "model": "GoldenApp",
+            "paths": [],
+            "pathCount": 0
+          }
+        ],
+        "matchCount": 1,
+        "notes": [
+          "No indexed menu lists the matches without paths. They open another way, for example from a button on another form, or from code.",
+          "The main menu is not in this index (it holds custom models only, or its standard part predates menu support), so paths start at the first menu it knows and may show AOT names."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "query": "no such caption"
+    },
+    "content": [
+      {
+        "query": "no such caption",
+        "matchedBy": null,
+        "matches": [],
+        "matchCount": 0,
+        "notes": [
+          "Nothing in the index has this name, and no menu entry shows this text. Give the AOT name of a form, menu item, report, class or menu, or a caption from the menu.",
+          "The main menu is not in this index (it holds custom models only, or its standard part predates menu support), so paths start at the first menu it knows and may show AOT names."
+        ]
+      }
+    ]
+  }
+]
