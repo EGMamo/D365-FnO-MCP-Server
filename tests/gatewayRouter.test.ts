@@ -231,7 +231,7 @@ describe('route table', () => {
     for (const name of LOCAL_ONLY_TOOL_NAMES) expect(routeFor(name)).toBe('local');
     for (const name of MERGE_TOOL_NAMES) expect(routeFor(name)).toBe('merge');
     for (const name of OWNER_ROUTED_TOOL_NAMES) expect(routeFor(name)).toBe('owner');
-    for (const name of ['get_index_stats', 'get_index_staleness', 'generate_xpp_class', 'list_trace_sessions', 'constructor', '__proto__', '']) {
+    for (const name of ['get_index_stats', 'get_index_staleness', 'generate_xpp_class', 'generate_kql_query', 'constructor', '__proto__', '']) {
       expect(routeFor(name), name).toBe('forward');
     }
   });
@@ -397,7 +397,7 @@ describe('owner-routed tools', () => {
 
   it('refuses a hosted-only tool when a name is outside the standard allowlist', async () => {
     const { ctx, upstream } = setup({ standardNames: (chain) => chain[0].toLowerCase() === 'custtable' });
-    const result = await executeToolCall('get_bp_findings', { element: 'ContosoLoyaltyCard' }, ctx);
+    const result = await executeToolCall('check_entity_odata_readiness', { entityName: 'ContosoLoyaltyCard' }, ctx);
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain('standard index');
     expect(upstream.callTool).not.toHaveBeenCalled();
@@ -405,7 +405,7 @@ describe('owner-routed tools', () => {
 
   it('treats every name as unlisted when the allowlist has no standard index', async () => {
     const { ctx, upstream } = setup({ standardNames: () => false });
-    const result = await executeToolCall('get_bp_findings', { element: 'CustTable' }, ctx);
+    const result = await executeToolCall('check_entity_odata_readiness', { entityName: 'CustTable' }, ctx);
     expect(result.isError).toBe(true);
     expect(upstream.callTool).not.toHaveBeenCalled();
   });
@@ -797,7 +797,7 @@ describe('forward-only tools', () => {
 
   it('forwards tools nobody here knows, even ones named like Object members', async () => {
     const { ctx, upstream } = setup();
-    for (const name of ['list_trace_sessions', 'constructor', '__proto__', 'toString']) {
+    for (const name of ['generate_kql_query', 'constructor', '__proto__', 'toString']) {
       await executeToolCall(name, {}, ctx);
       expect(upstream.callTool).toHaveBeenLastCalledWith(name, {});
     }

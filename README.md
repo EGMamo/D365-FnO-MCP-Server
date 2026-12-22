@@ -7,14 +7,14 @@ A Model Context Protocol (MCP) server that gives AI coding assistants first-clas
 - **Metadata search** — search AOT objects, inspect table schemas, class hierarchies, method signatures, EDTs, enums, form data sources, and raw element XML.
 - **Security model analysis**: traces Role → Duty → Privilege → entry point (including extensions and sub-roles), answers "who can open this form?", compares roles, and checks segregation-of-duties rules you supply.
 - **Exposing F&O to AI agents**: checks whether a data entity is OData-ready and generates read-only entities, privileges, read-only roles and OData actions, all grounded against the index.
-- **Performance trace analysis**: imports Trace Parser (`AxTrace`) aggregates and reports N+1 queries, slow SQL and top methods, each linked back to the X++ object, and the table indexes and table group involved.
+- **Performance trace analysis**: a skill that reads your own Trace Parser (`AxTrace`) database and reports N+1 queries, slow SQL and top methods, which the tools link back to the X++ object and the table indexes involved.
 - **Batch and telemetry helpers**: classifies batch classes (RunBaseBatch / SysOperation), checks batch capability, `BatchRetryable`, pack/unpack versioning and idempotency, and generates ready-to-run KQL for F&O batch telemetry, X++ exceptions, slow SQL and Commerce store health.
-- **Release plan awareness** (optional): imports Microsoft release plans for Finance, SCM, Commerce, Project Operations and HR, searches them offline, and maps a feature to the indexed objects and your packages' customizations that it may affect.
+- **Release impact**: a skill that reads what Microsoft changes in a version (What's new and deprecation pages on Learn) and plans (the public roadmap), and maps each feature through the tools to the indexed objects and the custom code that extends or uses them.
 - **Label lookup** — resolve label IDs and full-text search label files across packages.
 - **X++ generators with grounding** — Chain of Command extensions, table/class extensions, plain classes, RunBase batch jobs, and SysOperation classes. Generators validate their inputs against the index and fail closed rather than emit code for objects that do not exist.
 - **Hosted MCP transport** — Streamable HTTP protected by named API keys for remote/shared use.
 - **SQLite index** — an incrementally built D365 SDK index; production candidates are built, validated and atomically promoted by Azure automation.
-- **CLI** — `setup`, `doctor`, `index`, `index-status` and `serve`, plus import commands for compiler cross-references, Trace Parser data, best-practice logs and release plans (see the [CLI reference](#cli-reference)).
+- **CLI** — `setup`, `doctor`, `gateway` and `serve`, plus import commands for compiler cross-references and OData metadata (see the [CLI reference](#cli-reference)).
 - **Artifact operations** — `artifact publish`, `artifact status`, `artifact promote`, `artifact rollback`, `artifact clear-rollback` and `artifact prune` provide idempotent Azure Blob publication and optimistic-concurrency deployment control.
 - **Hosted mode** — a read-only Azure API serves the active Azure-built index. Developer machines never build, upload or activate production indexes. Scheduled hosted acquisition records the downloaded XRef backup for provenance but does not restore/import it, so hosted bundles currently have no compiler usage data. See [docs/hosted-deployment.md](docs/hosted-deployment.md).
 - **Visual Studio extension** — exposes one loopback MCP gateway for Copilot, proxies the hosted tools, keeps the Azure key in Windows Credential Manager, reports the installed SDK version and adds local workspace tools. See [docs/visual-studio-extension.md](docs/visual-studio-extension.md).
@@ -119,10 +119,9 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `MCP_KEY_REGISTRY` | _(empty)_ | Where developer keys live: `file` (with `MCP_KEY_REGISTRY_PATH`) or `azure-blob` (with `MCP_KEY_REGISTRY_ACCOUNT_URL` and `MCP_KEY_REGISTRY_CONTAINER`, default `d365-keys`). Keys are created and revoked with the admin key through `/admin` or `keys`, take effect without a restart, and only their SHA-256 fingerprints are stored. See [Developer keys](docs/hosted-deployment.md#developer-keys). |
 | `MCP_API_KEYS` | _(empty)_ | Fixed named API keys for HTTP authentication: `name=key,name=key` (commas or newlines), each key **at least 32 characters**. Only the name is logged, and a session can only be used with the key that opened it. |
 | `MCP_API_KEY` | _(empty)_ | Single legacy key, reported under the name `default`. At least one key is required. |
-| `D365_PACKAGES_DIR` | _(empty)_ | Path to `PackagesLocalDirectory`. Required by `index`, `index-status` and local `doctor`; the hosted API receives an Azure-built database instead. |
-| `D365_APP_VERSION` | _(empty)_ | Four-part D365 application version of this host's `PackagesLocalDirectory`, e.g. `10.0.2645.136`. Only needed when the packages path does not name the version — Unified Developer Experience paths (`…\Dynamics365\<version>\PackagesLocalDirectory`) are detected automatically. See [SDK version warnings](#sdk-version-warnings). |
-| `D365_INDEX_DB_PATH` | `./d365_index.db` | Location of the SQLite index file. |
-| `D365_ARTIFACT_STORE_PATH` | _(empty)_ | Hosted mode only. With `D365_ARTIFACT_SOURCE=local`: immutable artifact-store root containing `deployment-pointers.json` and `bundles/`. With `azure-blob`: this replica's instance-local materialization directory. Startup validates the active bundle into `D365_INDEX_DB_PATH` and opens the local snapshot read-only. |
+| `D365_APP_VERSION` | _(empty)_ | Four-part D365 application version, e.g. `10.0.2645.136`. The gateway declares it to the hosted server as your own SDK version. See [SDK version warnings](#sdk-version-warnings). |
+| `D365_INDEX_DB_PATH` | `./d365_index.db` | Where `serve` places the active bundle's database before it opens it read-only, and the file the import commands (`index-xref` and the like) write to by default. `serve` never opens a database that did not come from the bundle store. |
+| `D365_ARTIFACT_STORE_PATH` | _(empty)_ | Required by `serve`. With `D365_ARTIFACT_SOURCE=local`: the root of a mounted, immutable bundle store containing `deployment-pointers.json` and `bundles/`. With `azure-blob`: this replica's instance-local materialization directory. Startup validates the active bundle, places its database at `D365_INDEX_DB_PATH` and opens it read-only. |
 | `D365_ARTIFACT_SOURCE` | `local` | `azure-blob` makes each replica pull the active bundle from Blob Storage at startup (see [Hosted startup from Azure Blob](#hosted-startup-from-azure-blob)). |
 | `D365_ARTIFACT_ACCOUNT_URL` | _(empty)_ | Storage account origin, e.g. `https://<account>.blob.core.windows.net`. Required for `azure-blob` and the `artifact` commands. No SAS or key is accepted. |
 | `D365_ARTIFACT_CONTAINER` | _(empty)_ | Artifact container name. Required for `azure-blob` and the `artifact` commands. |
@@ -138,7 +137,7 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `D365_PRETTY_JSON` | `0` | `1` indents JSON tool results. The default is compact JSON, which costs a client fewer tokens. |
 | `D365_MAX_RESULT_BYTES` | `262144` | Largest tool result, in bytes of text (256 KiB). A larger JSON result loses list items from the end (and long strings are shortened) so it stays valid JSON; other text is cut at a line break. A `{"truncated": ...}` item says what was left out. |
 | `D365_KNOWLEDGE_FILTER` | `1` | Passes index tool results through the knowledge base filter (see [Knowledge filter](#knowledge-filter)). Set to `0` for raw results. |
-| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 29 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, workspace and task guidance) and leaves out the trace, telemetry, release-plan, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 5,800 instead of 12,800 tokens on them (see [Tool profiles](#tool-profiles)). |
+| `D365_TOOL_PROFILE` | `full` | `full` lists every tool, unchanged. `core` (opt-in) lists only 29 high-frequency read tools (discovery, typed details, method source, references, labels, entities, security paths, the best-practice check, workspace and task guidance) and leaves out the telemetry, generator and writer tools, even with `D365_ENABLE_WRITE_TOOLS=1`. A client that loads every tool definition up front spends about 5,800 instead of 11,400 tokens on them (see [Tool profiles](#tool-profiles)). |
 | `D365_EMBEDDING_MODEL_DIR` | _(empty)_ | Folder holding the embedding model files. Empty uses `models/all-MiniLM-L6-v2` at the package root, where `fetch-model` puts it. |
 | `D365_ENABLE_WRITE_TOOLS` | `0` | Set to `1` to register metadata preview/apply tools. Model writes also require `D365_WRITABLE_MODELS`. |
 | `D365_CUSTOM_METADATA_DIR` | _(empty)_ | The **Folder for your own custom metadata** configured in the Finance Operations Visual Studio extension. Required for write tools. |
@@ -160,12 +159,12 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `SESSION_IDLE_TIMEOUT_MS` | `1800000` | Idle sessions are closed after this period (swept every 60s). |
 | `MCP_LOG_LEVEL` | `INFO` | Lowest level written to the structured stderr log: `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL` or `SILENT`. |
 
-CLI commands also read these; the server ignores them:
+CLI commands and skills also read these; the server ignores them:
 
 | Variable | Used by | Description |
 | --- | --- | --- |
 | `D365_XREF_CONNECTION_STRING` | `index-xref` | SQL Server connection string for `DynamicsXrefDB` (read-only login). |
-| `D365_TRACE_CONNECTION_STRING` | `index-trace` | SQL Server connection string for the Trace Parser `AxTrace` database. |
+| `D365_TRACE_CONNECTION_STRING` | `d365-trace-analysis` skill | SQL Server connection string for the Trace Parser `AxTrace` database, when Windows sign-in to a local server does not fit. |
 
 Prefer these variables to `--connection-string` on the command line, where other users of the
 machine can see it in the process list.
@@ -232,7 +231,8 @@ swap in two phases (preview, wait for `/health` 200, complete), and roll back by
 d365-fno-mcp-server <command> [options]
 
 Commands:
-  serve                     Start the MCP server (default command)
+  serve                     Start the MCP server (default command) from a bundle store: Azure Blob or a mounted folder
+                            (D365_ARTIFACT_STORE_PATH, D365_ARTIFACT_SOURCE)
   connect                   Serve MCP on stdin/stdout and forward to the running gateway, for clients that start
                             a command instead of calling a URL (the Copilot agent plugin uses it). Finds the
                             gateway and its token itself; set D365_GATEWAY_URL and D365_GATEWAY_TOKEN to override
@@ -281,33 +281,11 @@ Commands:
       --allow-source-locks   Allow serializable source reads if snapshot isolation is disabled
       --store-raw            Retain raw SQL rows (larger database; off by default)
       --request-timeout-ms <ms> Timeout of each SQL request, 1000 to 3600000 (default 900000)
-  index-trace                Import Trace Parser (AxTrace) aggregates for the trace tools
-      --connection-string    Trace database connection string (prefer D365_TRACE_CONNECTION_STRING)
-      --from-json <file>     Import aggregates from a JSON file instead of SQL Server
-      --source <label>       Label for this import; re-importing a label replaces it (default: database or file name)
-      --trace <name>         Only this TraceName (default: every trace in the database)
-      --max-rows <n>         Per-session cap for methods and SQL statements (default 1000)
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
-  index-bp <file...>         Import compiler best-practice logs (Dynamics.AX.<Model>.xppbp.xml) for get_bp_findings
-      --model <name>         Model name (default: taken from the file name)
-      --allow-empty          Replace the previous import even if the logs contain no diagnostics
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
-  index-release-plans        Store Microsoft release plans for the release plan tools (network; opt-in)
-      --from-json <file>     Import a saved releaseplans.microsoft.com feed instead of downloading
-      --url <url>            Feed URL (default https://releaseplans.microsoft.com/en-US/allreleaseplans/)
-      --products <a,b>       Product names to keep (default: Finance, SCM, Commerce, Project Operations, HR, cross-app)
-      --all-products         Keep every product in the feed
-      --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   index-odata-metadata       Import a saved OData $metadata file to cross-check get_entity_relationships (offline)
       --file <path>          The saved response of GET https://<environment>/data/$metadata
       --db-path <path>       SQLite index path (default D365_INDEX_DB_PATH or ./d365_index.db)
   doctor                    Validate environment and report issues (exit 1 on failure)
                             Also checks the gateway settings and the hosted server when D365_HOSTED_MCP_URL is set
-  index-status              Report whether the local index is current for the packages folder
-      --packages-dir <dir>  PackagesLocalDirectory to check (default D365_PACKAGES_DIR)
-      --db-path <path>      Local SQLite index (default D365_INDEX_DB_PATH or ./d365_index.db)
-      --list <n>            Changed files to list (default 20)
-      --json                Print one JSON object on stdout
   digest --file <path>      Validate a draft knowledge base article and add it if it passes
       --slug <slug>          Filename slug override (kebab-case, no number prefix)
       --dry-run              Validate only, do not write the file
@@ -338,8 +316,8 @@ Commands:
       --force               Replace an existing .env
   install-guidance          Write the files AI clients read first, so they call the d365-fno tools: an instruction
                             block in .github/copilot-instructions.md (or CLAUDE.md), the xpp-developer agent and
-                            the d365-xpp-code and d365-code-lookup skills. Only when you run it; a file it did not
-                            write is never replaced, and in an existing instruction file only its own block changes
+                            the d365 skills (agents/skills). Only when you run it; a file it did not write is never
+                            replaced, and in an existing instruction file only its own block changes
       --client <name>       copilot (Visual Studio 2026, VS Code, Copilot CLI; default), claude, or all
       --repo <dir>          Repository root to write into (default: the current folder, which must be a git root)
       --user                Write your personal files in the home folder instead (every repository)
@@ -384,8 +362,8 @@ Flags accept --flag, --flag=value, and --flag value forms.
 
 `d365-fno-assistant-knowledge/resources/` (see its own README) is a curated, project-agnostic
 markdown knowledge base. Clients can read it as `d365kb://{slug}` resources, but its main job is to
-shape index results: every metadata, label, security, entity, trace, telemetry, code-quality and
-release-plan tool result passes through it before it reaches the client.
+shape index results: every metadata, label, security, entity, telemetry and code-quality
+tool result passes through it before it reaches the client.
 
 - **Filter** drops rows a topic marks as noise, such as `XppMetadata`/`XppSource` build-output
   mirrors, and reports how many were removed.
@@ -467,9 +445,11 @@ The digester checks:
 
 The MCP server runs as a separate process, so Visual Studio does **not** automatically transmit its
 active solution, selected project, current model, Power Platform connection, or Application Explorer
-selection over MCP. Configure those server-side so every write has a deterministic target:
+selection over MCP. The write tools run on a `serve` you start yourself from a mounted bundle store
+(`D365_ARTIFACT_STORE_PATH`); configure the target there so every write is deterministic:
 
 ```dotenv
+D365_ARTIFACT_STORE_PATH=C:\D365\artifact-store
 D365_ENABLE_WRITE_TOOLS=1
 D365_VISUAL_STUDIO_WORKSPACE_DIR=C:\Source\MySolution
 D365_CUSTOM_METADATA_DIR=C:\Source\Metadata
@@ -646,8 +626,8 @@ curl -H "X-API-Key: your-api-key" http://localhost:3000/status
 ```
 
 - `status` is `ok`, or `starting` while a hosted replica activates its bundle; `index` and `artifact` are then `null`.
-- `index.applicationVersion` is the version the session instructions state, written as four numbers, or `null` when it is unknown. `applicationVersionSource` says where it came from: the source recorded with the index (`packages-dir`), `configured` when the index records no version and this server's own `D365_APP_VERSION` supplied it, or `null`.
-- `artifact` is what a hosted server activated *at startup*, and `null` on a local server. A promote or rollback in the artifact store changes it only after the replica restarts.
+- `index.applicationVersion` is the version the session instructions state, written as four numbers, or `null` when it is unknown. `applicationVersionSource` says where it came from: the source recorded with the index (`packages-dir`), or `null`.
+- `artifact` is the bundle the server activated *at startup*; `source` is `azure-blob`, or `local` for a mounted store folder. A promote or rollback in the artifact store changes it only after the replica restarts.
 - `sessions.active` counts open and opening sessions, the number `MAX_CONCURRENT_SESSIONS` limits; `maxPerKey` is `0` when only that global limit applies.
 - The description of the index (version, build time and counts) is cached for 60 seconds, so `/status` and the response header can trail a change to the index by up to a minute; `get_index_stats` reads the index each time. Nothing in the document names a path, an environment variable or a secret, and `you.keyName` is the name of the key that asked, never the key.
 - `/status` spends the same per-IP rate-limit budget as `/mcp`. Probes belong on `/live` (liveness) and `/health` (readiness), which are not rate limited; ask `/status` only when you need the facts.
@@ -666,9 +646,9 @@ gateway indexes your custom models itself; `d365-fno-mcp-server index` no longer
 - **Search index updates** — triggers keep the FTS indexes current row by row, so an incremental run touches only the changed rows. A first build, `--force`, or a run after an interrupted one rebuilds them once at the end instead.
 - **Fixed-depth scan, batched writes** — only `<Package>/<Model>/Ax<Type>/` is read, never `bin/` or `XppMetadata/` (a folder that is not a packages root, such as a single package, falls back to a full search). Files are read ahead of parsing and written 500 per transaction.
 - **`--force`** — ignores mtimes and re-parses every file without deleting the database or its independently imported compiler usage snapshot. It is *not* required after upgrading the server. For a corrupt SQLite file, first back it up/move it explicitly; `--force` will not destroy it.
-- **Upgrading an existing index** — schema changes are additive, so an existing `d365_index.db` keeps working; the next pass without `--force` upgrades it. Unchanged AOT objects stay skipped, and any `raw_xml` already stored is preserved even if you set `D365_INDEX_STORE_RAW_XML=0` (the flag only stops writing new raw XML). The first upgraded run re-reads every label file once (indexes older than schema 3 stored labels under different ids), after which labels are skipped like every other file. `index-status` reports an index built by an older schema as out of date.
+- **Upgrading an existing index** — schema changes are additive, so an existing `d365_index.db` keeps working; the next pass without `--force` upgrades it. Unchanged AOT objects stay skipped, and any `raw_xml` already stored is preserved even if you set `D365_INDEX_STORE_RAW_XML=0` (the flag only stops writing new raw XML). The first upgraded run re-reads every label file once (indexes older than schema 3 stored labels under different ids), after which labels are skipped like every other file.
 - **Pruning** — entries whose source files no longer exist (deleted or renamed objects) are removed at the end of a full pass, along with their cross-references and labels.
-- **Collisions** — when two files declare the same object type and name, the collision is counted and reported so duplicate/overlayed metadata is visible rather than silently overwritten. The index keeps one of them by a fixed rule, whatever order the files are found in: the lowest package name, then the lowest model name, then the lowest file path (case-insensitive, ordinal comparison). `index-status` applies the same rule.
+- **Collisions** — when two files declare the same object type and name, the collision is counted and reported so duplicate/overlayed metadata is visible rather than silently overwritten. The index keeps one of them by a fixed rule, whatever order the files are found in: the lowest package name, then the lowest model name, then the lowest file path (case-insensitive, ordinal comparison).
 
 Index statistics are also available at runtime through the `get_index_stats` tool, which also reports the application version the index describes and, on a hosted server, the bundle it activated.
 
@@ -722,13 +702,13 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 65 | 4,683 | 8,138 | 12,821 |
-| `core` (server) | 29 | 2,200 | 3,633 | 5,833 |
-| `full` (gateway, adds `local_index_status`) | 66 | 4,737 | 8,160 | 12,897 |
-| `core` (gateway) | 30 | 2,254 | 3,656 | 5,909 |
+| `full` (server) | 57 | 4,239 | 7,158 | 11,396 |
+| `core` (server) | 29 | 2,212 | 3,633 | 5,845 |
+| `full` (gateway, adds `local_index_status`) | 58 | 4,293 | 7,180 | 11,472 |
+| `core` (gateway) | 30 | 2,265 | 3,656 | 5,921 |
 
-The 65 counts every tool the server can register (write tools and the knowledge filter on); a server with the
-default `D365_ENABLE_WRITE_TOOLS=0` lists 63. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
+The 58 counts every tool the server can register (write tools and the knowledge filter on); a server with the
+default `D365_ENABLE_WRITE_TOOLS=0` lists 55. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
 input keys is removed, renamed or added without updating `tests/__surface__/tool-surface.json`, and when the
 full profile's descriptions grow past 4,800 tokens. The tool-selection benchmark that measures the descriptions
 lives in [`evals/tool-selection`](evals/tool-selection/README.md).
@@ -751,17 +731,15 @@ Data entities and agent exposure (previews only; table and entity keys are read 
 Semantic layer (derived from the index; relations need an index built by this version):
 `get_entity_relationships` (an entity's neighbours with kind such as header-lines, lines-header, lookup or extends, cardinality and join fields, from relations declared on the entity, on its root table and table extensions, and table inheritance; plus how its own data sources join; `depth` up to 3), `resolve_business_term` (a plain term such as "customer", "sales order" or "open PO" to ranked entities, tables, fields and enums, each with the label, name or curated glossary entry that matched and a confidence). The curated glossary lives in `src/indexer/glossaryTerms.ts`; `search_symbols` falls back to it when no name matches (and then to misspelt or abbreviated names, rows tagged `fuzzy`), and `doctor` lists glossary names the index does not hold (they are left out of results). `get_data_entity_details` and `check_entity_odata_readiness` add the same data on request (`includeRelationships`, `includeBusinessTerms`). `get_query_patterns` (curated recipes for reading an entity or concept: OData `$filter`/`$select`/`$expand`, keys, `cross-company`, enum literals, and the matching X++ select; by entity, term or slug; recipes live in `d365-fno-assistant-knowledge/query-patterns/`)
 
-Performance traces (after `index-trace`; see below):
-`list_trace_sessions`, `find_n_plus_one` (method lines with many cheap statements), `find_slow_sql` (slowest statements by max or total time, with table indexes), `get_top_methods` (by exclusive, inclusive or database time), `search_trace` (methods, SQL text and tables)
-
 Batch and telemetry:
 `analyze_batch_class` (framework, batch capability, retryability, pack/unpack and idempotency findings, plus KQL for the class), `generate_kql_query` (KQL templates for Application Insights and Log Analytics; see below)
 
-Release plans (after `index-release-plans`; see below):
-`search_release_plans` (keywords, product, wave and status as of today, or full details by plan ID), `check_feature_impact` (maps a feature or AOT name fragments to indexed objects, and to the objects in your packages that match or reference them)
-
 Code quality (heuristic checks modelled on AppChecker and TRUDUtils; not a replacement for the compiler):
-`get_method_source` (one method's X++ from the method source index, or stored XML on older indexes, case-insensitive, size-capped; omit `methodName` to list methods, and on forms name data source or control methods as `Owner.method`), `search_code` (a text or regex across indexed X++ method source, with object, method and line), `check_xpp_best_practices` (tts balance, breakpoints, direct SQL, row-by-row DML in loops, nested `while select`, unused `forupdate`, CoC without `next`, empty `catch`, missing docs; on an indexed object or pasted source), `verify_xpp_names` (checks draft X++ before it is shown: every type, `Class::method`, `Enum::Value`, `tableNum`/`fieldNum` name and member of a declared variable is looked up in the index, and missing names come back with the closest real ones; takes `source` or `references` as parts), `find_field_access` (read vs write uses of a table field across indexed code; reads the method source index, or raw XML on older indexes), `get_bp_findings` (compiler best-practice results after `index-bp`)
+`get_method_source` (one method's X++ from the method source index, or stored XML on older indexes, case-insensitive, size-capped; omit `methodName` to list methods, and on forms name data source or control methods as `Owner.method`), `search_code` (a text or regex across indexed X++ method source, with object, method and line), `check_xpp_best_practices` (tts balance, breakpoints, direct SQL, row-by-row DML in loops, nested `while select`, unused `forupdate`, CoC without `next`, empty `catch`, missing docs; on an indexed object or pasted source), `verify_xpp_names` (checks draft X++ before it is shown: every type, `Class::method`, `Enum::Value`, `tableNum`/`fieldNum` name and member of a declared variable is looked up in the index, and missing names come back with the closest real ones; takes `source` or `references` as parts), `find_field_access` (read vs write uses of a table field across indexed code; reads the method source index, or raw XML on older indexes)
+
+The best-practice findings the compiler itself reported are read by the [`d365-bp-findings` skill](agents/skills/d365-bp-findings/SKILL.md),
+from the `Dynamics.AX.<Model>.xppbp.xml` logs of your own build: a PowerShell script on your machine prints them, and
+nothing is imported or sent. `install-guidance` writes the skill.
 
 Security customizations:
 `convert_security_customizations` (turns a Security configuration export into AOT role, duty and privilege XML files, with an optional prefix or renames and checks against the index; returns files and writes nothing)
@@ -774,7 +752,7 @@ Generated files: every generator above, the data entity and security generators 
 each AOT file with its `aotType` (the folder, e.g. `AxClass`), `name` and complete `content`; class
 generators give the `AxClass` XML (declaration and one entry per method), not only the X++ listing.
 Nothing is written: the agent saves the files with its own editing tools, so you review a normal diff.
-Where `D365_CUSTOM_METADATA_DIR` is set (local `serve` and the hybrid gateway; never the hosted server),
+Where `D365_CUSTOM_METADATA_DIR` is set (the hybrid gateway, and a self-run `serve` with a mounted bundle store; never the Azure server),
 each file also gets a `target`: the absolute `path`, `package`, `model`, the `projectItem` to add to
 the `.rnrproj` (`AxClass\\MyClass`), the selected `project`, and whether the file `exists`, is
 `inProject`, and is `writable` (the model is listed in `D365_WRITABLE_MODELS` and no file of that name
@@ -786,7 +764,8 @@ Visual Studio's project system, so the project needs no reload
 `workspace_build_project` builds it and returns the X++ compiler's errors and warnings
 ([details](docs/visual-studio-extension.md#building-from-the-agent)).
 
-Write tools (only with `D365_ENABLE_WRITE_TOOLS=1`):
+Write tools (only with `D365_ENABLE_WRITE_TOOLS=1` on a `serve` you run from a mounted bundle store; a server with
+`D365_ARTIFACT_SOURCE=azure-blob` refuses to start with them):
 `write_table_extension`, `apply_table_extension_change`
 
 Annotations: each tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
@@ -822,7 +801,7 @@ To sign in as the current Windows user (a local SQL Server or LocalDB on a devel
 `Trusted_Connection=yes` (or `Integrated Security=SSPI`) and install the optional native driver
 where the CLI is installed: `npm install msnodesqlv8` (add `-g` for a global install), plus ODBC
 Driver 17 or 18 for SQL Server. The connection string is then passed to ODBC, with
-`Driver={ODBC Driver 17 for SQL Server}` added when it names none. `index-trace` works the same way.
+`Driver={ODBC Driver 17 for SQL Server}` added when it names none.
 Keep TLS certificate verification enabled on remote connections.
 
 The importer probes `dbo` columns and uniqueness constraints before reading. Modern
@@ -860,40 +839,16 @@ recorded provenance, and an intentionally empty successful snapshot are distinct
 timestamp does not prove that the compiler database itself is current. `find_references` remains the
 separate structural/declared relationship query and should not be interpreted as a compiler call graph.
 
-## Optional performance trace data (Trace Parser)
+## Performance traces (Trace Parser)
 
-Trace Parser imports an `.etl` trace into an `AxTrace` SQL Server database. `index-trace` reads
-per-session aggregates from it (session totals, per-method call counts and times, and SQL
-statements with their tables) and stores them in the local index. Set the connection string in
-`D365_TRACE_CONNECTION_STRING` (read-only login, same guidance as for XRef):
+Trace Parser imports an `.etl` trace into an `AxTrace` SQL Server database. The
+[`d365-trace-analysis` skill](agents/skills/d365-trace-analysis/SKILL.md) reads that database on your own machine: a
+read-only PowerShell script reports sessions, top methods, N+1 queries and slow SQL, and the d365-fno tools supply the
+X++ and the table indexes behind each finding. The server holds no trace data. `install-guidance` writes the skill.
 
-```text
-d365-fno-mcp-server index-trace --db-path ./d365_index.db --trace "Sales order posting"
-```
-
-Without SQL Server access, import a JSON file with the same fields:
-
-```text
-d365-fno-mcp-server index-trace --from-json ./trace.json --source posting-trace
-```
-
-```json
-{
-  "sessions": [{ "session_id": "1", "trace_name": "Posting", "user_name": "admin", "total_ms": 12000, "db_ms": 8000, "db_calls": 5200 }],
-  "methods": [{ "session_id": "1", "method_name": "SalesFormLetter::run", "calls": 1, "inclusive_ms": 11000, "exclusive_ms": 50, "db_ms": 10, "db_calls": 4, "worst_line_db_calls": 3, "worst_line_db_ms": 8 }],
-  "statements": [{ "session_id": "1", "statement": "SELECT ... FROM SALESLINE ...", "table_names": "SALESLINE", "method_name": "SalesLine::find", "executions": 400, "total_ms": 900, "max_ms": 12 }]
-}
-```
-
-The command checks the `AxTrace` columns before reading and fails if they are missing. Queries are
-parameterized, and methods and statements are capped per session (`--max-rows`). Each `--source`
-label is one import: importing it again replaces it in one transaction, and a failed import keeps
-the previous data. The N+1 (more than 100 calls, under 5 ms average) and slow SQL (over 5 s)
-defaults come from the FastTrack Trace Parser Agent (MIT License, Copyright (c) Microsoft
-Corporation), and each tool accepts its own thresholds.
-
-Traces contain user names and SQL text. They stay in the local index unless the private Azure
-worker explicitly includes the import in a production candidate.
+The script's output goes into your chat, so your AI client's model sees it. User names are left out unless you ask for
+them; SQL text can hold values. The N+1 (at least 100 calls, under 5 ms average) and slow SQL (5 s) defaults come from
+the FastTrack Trace Parser Agent (MIT License, Copyright (c) Microsoft Corporation).
 
 ## Telemetry queries (KQL)
 
@@ -939,33 +894,19 @@ The data lives in three tables of their own (`ax_odata_entity_types`, `ax_odata_
 reflects the configuration of the environment it came from, so import one from an environment on the
 same application version as the index.
 
-## Optional release plans
+## Release impact
 
-`index-release-plans` downloads the public feed behind
-[releaseplans.microsoft.com](https://releaseplans.microsoft.com) and stores the Finance, Supply
-Chain Management, Commerce, Project Operations, Human Resources and F&O cross-app features in the
-local index. It calls the public internet only when you start it.
-The MCP tools read the local copy.
+The [`d365-release-impact` skill](agents/skills/d365-release-impact/SKILL.md) helps you decide what to regression test
+before a service update. It reads the What's new and deprecation pages on Microsoft Learn for each version, takes planned
+features from Microsoft's public roadmap, and uses the d365-fno tools to find the objects in the same area and the custom
+code that extends or uses them. The match is by name, so it gives places to review, not a Microsoft impact analysis.
 
-```text
-d365-fno-mcp-server index-release-plans --db-path ./d365_index.db
-```
-
-The feed returns 100 features per page, so a full download reads about 13 pages and takes around a
-minute. Each import replaces the previous one in one transaction; a failed import keeps the old data.
-Without internet access, save the feed JSON elsewhere (one page, an array of pages, or an array of
-features) and import it with `--from-json`. Release plans are public and may be included in an
-Azure-built production candidate.
-
-`check_feature_impact` is a name-based heuristic: it turns the feature name into AOT prefixes
-(vendor → `Vend`, warehouse → `WHS`, …) or uses the `terms` you pass, and with `packages` lists
-your objects that match or extend, use or reference the matching objects. Use it to decide what to
-regression test, not as a Microsoft impact analysis.
-
-Microsoft announced it would stop publishing release plans after September 2026 in favour of the
-Microsoft AI at Work roadmap. If the feed is gone, the command fails and the last imported copy stays
-in the index; `--from-json` still works with a saved feed. The paging and product scope follow the FastTrack Release Planner Helper
-(MIT License, Copyright (c) Microsoft Corporation).
+Microsoft stopped publishing release plans in September 2026 and moved Dynamics 365 to the
+[AI at Work roadmap](https://aka.ms/AIatWorkroadmap)
+([announcement](https://www.microsoft.com/en-us/dynamics-365/blog/business-leader/2026/08/25/one-always-on-roadmap-dynamics-365-power-platform-and-dataverse-join-the-ai-at-work-roadmap/)).
+The server stores no release data. To let your client read the roadmap, register Microsoft's
+[Release Communications MCP server](https://learn.microsoft.com/microsoft-365/admin/manage/mrc-mcp), which needs no
+sign-in; [docs/local-agents.md](docs/local-agents.md#the-roadmap-server-optional) shows the entry.
 
 ## Local agents (GitHub Copilot and Claude Code)
 
@@ -1004,8 +945,8 @@ docker build -t d365-fno-mcp-server:local .   # hosted image (needs Docker with 
 
 Build before running the full suite: compiled-server integration tests launch `dist/src/index.js`
 and use real SDK clients over HTTP. They cover tool discovery, resources/prompts, disabled
-writes and indexing, an offline project write, a prebuilt index served without a packages directory
-under named API keys, SDK version warnings, and nonzero startup failures when the port is occupied.
+writes and indexing, an offline project write, a published bundle served under named
+API keys, SDK version warnings, and nonzero startup failures when the port is occupied.
 `npm run check` and `npm run test:e2e` build first so these tests always use current code.
 `.worktrees` are excluded from discovery. CI runs `npm run check` on Node 26 on Linux and Windows and
 on Node 24 (the minimum) on Linux, each pinned to a minor that the Dockerfile shares, and builds and smoke-tests the container image; these checks do not substitute for a live Finance
@@ -1026,7 +967,7 @@ database. Set `D365_RUN_SQL_INTEGRATION=1` and `D365_XREF_CONNECTION_STRING`, th
 `npx vitest run tests/xrefSql.live.test.ts`. If source locks are acceptable, additionally set
 `D365_TEST_ALLOW_SOURCE_LOCKS=1`. Without opt-in this test is reported as skipped, not live-validated.
 
-`mssql` is an optional dependency: only `index-xref` and `index-trace` load it, so the container image and
+`mssql` is an optional dependency: only `index-xref` loads it, so the container image and
 `npm install --omit=optional` leave it out.
 
 ## Security notes
@@ -1052,10 +993,10 @@ database. Set `D365_RUN_SQL_INTEGRATION=1` and `D365_XREF_CONNECTION_STRING`, th
 | Startup fails with `documentation placeholder` | The key is still the sample value from an old `.env.example`. Generate a real one. |
 | HTTP `403 Session belongs to a different API key` | A client reused another key's `mcp-session-id`. Reconnect so the client starts a new session. |
 | HTTP `404 Session not found` | The session expired (`SESSION_IDLE_TIMEOUT_MS`) or the server restarted. Reconnect. |
-| `index` logs `Pruning skipped` and deleted objects stay in the index | The scan overlapped less than half of the objects already indexed, usually a wrong or partly mounted `D365_PACKAGES_DIR`. Fix the path; set `D365_BYPASS_PRUNE_GUARD=1` only for an intended large deletion. |
+| `index` logs `Pruning skipped` and deleted objects stay in the index | The scan overlapped less than half of the objects already indexed, usually a wrong or partly mounted packages folder. Fix the path; set `D365_BYPASS_PRUNE_GUARD=1` only for an intended large deletion. |
 | `index-xref` says the `mssql` or `msnodesqlv8` driver is missing | Install it where the CLI is installed: `npm install mssql`, and for Windows sign-in also `npm install msnodesqlv8` plus ODBC Driver 17 or 18. |
 | `get_element_xml` cannot read the source file | The index was built with `D365_INDEX_STORE_RAW_XML=0` and the file has moved, or the index is served from an artifact bundle. Rebuild with raw XML stored. |
-| Not sure which index a server is serving | Call `GET /status` or the `get_index_stats` tool: application version, build time and, on a hosted server, the bundle. A server older than this feature answers `/status` with `404`. |
+| Not sure which index a server is serving | Call `GET /status` or the `get_index_stats` tool: application version, build time and the bundle. A server older than this feature answers `/status` with `404`. |
 | Anything else | Run `d365-fno-mcp-server doctor`; it checks configuration, paths and index access. |
 
 ## License

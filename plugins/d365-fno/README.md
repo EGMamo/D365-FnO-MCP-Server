@@ -1,7 +1,7 @@
 # d365-fno agent plugin
 
 Dynamics 365 Finance and Operations for GitHub Copilot (Copilot app, Copilot CLI, VS Code): the d365-fno MCP tools,
-the `xpp-developer` agent, the `d365-xpp-code` and `d365-code-lookup` skills, and an always-on rule that tells the
+the `xpp-developer` agent, the `d365-*` skills, and an always-on rule that tells the
 model to use the tools instead of writing X++ from memory.
 
 Needs the developer package (`d365-fno-mcp`) and a running gateway (`d365-fno-mcp gateway`); the plugin starts

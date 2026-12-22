@@ -43,7 +43,7 @@ Inspired by: Compliance Advisor's 10 custom `AuditAgent*` entities, Payment Reco
 ## Phase 3 — Performance trace analysis (Trace Parser) — ✅ done
 Inspired by: Trace Parser Agent (TraceParserMCP views `vw_NPlusOnePatterns` [>100 calls, <5 ms avg], `vw_SlowSqlStatements` [>5 s], `vw_TopMethodsBySession`, keyword search SPs).
 1. `index-trace` CLI: import an `AxTrace` SQL DB (or a Trace Parser export) into the snapshot, same staging/provenance flow as `index-xref`.
-2. Tools: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`, `get_top_methods`, `search_trace`.
+2. Tools: `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`, `get_top_methods`, `search_trace`. Both replaced by the `d365-trace-analysis` skill (decided 2026-12-17).
 3. Differentiator vs FastTrack: join trace methods/tables back to AOT metadata → return the X++ method source location, table indexes (`get_table_schema`), and suggest fixes (set-based ops, `exists join`, caching, missing index) grounded in the actual code.
 4. Knowledge topic: performance anti-patterns (N+1, row-by-row, missing index, cache lookup).
 
@@ -52,7 +52,7 @@ Inspired by: Release Planner Helper MCP (TS + Zod, 1h cache, `search_release_pla
 1. Optional `release-plans` module (off by default; only network feature) or offline snapshot import of `releaseplans.microsoft.com` data.
 2. Tools: `search_release_plans` scoped to Finance/SCM/Commerce; `check_feature_impact` → map a release feature/deprecation keyword to indexed objects/usages in the customer's models.
 
-Shipped: `index-release-plans` (CLI import, the only network feature, with full paging; the FastTrack sample reads only the first 100 of ~1,250 features), `search_release_plans` and `check_feature_impact`. The tools read the local copy, so there is no cache or live call. `get_release_wave_summary` and `list_products` are covered by the product/wave filters. The Learn "removed or deprecated features" list is not imported. Release plans stop after September 2026 (moving to the Microsoft AI at Work roadmap).
+Shipped: `index-release-plans` (CLI import, the only network feature, with full paging; the FastTrack sample reads only the first 100 of ~1,250 features), `search_release_plans` and `check_feature_impact`; all three replaced by the `d365-release-impact` skill (decided 2026-12-17). The tools read a local copy, so there is no cache or live call. `get_release_wave_summary` and `list_products` are covered by the product/wave filters. The Learn "removed or deprecated features" list is not imported. Release plans stop after September 2026 (moving to the Microsoft AI at Work roadmap).
 
 ## Phase 5 — Operational telemetry helpers (generators, not live queries) — ✅ done
 Inspired by: Batch Framework Telemetry Agent (App Insights, 10.0.45+), Store Monitoring Agent (KQL library over Log Analytics), FastTrack MonitoringAndTelemetry / BatchTracing folders.
@@ -72,7 +72,7 @@ Shipped as local agents instead of Copilot Studio: four agents (`xpp-developer`,
 Sources: [microsoft/Dynamics365FO-AppChecker](https://github.com/microsoft/Dynamics365FO-AppChecker) (MIT), [d365collaborative/d365fo.tools](https://github.com/d365collaborative/d365fo.tools) (MIT), [TrudAX/TRUDUtilsD365](https://github.com/TrudAX/TRUDUtilsD365) (MIT), [ameyer505/D365FOSecurityConverter](https://github.com/ameyer505/D365FOSecurityConverter) (MIT), [microsoft/mcp](https://github.com/microsoft/mcp) (MIT), [mafzaal/d365fo-client](https://github.com/mafzaal/d365fo-client) (MIT, comparison only).
 1. `check_xpp_best_practices` — static X++ checks on indexed objects or pasted source, modelled on AppChecker's official `rules/X++` catalog: unbalanced tts, breakpoints, direct SQL, insert/update/delete in loops, nested `while select`, `select forUpdate` without a write, `delete()` in a loop instead of `delete_from`, CoC methods without `next`, empty `catch`, boolean literal comparisons, TODO comments, missing documentation. Uses a small comment/string-aware X++ scanner (no X++ tree-sitter/LSP exists to reuse).
 2. `find_field_access` — read vs write classification of a table field across indexed code, using TRUDUtils' "Show cross-reference" heuristic (`buffer.Field = …`, `+=`, `setField(fieldNum(…))`, `update_recordset … setting`), narrowed by the XRef snapshot when imported.
-3. `index-bp` + `get_bp_findings` — import `xppbp.exe -xmlLog` output (as produced by d365fo.tools `Invoke-D365BestPractice` / `New-D365CAReport`) into the index with provenance, then query findings by object, rule or severity.
+3. `index-bp` + `get_bp_findings` — import `xppbp.exe -xmlLog` output (as produced by d365fo.tools `Invoke-D365BestPractice` / `New-D365CAReport`) into the index with provenance, then query findings by object, rule or severity. Replaced by the `d365-bp-findings` skill (decided 2026-12-17).
 4. `convert_security_customizations` — split a Security configuration UI export (`SecurityDatabaseCustomizations.xml`) into AOT `AxSecurityRole/Duty/Privilege` files with optional prefix/rename, dependency closure, and validation against the indexed security model (D365FOSecurityConverter logic, read-only: returns files, writes nothing).
 5. Discoverability: `llms-install.md` and `glama.json` (microsoft/mcp conventions); submit to [awesome-msdyn365fo](https://github.com/anderson-joyle/awesome-msdyn365fo) (manual step for the maintainer).
 6. Wire the new tools into the local agents (`xpp-developer`, `performance-reviewer`, `security-reviewer`) and docs.
@@ -80,9 +80,9 @@ Sources: [microsoft/Dynamics365FO-AppChecker](https://github.com/microsoft/Dynam
 Deferred / not planned:
 - Live OData/DMF tools like d365fo-client — conflicts with the "no live D365 calls from the core server" guardrail; pair this server with d365fo-client instead if live data is needed.
 - A full X++ grammar / language server (tree-sitter) — large effort; revisit if the scanner's heuristics are not enough.
-- CAR `.xlsx` import — `index-bp` reads the same diagnostics from the xppbp XML log without an Excel dependency.
+- CAR `.xlsx` import — the `d365-bp-findings` skill reads the same diagnostics from the xppbp XML log without an Excel dependency.
 
-Shipped as `src/xpp/` (scanner, rules, field access), `src/indexer/bpFindings.ts`, `src/security/converter.ts` and `src/tools/codeQuality.ts`, plus the `index-bp` command, `llms-install.md` and `glama.json`. The three agents were updated. Still manual: submitting the server to awesome-msdyn365fo.
+Shipped as `src/xpp/` (scanner, rules, field access), `src/security/converter.ts` and `src/tools/codeQuality.ts`, plus `llms-install.md` and `glama.json`. The three agents were updated. Still manual: submitting the server to awesome-msdyn365fo.
 
 ---
 

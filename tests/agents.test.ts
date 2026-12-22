@@ -11,6 +11,7 @@ interface Agent {
   fileTools: string[];
   d365Tools: string[];
   learnTools: string[];
+  roadmapTools: string[];
   body: string;
 }
 
@@ -24,6 +25,8 @@ const registeredTools = new Set(
     .concat(LOCAL_ONLY_TOOL_NAMES)
 );
 const learnTools = new Set(['microsoft_docs_search', 'microsoft_docs_fetch', 'microsoft_code_sample_search']);
+/** The names the server lists (checked 2026-12-21); Microsoft's page about it shows them without `m365`. */
+const roadmapTools = new Set(['get_recent_m365_roadmaps', 'get_m365_roadmap_by_id']);
 
 describe('local agent definitions', () => {
   const agents = loadAgents() as Agent[];
@@ -41,6 +44,7 @@ describe('local agent definitions', () => {
     expect(agent.d365Tools.length).toBeGreaterThan(0);
     expect(agent.d365Tools.filter((t) => !registeredTools.has(t))).toEqual([]);
     expect(agent.learnTools.filter((t) => !learnTools.has(t))).toEqual([]);
+    expect(agent.roadmapTools.filter((t) => !roadmapTools.has(t))).toEqual([]);
     expect(new Set(agent.d365Tools).size).toBe(agent.d365Tools.length);
   });
 
@@ -112,7 +116,9 @@ describe('Copilot agent plugin (plugins/d365-fno)', () => {
 
   it('ships every skill and the xpp-developer agent without a tools list', () => {
     for (const skill of fs.readdirSync(path.resolve('agents/skills'))) {
-      expect(fs.existsSync(path.join(pluginDir as string, 'skills', skill, 'SKILL.md')), skill).toBe(true);
+      for (const file of fs.readdirSync(path.resolve('agents/skills', skill), { recursive: true })) {
+        expect(fs.existsSync(path.join(pluginDir as string, 'skills', skill, String(file))), `${skill}/${file}`).toBe(true);
+      }
     }
     const agent = fs.readFileSync(path.join(pluginDir as string, 'com.github.copilot', 'agents', 'xpp-developer.agent.md'), 'utf8');
     expect(agent).toMatch(/^---\nname: xpp-developer\ndescription: "[^"]+"\n---\n/);

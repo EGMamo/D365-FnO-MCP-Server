@@ -91,10 +91,15 @@ describe('loadServedSkills', () => {
     expect(skills.entries.map((entry) => entry.uri)).toEqual(SHIPPED.map((name) => `skill://${name}/SKILL.md`));
     for (const entry of skills.entries) {
       const name = String(entry.frontmatter.name);
-      const bytes = fs.readFileSync(path.join(SKILLS_DIR, name, 'SKILL.md'));
-      expect(entry.resources).toEqual([
-        { uri: entry.uri, digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`, size: bytes.length },
-      ]);
+      const files = (fs.readdirSync(path.join(SKILLS_DIR, name), { recursive: true }) as string[])
+        .map((file) => file.replace(/\\/g, '/'))
+        .filter((file) => fs.statSync(path.join(SKILLS_DIR, name, file)).isFile());
+      const expected = files.map((file) => {
+        const bytes = fs.readFileSync(path.join(SKILLS_DIR, name, file));
+        return { uri: `skill://${name}/${file}`, digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`, size: bytes.length };
+      });
+      const byUri = (a: unknown, b: unknown) => (a as { uri: string }).uri.localeCompare((b as { uri: string }).uri);
+      expect([...(entry.resources as unknown[])].sort(byUri)).toEqual(expected.sort(byUri));
     }
   });
 

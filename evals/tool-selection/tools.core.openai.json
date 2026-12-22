@@ -834,7 +834,7 @@
     "type": "function",
     "function": {
       "name": "check_xpp_best_practices",
-      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. 17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). Reports rule, severity, method and line. Heuristic, runs now on the code.",
+      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. 17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). Reports rule, severity, method and line. Heuristic, runs now on the code; to read the code itself use get_method_source.",
       "parameters": {
         "type": "object",
         "properties": {

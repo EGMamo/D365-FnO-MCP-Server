@@ -1,8 +1,8 @@
 ---
 appliesTo:
-  tools: [resolve_label, search_labels, resolve_label_by_language, search_labels_fts, get_bp_findings]
+  tools: [resolve_label, search_labels, resolve_label_by_language, search_labels_fts]
 match:
-  tools: [get_bp_findings]
+  names: ['BPErrorUnknownLabel', 'BPUnusedStrFmtArgument']
 note: "BPErrorUnknownLabel for a label that exists usually means a stale compiled label resource: do a full rebuild or re-save the label file in the VS label editor. Use the same id across locales."
 ---
 # Label Files

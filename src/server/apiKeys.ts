@@ -15,7 +15,7 @@ export interface ApiKeyEntry {
 const MIN_API_KEY_LENGTH = 32;
 
 /** Name of the entry created from the legacy single `MCP_API_KEY` variable. */
-export const LEGACY_API_KEY_NAME = 'default';
+const LEGACY_API_KEY_NAME = 'default';
 
 /** What a key name may be, here and in the key registry. */
 export const KEY_NAME_PATTERN = /^[A-Za-z0-9._@-]{1,64}$/;

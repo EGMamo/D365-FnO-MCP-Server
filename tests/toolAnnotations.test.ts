@@ -18,12 +18,10 @@ import { registerLabelsTools } from '../src/tools/labels.js';
 import { registerMetadataTools } from '../src/tools/metadata.js';
 import { registerNavigationTools } from '../src/tools/navigation.js';
 import { registerTaskGuidanceTool } from '../src/tools/knowledge.js';
-import { registerReleasePlanTools } from '../src/tools/releasePlans.js';
 import { registerSecurityTools } from '../src/tools/security.js';
 import { registerSemanticTools } from '../src/tools/semantic.js';
 import { registerQueryPatternTools } from '../src/tools/queryPatterns.js';
 import { registerTelemetryTools } from '../src/tools/telemetry.js';
-import { registerTraceTools } from '../src/tools/traces.js';
 import { registerWorkspaceTools } from '../src/tools/workspace.js';
 import { registerWriterTools } from '../src/tools/writers.js';
 
@@ -185,10 +183,8 @@ function createServer(db: Database, root: string): McpServer {
     registerLabelsTools(server, db);
     registerSemanticTools(server, db);
     registerQueryPatternTools(server, db, []);
-    registerTraceTools(server, db);
     registerTelemetryTools(server, db);
     registerCodeQualityTools(server, db);
-    registerReleasePlanTools(server, db);
     // A custom metadata folder switches the file-target wrapper on, as it is on a local server.
     registerWithFileTargets(server, {
       customMetadataDir: root,
