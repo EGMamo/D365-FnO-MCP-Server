@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 /**
@@ -7,10 +8,15 @@ import path from 'node:path';
  * metadata configuration (XPPConfig) is read again on every run, and a moved SDK is found once Visual Studio points
  * at its new folder.
  *
- * The rules match scripts/bench/sdk-cost.mjs and the Visual Studio extension (XppConfiguration.cs): with several
+ * scripts/bench/sdk-cost.mjs uses this module, and the rules match the Visual Studio extension (XppConfiguration.cs): with several
  * configurations it stops and lists them instead of guessing, and a reference folder that holds the custom metadata
  * folder is refused, because a scan of it would read custom code into the standard index.
  */
+
+/** Where `index-standard` writes its index by default: per user, since every repository on the machine shares it. */
+export function defaultStandardIndexPath(home: string = os.homedir()): string {
+  return path.join(home, '.d365', 'standard_index.db');
+}
 
 /** One Visual Studio metadata configuration, reduced to what locating the SDK needs. Credentials are never read. */
 export interface XppConfigSummary {

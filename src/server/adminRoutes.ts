@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { logger } from '../utils/logger.js';
 import { renderAdminPage } from './adminPage.js';
 import { KEY_NAME_PATTERN, digestKey, type ApiKeyEntry } from './apiKeys.js';

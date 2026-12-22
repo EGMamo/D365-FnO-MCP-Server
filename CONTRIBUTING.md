@@ -66,13 +66,14 @@ The [technical reference](docs/technical-reference.md#3-source-layout) maps ever
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint over `src/` and `tests/` |
 | `npm test` | The Vitest suite |
-| `npm run check` | typecheck, lint, build, `knowledge-check`, tests — what CI runs |
+| `npm run lint:exports` | Lists exports of `src/` that only tests use, or nothing ([knip](https://knip.dev), `knip.json`). Delete them; tag one a test really needs with `@internal` |
+| `npm run check` | typecheck, lint, unused exports, build, `knowledge-check`, tests — what CI runs |
 | `npm run test:e2e` | Build, then the MCP-over-HTTP integration test (needs permission to bind local sockets) |
 | `npm run test:golden:update` | Re-records `tests/__golden__/*.json` |
 | `npm run bench` | Build, then the A1 benchmark harness (`scripts/bench/run.mjs`): indexing, bundle size and tool latency over a synthetic corpus; `-- --objects N --labels M --out file.json --baseline other.json` |
 | `npm run bench:compare` | Compare two benchmark JSON files; exits 1 on a >25% regression |
 | `npm run bench:lookups` | Build, then the older SQL-level lookup probe (`scripts/bench/lookups.mjs`) |
-| `npm run bench:sdk` | Build, then measure what indexing a real SDK costs on this machine (`scripts/bench/sdk-cost.mjs`): finds the reference `PackagesLocalDirectory` from the Visual Studio metadata configuration (XPPConfig) or `-- --path <folder>`, counts files by type and label language, and with `-- --build` times a throwaway index and bundle. Only reads the SDK folder; the JSON holds no paths or names |
+| `npm run bench:sdk` | Build, then measure what indexing a real SDK costs on this machine (`scripts/bench/sdk-cost.mjs`): finds the reference `PackagesLocalDirectory` from the Visual Studio metadata configuration (XPPConfig) or `-- --packages <folder>`, counts files by type and label language, and with `-- --build` times a throwaway index and bundle. Only reads the SDK folder; the JSON holds no paths or names |
 | `dotnet test vs-extension/tests/D365FnoMcp.Core.Tests` | VS extension core tests (Windows) |
 | `bicep build infra/main.bicep` and `bicep lint infra/main.bicep` | Infrastructure checks |
 

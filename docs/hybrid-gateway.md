@@ -359,6 +359,8 @@ npx d365-fno-mcp-server index-standard --packages <...>/PackagesLocalDirectory -
   `standard_index.db.source.json` beside it naming the SDK folder it read. A rerun over the same folder with the
   same XML setting updates the file in place; another folder or setting builds a new file and swaps it in, so
   stop the gateway first on Windows.
+- **Turning it on.** `setup` offers the file when it is in its default place; `setup --standard-index <file>` takes any
+  other. Both write `D365_GATEWAY_STANDARD_INDEX_DB_PATH`.
 - **Provenance.** The index records `index_kind=standard` and the list of input packages, models and
   publishers (never a local path) in `ax_meta`.
 

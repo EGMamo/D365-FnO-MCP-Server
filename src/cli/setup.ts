@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { validateCustomMetadataDir, validateHostedApiKey, validateHostedUrl } from '../gateway/config.js';
+import { defaultStandardIndexPath } from '../indexer/sdkLocation.js';
 import { checkCustomMetadataDir } from './checks.js';
 import { EnvFileError, quoteEnvValue, renderEnvFile } from './envFile.js';
 import { createPrompt, PromptEndedError, type Prompt } from './prompt.js';
@@ -45,6 +46,8 @@ export interface SetupOptions {
   mode?: string;
   /** Local mode: where to keep the custom index (`D365_LOCAL_INDEX_DB_PATH`); blank for the default. */
   indexPath?: string;
+  /** A standard index file for the gateway (`D365_GATEWAY_STANDARD_INDEX_DB_PATH`); without it the default file is offered when it exists. */
+  standardIndex?: string;
   hostedUrl?: string;
   hostedApiKey?: string;
   hostedApiKeyFile?: string;
@@ -61,6 +64,8 @@ export interface SetupOptions {
   /** Prompt streams, for tests. Both default to the process's own. */
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
+  /** Where `index-standard` leaves its index; interactive setup offers this file when it is there. For tests. */
+  defaultStandardIndex?: string;
   /** Forces readline's terminal mode on or off; derived from `input` when omitted. */
   terminal?: boolean;
   /** Runs the checks offered after the `.env` is written, with an environment built from the answers only. */
@@ -92,6 +97,8 @@ type Pending = Answers | { mode: 'deploy'; plan: DeployPlan; customDir: string }
 
 interface Collected {
   pending: Pending;
+  /** The standard index file, absolute; empty for none. */
+  standardIndex: string;
   runChecks: boolean;
 }
 
@@ -110,7 +117,7 @@ const HOSTED_ONLY_FLAGS = [
  * Flags that take a value. A bare one is a typo (often an unset shell variable that left the word out), and
  * `parseArgs` would hand it over as `true` for the code to read as "not given".
  */
-const VALUE_FLAGS = ['mode', 'index-path', 'hosted-url', 'hosted-api-key', 'hosted-api-key-file', 'custom-dir'] as const;
+const VALUE_FLAGS = ['mode', 'index-path', 'hosted-url', 'hosted-api-key', 'hosted-api-key-file', 'custom-dir', 'standard-index'] as const;
 
 const FLAG_FOR_VARIABLE: Readonly<Record<string, string>> = {
   D365_HOSTED_MCP_URL: '--hosted-url',
@@ -168,6 +175,7 @@ export function parseSetupFlags(
       nonInteractive: nonInteractive === true || nonInteractive === 'true',
       mode: text('mode'),
       indexPath: text('index-path'),
+      standardIndex: text('standard-index'),
       hostedUrl: text('hosted-url'),
       hostedApiKey: text('hosted-api-key'),
       hostedApiKeyFile: text('hosted-api-key-file'),
@@ -275,6 +283,37 @@ function dbPathProblem(answer: string, cwd: string): string | undefined {
   }
 }
 
+/** The standard index must be a file that is already there: `index-standard` builds it, setup does not. */
+function standardIndexProblem(file: string): string | undefined {
+  try {
+    if (!fs.statSync(file).isFile()) return `"${file}" is not a file. Give the index file itself, for example ${defaultStandardIndexPath()}.`;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT'
+      ? `There is no file at "${file}". Build it first with \`${OPERATOR_BIN} index-standard\`.`
+      : `"${file}" cannot be read${code ? ` (${code})` : ''}.`;
+  }
+  return unwritableReason(file);
+}
+
+/** The file from `--standard-index`, checked; empty without the flag. */
+function standardIndexFromFlag(options: SetupOptions, cwd: string): string {
+  if (options.standardIndex === undefined) return '';
+  const file = normalizePathAnswer(options.standardIndex, cwd);
+  if (file === '') fail('--standard-index needs a value.');
+  const problem = standardIndexProblem(file);
+  if (problem) fail(`--standard-index: ${problem}`);
+  return file;
+}
+
+/** The file from the flag, else the one `index-standard` left in its default place when the developer wants it. */
+async function askStandardIndex(prompt: Prompt, options: SetupOptions, cwd: string): Promise<string> {
+  if (options.standardIndex !== undefined) return standardIndexFromFlag(options, cwd);
+  const file = options.defaultStandardIndex ?? defaultStandardIndexPath();
+  if (standardIndexProblem(file) !== undefined) return '';
+  return (await askYesNo(prompt, `Use the standard index at ${file}?`, true)) ? file : '';
+}
+
 async function askYesNo(prompt: Prompt, question: string, fallback: boolean): Promise<boolean> {
   const answer = await prompt.ask(`${question} [${fallback ? 'Y/n' : 'y/N'}]`, {
     validate: (value) => (value === '' || /^(y|yes|n|no)$/i.test(value) ? undefined : 'Answer y or n.'),
@@ -334,13 +373,14 @@ async function askCustomDir(prompt: Prompt, cwd: string): Promise<string> {
   return normalizePathAnswer(dirAnswer, cwd);
 }
 
-async function collectLocalInteractive(prompt: Prompt, cwd: string): Promise<Collected> {
+async function collectLocalInteractive(prompt: Prompt, options: SetupOptions, cwd: string): Promise<Collected> {
   const customDir = await askCustomDir(prompt, cwd);
   const indexAnswer = await prompt.ask('Where to keep the local index (blank for ./.d365/custom_index.db)', {
     validate: (answer) => (answer.trim() === '' ? undefined : dbPathProblem(answer, cwd)),
   });
+  const standardIndex = await askStandardIndex(prompt, options, cwd);
   const runChecks = await askYesNo(prompt, 'Run the checks now?', true);
-  return { pending: { mode: 'local', customDir, indexPath: cleanPathAnswer(indexAnswer) }, runChecks };
+  return { pending: { mode: 'local', customDir, indexPath: cleanPathAnswer(indexAnswer) }, standardIndex, runChecks };
 }
 
 async function askHostedConnection(prompt: Prompt, cwd: string): Promise<{ hostedUrl: string; key: KeyChoice }> {
@@ -398,13 +438,15 @@ async function collectHostedInteractive(
     }
     if (plan === null) return null;
     const customDir = await askCustomDir(prompt, cwd);
+    const standardIndex = await askStandardIndex(prompt, options, cwd);
     const runChecks = await askYesNo(prompt, 'Run the checks once it is deployed?', true);
-    return { pending: { mode: 'deploy', plan, customDir }, runChecks };
+    return { pending: { mode: 'deploy', plan, customDir }, standardIndex, runChecks };
   }
   const connection = await askHostedConnection(prompt, cwd);
   const customDir = await askCustomDir(prompt, cwd);
+  const standardIndex = await askStandardIndex(prompt, options, cwd);
   const runChecks = await askYesNo(prompt, 'Run the checks now?', true);
-  return { pending: { mode: 'hosted', ...connection, customDir }, runChecks };
+  return { pending: { mode: 'hosted', ...connection, customDir }, standardIndex, runChecks };
 }
 
 async function collectInteractive(
@@ -419,7 +461,7 @@ async function collectInteractive(
     const chosen = mode ?? (await askMode(prompt, output));
     return chosen === 'hosted'
       ? await collectHostedInteractive(prompt, options, edition, cwd, output)
-      : await collectLocalInteractive(prompt, cwd);
+      : await collectLocalInteractive(prompt, options, cwd);
   } finally {
     prompt.close();
   }
@@ -480,11 +522,13 @@ async function collectNonInteractive(mode: SetupMode, options: SetupOptions, edi
   return { mode: 'hosted', hostedUrl: url.value, key, customDir };
 }
 
-function envEntries(answers: Answers): Array<readonly [string, string]> {
+function envEntries(answers: Answers, standardIndex: string): Array<readonly [string, string]> {
+  const standard = standardIndex ? ([['D365_GATEWAY_STANDARD_INDEX_DB_PATH', standardIndex]] as const) : [];
   if (answers.mode === 'local') {
     return [
       ['D365_CUSTOM_METADATA_DIR', answers.customDir],
       ...(answers.indexPath ? ([['D365_LOCAL_INDEX_DB_PATH', answers.indexPath]] as const) : []),
+      ...standard,
     ];
   }
   return [
@@ -493,20 +537,21 @@ function envEntries(answers: Answers): Array<readonly [string, string]> {
       ? ['D365_HOSTED_API_KEY', answers.key.key]
       : ['D365_HOSTED_API_KEY_FILE', answers.key.keyFile],
     ['D365_CUSTOM_METADATA_DIR', answers.customDir],
+    ...standard,
   ];
 }
 
 /** What a later `doctor` would read from the new `.env`, and nothing from the old one in `process.env`. */
-function followUpEnv(answers: Answers, cwd: string): NodeJS.ProcessEnv {
+function followUpEnv(answers: Answers, standardIndex: string, cwd: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const [name, value] of envEntries(answers)) env[name] = value;
+  for (const [name, value] of envEntries(answers, standardIndex)) env[name] = value;
   if (answers.mode === 'local' && answers.indexPath) env.D365_LOCAL_INDEX_DB_PATH = path.resolve(cwd, answers.indexPath);
   return env;
 }
 
-function header(bin: string, mode: SetupMode): string {
+function header(bin: string, mode: SetupMode, standardIndex: string): string {
   return mode === 'local'
-    ? `# Generated by \`${bin} setup\` (local mode: custom models only, no hosted server)`
+    ? `# Generated by \`${bin} setup\` (local mode: ${standardIndex ? 'custom models over a standard index file' : 'custom models only'}, no hosted server)`
     : `# Generated by \`${bin} setup\` (hosted server and custom models)`;
 }
 
@@ -567,7 +612,11 @@ export async function setupCommand(options: SetupOptions): Promise<number> {
     let collected: Collected | null;
     try {
       if (options.nonInteractive && impliedMode !== undefined) {
-        collected = { pending: await collectNonInteractive(impliedMode, options, edition, cwd), runChecks: false };
+        collected = {
+          pending: await collectNonInteractive(impliedMode, options, edition, cwd),
+          standardIndex: standardIndexFromFlag(options, cwd),
+          runChecks: false,
+        };
       } else {
         collected = await collectInteractive(impliedMode, options, edition, cwd, options.output ?? process.stdout);
       }
@@ -586,7 +635,10 @@ export async function setupCommand(options: SetupOptions): Promise<number> {
     }
 
     let answers: Answers;
-    const { pending } = collected;
+    const { pending, standardIndex } = collected;
+    if (standardIndex && pending.mode === 'local' && pending.indexPath && path.resolve(cwd, pending.indexPath) === standardIndex) {
+      fail('The local index and the standard index are the same file. Keep your custom models in a file of their own.');
+    }
     if (pending.mode === 'deploy') {
       let deployed: DeployResult;
       try {
@@ -600,7 +652,7 @@ export async function setupCommand(options: SetupOptions): Promise<number> {
     }
 
     // Rendered before anything is created, so a value that cannot be written leaves no file behind.
-    const text = renderEnvFile(header(edition.bin, answers.mode), envEntries(answers));
+    const text = renderEnvFile(header(edition.bin, answers.mode, standardIndex), envEntries(answers, standardIndex));
     try {
       // `mode` only applies when the file is created; an old file must not stay readable while it holds the new keys.
       if (options.force && fs.existsSync(envPath)) fs.chmodSync(envPath, 0o600);
@@ -615,7 +667,7 @@ export async function setupCommand(options: SetupOptions): Promise<number> {
 
     let doctorDone = false;
     if (collected.runChecks) {
-      const env = followUpEnv(answers, cwd);
+      const env = followUpEnv(answers, standardIndex, cwd);
       const runDoctor = options.runDoctor ?? defaultRunDoctor(edition);
       doctorDone = await runFollowUp('The checks', () => runDoctor(env));
       if (!doctorDone) console.warn('The checks reported problems above; .env was kept.');
