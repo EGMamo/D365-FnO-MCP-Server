@@ -57,7 +57,7 @@ export function prepareCached(db: Database, sql: string): StatementSync {
   return statement;
 }
 
-/** Statements cached for `db` (tests). */
+/** Statements cached for `db`. @internal For tests. */
 export function cachedStatementCount(db: Database): number {
   return statementCaches.get(db)?.size ?? 0;
 }
@@ -658,24 +658,6 @@ export function extendsObjectOf(type: string, name: string): string | null {
   return dot > 0 ? name.slice(0, dot) : null;
 }
 
-export function upsertObject(db: Database, obj: ObjectInput): number | bigint {
-  invalidateIndexCounts(db);
-  const stmt = prepareCached(db, `
-    INSERT INTO ax_objects (type, name, package, model, file_path, raw_xml, file_mtime, extends_object)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(type, name) DO UPDATE SET
-      package = excluded.package,
-      model = excluded.model,
-      file_path = excluded.file_path,
-      raw_xml = excluded.raw_xml,
-      file_mtime = excluded.file_mtime,
-      extends_object = excluded.extends_object
-    RETURNING id
-  `);
-  const result = stmt.get(obj.type, obj.name, obj.package, obj.model || '', obj.file_path, obj.raw_xml, obj.file_mtime, extendsObjectOf(obj.type, obj.name)) as { id: number | bigint };
-  return result.id;
-}
-
 export interface ExistingObjectRow {
   id: number | bigint;
   file_mtime: number;
@@ -701,36 +683,6 @@ export interface FieldInput {
   allowEdit?: boolean;
   dataSource?: string;
   dataField?: string;
-}
-
-export function upsertFields(db: Database, objectId: number | bigint, fields: FieldInput[]) {
-  const deleteStmt = prepareCached(db, `DELETE FROM ax_fields WHERE object_id = ?`);
-  deleteStmt.run(objectId);
-
-  if (!fields || fields.length === 0) return;
-
-  const insertStmt = prepareCached(db, `
-    INSERT INTO ax_fields (object_id, name, type, edt, label_id, mandatory, allow_edit, data_source, data_field)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertMany = transaction(db, (items: FieldInput[]) => {
-    for (const item of items) {
-      insertStmt.run(
-        objectId,
-        item.name,
-        item.type || '',
-        item.edt || '',
-        item.labelId || '',
-        item.mandatory ? 1 : 0,
-        item.allowEdit === false ? 0 : 1,
-        item.dataSource || '',
-        item.dataField || ''
-      );
-    }
-  });
-
-  insertMany(fields);
 }
 
 /** One extension point of a class, as src/xpp/extensionPoints.ts extracts it. */
@@ -773,68 +725,6 @@ export interface ControlInput {
   /** The control it sits under when that is not its list's parent (a form extension adds controls under base controls). */
   parent?: string;
   children?: ControlInput[];
-}
-
-export function upsertProperties(db: Database, objectId: number | bigint, props: Record<string, unknown>) {
-  prepareCached(db, `DELETE FROM ax_properties WHERE object_id = ?`).run(objectId);
-  const entries = Object.entries(props).filter(([, v]) => v !== undefined && v !== null && v !== '');
-  if (entries.length === 0) return;
-
-  const stmt = prepareCached(db, 
-    `INSERT INTO ax_properties (object_id, key, value) VALUES (?, ?, ?)
-     ON CONFLICT(object_id, key) DO UPDATE SET value = excluded.value`
-  );
-  const insertMany = transaction(db, (items: [string, unknown][]) => {
-    for (const [key, value] of items) {
-      stmt.run(objectId, key, String(value));
-    }
-  });
-  insertMany(entries);
-}
-
-export function upsertMethods(db: Database, objectId: number | bigint, methods: MethodInput[]) {
-  const deleteStmt = prepareCached(db, `DELETE FROM ax_methods WHERE object_id = ?`);
-  deleteStmt.run(objectId);
-
-  if (!methods || methods.length === 0) return;
-
-  const insertStmt = prepareCached(db, `
-    INSERT INTO ax_methods (object_id, name, access_modifier, return_type, params, is_static, is_abstract)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertMany = transaction(db, (items: MethodInput[]) => {
-    for (const item of items) {
-      insertStmt.run(objectId, item.name, item.accessModifier || 'public', item.returnType || '', JSON.stringify(item.params || []), item.isStatic ? 1 : 0, item.isAbstract ? 1 : 0);
-    }
-  });
-
-  insertMany(methods);
-}
-
-export function upsertLabels(db: Database, labels: LabelInput[], sourceFile: string = '') {
-  invalidateIndexCounts(db);
-  if (sourceFile) {
-    // Drop labels previously sourced from this file so removed entries don't linger.
-    prepareCached(db, `DELETE FROM ax_labels WHERE source_file = ?`).run(sourceFile);
-  }
-  if (!labels || labels.length === 0) return;
-
-  const insertStmt = prepareCached(db, `
-    INSERT INTO ax_labels (label_id, language, value, source_file)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(label_id, language) DO UPDATE SET
-      value = excluded.value,
-      source_file = excluded.source_file
-  `);
-
-  const insertMany = transaction(db, (items: LabelInput[]) => {
-    for (const item of items) {
-      insertStmt.run(item.labelId, item.language || 'en-US', item.value, item.sourceFile || sourceFile);
-    }
-  });
-
-  insertMany(labels);
 }
 
 /**
