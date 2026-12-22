@@ -57,6 +57,8 @@ export interface MenuPath {
 export interface NavigationMatch {
   type: string;
   name: string;
+  /** The menu a submenu is in: its name is unique only there. */
+  menu?: string;
   label: string;
   /** What the menu item opens. */
   opens?: { type: string; name: string };
@@ -92,6 +94,14 @@ interface EntryRow {
   hidden: number | null;
 }
 
+/** Properties of a menu an extension can change, by the key they are indexed under. */
+const MENU_CHANGES: ReadonlyMap<string, 'labelId' | keyof Conditions> = new Map([
+  ['modified.Label', 'labelId'],
+  ['modified.ConfigurationKey', 'configurationKey'],
+  ['modified.FeatureClass', 'featureClass'],
+  ['modified.CountryRegionCodes', 'countryRegionCodes'],
+]);
+
 /** Every menu with its extensions merged in, read once per lookup (about 9,000 entries on the standard application). */
 class MenuGraph {
   readonly menus = new Map<string, Menu>();
@@ -125,6 +135,13 @@ class MenuGraph {
         const value = row.value ?? '';
         if (row.key === 'label') menu.labelId = value;
         else if (row.key === 'configurationKey' || row.key === 'featureClass' || row.key === 'countryRegionCodes') menu[row.key] = value;
+      }
+    }
+    // What extensions change on the menus themselves, once every menu has its own properties; a later extension wins.
+    for (const object of objects.filter((row) => row.type === 'MenuExtension').sort((x, y) => x.id - y.id)) {
+      for (const row of readProperties.all(object.id) as { key: string; value: string | null }[]) {
+        const field = MENU_CHANGES.get(row.key);
+        if (field && row.value) this.menu(object.name.split('.')[0])[field] = row.value;
       }
     }
     this.complete = Number(getMeta(db, META_KEYS.menusVersion) ?? 0) >= MENUS_VERSION;
@@ -422,7 +439,7 @@ function byText(db: Database, graph: MenuGraph, query: string): NavigationMatch[
         if (menu) return menuMatch(graph, menu);
         if (entry.kind === 'item') return itemMatch(db, graph, entry.targetType, entry.targetName);
         const paths = graph.pathsTo(entry);
-        return { type: 'Submenu', name: entry.name, label: caption, paths, pathCount: paths.length };
+        return { type: 'Submenu', name: entry.name, menu: entry.menu.name, label: caption, paths, pathCount: paths.length };
       },
     });
   }

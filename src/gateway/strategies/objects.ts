@@ -365,7 +365,7 @@ const inClientArgs = z.object({ query: z.string(), language: z.string().optional
 /** A find_in_client answer, narrowed to what the merge touches; everything else in a row is passed through. */
 const inClientSchema = z.looseObject({
   matchedBy: z.enum(['name', 'text']).nullable(),
-  matches: z.array(z.looseObject({ type: z.string(), name: z.string(), paths: z.array(z.looseObject({ elements: z.array(z.string()), source: z.string().optional() })), pathCount: z.number(), source: z.string().optional() })),
+  matches: z.array(z.looseObject({ type: z.string(), name: z.string(), menu: z.string().optional(), paths: z.array(z.looseObject({ elements: z.array(z.string()), source: z.string().optional() })), pathCount: z.number(), source: z.string().optional() })),
   matchCount: z.number(),
   notes: z.array(z.string()),
 });
@@ -396,7 +396,7 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   }
   const answer = parsed.data;
 
-  const keyOfMatch = (match: InClientMatch): string => `${match.type}|${match.name}`.toLowerCase();
+  const keyOfMatch = (match: InClientMatch): string => `${match.type}|${match.menu ?? ''}|${match.name}`.toLowerCase();
   const merged = new Map<string, InClientMatch>();
   // Both sides cap their rows and paths but count them all, so the totals add up the counts, less what both sides show.
   // Duplicates beyond a cap cannot be seen; the total is then an upper bound, which still says that there is more.
