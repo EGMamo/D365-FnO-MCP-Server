@@ -4,7 +4,6 @@ import { ConfigError, loadConfig, type AppConfig } from './configLoader.js';
 dotenv.config({ quiet: true });
 
 export { VERSION } from './version.js';
-export { ConfigError, loadConfig } from './configLoader.js';
 export type { AppConfig } from './configLoader.js';
 
 function loadConfigOrExit(): AppConfig {

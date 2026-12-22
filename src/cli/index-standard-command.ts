@@ -1,9 +1,8 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseAppVersion } from '../indexer/appVersion.js';
-import { locateStandardSdk, type SdkLocation } from '../indexer/sdkLocation.js';
+import { defaultStandardIndexPath, locateStandardSdk, type SdkLocation } from '../indexer/sdkLocation.js';
 import {
   inspectStandardSdk,
   standardIndexSourceFile,
@@ -20,11 +19,6 @@ import {
 
 /** The label languages the team works in (en-US, en-GB, de, nl, ar); the real SDK ships 76, 64% of its input. */
 export const STANDARD_DEFAULT_LABEL_LANGUAGES: readonly string[] = ['en-US', 'en-GB', 'de', 'nl', 'ar'];
-
-/** Where the standard local index goes by default: per user, since every repository on the machine shares it. */
-export function defaultStandardIndexPath(home: string = os.homedir()): string {
-  return path.join(home, '.d365', 'standard_index.db');
-}
 
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 
