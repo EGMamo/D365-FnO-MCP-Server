@@ -63,6 +63,7 @@ function normalizeSnapshot(scratchFile: string, destination: string, relativePat
   try {
     db.exec('PRAGMA journal_mode = OFF');
     db.exec('BEGIN');
+    // Versions before the d365-trace-analysis skill imported traces (user names, SQL text); never publish them.
     const traces = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ax_trace_imports'`).get();
     if (traces) {
       db.exec('DELETE FROM ax_trace_sql; DELETE FROM ax_trace_methods; DELETE FROM ax_trace_sessions; DELETE FROM ax_trace_imports');

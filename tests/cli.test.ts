@@ -162,6 +162,14 @@ describe('CLI', () => {
     expect(res.stdout).toContain('[PASS] api-keys: 2 API key(s) configured: alice, bob');
   }, 120_000);
 
+  it('index-trace says that it was removed and names the skill', async () => {
+    const res = await runCli(['index-trace', '--trace', 'Posting'], baseEnv, workDir);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('index-trace was removed');
+    expect(res.stderr).toContain('d365-trace-analysis');
+    expect(res.stderr).not.toContain('Unknown command');
+  });
+
   it('index-bp says that it was removed and names the skill', async () => {
     const res = await runCli(['index-bp', 'Dynamics.AX.MyModel.xppbp.xml'], baseEnv, workDir);
     expect(res.code).toBe(1);

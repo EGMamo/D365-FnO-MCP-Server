@@ -52,7 +52,7 @@ describe('shipped skills', () => {
   const skills = listSkills(root);
 
   it('ships the skills', () => {
-    expect(skills).toEqual(expect.arrayContaining(['d365-bp-findings', 'd365-code-lookup', 'd365-xpp-code']));
+    expect(skills).toEqual(expect.arrayContaining(['d365-bp-findings', 'd365-code-lookup', 'd365-trace-analysis', 'd365-xpp-code']));
   });
 
   it.each(skills)('%s follows the Agent Skills format and names only real tools', (name) => {

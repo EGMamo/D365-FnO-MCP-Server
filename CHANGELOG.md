@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Skill `d365-trace-analysis`: reads the developer's own Trace Parser (`AxTrace`) database with a read-only PowerShell
+  script (sessions, top methods, N+1 queries, slow SQL, search) and ties each finding to the code through the d365-fno
+  tools. User names are left out unless asked for. `install-guidance`, the agent plugin and the skills served over MCP
+  carry every file of a skill, not only its `SKILL.md`.
 - Skill `d365-bp-findings`: reads the best-practice findings the compiler reported from the
   `Dynamics.AX.<Model>.xppbp.xml` logs of the developer's own build, with a read-only PowerShell script that prints
   JSON. `install-guidance`, the agent plugin and the skills served over MCP now carry every file of a skill, not only
@@ -226,6 +230,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `index-trace` and the trace tools `list_trace_sessions`, `find_n_plus_one`, `find_slow_sql`, `get_top_methods` and
+  `search_trace` (decided 2026-12-17, `docs/architecture.md` 2.1). The `d365-trace-analysis` skill replaces them; the
+  command prints that and exits 1. An index that still holds the `ax_trace_*` tables keeps working: they are ignored,
+  and publishing an index still empties them.
 - `index-bp` and `get_bp_findings` (decided 2026-12-17, `docs/architecture.md` 2.1): no supported setup could fill
   them any more. The `d365-bp-findings` skill replaces them; the command prints that and exits 1. An index that still
   holds the `ax_bp_*` tables keeps working; they are ignored. `check_xpp_best_practices` no longer returns
