@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
 import { findInClient } from '../indexer/navigation.js';
 import { READ_ONLY_TOOL } from './annotations.js';
-import { jsonResult } from './result.js';
+import { jsonText } from './result.js';
 
 export function registerNavigationTools(server: McpServer, db: Database) {
   server.registerTool(
@@ -20,6 +20,8 @@ export function registerNavigationTools(server: McpServer, db: Database) {
       }),
       annotations: READ_ONLY_TOOL,
     },
-    async ({ query, language, maxResults }) => jsonResult(findInClient(db, query, { language, maxResults }))
+    async ({ query, language, maxResults }) => ({
+      content: [{ type: 'text' as const, text: jsonText(findInClient(db, query, { language, maxResults })) }],
+    })
   );
 }

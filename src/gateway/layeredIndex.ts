@@ -75,7 +75,7 @@ const LAYERS: Readonly<Record<string, LayerSpec>> = {
   },
 };
 
-/** Names of the layered views; everything else the tools read comes from the standard index alone. */
+/** Names of the layered views; everything else the tools read comes from the standard index alone. @internal For tests. */
 export const LAYERED_TABLES: readonly string[] = Object.keys(LAYERS);
 
 export interface LayeredIndex {

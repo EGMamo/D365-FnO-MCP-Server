@@ -11,7 +11,8 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { createArtifactBundle } from '../src/indexer/artifactBundle.js';
 import { promoteArtifactBundle } from '../src/indexer/artifactPointers.js';
 import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../src/indexer/capabilityCoverage.js';
-import { INDEX_SCHEMA_VERSION, openDb, upsertObject, upsertMethods, rebuildFts, setMeta, META_KEYS } from '../src/indexer/db.js';
+import { INDEX_SCHEMA_VERSION, openDb, rebuildFts, setMeta, META_KEYS } from '../src/indexer/db.js';
+import { upsertObject, upsertMethods } from './helpers/seedRows.js';
 import { descriptorXml, projectXml, treeSnapshot } from './workspaceFixtures.js';
 import { TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
 import { CORE_TOOL_NAMES } from '../src/tools/profiles.js';

@@ -106,6 +106,23 @@ describe('locateStandardSdk', () => {
     expect(() => locateStandardSdk({}, configs)).toThrow(/contains the custom metadata folder/);
   });
 
+  it('reads a file with a byte order mark and drops a reference folder that links to the custom folder', () => {
+    const sdk = makeSdk(tmp());
+    const custom = tmp();
+    const alias = path.join(tmp(), 'alias');
+    fs.symlinkSync(custom, alias, 'junction');
+    const configs = tmp();
+    fs.writeFileSync(path.join(configs, 'Dev__10.0.1.json'), '\uFEFF' + JSON.stringify({ ReferencePackagesPaths: [sdk, alias], ModelStoreFolder: custom }));
+    expect(locateStandardSdk({}, configs).root).toBe(path.resolve(sdk));
+  });
+
+  it('reads the version after two or three underscores, as the VS extension does', () => {
+    expect(configVersion('contoso-dev__10.0.2790.105')).toBe('10.0.2790.105');
+    expect(configVersion('my__config__10.0.1')).toBe('10.0.1');
+    expect(configVersion('noversion')).toBeNull();
+    expect(configVersion('name__notaversion')).toBeNull();
+  });
+
   it('says to pass --packages when there is no configuration', () => {
     expect(() => locateStandardSdk({}, null)).toThrow(/--packages/);
     expect(configVersion('contoso-uat___10.0.2790.105')).toBe('10.0.2790.105');

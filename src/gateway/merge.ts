@@ -42,14 +42,6 @@ export function parsePayload(result: CallToolResult): ParsedPayload {
 }
 
 /**
- * True when a result carries no data to merge: the tool failed, or its first text item is not JSON.
- * Tools that answer in plain text (resolve_label) succeed with text; check `text` for those.
- */
-export function isMiss(result: CallToolResult): boolean {
-  return result.isError === true || parsePayload(result).json === undefined;
-}
-
-/**
  * Marks rows with the side they came from. Local rows lose their numeric `id`: it is a rowid of the
  * local database and collides with the hosted ids. Entries that are not objects cannot be tagged and are dropped.
  */
@@ -196,11 +188,6 @@ export function mapWarnings(result: CallToolResult, fix: (warning: string) => st
 export function jsonResult(value: unknown, extras: readonly ContentItem[] = [], warnings: readonly string[] = []): CallToolResult {
   const payload: ContentItem = { type: 'text', text: JSON.stringify(value) ?? 'null' };
   return withWarnings({ content: [payload, ...extras] }, warnings);
-}
-
-/** A successful plain-text result. */
-export function textResult(text: string, extras: readonly ContentItem[] = [], warnings: readonly string[] = []): CallToolResult {
-  return withWarnings({ content: [{ type: 'text', text }, ...extras] }, warnings);
 }
 
 export function errorResult(message: string): CallToolResult {
@@ -394,11 +381,6 @@ export function privatePayloadReason(value: unknown): PrivatePayloadReason | nul
     return null;
   };
   return scan(value, 0);
-}
-
-/** True when `value` carries custom content (see privatePayloadReason). */
-export function containsPrivatePayload(value: unknown): boolean {
-  return privatePayloadReason(value) !== null;
 }
 
 const MAX_REASON_LENGTH = 200;
