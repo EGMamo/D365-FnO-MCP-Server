@@ -1,6 +1,8 @@
 import type { Database } from './db.js';
-import { getMeta, getObjectByName, getObjectHeader, MENUS_VERSION, META_KEYS, prepareCached, resolveLabel } from './db.js';
+import { getMeta, getObjectByName, getObjectHeader, LAYOUT_VERSION, MENUS_VERSION, META_KEYS, prepareCached, resolveLabel } from './db.js';
 import { resolveEntryPoints } from '../security/model.js';
+import { splitArrayIndex } from './parser.js';
+import { FormFields, MAX_HITS, type ControlHit, type FormLocation } from './formFields.js';
 
 /** The menu the client's navigation pane shows; a path that starts here is one a user can click through. */
 const MAIN_MENU = 'mainmenu';
@@ -9,6 +11,12 @@ const MENU_ITEM_TYPES = ['MenuItemDisplay', 'MenuItemAction', 'MenuItemOutput'] 
 const TARGET_TYPES = ['Form', 'Class', 'SSRSReport'] as const;
 /** Bounds the walk; real menus nest 5 levels and list one entry at most 6 times. */
 const MAX_PATHS = 100;
+/** Per form: controls shown for one field, menu paths, and the buttons that open the form. */
+const MAX_LOCATIONS = 5;
+const MAX_FORM_PATHS = 5;
+const MAX_OPENERS = 5;
+/** Forms per field when a text matched many fields; asking for the field by name lists them all. */
+const TEXT_FORMS = 3;
 
 interface Conditions {
   configurationKey: string;
@@ -54,6 +62,37 @@ export interface MenuPath {
   requires?: { configurationKeys?: string[]; features?: string[]; countries?: string[] };
 }
 
+/** A control on another form that opens a form, or shows it in place. */
+export interface FormOpener extends FormLocation {
+  form: string;
+  /** Set when the form is shown inside the other one, as a fact box or a tab. */
+  embedded?: true;
+  menuPath?: string;
+}
+
+/** A form that shows a field or a text, and the way to it. */
+export interface FormMatch {
+  form: string;
+  model?: string;
+  shownAt: FormLocation[];
+  /** Set when more controls show it than `shownAt` lists. */
+  shownAtCount?: number;
+  menuPaths: string[];
+  menuPathCount: number;
+  /** For a form on no menu. */
+  openedFrom?: FormOpener[];
+}
+
+/** A table field (`Table.Field`), or a tab, group or button of one form (`Form.Control`). */
+export interface FieldMatch {
+  type: string;
+  name: string;
+  label: string;
+  model?: string;
+  forms: FormMatch[];
+  formCount: number;
+}
+
 export interface NavigationMatch {
   type: string;
   name: string;
@@ -65,12 +104,14 @@ export interface NavigationMatch {
   model?: string;
   paths: MenuPath[];
   pathCount: number;
+  /** For a form or menu item on no menu: the buttons that open it. */
+  openedFrom?: FormOpener[];
 }
 
 export interface NavigationResult {
   query: string;
   matchedBy: 'name' | 'text' | null;
-  matches: NavigationMatch[];
+  matches: (NavigationMatch | FieldMatch)[];
   matchCount: number;
   notes: string[];
 }
@@ -229,7 +270,7 @@ class MenuGraph {
     return value;
   }
 
-  private itemLabel(type: string, name: string): string {
+  itemLabel(type: string, name: string): string {
     // The object first, then its label by object id: see the constructor on joins.
     const item = prepareCached(this.db, `SELECT id FROM ax_objects WHERE type = ? AND name = ? COLLATE NOCASE`).get(type, name) as { id: number } | undefined;
     if (!item) return '';
@@ -335,41 +376,225 @@ class MenuGraph {
 const notes = {
   rebuild: 'This index, or the standard index under it, was built by a version that did not read menus, so menu paths are missing. Run the index command again with this version.',
   noMainMenu: 'The main menu is not in this index (it holds custom models only, or its standard part predates menu support), so paths start at the first menu it knows and may show AOT names.',
-  notOnMenu: 'No indexed menu lists the matches without paths. They open another way, for example from a button on another form, or from code.',
-  notFound: 'Nothing in the index has this name, and no menu entry shows this text. Give the AOT name of a form, menu item, report, class or menu, or a caption from the menu.',
+  notOnMenu: 'No indexed menu lists the matches without paths. openedFrom names the buttons that open them; without it, they are opened from code or not at all.',
+  notFound: 'Nothing in the index has this name, and no menu entry or form shows this text. Give the AOT name of a form, menu item, report, class or menu, a field as Table.Field, or the whole caption as it is on screen.',
+  noLayout: 'This index, or the standard index under it, was built by a version that did not read form layouts, so fields and buttons are not found. Run the index command again with this version.',
+  unknownField: 'The table is in this index, but it declares no such field and no form has a control bound to it. For a system field (RecId, DataAreaId, CreatedDateTime) that means no form shows it.',
+  notOnForm: 'No indexed form shows this field through a control bound to it. Code can still show it, for example in a display method.',
+  tooMany: `More than ${MAX_HITS} controls show this text, so only part of them was looked at. Ask for the field as Table.Field, or for the form.`,
   metadataOnly: 'Paths come from metadata. Security roles, licence and feature settings, and personalisation can hide an entry from a user.',
 };
 
+/** Reads one lookup shares: the menus, and the forms it comes across. */
+class Lookup {
+  readonly graph: MenuGraph;
+  readonly fields: FormFields;
+  private readonly menuPaths = new Map<string, MenuPath[]>();
+
+  constructor(readonly db: Database, readonly language: string | undefined) {
+    this.graph = new MenuGraph(db, language);
+    this.fields = new FormFields(db, (labelId) => this.graph.text(labelId), (type, name) => this.graph.text(this.graph.itemLabel(type, name)));
+  }
+
+  private itemsOf(form: string): { type: string; name: string }[] {
+    return resolveEntryPoints(this.db, 'Form', form);
+  }
+
+  onMenu(form: string): boolean {
+    return this.itemsOf(form).some((item) => this.graph.entriesFor(item.type, item.name).length > 0);
+  }
+
+  /** The menu paths to a form; ones a user can follow as they are come first. */
+  pathsTo(form: string): MenuPath[] {
+    let paths = this.menuPaths.get(lower(form));
+    if (!paths) {
+      const rank = (path: MenuPath): number => (path.hidden ? 2 : 0) + (path.onMainMenu ? 0 : 1);
+      paths = this.itemsOf(form)
+        .flatMap((item) => this.graph.entriesFor(item.type, item.name))
+        .flatMap((entry) => this.graph.pathsTo(entry))
+        .slice(0, MAX_PATHS)
+        .sort((a, b) => rank(a) - rank(b));
+      this.menuPaths.set(lower(form), paths);
+    }
+    return paths;
+  }
+
+  /** The buttons and form parts, on other forms, behind which any of these menu items is. */
+  openers(items: readonly { type: string; name: string }[], self: string): FormOpener[] {
+    const hits = items.flatMap((item) => this.fields.openersOf(item.type, item.name)).filter((hit) => lower(hit.form) !== lower(self));
+    const rank = (hit: ControlHit): number => (hit.hidden ? 4 : 0) + (this.onMenu(hit.form) ? 0 : 2) + (FormFields.embeds(hit) ? 1 : 0);
+    const ranked = hits.map((hit) => ({ hit, rank: rank(hit) })).sort((a, b) => a.rank - b.rank || (a.hit.form < b.hit.form ? -1 : a.hit.form > b.hit.form ? 1 : 0));
+    const out: FormOpener[] = [];
+    for (const { hit } of ranked) {
+      if (out.length >= MAX_OPENERS) break;
+      const at = this.fields.locate(hit.form, hit.control);
+      if (!at) continue;
+      const menuPath = this.pathsTo(hit.form)[0]?.path;
+      out.push({ form: this.fields.design(hit.form).name, ...at, ...(FormFields.embeds(hit) ? { embedded: true as const } : {}), ...(menuPath ? { menuPath } : {}) });
+    }
+    return out;
+  }
+
+  /** The forms behind these controls, the ones a user most likely means first, with where on each and how to open it. */
+  forms(hits: readonly ControlHit[], limit: number, preferred: string, showing?: string): { forms: FormMatch[]; formCount: number } {
+    const byForm = new Map<string, ControlHit[]>();
+    for (const hit of hits) {
+      const list = byForm.get(lower(hit.form));
+      if (list) list.push(hit);
+      else byForm.set(lower(hit.form), [hit]);
+    }
+    const ranked = [...byForm.entries()]
+      .map(([form, list]) => ({ form, list, rank: (list.every((hit) => hit.hidden) ? 4 : 0) + (form === lower(preferred) ? 0 : this.onMenu(form) ? 1 : 2) }))
+      .sort((a, b) => a.rank - b.rank || (a.form < b.form ? -1 : 1));
+    const forms: FormMatch[] = [];
+    let dropped = 0;
+    for (const { form, list } of ranked) {
+      if (forms.length >= limit) break;
+      const located = list.flatMap((hit) => this.fields.locate(hit.form, hit.control, showing) ?? []).sort((a, b) => Number(!!a.hidden) - Number(!!b.hidden));
+      if (located.length === 0) {
+        dropped++;
+        continue;
+      }
+      const { name, model } = this.fields.design(form);
+      const paths = [...new Set(this.pathsTo(form).map((path) => path.path))];
+      const openedFrom = paths.length === 0 ? this.openers(this.itemsOf(form), form) : [];
+      forms.push({
+        form: name,
+        ...(model ? { model } : {}),
+        shownAt: located.slice(0, MAX_LOCATIONS),
+        ...(located.length > MAX_LOCATIONS ? { shownAtCount: located.length } : {}),
+        menuPaths: paths.slice(0, showing === undefined ? MAX_FORM_PATHS : 1),
+        menuPathCount: paths.length,
+        ...(openedFrom.length > 0 ? { openedFrom } : {}),
+      });
+    }
+    return { forms, formCount: byForm.size - dropped };
+  }
+}
+
 /**
- * Where something is in the client's menus. `query` is an AOT name (form, class, report, menu item or menu) or, when no
- * such object is indexed, text shown in a menu; exact text comes first, then text that starts with it, then text that
- * contains it.
+ * Where something is in the client. `query` is an AOT name (form, class, report, menu item or menu), a table field as
+ * `Table.Field` or, when nothing indexed has that name, text on screen: in a menu (the whole text first, then text that
+ * starts with it, then text that contains it) or on a form (the whole text only).
  */
 export function findInClient(db: Database, query: string, options: { language?: string; maxResults: number }): NavigationResult {
   const wanted = query.trim();
+  const { maxResults } = options;
   const result: NavigationResult = { query: wanted, matchedBy: null, matches: [], matchCount: 0, notes: [] };
-  const graph = new MenuGraph(db, options.language);
+  const lookup = new Lookup(db, options.language);
+  const { graph } = lookup;
   if (!graph.complete) result.notes.push(notes.rebuild);
+  // As with menus, rows of the custom index say nothing about the standard one under it, so only the marker tells.
+  const layoutRead = Number(getMeta(db, META_KEYS.layoutVersion) ?? 0) >= LAYOUT_VERSION;
+  if (!layoutRead) result.notes.push(notes.noLayout);
 
-  let matches = byName(db, graph, wanted);
-  if (matches.length > 0) result.matchedBy = 'name';
-  else {
-    matches = byText(db, graph, wanted);
-    if (matches.length > 0) result.matchedBy = 'text';
+  const field = byField(lookup, wanted, maxResults);
+  if (field) {
+    result.matchedBy = 'name';
+    result.matches = [field];
+    result.matchCount = 1;
+    if (field.formCount > 0) result.notes.push(notes.metadataOnly);
+    else if (layoutRead) result.notes.push(notes.notOnForm);
+    if (field.formCount > 0) addMenuNotes();
+    return result;
   }
+
   // Paths first, then the main menu; the sort is stable, so better text matches stay ahead within each group.
   const rank = (match: NavigationMatch): number => (match.pathCount === 0 ? 2 : match.paths.some((p) => p.onMainMenu) ? 0 : 1);
-  matches.sort((a, b) => rank(a) - rank(b));
-  result.matchCount = matches.length;
-  result.matches = matches.slice(0, options.maxResults).map((match) => ({ ...match, paths: match.paths.slice(0, options.maxResults) }));
-
-  if (matches.length === 0) result.notes.push(notes.notFound);
-  else {
-    if (graph.complete && matches.some((match) => match.pathCount === 0)) result.notes.push(notes.notOnMenu);
-    if (matches.some((match) => match.pathCount > 0)) result.notes.push(notes.metadataOnly);
+  const capped = (match: NavigationMatch): NavigationMatch => ({
+    ...match,
+    paths: match.paths.slice(0, maxResults),
+    ...(match.openedFrom ? { openedFrom: match.openedFrom.slice(0, maxResults) } : {}),
+  });
+  const named = byName(lookup, wanted).sort((a, b) => rank(a) - rank(b));
+  if (named.length > 0) {
+    result.matchedBy = 'name';
+    result.matchCount = named.length;
+    result.matches = named.slice(0, maxResults).map(capped);
+    if (graph.complete && named.some((match) => match.pathCount === 0)) result.notes.push(notes.notOnMenu);
+    if (named.some((match) => match.pathCount > 0)) result.notes.push(notes.metadataOnly);
+  } else {
+    const menu = byText(db, graph, wanted);
+    const hits = lookup.fields.controlsShowing(wanted, options.language);
+    if (hits.length >= MAX_HITS) result.notes.push(notes.tooMany);
+    const onForms = byFormText(lookup, hits, wanted, maxResults);
+    const whole = menu.filter((hit) => hit.rank === 0).map((hit) => hit.match()).sort((a, b) => rank(a) - rank(b));
+    const partial = menu.filter((hit) => hit.rank > 0).map((hit) => hit.match()).sort((a, b) => rank(a) - rank(b));
+    result.matchCount = whole.length + onForms.length + partial.length;
+    if (result.matchCount > 0) result.matchedBy = 'text';
+    result.matches = whole.slice(0, maxResults).map(capped);
+    for (const render of onForms) {
+      if (result.matches.length >= maxResults) break;
+      const match = render();
+      if (match) result.matches.push(match);
+      else result.matchCount--;
+    }
+    result.matches.push(...partial.slice(0, maxResults - result.matches.length).map(capped));
+    result.notes.push(result.matchCount > 0 ? notes.metadataOnly : layoutRead && wanted.includes('.') && lookup.fields.captions.isIndexed(wanted.split('.')[0]) ? notes.unknownField : notes.notFound);
   }
-  if (!graph.menus.get(MAIN_MENU)?.indexed && !result.notes.includes(notes.rebuild)) result.notes.push(notes.noMainMenu);
+  addMenuNotes();
   return result;
+
+  function addMenuNotes(): void {
+    if (!graph.menus.get(MAIN_MENU)?.indexed && !result.notes.includes(notes.rebuild)) result.notes.push(notes.noMainMenu);
+  }
+}
+
+/** `Table.Field`: a field the table has, or one that no index row declares but a control is bound to (a system field). */
+function byField(lookup: Lookup, query: string, maxResults: number): FieldMatch | null {
+  const [table, name, ...rest] = query.split('.').map((part) => part.trim());
+  const { field, index } = splitArrayIndex(name ?? '');
+  if (!table || !field || rest.length > 0) return null;
+  const { captions } = lookup.fields;
+  const declared = captions.declaration(table, field);
+  let hits = lookup.fields.controlsFor(table, field);
+  if (!declared && hits.length === 0) return null;
+  const owner = declared?.owner.name.split('.')[0] ?? table;
+  // An inherited field may be on forms over the table that declares it only.
+  if (hits.length === 0 && lower(owner) !== lower(table)) hits = lookup.fields.controlsFor(owner, field);
+  // One element of an array field: the controls that show that one.
+  if (index > 0) hits = hits.filter((hit) => hit.arrayIndex === index);
+  return {
+    type: 'Field',
+    name: `${getObjectHeader(lookup.db, table, 'Table')?.name ?? getObjectHeader(lookup.db, table, 'View')?.name ?? table}.${declared?.name ?? field}${index > 0 ? `[${index}]` : ''}`,
+    label: captions.field(table, field, index),
+    ...(declared ? { model: declared.owner.model } : {}),
+    ...lookup.forms(hits, maxResults, table),
+  };
+}
+
+/** The fields, tabs, groups and buttons behind controls that show `text`; each is read from its forms only when it is shown. */
+function byFormText(lookup: Lookup, hits: readonly ControlHit[], text: string, maxResults: number): (() => FieldMatch | null)[] {
+  const groups = new Map<string, ControlHit[]>();
+  for (const hit of hits) {
+    const id = lower(hit.field && hit.table ? `${hit.table}.${hit.field}` : `${hit.form}|${hit.control}`);
+    const list = groups.get(id);
+    if (list) list.push(hit);
+    else groups.set(id, [hit]);
+  }
+  return [...groups.values()]
+    .map((hits) => {
+      const [first] = hits;
+      const field = first.field !== '' && first.table !== '';
+      const visible = hits.filter((hit) => !hit.hidden);
+      const forms = new Set(visible.map((hit) => lower(hit.form)));
+      const rank = (field ? 0 : 1) + (visible.length === 0 ? 8 : 0) + ([...forms].some((form) => lookup.onMenu(form)) ? 0 : 4) + (field && !forms.has(first.table) ? 2 : 0);
+      return { hits, first, field, rank, forms: forms.size };
+    })
+    .sort((a, b) => a.rank - b.rank || b.forms - a.forms || (a.first.form < b.first.form ? -1 : 1))
+    .map(({ hits, first, field }) => (): FieldMatch | null => {
+      const found = lookup.forms(hits, Math.min(TEXT_FORMS, maxResults), field ? first.table : '', text);
+      if (found.forms.length === 0) return null;
+      const table = field ? (getObjectHeader(lookup.db, first.table, 'Table') ?? getObjectHeader(lookup.db, first.table, 'View'))?.name ?? first.table : '';
+      const model = field ? lookup.fields.captions.declaration(first.table, first.field)?.owner.model : undefined;
+      return {
+        type: field ? 'Field' : first.type,
+        name: field ? `${table}.${first.field}` : `${found.forms[0].form}.${first.control}`,
+        label: found.forms[0].shownAt[0].path.split(' > ').at(-1) ?? text,
+        ...(model ? { model } : {}),
+        ...found,
+      };
+    });
 }
 
 function itemMatch(db: Database, graph: MenuGraph, type: string, name: string): NavigationMatch {
@@ -399,14 +624,19 @@ function menuMatch(graph: MenuGraph, menu: Menu): NavigationMatch {
   return { type: 'Menu', name: menu.name, label: graph.menuCaption(menu), paths, pathCount: paths.length };
 }
 
-function byName(db: Database, graph: MenuGraph, name: string): NavigationMatch[] {
+function byName(lookup: Lookup, name: string): NavigationMatch[] {
+  const { db, graph } = lookup;
   const items = new Map<string, { type: string; name: string }>();
   for (const type of MENU_ITEM_TYPES) {
-    // An index of the custom models alone lists standard items in its menu extensions without holding the items.
-    if (getObjectHeader(db, name, type) || graph.entriesFor(type, name).length > 0) items.set(key(type, name), { type, name });
+    // An index of the custom models alone lists standard items in its menu and form extensions without holding the items.
+    if (getObjectHeader(db, name, type) || graph.entriesFor(type, name).length > 0 || lookup.fields.openersOf(type, name).length > 0) items.set(key(type, name), { type, name });
   }
   for (const type of TARGET_TYPES) for (const item of resolveEntryPoints(db, type, name)) items.set(key(item.type, item.name), item);
-  const matches = [...items.values()].map((item) => itemMatch(db, graph, item.type, item.name));
+  const matches = [...items.values()].map((item) => {
+    const match = itemMatch(db, graph, item.type, item.name);
+    const openedFrom = match.pathCount === 0 ? lookup.openers([item], match.opens?.type === 'Form' ? match.opens.name : '') : [];
+    return openedFrom.length > 0 ? { ...match, openedFrom } : match;
+  });
   const menu = graph.menus.get(lower(name));
   if (menu) matches.push(menuMatch(graph, menu));
   if (matches.length > 0) return matches;
@@ -418,7 +648,8 @@ function byName(db: Database, graph: MenuGraph, name: string): NavigationMatch[]
   return [];
 }
 
-function byText(db: Database, graph: MenuGraph, query: string): NavigationMatch[] {
+/** Menu entries with `query` in their caption; rank 0 is the whole caption. */
+function byText(db: Database, graph: MenuGraph, query: string): { rank: number; match: () => NavigationMatch }[] {
   const wanted = query.toLowerCase();
   if (!wanted) return [];
   const found = new Map<string, { rank: number; caption: string; match: () => NavigationMatch }>();
@@ -443,5 +674,5 @@ function byText(db: Database, graph: MenuGraph, query: string): NavigationMatch[
       },
     });
   }
-  return [...found.values()].sort((a, b) => a.rank - b.rank || a.caption.localeCompare(b.caption)).map((hit) => hit.match());
+  return [...found.values()].sort((a, b) => a.rank - b.rank || a.caption.localeCompare(b.caption));
 }

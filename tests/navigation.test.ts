@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { META_KEYS, MENUS_VERSION, getMeta, openDb, openDbReadOnly, type Database } from '../src/indexer/db.js';
-import { findInClient } from '../src/indexer/navigation.js';
+import { findInClient, type NavigationMatch, type NavigationResult } from '../src/indexer/navigation.js';
 import { parseAxMenuExtension } from '../src/indexer/parser.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { openLayeredIndex } from '../src/gateway/layeredIndex.js';
@@ -119,7 +119,9 @@ function withStandard<T>(read: (db: Database) => T): T {
   }
 }
 const find = (query: string, options: { language?: string; maxResults?: number } = {}) =>
-  withStandard((db) => findInClient(db, query, { maxResults: 25, ...options }));
+  withStandard((db) => findInClient(db, query, { maxResults: 25, ...options })) as MenuResult;
+/** An answer about menus; answers about forms are in formFields.test.ts. */
+type MenuResult = Omit<NavigationResult, 'matches'> & { matches: NavigationMatch[] };
 const pathsOf = (result: { matches: { paths: { path: string }[] }[] }) => result.matches.flatMap((m) => m.paths.map((p) => p.path));
 
 describe('findInClient', () => {
@@ -226,7 +228,7 @@ describe('menu entries in the index', () => {
       expect(getMeta(db, META_KEYS.menusVersion)).toBeNull();
       await buildIndex(db, standardDir, false);
       expect(getMeta(db, META_KEYS.menusVersion)).toBe(String(MENUS_VERSION));
-      expect(pathsOf(findInClient(db, 'VendTable', { maxResults: 25 }))).toHaveLength(2);
+      expect(pathsOf(findInClient(db, 'VendTable', { maxResults: 25 }) as MenuResult)).toHaveLength(2);
     } finally {
       db.close();
     }
@@ -244,7 +246,7 @@ describe('an index opened read-only from before menus were read', () => {
     try {
       for (const query of ['VendTable', 'All vendors']) {
         const result = findInClient(db, query, { maxResults: 25 });
-        expect(result.matches.flatMap((match) => match.paths)).toEqual([]);
+        expect(pathsOf(result as ReturnType<typeof find>)).toEqual([]);
         expect(result.notes.join(' ')).toContain('Run the index command again');
         expect(result.notes.join(' ')).not.toContain('No indexed menu lists');
       }
@@ -258,7 +260,7 @@ describe('find_in_client through the gateway', () => {
   const workspace = (): GatewayWorkspaceConfig => ({
     workspaceDir: '', customMetadataDir: customDir, targetProject: '', targetPackage: '', targetModel: '', targetSolution: '', writableModels: [],
   });
-  const readPayload = (result: { content: { type: string; text?: string }[] }) => JSON.parse(result.content[0].text!) as ReturnType<typeof findInClient>;
+  const readPayload = (result: { content: { type: string; text?: string }[] }) => JSON.parse(result.content[0].text!) as MenuResult;
   let index: LocalIndex;
 
   beforeAll(async () => {

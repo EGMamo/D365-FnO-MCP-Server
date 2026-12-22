@@ -411,11 +411,17 @@ async function main() {
     const seeded = seedImports(mod, dbFile, corpus);
     const dbBytes = ['', '-wal'].reduce((sum, suffix) => sum + (fs.existsSync(dbFile + suffix) ? fs.statSync(dbFile + suffix).size : 0), 0);
 
-    t = performance.now();
-    const snap = mod.snapshot.snapshotIndex(dbFile, bundleFile, { relativePathsRoot: root });
-    const bundleMs = performance.now() - t;
+    // Mostly disk writes, which one busy moment of a CI runner can double: the median, like the index runs above.
+    let snap;
+    const bundleRuns = [];
+    for (let r = 0; r < opts.repeat; r++) {
+      t = performance.now();
+      snap = mod.snapshot.snapshotIndex(dbFile, bundleFile, { relativePathsRoot: root });
+      bundleRuns.push(performance.now() - t);
+    }
+    const bundleMs = median(bundleRuns);
     const bundleBytes = fs.statSync(bundleFile).size;
-    log(`bundle: ${(bundleBytes / 1024 / 1024).toFixed(1)} MiB snapshot (working index ${(dbBytes / 1024 / 1024).toFixed(1)} MiB), ${Math.round(bundleMs)} ms`);
+    log(`bundle: ${(bundleBytes / 1024 / 1024).toFixed(1)} MiB snapshot (working index ${(dbBytes / 1024 / 1024).toFixed(1)} MiB), ${Math.round(bundleMs)} ms (median of ${opts.repeat})`);
 
     // The same snapshot with the element XML of the types with code left out (D365_SNAPSHOT_DROP_RAW_XML), for its
     // size only. A build without the option (before Wave 3) writes the same bundle again; the figure then matches.

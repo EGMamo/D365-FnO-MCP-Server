@@ -1,6 +1,6 @@
 import type { SQLInputValue, StatementSync } from 'node:sqlite';
 import fs from 'fs';
-import type { AxMenuElement, AxParam, AxRelationConstraint } from './parser.js';
+import type { AxCaptionSource, AxLayoutElement, AxMenuElement, AxParam, AxRelationConstraint } from './parser.js';
 import type { ExtensionPoint } from '../xpp/extensionPoints.js';
 import type { LabelRef } from '../xpp/labelRefs.js';
 import { createUsageSchema } from './xrefUsage.js';
@@ -235,6 +235,37 @@ export function openDb(dbPath: string): Database {
       hidden INTEGER
     );
 
+    -- Form designs at their full depth (AxLayoutElement in parser.ts); ax_form_controls keeps the first three levels, as
+    -- names only. An index without LAYOUT_VERSION recorded has none.
+    CREATE TABLE IF NOT EXISTS ax_form_layout (
+      id INTEGER PRIMARY KEY,
+      object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT '',
+      parent_name TEXT NOT NULL DEFAULT '',
+      caption_id TEXT,
+      data_table TEXT NOT NULL DEFAULT '',
+      data_source TEXT NOT NULL DEFAULT '',
+      data_field TEXT NOT NULL DEFAULT '',
+      array_index INTEGER NOT NULL DEFAULT 0,
+      data_group TEXT NOT NULL DEFAULT '',
+      menu_item_type TEXT NOT NULL DEFAULT '',
+      menu_item_name TEXT NOT NULL DEFAULT '',
+      configuration_key TEXT NOT NULL DEFAULT '',
+      country_region_codes TEXT NOT NULL DEFAULT '',
+      hidden INTEGER
+    );
+
+    -- Where captions come from that ax_fields does not hold (AxCaptionSource in parser.ts).
+    CREATE TABLE IF NOT EXISTS ax_caption_sources (
+      id INTEGER PRIMARY KEY,
+      object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      value TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS ax_properties (
       id INTEGER PRIMARY KEY,
       object_id INTEGER REFERENCES ax_objects(id) ON DELETE CASCADE,
@@ -352,6 +383,13 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_datasources_object_id ON ax_datasources(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_form_controls_object_id ON ax_form_controls(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_menu_elements_object_id ON ax_menu_elements(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_object_id ON ax_form_layout(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_field ON ax_form_layout(data_field COLLATE NOCASE) WHERE data_field <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_menu_item ON ax_form_layout(menu_item_name COLLATE NOCASE) WHERE menu_item_name <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_group ON ax_form_layout(data_group COLLATE NOCASE) WHERE data_group <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_form_layout_caption ON ax_form_layout(caption_id COLLATE NOCASE) WHERE caption_id <> '';
+    CREATE INDEX IF NOT EXISTS idx_ax_caption_sources_object_id ON ax_caption_sources(object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_caption_sources_value ON ax_caption_sources(value COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_from ON ax_xref(from_type, from_name);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_to ON ax_xref(to_type, to_name);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_from_nocase ON ax_xref(from_type, from_name COLLATE NOCASE, xref_kind);
@@ -362,6 +400,9 @@ export function openDb(dbPath: string): Database {
     -- Label lookups by reference for resolve_business_term; partial, so they skip unlabelled rows.
     CREATE INDEX IF NOT EXISTS idx_ax_fields_label_id ON ax_fields(label_id) WHERE label_id <> '';
     CREATE INDEX IF NOT EXISTS idx_ax_properties_label ON ax_properties(value) WHERE key = 'label';
+    -- The few labels that are plain text instead of a reference, found in any casing (find_in_client).
+    CREATE INDEX IF NOT EXISTS idx_ax_fields_label_text ON ax_fields(label_id COLLATE NOCASE) WHERE substr(label_id, 1, 1) <> '@';
+    CREATE INDEX IF NOT EXISTS idx_ax_properties_label_text ON ax_properties(value COLLATE NOCASE) WHERE key = 'label' AND substr(value, 1, 1) <> '@';
     CREATE INDEX IF NOT EXISTS idx_ax_relations_object_id ON ax_relations(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_owner ON ax_relations(kind, owner COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_related ON ax_relations(kind, related COLLATE NOCASE);
@@ -446,6 +487,14 @@ export const METHODS_VERSION = 2;
  */
 export const MENUS_VERSION = 1;
 
+/**
+ * Version of the form layout extraction (`ax_form_layout` and `ax_caption_sources`), recorded as `layout_version` in
+ * `ax_meta`. Kept apart from INDEX_SCHEMA_VERSION like RELATIONS_VERSION. An index run re-reads every form, table,
+ * view, EDT and extension of a form or table while the recorded value is lower.
+ *   1  controls and parts of AxForm and AxFormExtension; field groups, enum types, view bindings and changed field labels.
+ */
+export const LAYOUT_VERSION = 1;
+
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
   builtAt: 'built_at',
@@ -479,6 +528,8 @@ export const META_KEYS = {
   methodsVersion: 'methods_version',
   /** MENUS_VERSION of the run that last filled `ax_menu_elements`; absent on older indexes. */
   menusVersion: 'menus_version',
+  /** LAYOUT_VERSION of the run that last filled `ax_form_layout` and `ax_caption_sources`; absent on older indexes. */
+  layoutVersion: 'layout_version',
   /**
    * Object and label counts for get_index_stats (IndexCounts as JSON). Written at the end of an index run and when a
    * snapshot is normalized; removed by every write to objects or labels, so a missing key means "count live".
@@ -858,6 +909,29 @@ export function createIndexWriter(db: Database) {
     }
   };
 
+  const deleteLayout = prepareCached(db, `DELETE FROM ax_form_layout WHERE object_id = ?`);
+  const insertLayoutElement = prepareCached(db,
+    `INSERT INTO ax_form_layout (object_id, kind, name, type, parent_name, caption_id, data_table, data_source, data_field,
+       array_index, data_group, menu_item_type, menu_item_name, configuration_key, country_region_codes, hidden)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertLayout = (objectId: number | bigint, layout: AxLayoutElement[]) => {
+    deleteLayout.run(objectId);
+    for (const e of layout) {
+      insertLayoutElement.run(
+        objectId, e.kind, e.name, e.type, e.parent, e.captionId, e.dataTable, e.dataSource, e.dataField, e.arrayIndex, e.dataGroup,
+        e.menuItemType, e.menuItemName, e.configurationKey, e.countryRegionCodes, e.hidden === null ? null : e.hidden ? 1 : 0
+      );
+    }
+  };
+
+  const deleteCaptionSources = prepareCached(db, `DELETE FROM ax_caption_sources WHERE object_id = ?`);
+  const insertCaptionSource = prepareCached(db, `INSERT INTO ax_caption_sources (object_id, kind, name, value) VALUES (?, ?, ?, ?)`);
+  const insertCaptionSources = (objectId: number | bigint, sources: AxCaptionSource[]) => {
+    deleteCaptionSources.run(objectId);
+    for (const s of sources) insertCaptionSource.run(objectId, s.kind, s.name, s.value);
+  };
+
   const deleteFormControls = prepareCached(db, `DELETE FROM ax_form_controls WHERE object_id = ?`);
   const insertFormControl = prepareCached(db, 
     `INSERT INTO ax_form_controls (object_id, name, type, parent_name) VALUES (?, ?, ?, ?)`
@@ -952,6 +1026,8 @@ export function createIndexWriter(db: Database) {
   const deleteMethodSources = prepareCached(db, `DELETE FROM ax_method_source WHERE object_id = ?`);
   const insertMethodSource = prepareCached(db, `INSERT INTO ax_method_source
     (object_id, kind, ord, method_name, owner_kind, owner_name, owner_type, source, line_offset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const readMethodSources = prepareCached(db, `SELECT kind, ord, method_name, owner_kind, owner_name, owner_type, source, line_offset
+    FROM ax_method_source WHERE object_id = ? ORDER BY id`);
   const deleteLabelRefs = prepareCached(db, `DELETE FROM ax_label_refs WHERE object_id = ?`);
   const insertLabelRef = prepareCached(db, `INSERT INTO ax_label_refs (object_id, label_id, method, line) VALUES (?, ?, ?, ?)`);
   const insertLabelRefs = (objectId: number | bigint, refs: LabelRefInput[]) => {
@@ -1075,15 +1151,25 @@ export function createIndexWriter(db: Database) {
     upsertMenuElements(objectId: number | bigint, elements: AxMenuElement[]): void {
       insertMenuElements(objectId, elements);
     },
+    upsertLayout(objectId: number | bigint, layout: AxLayoutElement[]): void {
+      insertLayout(objectId, layout);
+    },
+    upsertCaptionSources(objectId: number | bigint, sources: AxCaptionSource[]): void {
+      insertCaptionSources(objectId, sources);
+    },
     upsertLabelRefs(objectId: number | bigint, refs: LabelRefInput[]): void {
       insertLabelRefs(objectId, refs || []);
     },
-    /** Replaces the object's ax_method_source rows. */
+    /**
+     * Replaces the object's ax_method_source rows, unless they are the same: each row rewritten leaves its old terms
+     * behind in the trigram index, and a run that reads every form or table again for one new column would add 3% to it.
+     */
     upsertMethodSources(objectId: number | bigint, rows: MethodSourceRow[]): void {
+      const wanted = rows.map((r) => [r.kind, r.ord, r.method, r.ownerKind, r.ownerName, r.ownerType, r.source, r.line]);
+      const held = (readMethodSources.all(objectId) as Record<string, unknown>[]).map((row) => Object.values(row));
+      if (held.length === wanted.length && held.every((row, i) => row.every((value, column) => value === wanted[i][column]))) return;
       deleteMethodSources.run(objectId);
-      for (const r of rows) {
-        insertMethodSource.run(objectId, r.kind, r.ord, r.method, r.ownerKind, r.ownerName, r.ownerType, r.source, r.line);
-      }
+      for (const r of wanted) insertMethodSource.run(objectId, ...r);
     },
     upsertLabels(labels: LabelInput[], sourceFile: string): void {
       if (!labels || labels.length === 0) {
@@ -1243,6 +1329,36 @@ export function resolveLabelByLanguage(
   language: string
 ): { label_id: string; language: string; value: string } | null {
   return resolveLabel(db, labelId, language);
+}
+
+/** Label ids as `ax_labels` stores them -> every spelling an AOT `Label` property can use for them. */
+export function labelReferences(labelId: string): string[] {
+  const refs = [`@${labelId}`, labelId];
+  // Legacy labels are stored as `SYS:SYS1234` and referenced as `@SYS1234`.
+  const legacy = /^([A-Za-z]+):(\1\d+)$/.exec(labelId);
+  if (legacy) refs.push(`@${legacy[2]}`, legacy[2]);
+  return refs;
+}
+
+/**
+ * Ids of the labels whose whole text is `text`, in any casing, in one language. Each index behind the connection is
+ * searched on its own (the gateway's layered connection attaches two), because full-text tables are not layered; a
+ * caller that needs the text a user sees resolves the label again.
+ */
+export function labelIdsWithText(db: Database, text: string, language: string): string[] {
+  if (!/[\p{L}\p{N}]/u.test(text)) return [];
+  const wanted = text.toLowerCase();
+  const ids = new Set<string>();
+  for (const { name } of db.prepare(`PRAGMA database_list`).all() as { name: string }[]) {
+    const schema = `"${name.replace(/"/g, '""')}"`;
+    if (!db.prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE name = 'ax_labels_fts'`).get()) continue;
+    const rows = prepareCached(db,
+      `SELECT l.label_id, l.value FROM ${schema}.ax_labels_fts f JOIN ${schema}.ax_labels l ON l.id = f.rowid
+       WHERE f.ax_labels_fts MATCH ? AND length(l.value) = length(?) AND l.language = ? COLLATE NOCASE`
+    ).all(`^"${text.replace(/"/g, '""')}"`, text, language) as { label_id: string; value: string }[];
+    for (const row of rows) if (row.value.toLowerCase() === wanted) ids.add(row.label_id);
+  }
+  return [...ids];
 }
 
 export interface LabelHit {

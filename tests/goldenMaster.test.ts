@@ -218,7 +218,7 @@ const CASES: Record<string, Args[]> = {
   create_sys_operation: [{ baseName: 'GoldCustRecalc', description: 'Recalculate gold customers' }],
   // query patterns (none loaded in this test)
   get_query_patterns: [{ objects: ['GoldCustTable'] }],
-  find_in_client: [{ query: 'GoldCustTable' }, { query: 'no such caption' }],
+  find_in_client: [{ query: 'GoldCustTable' }, { query: 'GoldCustTable.AccountNum' }, { query: 'no such caption' }],
   // telemetry, docs: nothing imported into the fixture index
   generate_kql_query: [{ scenario: 'batch-failures', timespan: '1d' }],
   analyze_batch_class: [{ className: 'GoldCustPosting' }],

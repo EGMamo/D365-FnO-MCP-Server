@@ -48,8 +48,7 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
     completeness: 'partial',
     counts: ['Form'],
     note:
-      'Forms are indexed with data sources, control tree, design pattern, pattern version and caption. ' +
-      'Form extensions are indexed by name and link only (see extensions); menus and menu extensions are indexed with their entries, tiles (AxTile) are not.',
+      'Forms and form extensions are indexed with data sources, control tree, bound fields and menu items, and forms with design pattern, pattern version and caption; menus and menu extensions are indexed with their entries, tiles (AxTile) are not.',
   },
   workflowServiceMetadata: {
     completeness: 'partial',
@@ -93,7 +92,7 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
       'Extensions record the object they extend. Parsed: table (fields, indexes), form (added controls with parent, ' +
       'data sources, property changes), data entity (fields, data sources, relations), EDT (property changes), enum ' +
       '(values), query (AxQuerySimpleExtension data sources, fields), role and duty. [ExtensionOf] classes and ' +
-      'handlers come from class source. Menu and menu item extensions: name and link only.',
+      'handlers come from class source. Menu extensions: entries. Menu item extensions: name and link only.',
   },
   reports: {
     completeness: 'partial',
