@@ -433,8 +433,10 @@ export const LABEL_REFS_VERSION = 1;
  * from INDEX_SCHEMA_VERSION like RELATIONS_VERSION. An index run re-reads every class, table, map and view while the
  * recorded value is lower.
  *   1  parameters whose default value calls a method (`conNull()`), and map and view methods.
+ *   2  delegates, modifiers in any case, array and sized return types (`System.String[]`, `str 30`), and a body on
+ *      the signature's line; these were recorded as public instance methods without parameters.
  */
-export const METHODS_VERSION = 1;
+export const METHODS_VERSION = 2;
 
 /**
  * Version of the menu extraction (`ax_menu_elements`), recorded as `menus_version` in `ax_meta`. Kept apart from

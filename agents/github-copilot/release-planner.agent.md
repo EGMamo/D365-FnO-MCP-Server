@@ -15,6 +15,7 @@ tools:
   - 'd365-fno/search_labels_fts'
   - 'd365-fno/list_models'
   - 'd365-fno/get_index_stats'
+  - 'd365-fno/local_index_status'
   - 'microsoft-learn/microsoft_docs_search'
   - 'microsoft-learn/microsoft_docs_fetch'
   - 'microsoft-roadmap/get_recent_m365_roadmaps'
