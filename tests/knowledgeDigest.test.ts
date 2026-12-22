@@ -13,7 +13,8 @@ import {
   extractSummary,
   digestKnowledge,
 } from '../src/knowledge/digest.js';
-import { openDb, upsertObject } from '../src/indexer/db.js';
+import { openDb } from '../src/indexer/db.js';
+import { upsertObject } from './helpers/seedRows.js';
 
 const GOOD_ARTICLE = `# Widget Batch Export Pattern
 

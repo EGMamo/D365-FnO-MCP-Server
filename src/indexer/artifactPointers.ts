@@ -191,48 +191,6 @@ export function promoteArtifactBundle(
   });
 }
 
-export function rollbackArtifactBundle(
-  storeRoot: string,
-  expectedRevision: number,
-  policy: ArtifactCompatibilityPolicy,
-  promotedAt = new Date().toISOString()
-): ArtifactPointers {
-  return withPointerLock(storeRoot, () => {
-    const current = readArtifactPointers(storeRoot);
-    requireRevision(current, expectedRevision);
-    if (!current.previous) throw new Error('No previous validated artifact bundle is available.');
-    validateArtifactBundle(artifactBundleDirectory(storeRoot, current.previous.bundleId), policy);
-    const next: ArtifactPointers = {
-      contract: ARTIFACT_CONTRACT_NAME,
-      contractVersion: ARTIFACT_CONTRACT_VERSION,
-      revision: current.revision + 1,
-      updatedAt: promotedAt,
-      active: { bundleId: current.previous.bundleId, promotedAt },
-      previous: current.active,
-      ...(current.active ? { rollbackHold: { supersededBundleId: current.active.bundleId, heldAt: promotedAt } } : {}),
-    };
-    writePointersAtomic(storeRoot, next);
-    return next;
-  });
-}
-
-/** Removes a rollback hold so scheduled promotions resume. A no-op (no revision bump) without one. */
-export function clearArtifactRollbackHold(
-  storeRoot: string,
-  expectedRevision: number,
-  clearedAt = new Date().toISOString()
-): ArtifactPointers {
-  return withPointerLock(storeRoot, () => {
-    const current = readArtifactPointers(storeRoot);
-    requireRevision(current, expectedRevision);
-    if (!current.rollbackHold) return current;
-    const next: ArtifactPointers = { ...current, revision: current.revision + 1, updatedAt: clearedAt };
-    delete next.rollbackHold;
-    writePointersAtomic(storeRoot, next);
-    return next;
-  });
-}
-
 /**
  * Records a pointer snapshot pinned from a remote store as this replica's local
  * pointers. Only for an instance-local materialization cache that no other
