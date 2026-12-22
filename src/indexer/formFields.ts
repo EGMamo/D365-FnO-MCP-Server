@@ -90,13 +90,22 @@ export interface ControlHit {
   hidden: boolean;
 }
 
+/** Whether the index has the form layout tables: one built before them and served read-only does not get them. */
+function hasTables(db: Database): boolean {
+  // Not sqlite_master: over the gateway's layered index these are temporary views.
+  return prepareCached(db, `SELECT 1 FROM pragma_table_info('ax_form_layout')`).get() !== undefined;
+}
+
 /** Captions of tables' fields and field groups, following the chain the client does. One instance serves one lookup. */
 class FieldCaptions {
   private readonly fields = new Map<string, string>();
   private readonly owners = new Map<string, readonly Owner[]>();
   private readonly edts = new Map<string, string>();
+  private readonly readable: boolean;
 
-  constructor(private readonly db: Database, private readonly text: (labelId: string) => string) {}
+  constructor(private readonly db: Database, private readonly text: (labelId: string) => string) {
+    this.readable = hasTables(db);
+  }
 
   private property(objectId: number, name: string): string {
     const row = prepareCached(this.db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = ?`).get(objectId, name) as { value: string | null } | undefined;
@@ -125,6 +134,7 @@ class FieldCaptions {
   }
 
   private source(owner: Owner, kind: string, name: string): string {
+    if (!this.readable) return '';
     const row = prepareCached(this.db, `SELECT value FROM ax_caption_sources WHERE object_id = ? AND kind = ? AND name = ? COLLATE NOCASE`).get(owner.id, kind, name) as
       | { value: string }
       | undefined;
@@ -286,6 +296,7 @@ export class FormFields {
   private readonly owners = new Map<number, Owner | null>();
   private readonly designs = new Map<string, FormDesign>();
   private readonly bound = new Map<string, Map<string, ControlHit[]>>();
+  private readonly readable: boolean;
 
   constructor(
     private readonly db: Database,
@@ -293,6 +304,12 @@ export class FormFields {
     private readonly menuItemCaption: (type: string, name: string) => string
   ) {
     this.captions = new FieldCaptions(db, text);
+    this.readable = hasTables(db);
+  }
+
+  /** Whether any form layout is indexed. */
+  hasRows(): boolean {
+    return this.readable && prepareCached(this.db, `SELECT 1 FROM ax_form_layout LIMIT 1`).get() !== undefined;
   }
 
   private owner(id: number): Owner | null {
@@ -351,6 +368,7 @@ export class FormFields {
 
   /** The controls that show a field of a table, also through data sources over the tables derived from it. */
   controlsFor(table: string, field: string): ControlHit[] {
+    if (!this.readable) return [];
     const tables = this.boundTo(field);
     const seen = new Set<string>();
     const queue = [lower(table)];
@@ -364,12 +382,14 @@ export class FormFields {
 
   /** The controls that open or show in place what a menu item opens. */
   openersOf(type: string, name: string): ControlHit[] {
+    if (!this.readable) return [];
     const rows = prepareCached(this.db, `SELECT * FROM ax_form_layout WHERE menu_item_name = ? COLLATE NOCASE AND menu_item_name <> ''`).all(name) as unknown as LayoutRow[];
     return rows.filter((row) => row.menu_item_type === type).flatMap((row) => this.hit(row) ?? []);
   }
 
   /** The controls whose caption is `text`, whether the control sets it or the field, data type or enum behind it does. */
   controlsShowing(text: string, language: string | undefined): ControlHit[] {
+    if (!this.readable) return [];
     let ids = labelIdsWithText(this.db, text, language ?? 'en-US');
     if (ids.length === 0 && language) ids = labelIdsWithText(this.db, text, 'en-US');
     // A caption can also be plain text instead of a label; the index finds it as typed or with a capital.

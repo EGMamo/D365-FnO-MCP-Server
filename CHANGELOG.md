@@ -223,6 +223,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Static delegates, static methods returning an array or a sized string (`System.String[]`, `str 30`), methods whose
+  modifiers are capitalized (`Static`) and methods with a one-line body were indexed as public instance methods without
+  parameters, so `verify_xpp_names` rejected valid `Class::method` calls. The next index run reads all method signatures
+  again; rebuild a standard index with `index-standard`.
+- Skill `d365-release-impact` and the `release-planner` agent read the application version from `local_index_status` on
+  a gateway; `get_index_stats` is refused there without a hosted server.
 - A second `gateway` start on a port that is already taken (another VS Code window, a terminal or Visual Studio's
   gateway) stops before it indexes, instead of writing the custom index the running gateway serves and failing only
   when it binds.

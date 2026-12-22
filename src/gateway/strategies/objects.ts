@@ -400,6 +400,11 @@ function joinRows<T>(held: readonly T[] | undefined, more: readonly T[] | undefi
   return [...(held ?? []), ...(more ?? []).filter((row) => !known.has(id(row).toLowerCase()))];
 }
 
+/** The total of two capped lists, given their own totals and the rows left when they are joined: less what both show. */
+function joinedCount(heldCount = 0, held: readonly unknown[] = [], moreCount = 0, more: readonly unknown[] = [], joined: readonly unknown[] = []): number {
+  return heldCount + moreCount - (held.length + more.length - joined.length);
+}
+
 /**
  * find_in_client without a standard index on this machine: the hosted answer, plus what custom extensions of menus and
  * forms add.
@@ -420,8 +425,16 @@ const inClient: MergeFn = async (args, ctx, raw) => {
 
   const keyOfMatch = (match: InClientMatch): string => `${match.type}|${match.name}`.toLowerCase();
   const merged = new Map<string, InClientMatch>();
+  // Both sides cap their rows and paths but count them all, so the totals add up the counts, less what both sides show.
+  // Duplicates beyond a cap cannot be seen; the total is then an upper bound, which still says that there is more.
+  let matchCount = 0;
+  const customAdded = new Set<string>();
   const add = (matches: readonly InClientMatch[], source: ResultSource): void => {
     for (const match of matches) {
+      if (source === 'local') {
+        if (customAdded.has(keyOfMatch(match))) continue;
+        customAdded.add(keyOfMatch(match));
+      }
       const from = <T extends object>(rows: readonly T[] | undefined): (T & { source: ResultSource })[] | undefined => rows?.map((row) => ({ ...row, source }));
       const tagged: InClientMatch = {
         ...match,
@@ -436,12 +449,12 @@ const inClient: MergeFn = async (args, ctx, raw) => {
         continue;
       }
       const paths = joinRows(held.paths, tagged.paths, (path) => path.elements.join('/'));
-      if (paths) Object.assign(held, { paths, pathCount: (held.pathCount ?? 0) + paths.length - (held.paths?.length ?? 0) });
+      if (paths) Object.assign(held, { paths, pathCount: joinedCount(held.pathCount, held.paths, match.pathCount, match.paths, paths) });
       const openedFrom = joinRows(held.openedFrom, tagged.openedFrom, controlKey);
       if (openedFrom) held.openedFrom = openedFrom;
       const forms = joinRows(held.forms, tagged.forms, (form) => form.form);
       if (forms) {
-        Object.assign(held, { formCount: (held.formCount ?? 0) + forms.length - (held.forms?.length ?? 0) });
+        Object.assign(held, { formCount: joinedCount(held.formCount, held.forms, match.formCount, match.forms, forms) });
         // A custom extension of a standard form: its controls join the ones the hosted server found there.
         held.forms = forms.map((form) => {
           const added = tagged.forms?.find((row) => row.form.toLowerCase() === form.form.toLowerCase());
@@ -452,12 +465,19 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   };
   // An object the custom index holds is answered from it; hosted text matches do not belong next to a name match.
   const sameKind = !local?.matchedBy || !answer.matchedBy || local.matchedBy === answer.matchedBy;
-  if (sameKind || answer.matchedBy === 'name') add(answer.matches, 'hosted');
+  if (sameKind || answer.matchedBy === 'name') {
+    add(answer.matches, 'hosted');
+    matchCount += answer.matchCount;
+  }
+  const hostedKeys = new Set(merged.keys());
   for (const match of [...merged.values()].filter((row) => row.type.startsWith('MenuItem')).slice(0, MAX_ITEM_LOOKUPS)) {
     const custom = await askLocal(match.name);
     if (custom?.matchedBy === 'name') add(custom.matches.filter((row) => keyOfMatch(row) === keyOfMatch(match) && ((row.pathCount ?? 0) > 0 || row.openedFrom !== undefined)), 'local');
   }
-  if (local && (sameKind || local.matchedBy === 'name')) add(local.matches, 'local');
+  if (local && (sameKind || local.matchedBy === 'name')) {
+    add(local.matches, 'local');
+    matchCount += local.matchCount - local.matches.filter((match) => hostedKeys.has(keyOfMatch(match))).length;
+  }
 
   const leadsNowhere = (match: InClientMatch): number => Number((match.pathCount ?? match.formCount) === 0);
   const rows = [...merged.values()].sort((a, b) => leadsNowhere(a) - leadsNowhere(b));
@@ -472,7 +492,7 @@ const inClient: MergeFn = async (args, ctx, raw) => {
       ...answer,
       matchedBy: answer.matchedBy ?? local?.matchedBy ?? null,
       matches,
-      matchCount: Math.max(rows.length, sameKind || answer.matchedBy === 'name' ? answer.matchCount : 0),
+      matchCount,
       // A side that found nothing says so in its notes; the other side's matches make that untrue.
       notes: rows.length > 0 && !answer.matchedBy ? (local?.notes ?? []) : notes,
     },

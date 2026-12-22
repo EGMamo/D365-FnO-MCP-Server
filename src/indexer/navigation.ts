@@ -136,6 +136,8 @@ interface EntryRow {
 /** Every menu with its extensions merged in, read once per lookup (about 9,000 entries on the standard application). */
 class MenuGraph {
   readonly menus = new Map<string, Menu>();
+  /** False for an index built before menus were read: a served index is opened read-only, so the table is not added. */
+  readonly hasEntries: boolean;
   /** Entries by what they open: a menu item, or a menu for a menu reference. */
   private readonly byTarget = new Map<string, MenuEntry[]>();
   private readonly labels = new Map<string, string>();
@@ -163,6 +165,9 @@ class MenuGraph {
         else if (row.key === 'configurationKey' || row.key === 'featureClass' || row.key === 'countryRegionCodes') menu[row.key] = value;
       }
     }
+    // Not sqlite_master: over the gateway's layered index this is a temporary view.
+    this.hasEntries = prepareCached(db, `SELECT 1 FROM pragma_table_info('ax_menu_elements')`).get() !== undefined;
+    if (!this.hasEntries) return;
     const rows = (prepareCached(db, `SELECT * FROM ax_menu_elements`).all() as unknown as (Omit<EntryRow, 'owner' | 'owner_type' | 'model'> & { id: number; object_id: number })[])
       .flatMap((row) => {
         const owner = owners.get(row.object_id);
@@ -458,15 +463,17 @@ export function findInClient(db: Database, query: string, options: { language?: 
   const lookup = new Lookup(db, options.language);
   const { graph } = lookup;
   const version = (key: string): number => Number(getMeta(db, key) ?? 0);
-  if (graph.menus.size === 0 && version(META_KEYS.menusVersion) < MENUS_VERSION) result.notes.push(notes.rebuild);
-  if (version(META_KEYS.layoutVersion) < LAYOUT_VERSION && !hasLayout(db)) result.notes.push(notes.noLayout);
+  if (!graph.hasEntries || (graph.menus.size === 0 && version(META_KEYS.menusVersion) < MENUS_VERSION)) result.notes.push(notes.rebuild);
+  const layoutRead = version(META_KEYS.layoutVersion) >= LAYOUT_VERSION || lookup.fields.hasRows();
+  if (!layoutRead) result.notes.push(notes.noLayout);
 
   const field = byField(lookup, wanted, maxResults);
   if (field) {
     result.matchedBy = 'name';
     result.matches = [field];
     result.matchCount = 1;
-    result.notes.push(field.formCount === 0 ? notes.notOnForm : notes.metadataOnly);
+    if (field.formCount > 0) result.notes.push(notes.metadataOnly);
+    else if (layoutRead) result.notes.push(notes.notOnForm);
     if (field.formCount > 0) addMenuNotes();
     return result;
   }
@@ -479,7 +486,7 @@ export function findInClient(db: Database, query: string, options: { language?: 
     result.matchedBy = 'name';
     result.matchCount = named.length;
     result.matches = named.slice(0, maxResults).map(capped);
-    if (named.some((match) => match.pathCount === 0)) result.notes.push(notes.notOnMenu);
+    if (graph.hasEntries && named.some((match) => match.pathCount === 0)) result.notes.push(notes.notOnMenu);
     if (named.some((match) => match.pathCount > 0)) result.notes.push(notes.metadataOnly);
   } else {
     const menu = byText(db, graph, wanted);
@@ -506,10 +513,6 @@ export function findInClient(db: Database, query: string, options: { language?: 
   function addMenuNotes(): void {
     if (!graph.menus.get(MAIN_MENU)?.indexed && !result.notes.includes(notes.rebuild)) result.notes.push(notes.noMainMenu);
   }
-}
-
-function hasLayout(db: Database): boolean {
-  return prepareCached(db, `SELECT 1 FROM ax_form_layout LIMIT 1`).get() !== undefined;
 }
 
 /** `Table.Field`: a field the table has, or one that no index row declares but a control is bound to (a system field). */
@@ -632,7 +635,9 @@ function byText(db: Database, graph: MenuGraph, query: string): { rank: number; 
     const rank = caption.length === query.length ? 0 : at === 0 ? 1 : 2;
     const menu = entry.kind === 'reference' ? graph.menus.get(lower(entry.targetName)) : undefined;
     const id = entry.targetName && entry.kind !== 'submenu' ? key(entry.targetType, entry.targetName) : `submenu|${lower(entry.menu.name)}|${lower(entry.name)}`;
-    if (found.has(id)) continue;
+    // Several entries can show the same target under different captions; the best match decides its place.
+    const held = found.get(id);
+    if (held && held.rank <= rank) continue;
     found.set(id, {
       rank,
       caption,

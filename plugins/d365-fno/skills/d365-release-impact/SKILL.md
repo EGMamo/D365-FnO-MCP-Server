@@ -15,7 +15,8 @@ names. Never put custom object names, prefixes, customer names or code into thos
 ## 1. Read what changes
 
 Settle the scope first: the products in use, and the version now and the version after the update.
-`get_index_stats` gives the application version of the index.
+The index has its application version: `local_index_status` gives it when d365-fno is the gateway (`standardIndex.appVersion`),
+`get_index_stats` on a hosted server. A gateway without a hosted server refuses `get_index_stats`.
 
 | Question | Source |
 | --- | --- |

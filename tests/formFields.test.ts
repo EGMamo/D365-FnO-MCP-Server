@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIndex } from '../src/indexer/buildIndex.js';
-import { META_KEYS, LAYOUT_VERSION, getMeta, openDb, type Database } from '../src/indexer/db.js';
+import { META_KEYS, LAYOUT_VERSION, getMeta, openDb, openDbReadOnly, type Database } from '../src/indexer/db.js';
 import { findInClient, type FieldMatch, type NavigationMatch, type NavigationResult } from '../src/indexer/navigation.js';
 import { parseAxFormExtension } from '../src/indexer/parser.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
@@ -236,6 +236,25 @@ describe('form layouts in the index', () => {
       expect(sources()).toEqual(before);
       expect(db.prepare('SELECT * FROM touched').all()).toEqual([]);
       expect(getMeta(db, META_KEYS.layoutVersion)).toBe(String(LAYOUT_VERSION));
+    } finally {
+      db.close();
+    }
+  });
+
+  it('ask for a rebuild instead of failing when a read-only index has no tables for them', () => {
+    const old = path.join(root, 'old.db');
+    fs.copyFileSync(standardDb, old);
+    const writable = openDb(old);
+    writable.exec(`DROP TABLE ax_form_layout; DROP TABLE ax_caption_sources; DELETE FROM ax_meta WHERE key = 'layout_version'`);
+    writable.close();
+    const db = openDbReadOnly(old);
+    try {
+      for (const query of ['VendTable.PaymTermId', 'terms of payment', 'VendTable']) {
+        const said = findInClient(db, query, { maxResults: 25 }).notes.join(' ');
+        expect(said).toContain('Run the index command again');
+        expect(said).not.toContain('No indexed form');
+      }
+      expect(findInClient(db, 'VendTable', { maxResults: 25 }).matches).toMatchObject([{ paths: [{ path: 'All vendors' }] }]);
     } finally {
       db.close();
     }

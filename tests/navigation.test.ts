@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIndex } from '../src/indexer/buildIndex.js';
-import { META_KEYS, MENUS_VERSION, getMeta, openDb, type Database } from '../src/indexer/db.js';
+import { META_KEYS, MENUS_VERSION, getMeta, openDb, openDbReadOnly, type Database } from '../src/indexer/db.js';
 import { findInClient, type NavigationMatch, type NavigationResult } from '../src/indexer/navigation.js';
 import { parseAxMenuExtension } from '../src/indexer/parser.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
@@ -62,6 +62,10 @@ beforeAll(async () => {
       submenu('Setup', '@App:Setup', submenu('Forms', 'Forms', item('VendParameters', 'VendParameters', '<Visible>No</Visible>'), '<ConfigurationKey>LedgerBasic</ConfigurationKey><CountryRegionCodes>RU,PL</CountryRegionCodes>')),
       '<FeatureClass>VendFeature</FeatureClass>')],
     ['AxMenu', 'LoopMenu', menu('LoopMenu', 'Loop', reference('Back', 'LoopMenu') + item('LoopItem', 'VendLoop'))],
+    // One item under two captions, the exact one second, beside another item whose caption only starts with it.
+    ['AxMenu', 'TwiceMenu', menu('TwiceMenu', 'Twice', reference('TwiceLong', 'TwiceTarget') + reference('TwiceShort', 'TwiceTarget').replace('<MenuName>', '<Label>Quota</Label><MenuName>') + item('TwiceOther', 'QuotaSetup'))],
+    ['AxMenu', 'TwiceTarget', menu('TwiceTarget', 'All quota', '')],
+    ['AxMenuItemDisplay', 'QuotaSetup', display('QuotaSetup', 'Quota setup', 'QuotaSetup')],
     ['AxMenu', 'OrphanMenu', menu('OrphanMenu', 'Orphan', item('OrphanItem', 'VendOrphan'))],
     ['AxMenuItemDisplay', 'VendTableListPage', display('VendTableListPage', '@App:AllVendors', 'VendTable')],
     ['AxMenuItemDisplay', 'VendTable', display('VendTable', '@App:VendDetails', 'VendTable')],
@@ -81,12 +85,14 @@ beforeAll(async () => {
     // Lower-case target menu, as 37 Microsoft extensions of NavPaneMenu have it.
     ['AxMenuExtension', 'accountspayable.Contoso', extension('accountspayable.Contoso', [
       ['Setup', added(submenu('ContosoSetup', 'Contoso', item('ContosoVendorRating')))],
+      ['Setup', added(submenu('ContosoBatches', 'Batches', ['One', 'Two', 'Three'].map((n) => item(`ContosoBatch${n}`)).join('')))],
     ])],
     // Its parent is a submenu another extension adds.
     ['AxMenuExtension', 'AccountsPayable.ContosoMore', extension('AccountsPayable.ContosoMore', [
       ['ContosoSetup', added(item('ContosoVendors', 'VendTableListPage'))],
     ], change('Vendors', 'Label', 'Suppliers') + change('VendParameters', 'Visible', 'Yes'))],
     ['AxMenuItemDisplay', 'ContosoVendorRating', display('ContosoVendorRating', 'Vendor rating', 'ContosoVendorRating')],
+    ...['One', 'Two', 'Three'].map((n): [string, string, string] => ['AxMenuItemDisplay', `ContosoBatch${n}`, display(`ContosoBatch${n}`, `Contoso batch ${n}`, `ContosoBatch${n}`)]),
     ['AxForm', 'ContosoVendorRating', form('ContosoVendorRating')],
   ]);
   standardDb = path.join(root, 'standard.db');
@@ -141,6 +147,10 @@ describe('findInClient', () => {
     expect(find('Accounts payable').matches).toMatchObject([{ type: 'Menu', name: 'AccountsPayable', paths: [{ path: 'Accounts payable' }] }]);
   });
 
+  it('ranks something shown under several captions by the one that matches best', () => {
+    expect(find('quota', { maxResults: 1 })).toMatchObject({ matches: [{ type: 'Menu', name: 'TwiceTarget' }], matchCount: 2 });
+  });
+
   it('says when a path is not on the main menu, and survives a menu that refers to itself', () => {
     expect(find('VendOrphan').matches[0].paths).toMatchObject([{ path: 'Orphan > Orphan entry', onMainMenu: false }]);
     expect(pathsOf(find('VendLoop'))).toEqual(['Loop > Loop entry']);
@@ -190,6 +200,27 @@ describe('menu entries in the index', () => {
       fs.rmSync(path.join(dir, 'App/App/AxMenu/OrphanMenu.xml'));
       await buildIndex(db, dir, false);
       expect(count()).toBe(full - 1);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('an index opened read-only from before menus were read', () => {
+  it('asks for a rebuild instead of failing on the missing table', () => {
+    const old = path.join(root, 'old.db');
+    fs.copyFileSync(standardDb, old);
+    const writable = openDb(old);
+    writable.exec(`DROP TABLE ax_menu_elements; DELETE FROM ax_meta WHERE key = 'menus_version'`);
+    writable.close();
+    const db = openDbReadOnly(old);
+    try {
+      for (const query of ['VendTable', 'All vendors']) {
+        const result = findInClient(db, query, { maxResults: 25 });
+        expect(pathsOf(result as ReturnType<typeof find>)).toEqual([]);
+        expect(result.notes.join(' ')).toContain('Run the index command again');
+        expect(result.notes.join(' ')).not.toContain('No indexed menu lists');
+      }
     } finally {
       db.close();
     }
@@ -260,6 +291,30 @@ describe('find_in_client through the gateway', () => {
       expect(rating.matches).toMatchObject([{ source: 'local', paths: [{ path: 'AccountsPayable > Setup > Contoso > Vendor rating' }] }]);
       expect(rating.notes.join(' ')).not.toContain('Nothing in the index');
       expect(sent).toEqual([{ query: 'VendTable' }, { query: 'ContosoVendorRating' }]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps the totals of a capped answer when it merges', async () => {
+    const db = openDb(standardDb);
+    try {
+      const hostedTools = captureLocalTools(db, index, workspace());
+      const upstream: UpstreamPort = {
+        configured: true, isAvailable: () => true, listTools: async () => [], serverVersion: '1.0.0',
+        callTool: async (name, args) => hostedTools.call(name, args),
+      };
+      const total = async (query: string, maxResults: number) => {
+        const { matchCount, matches } = readPayload(await executeToolCall('find_in_client', { query, maxResults }, contextOf({ upstream })));
+        return { matchCount, shown: matches.length, pathCounts: matches.map((match) => match.pathCount) };
+      };
+      // Only the custom index has these, then both sides have some.
+      expect(await total('Contoso batch', 1)).toEqual({ matchCount: 3, shown: 1, pathCounts: [1] });
+      const all = await total('vend', 100);
+      expect(all.matchCount).toBe(all.shown);
+      expect((await total('vend', 1)).matchCount).toBe(all.matchCount);
+      // Two hosted paths and one custom path of the same item, with one of them shown.
+      expect((await total('VendTableListPage', 1)).pathCounts).toEqual([3]);
     } finally {
       db.close();
     }
