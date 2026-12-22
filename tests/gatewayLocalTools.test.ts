@@ -163,8 +163,6 @@ describe('captureLocalTools', () => {
       expect(tools.has(name), name).toBe(true);
     }
     for (const name of [
-      'list_trace_sessions',
-      'find_slow_sql',
       'generate_kql_query',
       'write_table_extension',
       'apply_table_extension_change',

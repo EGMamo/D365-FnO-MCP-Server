@@ -19,6 +19,18 @@ const REMOVED_COMMANDS: Record<string, string> = {
     'index-release-plans was removed, with the release plan tools: Microsoft stopped publishing release plans in September ' +
     '2026. The d365-release-impact skill reads the current sources and maps features to your code; install-guidance writes ' +
     'it, and the server serves it to clients that load skills over MCP.',
+  'index-trace':
+    'index-trace was removed, with the trace tools. The d365-trace-analysis skill reads your own Trace Parser (AxTrace) ' +
+    'database directly; install-guidance writes it, and the server serves it to clients that load skills over MCP.',
+  'index-bp':
+    'index-bp was removed, with get_bp_findings. The d365-bp-findings skill reads the Dynamics.AX.<Model>.xppbp.xml logs ' +
+    'of your build directly; install-guidance writes it, and the server serves it to clients that load skills over MCP.',
+  'index-status':
+    'index-status was removed: serve runs from a bundle store only, so there is no index to compare with a packages folder. ' +
+    'artifact status shows the active bundle; index-standard updates a standard local index and does nothing when it is current.',
+  'index-docs':
+    'index-docs was removed, with search_docs and get_doc_page. For product documentation add the Microsoft Learn ' +
+    'MCP server (https://learn.microsoft.com/api/mcp) to your client; docs/local-agents.md shows the entry.',
 };
 
 export interface CliResult {
@@ -97,43 +109,9 @@ async function run(argv: string[]): Promise<CliResult> {
         }),
       };
     }
-    case 'index-trace': {
-      const { indexTraceCommand } = await import('./cli/index-trace-command.js');
-      const maxRows = flagString(flags, 'max-rows');
-      return {
-        code: await indexTraceCommand({
-          connectionString: flagString(flags, 'connection-string'),
-          fromJson: flagString(flags, 'from-json'),
-          source: flagString(flags, 'source'),
-          trace: flagString(flags, 'trace'),
-          maxRows: maxRows === undefined ? undefined : Number(maxRows),
-          dbPath: flagString(flags, 'db-path'),
-        }),
-      };
-    }
     case 'index-odata-metadata': {
       const { indexODataMetadataCommand } = await import('./cli/index-odata-metadata-command.js');
       return { code: await indexODataMetadataCommand({ file: flagString(flags, 'file'), dbPath: flagString(flags, 'db-path') }) };
-    }
-    case 'index-docs': {
-      const { indexDocsCommand } = await import('./cli/index-docs-command.js');
-      const maxPages = flagString(flags, 'max-pages');
-      const delayMs = flagString(flags, 'delay-ms');
-      const include = flagString(flags, 'include');
-      return {
-        code: await indexDocsCommand({
-          url: flagString(flags, 'url'),
-          scope: flagString(flags, 'scope'),
-          sitemap: flagString(flags, 'sitemap'),
-          fromDir: flagString(flags, 'from-dir'),
-          baseUrl: flagString(flags, 'base-url'),
-          include: include?.split(',').map((p) => p.trim()).filter(Boolean),
-          source: flagString(flags, 'source'),
-          maxPages: maxPages === undefined ? undefined : Number(maxPages),
-          delayMs: delayMs === undefined ? undefined : Number(delayMs),
-          dbPath: flagString(flags, 'db-path'),
-        }),
-      };
     }
     case 'index-xref': {
       const { indexXrefCommand } = await import('./cli/index-xref-command.js');
@@ -148,31 +126,10 @@ async function run(argv: string[]): Promise<CliResult> {
         }),
       };
     }
-    case 'index-bp': {
-      const { indexBpCommand } = await import('./cli/index-bp-command.js');
-      return {
-        code: await indexBpCommand({
-          files: positionals,
-          model: flagString(flags, 'model'),
-          dbPath: flagString(flags, 'db-path'),
-          allowEmpty: flagBool(flags, 'allow-empty'),
-        }),
-      };
-    }
     case 'doctor': {
       const { doctorCommand } = await import('./cli/doctor.js');
-      return { code: await doctorCommand(process.env, { bin: 'd365-fno-mcp-server', edition: 'operator' }) };
-    }
-    case 'index-status': {
-      const { indexStatusCommand } = await import('./cli/index-status-command.js');
-      return {
-        code: await indexStatusCommand({
-          packagesDir: flagString(flags, 'packages-dir'),
-          dbPath: flagString(flags, 'db-path'),
-          json: flagBool(flags, 'json'),
-          list: flagString(flags, 'list'),
-        }),
-      };
+      const { checkArtifactStore } = await import('./cli/storeCheck.js');
+      return { code: await doctorCommand(process.env, { bin: 'd365-fno-mcp-server', edition: 'operator', checkStore: checkArtifactStore }) };
     }
     case 'digest': {
       const { digestCommand } = await import('./cli/digest.js');

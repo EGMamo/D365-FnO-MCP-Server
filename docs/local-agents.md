@@ -6,7 +6,7 @@ tools and the Microsoft Learn MCP server:
 | Agent | Use it for | Can edit files |
 | --- | --- | --- |
 | `xpp-developer` | Questions about the code base; drafting CoC, table/class extensions, SysOperation jobs, data entities; best-practice and field-access checks | Yes, after you agree |
-| `performance-reviewer` | Analyzing Trace Parser captures imported with `index-trace` | No |
+| `performance-reviewer` | Analyzing Trace Parser captures, read from your own machine by the `d365-trace-analysis` skill | No |
 | `security-reviewer` | Roles, duties, privileges, access paths, segregation of duties, least-privilege drafts, converting Security configuration exports to AOT | No |
 | `release-planner` | What a service update or a planned feature changes, and the customizations to retest | No |
 
@@ -18,21 +18,21 @@ The same agents come in two formats, generated from [`agents/source/`](../agents
 
 None of the agents can use `write_table_extension` or `apply_table_extension_change`.
 
-## 1. Build the index
+## 1. Have a server to connect to
 
-Follow the [Quick start](../README.md#quick-start) on the machine that has the
-PackagesLocalDirectory (usually the development VM): `setup`, `doctor`, `index`, `serve`. You can
-instead connect to a hosted API that serves an Azure-promoted index, or run the
+Connect to a hosted API that serves an Azure-promoted index, or run the
 [hybrid gateway](hybrid-gateway.md) in front of that hosted API so the agents also see your custom
-models (see "Option: the hybrid gateway" below). The clients connect to the authenticated
-Streamable HTTP endpoint; they do not launch a local server process.
+models (see "Option: the hybrid gateway" below and the [Quick start](../README.md#quick-start)). You
+can also run `serve` yourself [from a mounted bundle store](deployment-guide.md#c-self-hosted-container).
+The clients connect to the authenticated Streamable HTTP endpoint; they do not launch a local server
+process.
 
 ## 2. Register the two MCP servers
 
 Use exactly these server names: **`d365-fno`** and **`microsoft-learn`**. The agents' tool lists are
 prefixed with them (`d365-fno/search_symbols`, `mcp__d365-fno__search_symbols`), so a different
 name leaves an agent without tools. Point `d365-fno` at the server's `/mcp` URL:
-`http://127.0.0.1:3000/mcp` for a local `serve` (default `MCP_PORT`), or the hosted HTTPS URL and
+`http://127.0.0.1:3000/mcp` for a `serve` on your machine (default `MCP_PORT`), or the hosted HTTPS URL and
 personal API key from your operator. The examples use the hosted form.
 
 **VS Code**: `.vscode/mcp.json` in your X++ workspace. **Visual Studio**: `.mcp.json` next to the
@@ -94,8 +94,7 @@ solution, same shape.
 }
 ```
 
-The agents work the same way against a local or [hosted server](hosted-deployment.md#client-connection),
-but trace data is never on a hosted server.
+The agents work the same way against a local or [hosted server](hosted-deployment.md#client-connection).
 
 ### The roadmap server (optional)
 
@@ -139,8 +138,7 @@ the VS Code and Visual Studio form when it starts, and [the gateway guide](hybri
 shows all four. The token is in `.d365/gateway-token` beside the local index unless you set
 `D365_GATEWAY_TOKEN`. Keep one `d365-fno` entry in a client at a time.
 
-The gateway indexes no trace data: the trace tools are forwarded to the hosted server, so trace
-analysis is as limited as it is against any hosted server. Custom names that an agent puts into
+Custom names that an agent puts into
 tool arguments can reach the hosted server; read the gateway's
 [privacy section](hybrid-gateway.md#privacy) and consider `D365_GATEWAY_PRIVATE_PREFIXES`.
 
@@ -167,7 +165,9 @@ d365-fno-mcp install-guidance --no-skills     # everything but the skills (your 
 | --- | --- | --- | --- |
 | Always-on instructions: call the d365-fno tools first, which tool answers what | a block in `.github/copilot-instructions.md` | a block in `CLAUDE.md` | `~/.copilot/copilot-instructions.md`, `~/.claude/CLAUDE.md` |
 | The `xpp-developer` agent | `.github/agents/xpp-developer.agent.md` | `.claude/agents/xpp-developer.md` | `~/.copilot/agents`, `~/.github/agents` (Visual Studio), `~/.claude/agents` |
-| Skills `d365-xpp-code` (writing X++ for a business process) and `d365-code-lookup` (questions about existing code) | `.github/skills/<name>/SKILL.md` | `.claude/skills/<name>/SKILL.md` | `~/.copilot/skills`, `~/.claude/skills` |
+| Skills `d365-xpp-code` (writing X++ for a business process) and `d365-code-lookup` (questions about existing code) | `.github/skills/<name>/` | `.claude/skills/<name>/` | `~/.copilot/skills`, `~/.claude/skills` |
+| Skill `d365-bp-findings` (the compiler's best-practice findings, read from your build's logs by a PowerShell script) | same | same | same |
+| Skill `d365-trace-analysis` (slow code from a Trace Parser database, read by a PowerShell script) | same | same | same |
 | Skill `d365-release-impact` (what a version or a planned feature means for your custom code) | same | same | same |
 
 In an instruction file that already exists it adds or replaces only its own block between the
@@ -249,7 +249,7 @@ doesn't have. Source front matter:
 ---
 name: my-agent                # lowercase-hyphenated; also the file name
 description: One sentence.    # no double quotes
-file-tools: read, search      # read, search, edit
+file-tools: read, search      # read, search, edit, run (a terminal, for a skill's script)
 d365-tools: search_symbols, get_table_schema
 learn-tools: microsoft_docs_search
 roadmap-tools: get_recent_m365_roadmaps   # optional, see "The roadmap server"
@@ -259,7 +259,8 @@ Instructions in Markdown.
 
 Keep each agent's tool list short: the model picks tools more reliably from a focused set. To let
 an agent write a table extension through the server, add `write_table_extension` and
-`apply_table_extension_change` to your own copy and start your local server with
-`D365_ENABLE_WRITE_TOOLS=1`. A hosted server always refuses write tools.
+`apply_table_extension_change` to your own copy and start a `serve` of
+your own from a mounted bundle store with `D365_ENABLE_WRITE_TOOLS=1`. The Azure server always refuses
+write tools.
 
 See also: [Responsible AI and security FAQ](responsible-ai-faq.md).

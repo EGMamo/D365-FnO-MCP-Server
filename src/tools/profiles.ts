@@ -10,7 +10,7 @@ export type ToolProfile = (typeof TOOL_PROFILES)[number];
 
 /**
  * The core read tools: discovery, typed details, method source, references, labels, entities, security
- * paths, the best-practice check and docs search. Trace, telemetry, generator and writer
+ * paths and the best-practice check. Telemetry, generator and writer
  * tools are left out. get_task_guidance is listed only when the knowledge filter registers it.
  *
  * Every tool named in TOOL_FIRST_GUIDANCE must stay in this list (tests/toolProfile.test.ts).
@@ -49,9 +49,7 @@ export const CORE_TOOL_NAMES: readonly string[] = Object.freeze([
   'get_entity_relationships',
   'get_security_object',
   'find_security_path',
-  // Docs, workspace and knowledge
-  'search_docs',
-  'get_doc_page',
+  // Workspace and knowledge
   'get_visual_studio_workspace',
   'get_task_guidance',
 ]);
@@ -71,7 +69,6 @@ export const CORE_DESCRIPTION_EDITS: Readonly<Record<string, readonly (readonly 
   get_data_entity_details: [['; for OData exposure, keys and granting roles use check_entity_odata_readiness.', '.']],
   get_entity_relationships: [['; for OData exposure check_entity_odata_readiness.', '.']],
   resolve_label: [['For another language use resolve_label_by_language; to find', 'To find']],
-  check_xpp_best_practices: [['; for compiler BP results imported from build logs use get_bp_findings.', '.']],
   get_security_object: [['; to compare two roles diff_roles.', '.']],
   get_method_source: [['Finding code by text: search_code; field reads and writes', 'Field reads and writes']],
 });

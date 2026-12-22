@@ -801,7 +801,7 @@
     "type": "function",
     "function": {
       "name": "check_xpp_best_practices",
-      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. 17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). Reports rule, severity, method and line. Heuristic, runs now on the code.",
+      "description": "Static best-practice review of X++ code: an indexed class, table, form, data entity, view, map or query, or pasted X++/AOT XML. 17 rules adapted from Dynamics365FO-AppChecker (MIT): tts balance, next calls, direct SQL, queries and writes in loops and more (see rules). Reports rule, severity, method and line. Heuristic, runs now on the code; to read the code itself use get_method_source.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1029,72 +1029,6 @@
           "table",
           "field"
         ],
-        "$schema": "https://json-schema.org/draft/2020-12/schema"
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "search_docs",
-      "description": "Full-text search over documentation sites imported with `index-docs` (for example Dynamics 365 finance and operations development, integration and administration guides). Returns matching pages with their matching sections. Use it for how-to and concepts; documentation describes the product, so resolve object names with search_symbols before relying on them.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Words to find; pages containing every word rank first, with stemming (post/posting)."
-          },
-          "source": {
-            "description": "Only this imported source (the label given to index-docs).",
-            "type": "string"
-          },
-          "limit": {
-            "default": 10,
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 50
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "$schema": "https://json-schema.org/draft/2020-12/schema"
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "get_doc_page",
-      "description": "Read an imported documentation page found with search_docs, as markdown. Long pages are returned in parts.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "pageId": {
-            "description": "Page number from search_docs.",
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "url": {
-            "description": "Page URL from search_docs, instead of pageId.",
-            "type": "string"
-          },
-          "fromSection": {
-            "description": "Continue a long page from this section.",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "maxChars": {
-            "default": 12000,
-            "type": "integer",
-            "minimum": 1000,
-            "maximum": 50000
-          }
-        },
         "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }

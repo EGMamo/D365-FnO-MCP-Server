@@ -116,7 +116,9 @@ describe('Copilot agent plugin (plugins/d365-fno)', () => {
 
   it('ships every skill and the xpp-developer agent without a tools list', () => {
     for (const skill of fs.readdirSync(path.resolve('agents/skills'))) {
-      expect(fs.existsSync(path.join(pluginDir as string, 'skills', skill, 'SKILL.md')), skill).toBe(true);
+      for (const file of fs.readdirSync(path.resolve('agents/skills', skill), { recursive: true })) {
+        expect(fs.existsSync(path.join(pluginDir as string, 'skills', skill, String(file))), `${skill}/${file}`).toBe(true);
+      }
     }
     const agent = fs.readFileSync(path.join(pluginDir as string, 'com.github.copilot', 'agents', 'xpp-developer.agent.md'), 'utf8');
     expect(agent).toMatch(/^---\nname: xpp-developer\ndescription: "[^"]+"\n---\n/);

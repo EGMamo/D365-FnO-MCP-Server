@@ -95,15 +95,14 @@ export async function connectToolServer(dist, dbFile, repoRoot) {
  * one McpServer per session sharing the index handle in one process. The concurrency probe uses it.
  */
 export async function connectToolServers(dist, dbFile, repoRoot, count) {
-  const [db, knowledge, filter, toolWrapper, fileTargets, codeQuality, docs, entities, generators, labels, metadata,
-    security, semantic, queryPatterns, qp, telemetry, traces] = await Promise.all([
+  const [db, knowledge, filter, toolWrapper, fileTargets, codeQuality, entities, generators, labels, metadata,
+    security, semantic, queryPatterns, qp, telemetry] = await Promise.all([
     load(dist, 'src/indexer/db.js'),
     load(dist, 'src/tools/knowledge.js'),
     load(dist, 'src/knowledge/filter.js'),
     load(dist, 'src/knowledge/toolWrapper.js'),
     load(dist, 'src/workspace/fileTargets.js'),
     load(dist, 'src/tools/codeQuality.js'),
-    load(dist, 'src/tools/docs.js'),
     load(dist, 'src/tools/entities.js'),
     load(dist, 'src/tools/generators.js'),
     load(dist, 'src/tools/labels.js'),
@@ -113,7 +112,6 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
     load(dist, 'src/tools/queryPatterns.js'),
     load(dist, 'src/knowledge/queryPatterns.js'),
     load(dist, 'src/tools/telemetry.js'),
-    load(dist, 'src/tools/traces.js'),
   ]);
 
   // The result budget wrapper (src/tools/result.ts) exists from Wave 2 on; an older build is measured without it.
@@ -134,10 +132,9 @@ export async function connectToolServers(dist, dbFile, repoRoot, count) {
       labels.registerLabelsTools(server, handle);
       semantic.registerSemanticTools(server, handle);
       queryPatterns.registerQueryPatternTools(server, handle, qp.loadQueryPatterns(qp.findQueryPatternsDir(knowledgeDir)));
-      traces.registerTraceTools(server, handle);
       telemetry.registerTelemetryTools(server, handle);
       codeQuality.registerCodeQualityTools(server, handle);
-      docs.registerDocsTools(server, handle);
+      releasePlans.registerReleasePlanTools(server, handle);
       fileTargets.registerWithFileTargets(server, {
         customMetadataDir: '', targetModel: '', targetPackage: '', writableModels: [],
         workspaceDir: '', targetSolution: '', targetProject: '',
