@@ -6,13 +6,11 @@ import {
   dedupeAcrossSides,
   dedupeBy,
   errorResult,
-  isMiss,
   jsonResult,
   parsePayload,
   rankSearchHits,
   sanitizeReason,
   tag,
-  textResult,
   warningsOf,
   withWarnings,
 } from '../src/gateway/merge.js';
@@ -60,19 +58,6 @@ describe('parsePayload', () => {
     expect(parsed.json).toBeUndefined();
     expect(parsed.extras).toHaveLength(1);
     expect(parsePayload({} as CallToolResult).extras).toEqual([]);
-  });
-});
-
-describe('isMiss', () => {
-  it('is false for any JSON payload, including an empty list', () => {
-    expect(isMiss(result('[]'))).toBe(false);
-    expect(isMiss(result('{"a":1}'))).toBe(false);
-  });
-
-  it('is true for plain text, an error and an empty result', () => {
-    expect(isMiss(result('not found'))).toBe(true);
-    expect(isMiss({ content: [text('[{"a":1}]')], isError: true })).toBe(true);
-    expect(isMiss({ content: [] })).toBe(true);
   });
 });
 
@@ -272,7 +257,6 @@ describe('withWarnings and result builders', () => {
     expect(jsonResult([{ a: 1 }])).toEqual({ content: [text('[{"a":1}]')] });
     expect(jsonResult({ a: 1 }, [extra], ['w']).content).toEqual([text('{"a":1}'), extra, gateway(['w'])]);
     expect(jsonResult(undefined).content).toEqual([text('null')]);
-    expect(textResult('hello', [extra], ['w']).content).toEqual([text('hello'), extra, gateway(['w'])]);
     expect(errorResult('nope')).toEqual({ content: [text('nope')], isError: true });
   });
 });

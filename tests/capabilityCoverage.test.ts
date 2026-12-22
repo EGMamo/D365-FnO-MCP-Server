@@ -9,7 +9,8 @@ import {
   computeCapabilityInventory,
   parseRequiredCapabilities,
 } from '../src/indexer/capabilityCoverage.js';
-import { openDb, upsertLabels, upsertObject, type Database } from '../src/indexer/db.js';
+import { openDb, type Database } from '../src/indexer/db.js';
+import { upsertLabels, upsertObject } from './helpers/seedRows.js';
 
 let root: string;
 let db: Database;

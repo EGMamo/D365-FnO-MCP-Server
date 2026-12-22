@@ -7,7 +7,7 @@ import { openDb } from '../src/indexer/db.js';
 import { findUsageRefs, getUsageSnapshotStatus, usageSnapshotVersion } from '../src/indexer/xrefUsage.js';
 import { seedLegacyUsageRefs } from './helpers/usageRefs.js';
 import {
-  xrefPageQuery, xrefStreamQuery, type XrefSqlClient, type XrefTableSchema,
+  xrefStreamQuery, type XrefSqlClient, type XrefTableSchema,
 } from '../src/indexer/xrefSql.js';
 
 let root: string;
@@ -157,23 +157,9 @@ describe('SQL Server query contract', () => {
     expect(sql).not.toContain('OFFSET');
   });
 
-  it('closes table identifiers, resolves names in SQL and uses the actual unique key', () => {
-    const sql = xrefPageQuery(references, names);
-    expect(sql).toContain('FROM [dbo].[References] r');
-    expect(sql).toContain('LEFT JOIN [dbo].[Names]');
-    expect(sql).toContain('ORDER BY r.[SourceId], r.[TargetId], r.[Line]');
-    expect(sql).toContain('OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY');
-    expect(sql).not.toContain('ORDER BY [Id]');
-  });
-
   it('rejects guessed schemas and unknown tables before replacement', () => {
     expect(() => xrefStreamQuery({ ...references, name: 'Other' }, names)).toThrow('Unsupported xref table');
     expect(() => xrefStreamQuery(references, { ...names, keys: [] })).toThrow('must be unique');
     expect(() => xrefStreamQuery(references)).toThrow('requires dbo.Names');
-    expect(() => xrefPageQuery({ ...references, name: 'Other' }, names)).toThrow('Unsupported xref table');
-    expect(() => xrefPageQuery({ ...references, keys: [] }, names)).toThrow('unique key');
-    expect(() => xrefPageQuery(references, { ...names, keys: [] })).toThrow('must be unique');
-    expect(() => xrefPageQuery(references)).toThrow('requires dbo.Names');
-    expect(() => xrefPageQuery({ name: 'SysXRefClassReferences', columns: ['Id'], keys: [['Id']] })).toThrow('SourcePath');
   });
 });

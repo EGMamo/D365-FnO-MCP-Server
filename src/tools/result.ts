@@ -46,11 +46,6 @@ export function takeJsonPayload(text: string): unknown {
   return value;
 }
 
-/** A JSON tool result: one text item. */
-export function jsonResult(value: unknown): CallToolResult {
-  return { content: [{ type: 'text', text: jsonText(value) }] };
-}
-
 const bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
 
 /** Room kept for the truncation item and for the separators a trimmed list still needs. */
