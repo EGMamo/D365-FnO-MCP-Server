@@ -2,14 +2,10 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import type { Database } from '../../src/indexer/db.js';
 import {
   openDb,
-  upsertObject,
-  upsertFields,
-  upsertMethods,
-  upsertProperties,
-  upsertLabels,
   rebuildFts,
   rebuildLabelsFts,
 } from '../../src/indexer/db.js';
+import { upsertObject, upsertFields, upsertMethods, upsertProperties, upsertLabels } from './seedRows.js';
 import { registerGeneratorTools } from '../../src/tools/generators.js';
 import { registerMetadataTools, type MetadataToolOptions } from '../../src/tools/metadata.js';
 import { registerLabelsTools } from '../../src/tools/labels.js';

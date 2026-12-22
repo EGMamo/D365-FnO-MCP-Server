@@ -4,7 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { getMeta, META_KEYS, openDb, RELATIONS_VERSION, type Database } from '../src/indexer/db.js';
 import { buildIndex } from '../src/indexer/buildIndex.js';
-import { parseAxDataEntityJoins, parseAxDataEntityRelations, parseAxTableRelations } from '../src/indexer/parser.js';
+import { parseAxDataEntityJoins, parseAxDataEntityRelations, parseAxTable } from '../src/indexer/parser.js';
 import {
   getEntityRelationships,
   relationsStatus,
@@ -243,7 +243,7 @@ describe('relation parsing', () => {
         <AxTableRelationConstraint xmlns="" i:type="AxTableRelationConstraintField"><Name>A</Name><Field>A</Field><RelatedField>B</RelatedField></AxTableRelationConstraint>
         <AxTableRelationConstraint xmlns="" i:type="AxTableRelationConstraintRelatedFixed"><Name>K</Name><RelatedField>Kind</RelatedField><Value>2</Value></AxTableRelationConstraint>
       </Constraints></AxTableRelation></Relations></AxTable>`;
-    expect(parseAxTableRelations(xml)).toEqual([
+    expect(parseAxTable(xml).relations).toEqual([
       {
         name: 'R',
         related: 'U',
