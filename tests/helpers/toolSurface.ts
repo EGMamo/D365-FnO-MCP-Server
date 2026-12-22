@@ -9,7 +9,6 @@ import { KnowledgeSession } from '../../src/knowledge/filter.js';
 import { registerWithKnowledgeFilter } from '../../src/knowledge/toolWrapper.js';
 import { registerWithFileTargets } from '../../src/workspace/fileTargets.js';
 import { registerCodeQualityTools } from '../../src/tools/codeQuality.js';
-import { registerDocsTools } from '../../src/tools/docs.js';
 import { registerEntityTools } from '../../src/tools/entities.js';
 import { registerGeneratorTools } from '../../src/tools/generators.js';
 import { registerLabelsTools } from '../../src/tools/labels.js';
@@ -54,7 +53,6 @@ export async function listSurface({ profile = 'full', writeTools = true, knowled
         registerTelemetryTools(server, db);
         registerCodeQualityTools(server, db);
         registerReleasePlanTools(server, db);
-        registerDocsTools(server, db);
         registerWithFileTargets(server, {
           customMetadataDir: '',
           targetModel: '',
