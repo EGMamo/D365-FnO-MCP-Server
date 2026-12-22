@@ -11,6 +11,7 @@ import { CUSTOM_ID_OFFSET, LAYERED_TABLES, openLayeredIndex, type LayeredIndex }
 import { openLocalIndex } from '../src/gateway/localIndex.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { executeToolCall, layerableToolNames } from '../src/gateway/router.js';
+import { verifyXppNames } from '../src/tools/verifyNames.js';
 import type { GatewayWorkspaceConfig, LocalIndex, RouteContext, UpstreamPort } from '../src/gateway/types.js';
 
 const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -262,6 +263,72 @@ describe('layered relations', () => {
     const layered = openLayeredIndex(older, localIndex.attachUri);
     try {
       expect(layered.db.prepare(`SELECT owner FROM ax_relations`).all()).toEqual([{ owner: 'SampleStandardTable' }]);
+    } finally {
+      layered.close();
+      localIndex.close();
+    }
+  });
+});
+
+describe('verify_xpp_names over the layered index', () => {
+  const cls = (name: string, attribute: string, method: string) =>
+    `<?xml version="1.0" encoding="utf-8"?><AxClass><Name>${name}</Name><SourceCode><Declaration><![CDATA[${attribute}
+final class ${name} { }]]></Declaration><Methods><Method><Name>${method}</Name><Source><![CDATA[public void ${method}() { }]]></Source></Method></Methods></SourceCode></AxClass>`;
+  const enumXml = (root: 'AxEnum' | 'AxEnumExtension', name: string, value: string) =>
+    `<?xml version="1.0" encoding="utf-8"?><${root}><Name>${name}</Name><EnumValues><AxEnumValue><Name>${value}</Name></AxEnumValue></EnumValues></${root}>`;
+  const tableExtension = (name: string, field: string) =>
+    table(name, [field]).replaceAll('AxTable>', 'AxTableExtension>').replace('<AxTable ', '<AxTableExtension ');
+
+  it('finds members that extensions in either layer add, and joins no layered views in SQL', async () => {
+    const standardDir = path.join(root, 'verify-standard');
+    stage(standardDir, 'ApplicationSuite', [
+      ['AxTable', 'VerifyTable', table('VerifyTable', ['AccountNum'])],
+      ['AxTableExtension', 'verifytable.Standard', tableExtension('verifytable.Standard', 'StandardAdded')],
+      // Shares the prefix but extends another table.
+      ['AxTableExtension', 'VerifyTableLine.Standard', tableExtension('VerifyTableLine.Standard', 'OtherField')],
+      ['AxClass', 'VerifyEngine', cls('VerifyEngine', '', 'run')],
+      ['AxEnum', 'VerifyStatus', enumXml('AxEnum', 'VerifyStatus', 'Open')],
+    ]);
+    const customDir = path.join(root, 'verify-custom');
+    stage(customDir, 'ContosoExt', [
+      ['AxTableExtension', 'VerifyTable.Contoso', tableExtension('VerifyTable.Contoso', 'CustomAdded')],
+      ['AxClass', 'VerifyEngine_Contoso_Extension', cls('VerifyEngine_Contoso_Extension', '[ExtensionOf(classStr(VerifyEngine))]', 'contosoRun')],
+      ['AxClass', 'HostedOnly_Contoso_Extension', cls('HostedOnly_Contoso_Extension', '[ExtensionOf(classStr(HostedOnlyEngine))]', 'contosoOnly')],
+      ['AxEnumExtension', 'VerifyStatus.Contoso', enumXml('AxEnumExtension', 'VerifyStatus.Contoso', 'OnHold')],
+    ]);
+    const file = path.join(root, 'verify-standard.db');
+    const standard = openDb(file);
+    await buildIndex(standard, standardDir, true);
+    standard.close();
+    const localIndex = await openLocalIndex({ customDir, dbPath: ':memory:', ttlMs: 60_000, debounceMs: 0 });
+    const layered = openLayeredIndex(file, localIndex.attachUri);
+    const prepare = layered.db.prepare.bind(layered.db);
+    const statements = new Set<string>();
+    layered.db.prepare = (sql: string) => {
+      statements.add(sql);
+      return prepare(sql);
+    };
+    try {
+      const result = verifyXppNames(layered.db, `void f(VerifyTable _t, VerifyEngine _e)
+{
+    _t.AccountNum = _t.StandardAdded + _t.CustomAdded;
+    _t.OtherField = 1;
+    _e.run();
+    _e.contosoRun();
+    _e.invented();
+    HostedOnlyEngine h;
+    h.contosoOnly();
+    if (s == VerifyStatus::Open || s == VerifyStatus::OnHold || s == VerifyStatus::Gone) { }
+}`);
+      expect(result.missing.map((issue) => issue.text)).toEqual(['_t.OtherField', '_e.invented', 'HostedOnlyEngine', 'VerifyStatus::Gone']);
+      expect(result.notChecked).toEqual([]);
+      // A join of two UNION ALL views reads both whole (4 s on the real index), so none may appear.
+      const joined = [...statements].filter((sql) => /^\s*SELECT/i.test(sql)).filter((sql) => {
+        const parameters = Array.from({ length: sql.split('?').length - 1 }, () => 'x');
+        const plan = prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...parameters) as { detail: string }[];
+        return plan.some((step) => /^MATERIALIZE ax_|AUTOMATIC/.test(step.detail));
+      });
+      expect(joined).toEqual([]);
     } finally {
       layered.close();
       localIndex.close();

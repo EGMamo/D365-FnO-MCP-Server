@@ -62,16 +62,6 @@ export function listKnowledgeEntries(kbDir: string | null = findKnowledgeDir()):
     });
 }
 
-/** Reads one knowledge base entry by slug, or null when the slug is unknown. */
-export function readKnowledgeEntry(
-  slug: string,
-  kbDir: string | null = findKnowledgeDir()
-): { entry: KnowledgeEntry; content: string } | null {
-  const entry = listKnowledgeEntries(kbDir).find((e) => e.slug === slug);
-  if (!entry) return null;
-  return { entry, content: stripFrontMatter(fs.readFileSync(entry.filePath, 'utf8')) };
-}
-
 interface LoadedKnowledgeBase {
   entries: KnowledgeEntry[];
   contents: Map<string, string>;

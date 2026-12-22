@@ -24,8 +24,8 @@ import {
   openDb,
   openDbReadOnly,
   setMeta,
-  upsertObject,
 } from '../src/indexer/db.js';
+import { upsertObject } from './helpers/seedRows.js';
 
 const FIRST_TIME = '2026-10-03T10:00:00.000Z';
 const SECOND_TIME = '2026-10-03T11:00:00.000Z';

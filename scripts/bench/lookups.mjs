@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
+  createIndexWriter,
   getAllObjects,
   getObjectByName,
   getObjectHeader,
@@ -16,13 +17,9 @@ import {
   openDbReadOnly,
   rebuildFts,
   rebuildLabelsFts,
-  upsertLabels,
   searchLabelsFts,
   searchSymbols,
   suggestObjectNames,
-  upsertFields,
-  upsertMethods,
-  upsertObject,
 } from '../../dist/src/indexer/db.js';
 
 const argIdx = process.argv.indexOf('--objects');
@@ -48,9 +45,10 @@ function measure(name, fn, calls = CALLS) {
 }
 
 function build(db) {
+  const writer = createIndexWriter(db);
   for (let i = 0; i < OBJECTS; i++) {
     const type = TYPES[i % TYPES.length];
-    const id = upsertObject(db, {
+    const id = writer.upsertObject({
       type,
       name: `Bench${type}${i}`,
       package: `Pkg${i % 40}`,
@@ -59,8 +57,8 @@ function build(db) {
       raw_xml: `<${type}><Name>Bench${type}${i}</Name></${type}>`,
       file_mtime: 1,
     });
-    if (type === 'Table') upsertFields(db, id, Array.from({ length: 12 }, (_, f) => ({ name: `Field${f}`, type: 'String', edt: 'Name', label_id: null })));
-    if (type === 'Class') upsertMethods(db, id, Array.from({ length: 8 }, (_, m) => ({ name: `method${m}`, return_type: 'void', modifiers: 'public', params: [] })));
+    if (type === 'Table') writer.upsertFields(id, Array.from({ length: 12 }, (_, f) => ({ name: `Field${f}`, type: 'String', edt: 'Name', label_id: null })));
+    if (type === 'Class') writer.upsertMethods(id, Array.from({ length: 8 }, (_, m) => ({ name: `method${m}`, return_type: 'void', modifiers: 'public', params: [] })));
   }
 }
 
@@ -80,7 +78,10 @@ try {
     language: ['en-us', 'de', 'fr', 'es', 'nl'][i % 5],
   }));
   t = performance.now();
-  for (let i = 0; i < labels.length; i += 10000) upsertLabels(rw, labels.slice(i, i + 10000), `/synthetic/labels${i}.txt`);
+  const writer = createIndexWriter(rw);
+  for (let i = 0; i < labels.length; i += 10000) {
+    writer.runInTransaction(() => writer.upsertLabels(labels.slice(i, i + 10000), `/synthetic/labels${i}.txt`));
+  }
   const labelBuildMs = performance.now() - t;
   t = performance.now();
   rebuildLabelsFts(rw);

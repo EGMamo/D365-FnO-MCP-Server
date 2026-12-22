@@ -3,14 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { scanPackagesDir } from '../src/indexer/scanner.js';
+import { locateStandardSdk } from '../src/indexer/sdkLocation.js';
 // @ts-expect-error plain ESM script without type declarations
 import * as sdkCostModule from '../scripts/bench/sdk-cost.mjs';
 
 interface Resolved { roots: string[]; config: { name: string; applicationVersion: string | null } | null }
 const sdkCost = sdkCostModule as {
-  configVersion(fileName: string): string | null;
   parseArgs(argv: string[]): { paths: string[]; xppconfig: string | null; build: boolean };
-  resolveSdkRoots(opts: { paths: string[]; xppconfig: string | null }, configDir: string | null, exists?: (p: string) => boolean): Resolved;
+  resolveSdkRoots(opts: { paths: string[]; xppconfig: string | null }, locate: typeof locateStandardSdk, configDir?: string | null): Resolved;
   inventory(scan: typeof scanPackagesDir, root: string): Promise<{ files: number; packages: number; byType: Record<string, { files: number; rows?: number }>; labelLanguages: Record<string, { files: number; rows: number }> }>;
   snapshotForBenchmark(
     snapshotIndex: (dbFile: string, bundleFile: string, options: { relativePathsRoot: string; allowNoRawXml: boolean }) => void,
@@ -30,80 +30,24 @@ afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function writeConfig(dir: string, name: string, body: Record<string, unknown>, bom = false): void {
-  fs.writeFileSync(path.join(dir, `${name}.json`), (bom ? '\uFEFF' : '') + JSON.stringify(body));
-}
-
+// How the SDK is found is locateStandardSdk's job and is tested in standardLocalIndex.test.ts.
 describe('sdk-cost: finding the SDK', () => {
-  it('prefers --path and rejects one that does not exist', () => {
-    const root = tmp();
-    expect(sdkCost.resolveSdkRoots({ paths: [root], xppconfig: null }, null).roots).toEqual([root]);
-    expect(() => sdkCost.resolveSdkRoots({ paths: [path.join(root, 'gone')], xppconfig: null }, null)).toThrow(/does not exist/);
+  it('takes every --packages folder and rejects one that does not exist', () => {
+    const roots = [tmp(), tmp()];
+    expect(sdkCost.resolveSdkRoots({ paths: roots, xppconfig: null }, locateStandardSdk, null).roots).toEqual(roots);
+    expect(() => sdkCost.resolveSdkRoots({ paths: [path.join(roots[0], 'gone')], xppconfig: null }, locateStandardSdk, null)).toThrow(/does not exist/);
   });
 
-  it('uses the only configuration, its reference folders, and never the custom metadata folder', () => {
+  it('otherwise follows the Visual Studio configuration, by name when there are several', () => {
     const configs = tmp();
     const sdk = tmp();
-    const custom = tmp();
-    writeConfig(configs, 'Dev___10.0.2345.67', { ReferencePackagesPaths: [sdk, custom], ModelStoreFolder: custom }, true);
-    const resolved = sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs);
-    expect(resolved.roots).toEqual([sdk]);
-    expect(resolved.config?.applicationVersion).toBe('10.0.2345.67');
-  });
-
-  it('falls back to FrameworkDirectory and reports a moved folder', () => {
-    const configs = tmp();
-    const sdk = tmp();
-    writeConfig(configs, 'Dev___1', { FrameworkDirectory: sdk });
-    expect(sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs).roots).toEqual([sdk]);
-    writeConfig(configs, 'Dev___1', { FrameworkDirectory: path.join(sdk, 'moved-away') });
-    expect(() => sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs)).toThrow(/moved\?/);
-  });
-
-  it('asks which configuration when there are several, and finds one by name', () => {
-    const configs = tmp();
-    const a = tmp();
-    const b = tmp();
-    writeConfig(configs, 'A___1', { ReferencePackagesPaths: [a] });
-    writeConfig(configs, 'B___2', { ReferencePackagesPaths: [b] });
-    expect(() => sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs)).toThrow(/--xppconfig.*A___1, B___2/);
-    expect(sdkCost.resolveSdkRoots({ paths: [], xppconfig: 'b___2' }, configs).roots).toEqual([b]);
-  });
-
-  it('reads the version after two or three underscores, as the VS extension does', () => {
-    expect(sdkCost.configVersion('contoso-dev__10.0.2790.105')).toBe('10.0.2790.105');
-    expect(sdkCost.configVersion('contoso-uat___10.0.2790.105')).toBe('10.0.2790.105');
-    expect(sdkCost.configVersion('my__config__10.0.1')).toBe('10.0.1');
-    expect(sdkCost.configVersion('noversion')).toBeNull();
-    expect(sdkCost.configVersion('name__notaversion')).toBeNull();
-  });
-
-  it('excludes a reference folder that is a link to the custom folder', () => {
-    const configs = tmp();
-    const sdk = tmp();
-    const custom = tmp();
-    const alias = path.join(tmp(), 'alias');
-    fs.symlinkSync(custom, alias, 'junction');
-    writeConfig(configs, 'Dev__10.0.1', { ReferencePackagesPaths: [sdk, alias], ModelStoreFolder: custom });
-    expect(sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs).roots).toEqual([sdk]);
-  });
-
-  it('drops a reference inside the custom folder and refuses one that contains it', () => {
-    const configs = tmp();
-    const sdk = tmp();
-    const custom = tmp();
-    fs.mkdirSync(path.join(custom, 'Nested'));
-    writeConfig(configs, 'Dev__10.0.1', { ReferencePackagesPaths: [sdk, path.join(custom, 'Nested')], ModelStoreFolder: custom });
-    expect(sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs).roots).toEqual([sdk]);
-    const parent = tmp();
-    const inner = path.join(parent, 'Custom');
-    fs.mkdirSync(inner);
-    writeConfig(configs, 'Dev__10.0.1', { ReferencePackagesPaths: [parent], ModelStoreFolder: inner });
-    expect(() => sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, configs)).toThrow(/contains the custom metadata folder/);
-  });
-
-  it('says to pass --path when there is no configuration folder', () => {
-    expect(() => sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, null)).toThrow(/--path/);
+    const write = (name: string, body: Record<string, unknown>) => fs.writeFileSync(path.join(configs, `${name}.json`), JSON.stringify(body));
+    write('A___10.0.1', { ReferencePackagesPaths: [tmp()] });
+    write('B___10.0.2', { ReferencePackagesPaths: [sdk] });
+    const found = sdkCost.resolveSdkRoots({ paths: [], xppconfig: 'b___10.0.2' }, locateStandardSdk, configs);
+    expect(found.roots).toEqual([sdk]);
+    expect(found.config?.applicationVersion).toBe('10.0.2');
+    expect(() => sdkCost.resolveSdkRoots({ paths: [], xppconfig: null }, locateStandardSdk, configs)).toThrow(/--xppconfig/);
   });
 });
 
@@ -136,7 +80,7 @@ describe('sdk-cost: inventory', () => {
   });
 
   it('parses its options', () => {
-    expect(sdkCost.parseArgs(['--path', 'a', '--path', 'b', '--build', '--xppconfig', 'X'])).toMatchObject({ paths: ['a', 'b'], build: true, xppconfig: 'X' });
+    expect(sdkCost.parseArgs(['--packages', 'a', '--path', 'b', '--build', '--xppconfig', 'X'])).toMatchObject({ paths: ['a', 'b'], build: true, xppconfig: 'X' });
     expect(() => sdkCost.parseArgs(['--nope'])).toThrow(/Unknown option/);
   });
 

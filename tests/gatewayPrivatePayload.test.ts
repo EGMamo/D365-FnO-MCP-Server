@@ -6,7 +6,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/client';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import * as merge from '../src/gateway/merge.js';
-import { containsPrivatePayload, looksLikeOneLineXpp, looksLikeSource, privatePayloadReason } from '../src/gateway/merge.js';
+import { looksLikeOneLineXpp, looksLikeSource, privatePayloadReason } from '../src/gateway/merge.js';
 import { createGatewayServer, HostedCatalog, type GatewayRuntime } from '../src/gateway/server.js';
 import type { UpstreamSession } from '../src/gateway/upstream.js';
 import type { GatewayConfig, LocalIndex } from '../src/gateway/types.js';
@@ -132,7 +132,9 @@ const ONE_LINE_SELECT = `select firstonly custTable where custTable.AccountNum =
 /** An object nested 40 levels deep around `leaf`. */
 const nested = (leaf: unknown, levels = 40): unknown => (levels === 0 ? leaf : { next: nested(leaf, levels - 1) });
 
-describe('containsPrivatePayload', () => {
+const containsPrivatePayload = (value: unknown): boolean => privatePayloadReason(value) !== null;
+
+describe('privatePayloadReason', () => {
   it.each([
     ['an XML declaration', '<?xml version="1.0"?><a/>'],
     ['an AOT element', '<AxClass xmlns:i="x">'],
@@ -444,14 +446,14 @@ describe('scanning a call for custom content', () => {
   const scansOf = (args: Record<string, unknown>) => scan.mock.calls.filter(([value]) => JSON.stringify(value) === JSON.stringify(args)).length;
 
   // The mock counts calls of the exported privatePayloadReason only; a scan through another merge.ts export
-  // (containsPrivatePayload) runs the module's internal binding and is invisible here. The source check
+  // runs the module's internal binding and is invisible here. The source check
   // below keeps the router and the server on the exported scanner, so the count covers every scan they run.
   it('lets the router and the server scan for custom content only through privatePayloadReason', () => {
     const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'gateway');
     for (const file of ['router.ts', 'server.ts']) {
       const source = fs.readFileSync(path.join(root, file), 'utf-8');
       expect(source, file).toContain('privatePayloadReason');
-      expect(source, file).not.toMatch(/\b(?:containsPrivatePayload|looksLikeSource|looksLikeOneLineXpp|carriesPrivatePayload)\b/);
+      expect(source, file).not.toMatch(/\b(?:looksLikeSource|looksLikeOneLineXpp|carriesPrivatePayload)\b/);
     }
   });
 

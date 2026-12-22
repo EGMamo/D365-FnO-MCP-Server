@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { META_KEYS, openDb, setMeta, upsertObject, type Database } from '../src/indexer/db.js';
+import { META_KEYS, openDb, setMeta, type Database } from '../src/indexer/db.js';
+import { upsertObject } from './helpers/seedRows.js';
 import {
   createStatusProvider,
   describeArtifact,
