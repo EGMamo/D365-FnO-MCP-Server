@@ -162,6 +162,14 @@ describe('CLI', () => {
     expect(res.stdout).toContain('[PASS] api-keys: 2 API key(s) configured: alice, bob');
   }, 120_000);
 
+  it('index-docs says that it was removed and names the Learn MCP server', async () => {
+    const res = await runCli(['index-docs', '--url', 'https://docs.example.com'], baseEnv, workDir);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('index-docs was removed');
+    expect(res.stderr).toContain('https://learn.microsoft.com/api/mcp');
+    expect(res.stderr).not.toContain('Unknown command');
+  });
+
   it('index refuses: full local indexes are no longer supported', async () => {
     const untouched = path.join(workDir, 'never-built.db');
     const res = await runCli(['index', '--force'], { ...baseEnv, D365_INDEX_DB_PATH: untouched }, workDir);

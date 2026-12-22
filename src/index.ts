@@ -18,6 +18,9 @@ const REMOVED_COMMANDS: Record<string, string> = {
   'index-status':
     'index-status was removed: serve runs from a bundle store only, so there is no index to compare with a packages folder. ' +
     'artifact status shows the active bundle; index-standard updates a standard local index and does nothing when it is current.',
+  'index-docs':
+    'index-docs was removed, with search_docs and get_doc_page. For product documentation add the Microsoft Learn ' +
+    'MCP server (https://learn.microsoft.com/api/mcp) to your client; docs/local-agents.md shows the entry.',
 };
 
 export interface CliResult {
@@ -126,26 +129,6 @@ async function run(argv: string[]): Promise<CliResult> {
     case 'index-odata-metadata': {
       const { indexODataMetadataCommand } = await import('./cli/index-odata-metadata-command.js');
       return { code: await indexODataMetadataCommand({ file: flagString(flags, 'file'), dbPath: flagString(flags, 'db-path') }) };
-    }
-    case 'index-docs': {
-      const { indexDocsCommand } = await import('./cli/index-docs-command.js');
-      const maxPages = flagString(flags, 'max-pages');
-      const delayMs = flagString(flags, 'delay-ms');
-      const include = flagString(flags, 'include');
-      return {
-        code: await indexDocsCommand({
-          url: flagString(flags, 'url'),
-          scope: flagString(flags, 'scope'),
-          sitemap: flagString(flags, 'sitemap'),
-          fromDir: flagString(flags, 'from-dir'),
-          baseUrl: flagString(flags, 'base-url'),
-          include: include?.split(',').map((p) => p.trim()).filter(Boolean),
-          source: flagString(flags, 'source'),
-          maxPages: maxPages === undefined ? undefined : Number(maxPages),
-          delayMs: delayMs === undefined ? undefined : Number(delayMs),
-          dbPath: flagString(flags, 'db-path'),
-        }),
-      };
     }
     case 'index-xref': {
       const { indexXrefCommand } = await import('./cli/index-xref-command.js');

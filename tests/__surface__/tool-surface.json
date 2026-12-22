@@ -277,14 +277,6 @@
         "maxItems"
       ]
     },
-    "get_doc_page": {
-      "input": [
-        "fromSection",
-        "maxChars",
-        "pageId",
-        "url"
-      ]
-    },
     "get_edt_details": {
       "input": [
         "edtName*"
@@ -440,13 +432,6 @@
         "regex"
       ]
     },
-    "search_docs": {
-      "input": [
-        "limit",
-        "query*",
-        "source"
-      ]
-    },
     "search_labels": {
       "input": [
         "language",
@@ -517,7 +502,6 @@
     "find_usages",
     "get_class_hierarchy",
     "get_data_entity_details",
-    "get_doc_page",
     "get_edt_details",
     "get_element_xml",
     "get_entity_relationships",
@@ -533,7 +517,6 @@
     "get_visual_studio_workspace",
     "list_objects",
     "resolve_label",
-    "search_docs",
     "search_labels",
     "search_labels_fts",
     "search_symbols",
@@ -573,7 +556,6 @@
     "get_bp_findings",
     "get_class_hierarchy",
     "get_data_entity_details",
-    "get_doc_page",
     "get_edt_details",
     "get_element_xml",
     "get_entity_relationships",
@@ -600,7 +582,6 @@
     "resolve_label",
     "resolve_label_by_language",
     "search_code",
-    "search_docs",
     "search_labels",
     "search_labels_fts",
     "search_release_plans",
