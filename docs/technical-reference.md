@@ -121,7 +121,7 @@ are additive: an older index keeps working and is upgraded by the next increment
 
 | Group | Tables | Filled by |
 | --- | --- | --- |
-| Core AOT | `ax_objects` (one row per element; optional `raw_xml`), `ax_fields`, `ax_methods`, `ax_properties`, `ax_relations`, `ax_enum_values`, `ax_datasources`, `ax_form_controls`, `ax_menu_elements` (entries of menus and menu extensions), `ax_extension_points`, `ax_xref` (references derived from XML) | Index build |
+| Core AOT | `ax_objects` (one row per element; optional `raw_xml`), `ax_fields`, `ax_methods`, `ax_properties`, `ax_relations`, `ax_enum_values`, `ax_datasources`, `ax_form_controls`, `ax_menu_elements` (entries of menus and menu extensions), `ax_form_layout` (form designs at full depth, with bound fields and menu items), `ax_caption_sources` (field group labels, enums and view bindings behind captions), `ax_extension_points`, `ax_xref` (references derived from XML) | Index build |
 | Labels | `ax_labels`, `ax_label_sources`, `ax_label_refs` | Index build |
 | Security | `ax_security_grants` | Index build |
 | Full-text search | `ax_fts`, `ax_labels_fts` (FTS5 virtual tables kept current by triggers) | Index build |

@@ -1,5 +1,5 @@
 import type { Database } from './db.js';
-import { getMeta, getObjectHeader, META_KEYS, RELATIONS_VERSION, suggestObjectNames, prepareCached } from './db.js';
+import { getMeta, getObjectHeader, labelReferences, META_KEYS, RELATIONS_VERSION, suggestObjectNames, prepareCached } from './db.js';
 import type { AxRelationConstraint } from './parser.js';
 import { odataEntityType, odataImport } from './odataMetadata.js';
 import { curatedGlossary, matchGlossary, resolveGlossaryEntry, type GlossaryEntry } from './glossary.js';
@@ -79,15 +79,6 @@ function propertiesOf(db: Database, objectId: number | bigint): Record<string, s
     value: string;
   }[];
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
-}
-
-/** Label ids as `ax_labels` stores them -> every spelling an AOT `Label` property can use for them. */
-function labelReferences(labelId: string): string[] {
-  const refs = [`@${labelId}`, labelId];
-  // Legacy labels are stored as `SYS:SYS1234` and referenced as `@SYS1234`.
-  const legacy = /^([A-Za-z]+):(\1\d+)$/.exec(labelId);
-  if (legacy) refs.push(`@${legacy[2]}`, legacy[2]);
-  return refs;
 }
 
 /** The label text of a label reference, in `language` or else en-US; the reference itself when it is literal text. */

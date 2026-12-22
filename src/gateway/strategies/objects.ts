@@ -362,24 +362,85 @@ const fieldAccess: MergeFn = async (args, ctx, raw) => {
 
 const inClientArgs = z.object({ query: z.string(), language: z.string().optional(), maxResults: z.number().int().min(1).default(25) });
 
+/** A control on a form: where a field is shown, or a button that opens a form. */
+const controlSchema = z.looseObject({ form: z.string().optional(), control: z.string(), source: z.string().optional() });
+
 /** A find_in_client answer, narrowed to what the merge touches; everything else in a row is passed through. */
 const inClientSchema = z.looseObject({
   matchedBy: z.enum(['name', 'text']).nullable(),
-  matches: z.array(z.looseObject({ type: z.string(), name: z.string(), menu: z.string().optional(), paths: z.array(z.looseObject({ elements: z.array(z.string()), source: z.string().optional() })), pathCount: z.number(), source: z.string().optional() })),
+  matches: z.array(
+    z.looseObject({
+      type: z.string(),
+      name: z.string(),
+      // The menu a submenu is in.
+      menu: z.string().optional(),
+      source: z.string().optional(),
+      // A menu item, report, class or menu.
+      opens: z.looseObject({ type: z.string(), name: z.string() }).optional(),
+      paths: z.array(z.looseObject({ path: z.string(), elements: z.array(z.string()), source: z.string().optional() })).optional(),
+      pathCount: z.number().optional(),
+      openedFrom: z.array(controlSchema).optional(),
+      // A field, or a control found by its caption.
+      forms: z
+        .array(
+          z.looseObject({
+            form: z.string(),
+            shownAt: z.array(controlSchema),
+            menuPaths: z.array(z.string()).default([]),
+            menuPathCount: z.number().default(0),
+            openedFrom: z.array(controlSchema).optional(),
+            source: z.string().optional(),
+          })
+        )
+        .optional(),
+      formCount: z.number().optional(),
+    })
+  ),
   matchCount: z.number(),
   notes: z.array(z.string()),
 });
 type InClient = z.infer<typeof inClientSchema>;
 type InClientMatch = InClient['matches'][number];
+type InClientForm = NonNullable<InClientMatch['forms']>[number];
 
-/** Hosted menu items looked up again in the custom menu extensions; a local read each, but a text search can return many. */
-const MAX_ITEM_LOOKUPS = 50;
+/** Hosted menu items, and hosted forms, looked up again in the custom index; a local read each, but an answer can hold many. */
+const MAX_LOOKUPS = 50;
+
+const controlKey = (row: { form?: string; control: string }): string => `${row.form ?? ''}|${row.control}`;
+
+/** The rows held, then the ones of `more` with a new key (in any casing); undefined when neither side has the list. */
+function joinRows<T>(held: readonly T[] | undefined, more: readonly T[] | undefined, id: (row: T) => string): T[] | undefined {
+  if (!held && !more) return undefined;
+  const known = new Set((held ?? []).map((row) => id(row).toLowerCase()));
+  return [...(held ?? []), ...(more ?? []).filter((row) => !known.has(id(row).toLowerCase()))];
+}
+
+/** The total of two capped lists, given their own totals and the rows left when they are joined: less what both show. */
+function joinedCount(heldCount = 0, held: readonly unknown[] = [], moreCount = 0, more: readonly unknown[] = [], joined: readonly unknown[] = []): number {
+  return heldCount + moreCount - (held.length + more.length - joined.length);
+}
+
+/** One form as both sides see it. Buttons are listed for a form on no menu only, as in either answer. */
+function joinForm(held: InClientForm, added: InClientForm): InClientForm {
+  const { openedFrom: heldOpeners, ...form } = held;
+  const menuPaths = joinRows(held.menuPaths, added.menuPaths, (path) => path) ?? [];
+  const openedFrom = menuPaths.length === 0 ? joinRows(heldOpeners, added.openedFrom, controlKey) : undefined;
+  return {
+    ...form,
+    shownAt: joinRows(held.shownAt, added.shownAt, controlKey) ?? [],
+    menuPaths,
+    menuPathCount: joinedCount(held.menuPathCount, held.menuPaths, added.menuPathCount, added.menuPaths, menuPaths),
+    ...(openedFrom?.length ? { openedFrom } : {}),
+  };
+}
 
 /**
- * find_in_client without a standard index on this machine: the hosted paths, plus the ones custom menu extensions add.
+ * find_in_client without a standard index on this machine: the hosted answer, plus what custom extensions of menus and
+ * forms add.
  * Custom entries under a standard menu start at that menu's AOT name, because the custom index does not hold the menu
  * and nothing read from it may be sent upstream to ask. The hosted server resolves a standard form to its menu items,
- * so each of those is looked up locally as well: a custom menu may list a standard item.
+ * so each of those is looked up locally as well: a custom menu may list a standard item. So is each form that shows a
+ * field, because a custom menu item may open it.
  */
 const inClient: MergeFn = async (args, ctx, raw) => {
   const { query, language, maxResults } = inClientArgs.parse(args);
@@ -408,16 +469,32 @@ const inClient: MergeFn = async (args, ctx, raw) => {
         if (customAdded.has(keyOfMatch(match))) continue;
         customAdded.add(keyOfMatch(match));
       }
-      const paths = match.paths.map((path) => ({ ...path, source }));
+      const from = <T extends object>(rows: readonly T[] | undefined): (T & { source: ResultSource })[] | undefined => rows?.map((row) => ({ ...row, source }));
+      const tagged: InClientMatch = {
+        ...match,
+        ...(match.paths ? { paths: from(match.paths) } : {}),
+        ...(match.openedFrom ? { openedFrom: from(match.openedFrom) } : {}),
+        ...(match.forms ? { forms: from(match.forms)?.map((form) => ({ ...form, shownAt: from(form.shownAt) ?? [], ...(form.openedFrom ? { openedFrom: from(form.openedFrom) } : {}) })) } : {}),
+        source,
+      };
       const held = merged.get(keyOfMatch(match));
       if (!held) {
-        merged.set(keyOfMatch(match), { ...match, paths, source });
+        merged.set(keyOfMatch(match), tagged);
         continue;
       }
-      const known = new Set(held.paths.map((path) => path.elements.join('/').toLowerCase()));
-      const fresh = paths.filter((path) => !known.has(path.elements.join('/').toLowerCase()));
-      held.paths.push(...fresh);
-      held.pathCount += match.pathCount - (paths.length - fresh.length);
+      const paths = joinRows(held.paths, tagged.paths, (path) => path.elements.join('/'));
+      if (paths) Object.assign(held, { paths, pathCount: joinedCount(held.pathCount, held.paths, match.pathCount, match.paths, paths) });
+      const openedFrom = joinRows(held.openedFrom, tagged.openedFrom, controlKey);
+      if (openedFrom) held.openedFrom = openedFrom;
+      const forms = joinRows(held.forms, tagged.forms, (form) => form.form);
+      if (forms) {
+        Object.assign(held, { formCount: joinedCount(held.formCount, held.forms, match.formCount, match.forms, forms) });
+        // A custom extension of a standard form: its controls, and the custom ways to the form, join the hosted ones.
+        held.forms = forms.map((form) => {
+          const added = tagged.forms?.find((row) => row.form.toLowerCase() === form.form.toLowerCase());
+          return added && added !== form ? joinForm(form, added) : form;
+        });
+      }
     }
   };
   // An object the custom index holds is answered from it; hosted text matches do not belong next to a name match.
@@ -429,17 +506,38 @@ const inClient: MergeFn = async (args, ctx, raw) => {
     matchCount += answer.matchCount;
   }
   const hostedKeys = new Set(merged.keys());
-  for (const match of [...merged.values()].filter((row) => row.type.startsWith('MenuItem')).slice(0, MAX_ITEM_LOOKUPS)) {
+  for (const match of [...merged.values()].filter((row) => row.type.startsWith('MenuItem')).slice(0, MAX_LOOKUPS)) {
     const custom = await askLocal(match.name);
-    if (custom?.matchedBy === 'name') add(custom.matches.filter((row) => keyOfMatch(row) === keyOfMatch(match) && row.pathCount > 0), 'local');
+    if (custom?.matchedBy === 'name') add(custom.matches.filter((row) => keyOfMatch(row) === keyOfMatch(match) && ((row.pathCount ?? 0) > 0 || row.openedFrom !== undefined)), 'local');
   }
   if (localKept) {
     add(local.matches, 'local');
     matchCount += local.matchCount - local.matches.filter((match) => hostedKeys.has(keyOfMatch(match))).length;
   }
 
-  const rows = [...merged.values()].sort((a, b) => Number(a.pathCount === 0) - Number(b.pathCount === 0));
-  const matches = limitKeepingLocal(rows, maxResults).map((match) => ({ ...match, paths: limitKeepingLocal(match.paths, maxResults) }));
+  const leadsNowhere = (match: InClientMatch): number => Number((match.pathCount ?? match.formCount) === 0);
+  const rows = [...merged.values()].sort((a, b) => leadsNowhere(a) - leadsNowhere(b));
+  const matches = limitKeepingLocal(rows, maxResults).map((match) => ({
+    ...match,
+    ...(match.paths ? { paths: limitKeepingLocal(match.paths, maxResults) } : {}),
+    ...(match.forms ? { forms: limitKeepingLocal(match.forms, maxResults) } : {}),
+  }));
+  const hostedForms = new Set(matches.flatMap((match) => match.forms ?? []).filter((form) => form.source === 'hosted').map((form) => form.form));
+  for (const name of [...hostedForms].slice(0, MAX_LOOKUPS)) {
+    const custom = await askLocal(name);
+    const items = custom?.matches.filter((row) => row.opens?.type === 'Form' && row.opens.name.toLowerCase() === name.toLowerCase()) ?? [];
+    if (items.length === 0) continue;
+    const listed = items.flatMap((item) => (item.paths ?? []).map((path) => path.path));
+    const menuPaths = [...new Set(listed)];
+    const ways: InClientForm = {
+      form: name,
+      shownAt: [],
+      menuPaths,
+      menuPathCount: items.reduce((sum, item) => sum + (item.pathCount ?? 0), 0) - (listed.length - menuPaths.length),
+      openedFrom: items.flatMap((item) => item.openedFrom ?? []).map((row) => ({ ...row, source: 'local' })),
+    };
+    for (const match of matches) match.forms = match.forms?.map((form) => (form.form === name ? joinForm(form, ways) : form));
+  }
   // A side that found nothing says so in its notes; the other side's matches make that untrue.
   const notes = [
     ...new Set([...(hostedKept && (answer.matchedBy || rows.length === 0) ? answer.notes : []), ...(localKept && local.matchedBy ? local.notes : [])]),
