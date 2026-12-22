@@ -719,7 +719,7 @@ Limits of `allowlist`:
   token is never logged or printed; logs record only the key name `gateway`.
 - **Token file.** `gateway-token` is created with mode `0600` (owner read and write), and the mode
   is set again on every start. Windows ignores POSIX modes, so there the gateway limits the file to
-  your account with `icacls` (inherited access removed) on every start; if that fails, the start
+  your account with `icacls` (entries for other accounts and inherited access removed) on every start; if that fails, the start
   line says the file could not be limited, and you should keep the folder in your user profile.
   Keep the file, and the whole `.d365/` folder, out of source control and shared drives.
 - **The custom index holds your code.** `custom_index.db` has the same sensitivity as your source.
