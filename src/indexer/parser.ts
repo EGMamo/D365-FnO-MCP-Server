@@ -651,8 +651,8 @@ function tableCaptionSources(root: XmlNode): AxCaptionSource[] {
 
 /**
  * One element of a form's design at its full depth: a control, a data source that is not a root one (`source`), or
- * (`change`) what a form extension changes on an existing control. Controls without children are kept only when they
- * show a caption, a field or a menu item.
+ * (`change`) what a form extension changes on an existing control. A control that shows nothing is kept as well,
+ * because an extension may give it a caption.
  */
 export interface AxLayoutElement {
   kind: 'control' | 'change' | 'source';
@@ -742,7 +742,6 @@ function layoutControls(ctrl: XmlNode, parent: string, tables: ReadonlyMap<strin
   // A reference group shows the fields of the record its ReferenceField points to.
   const { field: dataField, index: arrayIndex } = splitArrayIndex(text(ctrl['DataField']) || text(ctrl['ReferenceField']));
   const dataGroup = text(ctrl['DataGroup']);
-  if (!('Controls' in ctrl) && !captionId && !menuItemName && !dataField) return [];
   const source = dataField || dataGroup ? text(ctrl['DataSource']) : '';
   const table = tables.get(source.toLowerCase()) ?? '';
   return [

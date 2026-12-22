@@ -410,7 +410,7 @@ export class FormFields {
     const references = [...new Set([...ids.flatMap(labelReferences), text])];
     const hits = new Map<string, ControlHit>();
     const add = (hit: ControlHit | null): void => {
-      if (hit && hits.size < MAX_HITS) hits.set(`${lower(hit.form)}|${lower(hit.control)}`, hit);
+      if (hit && !UNSEEN_TYPES.has(hit.type) && hits.size < MAX_HITS) hits.set(`${lower(hit.form)}|${lower(hit.control)}`, hit);
     };
 
     const wanted = lower(text);
