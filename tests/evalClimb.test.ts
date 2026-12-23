@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { createHttpApp } from '../src/server/httpTransport.js';
 import {
-  compare, fingerprint, gradeRow, score, signFlipP, splitCases, toRound, toTurns,
+  compare, fingerprint, gradeRow, score, signFlipP, splitCases, tableCell, toRound, toTurns,
   // @ts-expect-error plain ESM script without type declarations
 } from '../scripts/eval/climb-lib.mjs';
 
@@ -90,6 +90,13 @@ describe('eval:climb verdict', () => {
     expect(compare(high, low, ids, 'pass')).toMatchObject({ verdict: 'better', up: 5, down: 0 });
     expect(compare(low, high, ids, 'pass').verdict).toBe('worse');
     expect(compare(resultsOf([1, 1, 0, 0, 0, 0]), low, ids, 'pass').verdict).toBe('no clear difference');
+  });
+});
+
+describe('eval:climb status table', () => {
+  it('keeps any change text inside its cell', () => {
+    expect(tableCell('a|b')).toBe('a\\|b');
+    expect(tableCell('a\\|b\nc')).toBe('a\\\\\\|b c');
   });
 });
 

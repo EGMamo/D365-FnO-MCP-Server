@@ -134,6 +134,9 @@ export function compare(candidate, best, ids, metric) {
 
 const pct = (x) => `${Math.round(x * 100)}%`;
 
+/** Free text as one Markdown table cell: a line break or a bare | would break the row, a bare \ would undo the escape. */
+export const tableCell = (text) => text.replace(/\s+/g, ' ').replace(/[\\|]/g, '\\$&');
+
 /** The status table: one line per recorded round. */
 export function renderStatus(rounds, state) {
   const held = state.test_ids.length > 0;
@@ -154,7 +157,7 @@ export function renderStatus(rounds, state) {
       ? `${comparison.verdict} (${comparison.delta >= 0 ? '+' : ''}${(comparison.delta * 100).toFixed(1)} points on ${comparison.metric}, ${comparison.up} up, ${comparison.down} down, p ${comparison.p.toFixed(2)}, round ${comparison.round})`
       : '-';
     lines.push(
-      `| ${round} | ${change.replace(/\|/g, '\\|')} | ${pct(score(results, decide, 'pass'))} | ${pct(score(results, decide, 'grounded'))} | ${held ? `${pct(score(results, state.train_ids, 'pass'))} | ` : ''}${score(results, decide, 'tool_calls').toFixed(1)} | ${cost} | ${against} |`
+      `| ${round} | ${tableCell(change)} | ${pct(score(results, decide, 'pass'))} | ${pct(score(results, decide, 'grounded'))} | ${held ? `${pct(score(results, state.train_ids, 'pass'))} | ` : ''}${score(results, decide, 'tool_calls').toFixed(1)} | ${cost} | ${against} |`
     );
   }
   lines.push('', `Best so far: round ${state.best.round}.`);
