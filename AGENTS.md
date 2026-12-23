@@ -128,6 +128,10 @@ Read path rules:
 - Never build a duty, role or object name into the code: resolve against the index (see the SoD presets in
   `src/security/sodPresets.ts` and the glossary) and report what does not resolve.
 
+To improve how clients answer with this server, follow `.claude/skills/hill-climb/SKILL.md`: `npm run eval:answers`
+measures, `npm run eval:climb` records a round and says whether it helped. Both need a standard index, and runs cost
+model calls, so ask first.
+
 If you change agent definitions under `agents/source/`, regenerate them:
 
 ```bash

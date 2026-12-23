@@ -58,7 +58,8 @@
     "bench:sdk": "npm run build && node scripts/bench/sdk-cost.mjs",
     "bench:fuzzy": "npm run build && node --expose-gc scripts/bench/fuzzy.mjs",
     "bench:compare": "node scripts/bench/compare.mjs",
-    "eval:answers": "node scripts/eval/answers.mjs"
+    "eval:answers": "node scripts/eval/answers.mjs",
+    "eval:climb": "node scripts/eval/climb.mjs"
   },
   "dependencies": {
     "@azure/identity": "^4.14.0",
