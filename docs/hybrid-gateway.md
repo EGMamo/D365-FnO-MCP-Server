@@ -722,6 +722,10 @@ Limits of `allowlist`:
   your account with `icacls` (entries for other accounts and inherited access removed) on every start; if that fails, the start
   line says the file could not be limited, and you should keep the folder in your user profile.
   Keep the file, and the whole `.d365/` folder, out of source control and shared drives.
+- **State file.** `gateway.json` does not hold the token, but `connect` sends the token to the address in it. It is
+  limited to your account in the same way each time it is written; if that fails, the gateway logs a warning. The file
+  is gone while no gateway runs, so if you move it with `D365_GATEWAY_STATE_FILE`, choose a folder where only you can
+  create files.
 - **The custom index holds your code.** `custom_index.db` has the same sensitivity as your source.
 - **Hosted key.** It is sent only as the `X-API-Key` header to `D365_HOSTED_MCP_URL`, over HTTPS
   (plain HTTP only for loopback hosts), and is removed from every error message. Prefer

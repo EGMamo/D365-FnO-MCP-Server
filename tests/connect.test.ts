@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer as createHttpServer } from 'node:http';
 import { connect as netConnect, createServer as createNetServer, type AddressInfo } from 'node:net';
@@ -95,7 +96,11 @@ describe('gateway state file', () => {
   it('is owner-only, and is removed only by the gateway it describes', () => {
     const dir = tmp('connect-file-');
     const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'sub', 'gateway.json') };
-    const file = writeGatewayState({ url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1234, startedAt: 'now', version: '1.0.0' }, env);
+    const { file, ownerOnly } = writeGatewayState(
+      { url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1234, startedAt: 'now', version: '1.0.0' },
+      env
+    );
+    expect(ownerOnly).toBe(true);
     expect(file).toBe(gatewayStateFilePath(env));
     if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     expect(readGatewayState(env)).toMatchObject({ pid: 1234, tokenFile: '/t' });
@@ -103,6 +108,40 @@ describe('gateway state file', () => {
     expect(fs.existsSync(file)).toBe(true);
     removeGatewayState(1234, env);
     expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('is limited to its owner before the address is in it, and is still written when that fails', () => {
+    const dir = tmp('connect-limit-');
+    const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
+    const state = { url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1234, startedAt: 'now' };
+    // A temporary file left behind is replaced, not reused.
+    fs.writeFileSync(`${env.D365_GATEWAY_STATE_FILE}.${process.pid}.tmp`, 'left behind');
+    const seen: { sameFolder: boolean; content: string }[] = [];
+    const restrict = (file: string) => {
+      seen.push({ sameFolder: path.dirname(file) === dir, content: fs.readFileSync(file, 'utf8') });
+      return false;
+    };
+    expect(writeGatewayState(state, env, restrict)).toEqual({ file: env.D365_GATEWAY_STATE_FILE, ownerOnly: false });
+    expect(seen).toEqual([{ sameFolder: true, content: '' }]);
+    expect(readGatewayState(env)).toEqual(state);
+    expect(fs.readdirSync(dir)).toEqual(['gateway.json']);
+  });
+
+  it.runIf(process.platform === 'win32')('lists one account on Windows, even in a folder everyone can change', () => {
+    const dir = tmp('connect-acl-');
+    execFileSync('icacls', [dir, '/grant', '*S-1-5-32-545:(OI)(CI)M']);
+    const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
+    const entries = (file: string) => execFileSync('icacls', [file], { encoding: 'utf8' }).match(/:\([^\r\n]*/g) ?? [];
+    const plain = path.join(dir, 'plain.txt');
+    fs.writeFileSync(plain, 'x');
+    expect(entries(plain).length).toBeGreaterThan(1);
+    // Twice: the second gateway replaces the first one's file.
+    for (const pid of [1, 2]) {
+      const { file, ownerOnly } = writeGatewayState({ url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid, startedAt: 'now' }, env);
+      expect(ownerOnly).toBe(true);
+      expect(entries(file)).toEqual([':(F)']);
+      expect(readGatewayState(env)?.pid).toBe(pid);
+    }
   });
 
   it('reads a malformed file as no state', () => {

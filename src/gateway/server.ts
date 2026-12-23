@@ -1018,11 +1018,14 @@ function announceGateway(gateway: RunningGateway, env: NodeJS.ProcessEnv): () =>
   const tokenFile = gateway.config.tokenFile;
   if (!tokenFile) return () => {};
   try {
-    const file = writeGatewayState(
+    const { file, ownerOnly } = writeGatewayState(
       { url: gateway.url, tokenFile, pid: process.pid, startedAt: new Date().toISOString(), version: VERSION },
       env
     );
     logger.info('Gateway state written for d365-fno-mcp connect', { file });
+    if (!ownerOnly) {
+      logger.warn('The gateway state file could not be limited to your user: check who can change files in that folder', { file });
+    }
   } catch (error) {
     logger.warn('Could not write the gateway state file; connect then needs D365_GATEWAY_URL', {
       error: error instanceof Error ? error.message : String(error),
