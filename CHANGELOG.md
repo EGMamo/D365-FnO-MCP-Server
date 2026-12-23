@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Claude Code skill `hill-climb` (`.claude/skills`, for work on this repository; not shipped): raises the `eval:answers`
+  score one measured change at a time. `npm run eval:climb` records each round, holds out half of the cases from 20 on,
+  refuses runs that are incomplete or not comparable, and calls a change better only when chance is an unlikely
+  explanation. `eval:answers` gains `--resume` and `--expect`.
+- `eval:answers` checks names again: it still loaded the MCP SDK v1 package that the move to v2 removed, so every answer
+  with X++ failed as unchecked. A run no longer starts when the server cannot check names.
 - `find_in_client`: where something is in the client's menus. Give an AOT name (form, report, class, menu item, menu) or
   the text on screen; it returns every path from the main menu (`Accounts payable > Vendors > All vendors`), the AOT
   names behind it, the menu extension that adds it, and the configuration keys, features and countries it depends on.

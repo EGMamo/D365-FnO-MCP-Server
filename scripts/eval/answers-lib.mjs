@@ -13,6 +13,7 @@ export function parseCopilotJsonl(text) {
   const toolCalls = [];
   let answer = '';
   let exitCode = null;
+  let model = null;
   const errors = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim().startsWith('{')) continue;
@@ -23,6 +24,7 @@ export function parseCopilotJsonl(text) {
       continue;
     }
     const data = event.data && typeof event.data === 'object' ? event.data : {};
+    if (!data.parentToolCallId && !event.agentId && typeof data.model === 'string') model = data.model;
     if (event.type === 'tool.execution_start') {
       toolCalls.push(toolCall(data.toolName, data.arguments, data.mcpServerName, data.mcpToolName));
     } else if (event.type === 'assistant.message' && !data.parentToolCallId && !event.agentId) {
@@ -33,7 +35,7 @@ export function parseCopilotJsonl(text) {
       exitCode = typeof event.exitCode === 'number' ? event.exitCode : 0;
     }
   }
-  return { toolCalls, answer, exitCode, errors };
+  return { toolCalls, answer, exitCode, errors, model, usage: null, costUsd: null, seconds: null };
 }
 
 /** `claude -p --output-format stream-json --verbose`: assistant `tool_use` blocks, then a `result` line. */
@@ -41,6 +43,10 @@ export function parseClaudeStreamJson(text) {
   const toolCalls = [];
   let answer = '';
   let exitCode = null;
+  let model = null;
+  let usage = null;
+  let costUsd = null;
+  let seconds = null;
   const errors = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim().startsWith('{')) continue;
@@ -51,6 +57,7 @@ export function parseClaudeStreamJson(text) {
       continue;
     }
     if (event.type === 'assistant' && !event.parent_tool_use_id) {
+      if (typeof event.message?.model === 'string') model = event.message.model;
       for (const block of event.message?.content ?? []) {
         if (block.type !== 'tool_use') continue;
         const m = /^mcp__(.+?)__(.+)$/.exec(block.name ?? '');
@@ -60,9 +67,12 @@ export function parseClaudeStreamJson(text) {
       answer = typeof event.result === 'string' ? event.result : answer;
       exitCode = event.is_error ? 1 : 0;
       if (event.is_error) errors.push(String(event.result ?? event.subtype ?? 'error'));
+      usage = event.usage ?? null;
+      costUsd = typeof event.total_cost_usd === 'number' ? event.total_cost_usd : null;
+      seconds = typeof event.duration_ms === 'number' ? event.duration_ms / 1000 : null;
     }
   }
-  return { toolCalls, answer, exitCode, errors };
+  return { toolCalls, answer, exitCode, errors, model, usage, costUsd, seconds };
 }
 
 /**
@@ -137,6 +147,12 @@ export function scoreRun(testCase, run, verified) {
     namesChecked: verified?.checked ?? 0,
     namesMissing: missingNames,
     errors: run.errors,
+    // A client that read the cases knows what the scorer looks for; its answer measures nothing.
+    sawCases: run.toolCalls.some((c) => /evals[\\/]+answers|answers-lib/.test(JSON.stringify(c.args ?? {}))),
+    model: run.model ?? null,
+    usage: run.usage ?? null,
+    costUsd: run.costUsd ?? null,
+    seconds: run.seconds ?? null,
   };
 }
 

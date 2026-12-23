@@ -30,9 +30,32 @@ npm run eval:answers -- --url http://127.0.0.1:3101/mcp --token-file .d365/gatew
 Options: `--case <id,...>`, `--guidance none,repo`, `--repeat <n>` (answers vary between runs), `--model <id>`,
 `--out <dir>`, `--api-key-file <file>` for a hosted server's `X-API-Key`, `--client-bin <path>`.
 
+`--expect <text>` stops before the first client run unless the text is in what the client will see (server instructions,
+tools, `get_task_guidance` or the guidance files), which catches a change that was not built or a server that was not
+restarted. A run does not start when the server cannot be reached or does not check names.
+
 The report goes to `evals/answers/out/<time>/report.md` (and `report.json`), with each run's raw client output and
 answer under `raw/`. `--rescore <dir>` scores saved output again without running the client, after a change to the
-scorer or the cases. The command exits with 2 when a run with the guidance failed.
+scorer or the cases. `--resume <dir>` runs again only what is missing or did not finish. The command exits with 2 when a run with the guidance failed.
 
 The client and its model change between runs and versions, so compare runs made the same day with the same client,
 and use `--repeat 3` before reading much into one difference.
+
+## Compare changes (`npm run eval:climb`)
+
+Records a run as one round of a hill climb and compares it with the best round so far:
+
+```bash
+npm run eval:climb -- --flow evals/answers/climb/<name> --run evals/answers/out/<run> --change "<one line>"
+```
+
+The first run is the baseline (it needs `--model`). It fixes the guidance setting (`--guidance`, default `repo`), the
+score that decides (`--target pass` or `grounded`, the mean of the checks) and, from 20 cases, a random half that is held
+out for the decision, balanced by each case's first `tags` entry. Later runs must use the same client, version, model,
+cases, scorer and `--repeat`; a run that is incomplete or differs is refused.
+
+A round is `better` or `worse` when a paired sign-flip test over the cases gives p of 0.10 or less, which takes at least
+5 cases that moved the same way. Anything else is `no clear difference`. The folder holds `status.md`, the results and
+transcripts of each round, and `train.json`: the failures that may be read to choose the next change.
+
+The whole loop is in the Claude Code skill [`hill-climb`](../../.claude/skills/hill-climb/SKILL.md).
