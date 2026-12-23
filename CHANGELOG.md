@@ -234,6 +234,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows: the gateway's token file and the `.env` file that `setup` writes are limited to your account with `icacls`.
   Before, they kept the folder's access rules while the messages called them owner-only. When the limit cannot be
   set, the gateway's start line and `setup` say so.
+- Windows: the gateway's state file (`gateway.json`) is limited to your account in the same way. It never holds the
+  token, but `connect` sends the token to the address in it, so nobody else may change it. The gateway logs a warning
+  when the limit cannot be set.
 - Static delegates, static methods returning an array or a sized string (`System.String[]`, `str 30`), methods whose
   modifiers are capitalized (`Static`) and methods with a one-line body were indexed as public instance methods without
   parameters, so `verify_xpp_names` rejected valid `Class::method` calls. The next index run reads all method signatures
