@@ -36,14 +36,15 @@ export function fingerprint(meta, cases) {
   };
 }
 
-/** The scores of one scored run. `grounded` is the mean of the four checks: it moves before `pass` does. */
+/** The scores of one scored run. `grounded` is the mean of the five checks: it moves before `pass` does. */
 export function gradeRow(row, testCase) {
   const groups = testCase.mention?.length ?? 0;
   const mentions = groups ? 1 - row.mentionsMissing.length / groups : 1;
   const calls = Number(row.checks.enoughCalls);
   const tool = Number(row.checks.rightTool);
   const names = Number(row.checks.noInventedNames);
-  return { pass: Number(row.pass), grounded: (calls + tool + mentions + names) / 4, mentions, calls, tool, names };
+  const wrappers = Number(row.checks.validWrappers);
+  return { pass: Number(row.pass), grounded: (calls + tool + mentions + names + wrappers) / 5, mentions, calls, tool, names, wrappers };
 }
 
 /**
@@ -77,7 +78,7 @@ export function toRound(report, cases, guidance) {
         ...(row.costUsd !== null && row.costUsd !== undefined ? { cost_usd: row.costUsd } : {}),
         ...(row.seconds !== null && row.seconds !== undefined ? { latency_s: row.seconds } : {}),
         tool_calls: row.d365Calls.length,
-        meta: { mentionsMissing: row.mentionsMissing, namesMissing: row.namesMissing, d365Calls: row.d365Calls, skills: row.skills },
+        meta: { mentionsMissing: row.mentionsMissing, namesMissing: row.namesMissing, badWrappers: row.badWrappers, d365Calls: row.d365Calls, skills: row.skills },
       });
     }
   }
