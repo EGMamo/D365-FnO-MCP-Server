@@ -474,18 +474,16 @@ export function parseAxClass(xml: string, _name?: string, _pkg?: string) {
   }
 
   const declarationSource = collectSource(sourceCode['Declaration']) || classSource;
-  const declMatch = /((?:\b(?:public|internal|static|abstract|final)\s+)*)\b(?:class|interface)\s+[\w.]+((?:\s+(?:extends|implements)\s+[\w.,\s]+?)?)\s*(?:\{|$)/im.exec(
-    maskXpp(declarationSource).code
-  );
+  const declMatch =
+    /((?:\b(?:public|internal|static|abstract|final)\s+)*)\b(?:class|interface)\s+[\w.]+((?:\s+(?:extends|implements)\s+[\w.]+(?:\s*,\s*[\w.]+)*)*)/i.exec(maskXpp(declarationSource).code);
   // Microsoft's files have no IsAbstract or IsFinal element for a class; only the declaration says it.
   const modifiers = (declMatch?.[1] ?? '').toLowerCase().split(/\s+/);
-  const declExtends = declMatch ? /\bextends\s+([\w.]+)/i.exec(declMatch[2])?.[1] ?? '' : '';
-  const declImplements = declMatch
-    ? (/\bimplements\s+([\w.,\s]+)/i.exec(declMatch[2])?.[1] ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
-    : [];
+  const declExtends = /\bextends\s+([\w.]+)/i.exec(declMatch?.[2] ?? '')?.[1] ?? '';
+  // The list may run over several lines.
+  const declImplements = (/\bimplements\s+([\w.]+(?:\s*,\s*[\w.]+)*)/i.exec(declMatch?.[2] ?? '')?.[1] ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 
   const implementsRaw = root['Implements'];
   const implementsList = (

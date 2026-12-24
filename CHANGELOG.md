@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   must not use (`avoid`).
 - Method signatures are read right after an attribute whose text holds a web address, such as the one that marks
   `CustTrans.settleTransact` obsolete; they came out as `void` without parameters. Classes are recorded as abstract or
-  final when their declaration says so. The next index run re-reads classes, tables, maps and views, without a rebuild.
+  final when their declaration says so, and with every interface of a list that runs over several lines. The next index run
+  re-reads classes, tables, maps and views, without a rebuild.
 - `get_enum_values` reports extensible enums as extensible. Microsoft's files write the flag as `true`, which was read as
   no, so every standard enum came out as not extensible. The next index run re-reads the enums, without a rebuild.
 - `verify_xpp_names` no longer lists system types such as `FieldId`, `TableId`, `RecId` and `ModifyFieldEventArgs` as
