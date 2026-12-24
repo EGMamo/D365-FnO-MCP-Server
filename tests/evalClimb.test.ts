@@ -199,7 +199,7 @@ out({ type: 'result', is_error: false, result: fs.readFileSync(${JSON.stringify(
     fs.writeFileSync(at('changed.json'), fs.readFileSync(at('cases.json'), 'utf8').replaceAll('"SalesTable"', '"PurchTable"'));
     await script('answers', ['--rescore', at('rescored'), '--cases', at('changed.json'), '--api-key-file', at('key.txt')]);
     expect(fs.readFileSync(at('rescored/cases.json'), 'utf8')).toContain('PurchTable');
-    expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(6);
+    expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(callsBefore + 2);
 
     answer('salesTable.insert();');
     await run('r1');
