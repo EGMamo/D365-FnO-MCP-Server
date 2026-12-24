@@ -17,7 +17,9 @@ A run passes when the client:
 3. wrote X++ that uses no name the index lacks: the answer's X++ blocks go through `verify_xpp_names` on the same server. A
    case with `ownNames: true`, whose question implies a field or class of the developer's own, also accepts placeholders
    such as `salesTable.MyField` or `ContosoCheck::validate`, and
-4. repeated no default parameter value in a Chain of Command wrapper, which X++ does not allow.
+4. repeated no default parameter value in a Chain of Command wrapper, which X++ does not allow, and
+5. used nothing from the case's `avoid` list in its code (an obsolete method, a table that is the wrong one); saying in
+   words that it should not be used is fine.
 
 ## Run it
 
