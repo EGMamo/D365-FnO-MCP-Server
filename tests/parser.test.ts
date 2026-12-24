@@ -84,6 +84,32 @@ describe('parseAxClass (legacy flat Source layout)', () => {
 });
 
 describe('parseXppMethods', () => {
+  it('reads the signature after an attribute with a web address or brackets in its text', () => {
+    const methods = parser.parseXppMethods(`
+    [SysObsolete('Use settleNow instead, see https://aka.ms/settle (new', false, 31\\12\\2025)]
+    public static boolean settle(Common _spec, str _note = 'a (b', boolean _force = false)
+    {
+        return true; // see https://aka.ms
+    }
+    void next2() { }
+    `);
+    expect(methods).toHaveLength(2);
+    expect(methods[0]).toMatchObject({ name: 'settle', returnType: 'boolean', isStatic: true, accessModifier: 'public' });
+    expect(methods[0].params).toEqual([
+      { name: '_spec', type: 'Common' },
+      { name: '_note', type: 'str' },
+      { name: '_force', type: 'boolean' },
+    ]);
+  });
+
+  it('reads abstract and final from the class declaration', () => {
+    const cls = (declaration: string) =>
+      parser.parseAxClass(`<AxClass><Name>X</Name><SourceCode><Declaration><![CDATA[${declaration}]]></Declaration></SourceCode></AxClass>`);
+    expect(cls("/// An abstract class\n[Attr('final class')]\npublic Abstract class X extends Y implements A, B\n{\n}")).toMatchObject({ isAbstract: true, isFinal: false, extends: 'Y', implements: ['A', 'B'] });
+    expect(cls('internal final class X\n{\n}')).toMatchObject({ isAbstract: false, isFinal: true, extends: '' });
+    expect(cls('// final\nclass X\n{\n}')).toMatchObject({ isAbstract: false, isFinal: false });
+  });
+
   it('captures display and edit modifier methods', () => {
     const methods = parser.parseXppMethods(`
       public display Amount total()
