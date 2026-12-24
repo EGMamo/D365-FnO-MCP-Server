@@ -141,6 +141,11 @@ describe('verifyXppNames', () => {
     expect(result.notChecked.map((n) => n.text)).toEqual(expect.arrayContaining(['NoYes::No', 'NoYes::Yes', 'SortOrder::Ascending']));
   });
 
+  it('leaves system types such as FieldId unchecked instead of missing', () => {
+    const result = verifyXppNames(db, 'public void modifiedField(FieldId _fieldId)\n{\n    TableId tableId;\n    RecId recId;\n    ModifyFieldEventArgs args;\n}');
+    expect(result.missing).toEqual([]);
+  });
+
   it('checks names passed as parts', () => {
     const result = verifyNameRefs(db, [
       { kind: 'method', owner: 'GoldCustTable', member: 'validateWrite' },

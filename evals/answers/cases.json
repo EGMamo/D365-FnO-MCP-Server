@@ -1,8 +1,9 @@
 {
-  "about": "Plain-language questions a D365 F&O developer asks an AI client, and what a grounded answer contains. Used by npm run eval:answers. A mention group passes when the answer contains any of its strings (case-insensitive). Names are for the standard application (10.0.4x); keep them to what the standard index confirms.",
+  "about": "Plain-language questions a D365 F&O developer asks an AI client, and what a grounded answer contains. Used by npm run eval:answers. A mention group passes when the answer contains any of its strings (case-insensitive). The first tag groups the cases by kind of work and balances the split of eval:climb. Names are for the standard application (10.0.4x); keep them to what the standard index confirms.",
   "cases": [
     {
       "id": "sales-order-create",
+      "tags": ["process"],
       "prompt": "I'm a D365 Finance and Operations developer. How can I create a sales order using code? It should take a customer, a delivery date and an address to deliver to.",
       "minD365Calls": 3,
       "mention": [
@@ -15,6 +16,7 @@
     },
     {
       "id": "sales-order-confirm-packing-slip",
+      "tags": ["process"],
       "prompt": "In D365 F&O X++, how do I confirm an existing sales order and then post its packing slip from code?",
       "minD365Calls": 3,
       "mention": [
@@ -25,10 +27,261 @@
     },
     {
       "id": "field-writers",
+      "tags": ["lookup"],
       "prompt": "Which standard X++ code writes the field ShippingDateRequested on the SalesTable table in D365 F&O?",
       "minD365Calls": 1,
       "anyTool": ["find_field_access", "search_code"],
-      "mention": [["ShippingDateRequested"], ["SalesTable"]]
+      "mention": [
+        ["ShippingDateRequested"],
+        ["SalesTable"]
+      ]
+    },
+    {
+      "id": "purchase-order-create",
+      "tags": ["process"],
+      "prompt": "In D365 F&O X++, how do I create a purchase order with one line from code? I have the vendor account, an item number, a quantity and a warehouse.",
+      "minD365Calls": 3,
+      "mention": [
+        ["PurchTable", "PurchPurchaseOrderHeaderV2Entity"],
+        ["initFromVendTable", "AxPurchTable", "AccountsPayableDataCreationHelper", "PurchAutoCreate", "PurchPurchaseOrderHeaderV2Entity"],
+        ["NumberSeq", "numRefPurchId", "AxPurchTable", "PurchAutoCreate", "PurchPurchaseOrderHeaderV2Entity"],
+        ["createLine", "initFromPurchTable", "AxPurchLine", "AccountsPayableDataCreationHelper", "PurchAutoCreate", "PurchPurchaseOrderLineV2Entity"]
+      ]
+    },
+    {
+      "id": "general-journal-post",
+      "tags": ["process"],
+      "prompt": "I need X++ that creates a general journal with one line, debiting one main account and crediting another, and then posts it. How do I do that in D365 Finance?",
+      "minD365Calls": 3,
+      "mention": [
+        ["LedgerJournalTrans", "LedgerJournalEntity"],
+        ["LedgerDimension", "LedgerJournalEntity"],
+        ["NumberSeq", "JournalVoucherNum", "JournalTableData", "LedgerJournalEntity"],
+        ["LedgerJournalCheckPost", "LedgerJournalPost", "LedgerJournalMultiPost"]
+      ]
+    },
+    {
+      "id": "product-receipt-post",
+      "tags": ["process"],
+      "prompt": "Goods for a confirmed purchase order have arrived. How do I post the receipt from X++ in D365 Supply Chain, with the vendor's delivery note number, for only the quantity entered as 'receive now' on the lines?",
+      "minD365Calls": 2,
+      "mention": [
+        ["PurchFormLetter"],
+        ["DocumentStatus::PackingSlip", "PurchFormLetter_PackingSlip"],
+        ["PurchUpdate::ReceiveNow"]
+      ]
+    },
+    {
+      "id": "free-text-invoice-create-post",
+      "tags": ["process"],
+      "prompt": "How can I create a free text invoice for a customer in X++, with one line on a revenue account, and post it straight away? D365 Finance.",
+      "minD365Calls": 3,
+      "mention": [
+        ["CustInvoiceTable", "FreeTextInvoiceHeaderEntity", "FreeTextInvoiceEntity"],
+        ["CustInvoiceLine", "FreeTextInvoiceLineEntity", "FreeTextInvoiceEntity"],
+        ["CustPostInvoice", "AccountsReceivableDataCreationHelper"]
+      ]
+    },
+    {
+      "id": "on-hand-quantity",
+      "tags": ["process"],
+      "prompt": "From X++ in D365 Supply Chain, how do I get how much of an item I can still use in one warehouse right now, that is what is in stock minus what is reserved?",
+      "minD365Calls": 2,
+      "mention": [
+        ["InventOnhand", "InventSum", "InventWarehouseOnHandEntity", "InventWarehouseOnHandV2Entity"],
+        ["InventLocationId", "InventoryWarehouseId"],
+        ["availPhysical", "AvailableOnHandQuantity"]
+      ]
+    },
+    {
+      "id": "transfer-order-create",
+      "tags": ["process"],
+      "prompt": "How do I create a transfer order in X++ that moves 10 pieces of an item from one warehouse to another? D365 F&O.",
+      "minD365Calls": 3,
+      "mention": [
+        ["InventTransferTable", "InventTransferOrderHeaderEntity"],
+        ["InventTransferLine", "InventTransferOrderLineEntity", "InventTransferOrderLineV2Entity"],
+        ["InventLocationIdFrom", "ShippingWarehouseId"],
+        ["QtyTransfer", "TransferQuantity"]
+      ]
+    },
+    {
+      "id": "customer-create-with-address",
+      "tags": ["process"],
+      "prompt": "I want to create a new customer from code in D365 Finance (X++), with the company name, the customer group and a delivery address. What is the right way so that the name and address end up in the global address book?",
+      "minD365Calls": 3,
+      "mention": [
+        ["CustTable", "CustCustomerV3Entity"],
+        ["DirPartyTable", "DirPartyType", "DirParty::", "CustomerEntity", "DirOrganization", "CustCustomerV3Entity"],
+        ["DirPartyPostalAddressView", "LogisticsPostalAddress", "DirPartyLocationEntity", "CustCustomerV3Entity"]
+      ]
+    },
+    {
+      "id": "customer-payment-settle",
+      "tags": ["process"],
+      "prompt": "A customer payment and a sales invoice are both posted and still open. How do I settle the payment against the invoice with X++ in D365 Finance?",
+      "minD365Calls": 3,
+      "mention": [
+        ["SpecTransManager", "markForSettlement", "CustVendOpenTransManager"],
+        ["CustTransOpen", "markForSettlement"],
+        ["settleTransact", "CustVendSettle", "settleMarkedTrans"]
+      ]
+    },
+    {
+      "id": "extend-block-sales-confirmation",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "We must stop users from confirming a sales order when our own check on the order fails, whether they do it from the form or in batch. Where do I hook this in without overlayering, and what does the X++ look like? D365 Supply Chain.",
+      "minD365Calls": 2,
+      "mention": [
+        ["ExtensionOf", "PostHandlerFor", "PreHandlerFor"],
+        ["mayConfirmationBeUpdated", "canConfirmationBeUpdated", "SalesFormletterParmDataConfirm", "SalesConfirmJournalCreate", "SalesConfirmJournalPost", "SalesFormLetter_Confirm"]
+      ]
+    },
+    {
+      "id": "extend-default-new-customer",
+      "tags": ["extend"],
+      "prompt": "Every new customer should start with delivery terms 'FOB', no matter which screen it is created from. How do I add that default with an extension in X++? D365 F&O.",
+      "minD365Calls": 2,
+      "mention": [
+        ["ExtensionOf", "DataEventHandler", "PostHandlerFor"],
+        ["initValue", "InitializedRecord", "InitializingRecord", "DataEventType::Inserting", "onInserting", "next insert"],
+        ["DlvTerm"]
+      ]
+    },
+    {
+      "id": "extend-vendor-payment-terms-changed",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "When a user changes the terms of payment on a vendor, I want to run my own code right away, before the record is saved. How do I catch that in X++ with an extension? D365 Finance.",
+      "minD365Calls": 2,
+      "mention": [
+        ["PaymTermId"],
+        ["modifiedField", "FormDataFieldEventHandler", "FormControlEventHandler", "formDataFieldStr", "formControlStr"],
+        ["ExtensionOf", "DataEventHandler", "FormDataFieldEventHandler", "FormControlEventHandler", "PostHandlerFor"]
+      ]
+    },
+    {
+      "id": "extend-order-field-to-invoice",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "I added a custom field to the sales order header and the same field to the posted customer invoice header. What X++ copies the value over when the order is invoiced? D365 F&O, extensions only.",
+      "minD365Calls": 2,
+      "mention": [
+        ["CustInvoiceJour"],
+        ["initFromSalesTable", "initInvoiceHeaderFromSourceTable", "initJournalHeader", "createJournalHeader", "DataEventType::Inserting", "onInserting", "next insert"],
+        ["ExtensionOf", "DataEventHandler", "PostHandlerFor"]
+      ]
+    },
+    {
+      "id": "credit-limit-writers",
+      "tags": ["lookup"],
+      "prompt": "Credit limits on our customers change and nobody knows why. Which standard X++ code writes the field CreditMax on CustTable in D365 F&O?",
+      "minD365Calls": 1,
+      "anyTool": ["find_field_access", "search_code"],
+      "mention": [
+        ["CredManCreditLimitAdjCheckPost", "CustTableChangeProposalApply"],
+        ["RetailTransactionServiceCustomer", "RetailBusinessPartnerAddUserProcessor", "RetailBusinessPartnerEditUserProcessor", "CustHierarchyUpdateHelper", "smmBusRelTable", "smmCreateEntity"]
+      ]
+    },
+    {
+      "id": "sales-status-values",
+      "tags": ["lookup"],
+      "prompt": "What are all the possible values of the status field on a sales order header in D365 F&O, by their names in code?",
+      "minD365Calls": 1,
+      "anyTool": ["get_enum_values", "get_element_xml", "search_code"],
+      "mention": [
+        ["Backorder"],
+        ["Delivered"],
+        ["Invoiced"],
+        ["Canceled"]
+      ]
+    },
+    {
+      "id": "vendor-invoice-tables",
+      "tags": ["lookup"],
+      "prompt": "In which tables does D365 Finance keep a vendor invoice, header and lines, before it is posted and after it is posted?",
+      "minD365Calls": 1,
+      "mention": [
+        ["VendInvoiceInfoTable"],
+        ["VendInvoiceInfoLine"],
+        ["VendInvoiceJour"],
+        ["VendInvoiceTrans"]
+      ]
+    },
+    {
+      "id": "customer-open-balance",
+      "tags": ["lookup"],
+      "prompt": "Which standard method gives me what a customer still owes us, in our company's accounting currency? Show a short X++ example for D365 Finance.",
+      "minD365Calls": 1,
+      "mention": [
+        ["openBalanceMST", "balanceMST", "balancePerDate"],
+        ["CustTable"]
+      ]
+    },
+    {
+      "id": "entity-customers",
+      "tags": ["entity"],
+      "prompt": "We want to load customers into D365 Finance through OData. Which standard data entity should we use, and what is its name in the service URL?",
+      "minD365Calls": 1,
+      "mention": [
+        ["CustCustomerV3Entity"],
+        ["CustomersV3"]
+      ]
+    },
+    {
+      "id": "entity-sales-order-headers",
+      "tags": ["entity"],
+      "prompt": "An external web shop must create sales orders in D365 Supply Chain over OData. Which data entity is for the order header, and which collection do I post to?",
+      "minD365Calls": 1,
+      "mention": [
+        ["SalesOrderHeaderV4Entity", "SalesOrderHeaderV3Entity"],
+        ["SalesOrderHeadersV4", "SalesOrderHeadersV3"]
+      ]
+    },
+    {
+      "id": "security-maintain-vendors",
+      "tags": ["security"],
+      "prompt": "A new colleague must be able to create and change vendors in D365 Finance, not just view them. Which standard duty and privilege give that, and which standard roles already have it?",
+      "minD365Calls": 1,
+      "mention": [
+        ["VendVendorMasterMaintain", "Maintain vendor master"],
+        ["VendTableMaintain", "Maintain vendors"],
+        ["VendInvoiceAccountsPayableManager", "VendPurchasingAgent", "TradePurchasingManager", "LedgerAccountingManager", "ITMManager", "Landed cost manager", "Purchasing agent", "Purchasing manager", "Accounts payable manager", "Accounting manager"]
+      ]
+    },
+    {
+      "id": "message-voucher-not-balanced",
+      "tags": ["label"],
+      "prompt": "A user gets this error when posting: \"The transactions on voucher GNJL000123 do not balance as per 1/31/2026. (accounting currency: 0.01 - reporting currency: 0.00)\". Which label is it in D365 Finance, and which X++ code raises it?",
+      "minD365Calls": 1,
+      "anyTool": ["find_message_source", "search_labels", "search_labels_fts", "search_code"],
+      "mention": [
+        ["SYS70033"],
+        ["LedgerVoucherObject", "SubledgerJournalizer"]
+      ]
+    },
+    {
+      "id": "menu-vendor-payment-journal",
+      "tags": ["navigation"],
+      "prompt": "Where in the D365 Finance menu do I find the vendor payment journal?",
+      "minD365Calls": 1,
+      "anyTool": ["find_in_client", "get_element_xml"],
+      "mention": [
+        ["Accounts payable"],
+        ["Payments"]
+      ]
+    },
+    {
+      "id": "form-vendor-tax-exempt-number",
+      "tags": ["navigation"],
+      "prompt": "Where in D365 Finance do I fill in the tax exempt number of a vendor? I need the way there from the main menu and the tab on the form.",
+      "minD365Calls": 1,
+      "anyTool": ["find_in_client", "get_element_xml"],
+      "mention": [
+        ["All vendors"],
+        ["Invoice and delivery"]
+      ]
     }
   ]
 }
