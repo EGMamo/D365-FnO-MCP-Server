@@ -476,8 +476,10 @@ export const LABEL_REFS_VERSION = 1;
  *   1  parameters whose default value calls a method (`conNull()`), and map and view methods.
  *   2  delegates, modifiers in any case, array and sized return types (`System.String[]`, `str 30`), and a body on
  *      the signature's line; these were recorded as public instance methods without parameters.
+ *   3  signatures after an attribute with `//` or brackets in a string, such as a web address (recorded as `void`,
+ *      without parameters), and whether a class is abstract or final, which only its declaration says.
  */
-export const METHODS_VERSION = 2;
+export const METHODS_VERSION = 3;
 
 /**
  * Version of the menu extraction (`ax_menu_elements`), recorded as `menus_version` in `ax_meta`. Kept apart from

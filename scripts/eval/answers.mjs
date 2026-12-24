@@ -236,7 +236,11 @@ async function main() {
       for (let n = 1; n <= repeat; n++) {
         const tag = `${testCase.id}--${guidance}--${n}`;
         const rawFile = path.join(outDir, 'raw', `${tag}.jsonl`);
-        const finished = () => fs.existsSync(rawFile) && parse(fs.readFileSync(rawFile, 'utf8')).exitCode === 0;
+        const finished = () => {
+          if (!fs.existsSync(rawFile)) return false;
+          const { exitCode, errors } = parse(fs.readFileSync(rawFile, 'utf8'));
+          return exitCode === 0 && errors.length === 0;
+        };
         if (!rescore || (resume && !finished())) {
           const dir = workspace(base, tag, guidance, meta.client);
           console.error(`running ${tag} ...`);

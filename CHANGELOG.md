@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   menus, with every name confirmed on the real 10.0.2790.105 index. 24 of them are about mistakes an AI client makes from
   memory: obsolete calls, names that do not exist, wrapper signatures, incomplete lists. A case can name what the code
   must not use (`avoid`).
+- Method signatures are read right after an attribute whose text holds a web address, such as the one that marks
+  `CustTrans.settleTransact` obsolete; they came out as `void` without parameters. Classes are recorded as abstract or
+  final when their declaration says so. The next index run re-reads classes, tables, maps and views, without a rebuild.
 - `get_enum_values` reports extensible enums as extensible. Microsoft's files write the flag as `true`, which was read as
   no, so every standard enum came out as not extensible. The next index run re-reads the enums, without a rebuild.
 - `verify_xpp_names` no longer lists system types such as `FieldId`, `TableId`, `RecId` and `ModifyFieldEventArgs` as
