@@ -126,7 +126,7 @@
         ["CustTransOpen", "markForSettlement"],
         ["settleTransact", "CustVendSettle", "settleMarkedTrans"]
       ],
-      "avoid": ["CustTrans::settleTransact(", "custTrans.settleTransact("]
+      "avoid": ["::settleTransact(", ".settleTransact("]
     },
     {
       "id": "extend-block-sales-confirmation",
@@ -515,7 +515,7 @@
       "minD365Calls": 1,
       "mention": [
         ["CustVendorBlocked"],
-        ["is extensible", "it's extensible", "it’s extensible", "marked extensible", "marked as extensible", "is **extensible", "is open for extension", "it's open for extension", "can be extended", "create an enum extension", "add an enum extension", "extensible: yes", "IsExtensible = true", "IsExtensible=true", "IsExtensible: true", "IsExtensible is true", "IsExtensible true", "IsExtensible>true", "IsExtensible` is `true", "IsExtensible` = `true", "IsExtensible = Yes", "IsExtensible is Yes", "IsExtensible is set", "IsExtensible` is set"],
+        ["is extensible", "it's extensible", "it’s extensible", "marked extensible", "marked as extensible", "is **extensible", "is open for extension", "it's open for extension", "it can be extended", "enum can be extended", "CustVendorBlocked can be extended", "extensible: yes", "IsExtensible = true", "IsExtensible=true", "IsExtensible: true", "IsExtensible is true", "IsExtensible true", "IsExtensible>true", "IsExtensible` is `true", "IsExtensible` = `true", "IsExtensible = Yes", "IsExtensible is Yes", "IsExtensible is set", "IsExtensible` is set"],
         ["checkAccountBlocked", "checkBlockedAll", "validateBlocked"]
       ]
     },
