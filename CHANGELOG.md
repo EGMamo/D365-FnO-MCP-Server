@@ -13,8 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   score one measured change at a time. `npm run eval:climb` records each round, holds out half of the cases from 20 on,
   refuses runs that are incomplete or not comparable, and calls a change better only when chance is an unlikely
   explanation. `eval:answers` gains `--resume` and `--expect`.
-- `evals/answers/cases.json` has 25 questions instead of 3: processes, extensions, lookups, entities, security, labels and
-  menus, with every name confirmed on the real 10.0.2790.105 index.
+- `evals/answers/cases.json` has 49 questions instead of 3: processes, extensions, lookups, entities, security, labels and
+  menus, with every name confirmed on the real 10.0.2790.105 index. 24 of them are about mistakes an AI client makes from
+  memory: obsolete calls, names that do not exist, wrapper signatures, incomplete lists. A case can name what the code
+  must not use (`avoid`).
+- `get_enum_values` reports extensible enums as extensible. Microsoft's files write the flag as `true`, which was read as
+  no, so every standard enum came out as not extensible. The next index run re-reads the enums, without a rebuild.
 - `verify_xpp_names` no longer lists system types such as `FieldId`, `TableId`, `RecId` and `ModifyFieldEventArgs` as
   missing.
 - `eval:answers` accepts placeholder names such as `salesTable.MyField` in cases whose question implies something of the

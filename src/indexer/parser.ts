@@ -36,8 +36,9 @@ function text(value: unknown): string {
   return String(value);
 }
 
+/** Metadata writes most flags as Yes/No, but some, such as IsExtensible of an enum, as true/false. */
 function isYes(value: unknown): boolean {
-  return text(value).toLowerCase() === 'yes';
+  return ['yes', 'true'].includes(text(value).toLowerCase());
 }
 
 function isNo(value: unknown): boolean {
