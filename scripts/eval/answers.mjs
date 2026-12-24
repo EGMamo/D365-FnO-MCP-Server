@@ -230,6 +230,7 @@ async function main() {
     if (places.length === 0) fail('the --expect text reaches the client nowhere: rebuild, restart the server and check the text; no client was run');
     console.error(`eval:answers: the --expect text is in ${places.join(', ')}`);
   }
+  const reachable = server !== null;
   const rows = [];
   for (const testCase of cases) {
     for (const guidance of guidances) {
@@ -252,7 +253,14 @@ async function main() {
           console.error(`  done in ${Math.round((Date.now() - started) / 1000)} s`);
         } else if (!fs.existsSync(rawFile)) continue;
         const run = parse(fs.readFileSync(rawFile, 'utf8'));
-        const verified = await verifyAnswer(server, run.answer);
+        let verified = await verifyAnswer(server, run.answer);
+        if (reachable && !verified && extractXpp(run.answer).length > 0) {
+          // The process is blocked while the client runs, so the server may have closed the connection meanwhile.
+          await server?.close().catch(() => {});
+          server = await connect(meta.url, headers).catch(() => null);
+          verified = await verifyAnswer(server, run.answer);
+          if (!verified) console.error(`eval:answers: the names of ${tag} were not checked, so it fails; use --rescore when the server answers again`);
+        }
         const row = { ...scoreRun(testCase, run, verified), guidance, repeat: n };
         rows.push(row);
         fs.writeFileSync(path.join(outDir, 'raw', `${tag}.answer.md`), run.answer);
