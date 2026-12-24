@@ -66,7 +66,7 @@ if (fs.existsSync(stateFile)) {
     ...splitCases(cases),
     metrics: [
       { id: 'pass', kind: 'binary', label: 'Pass' },
-      ...['grounded', 'mentions', 'calls', 'tool', 'names', 'wrappers'].map((id) => ({ id, kind: 'float', scale: 1 })),
+      ...['grounded', 'mentions', 'calls', 'tool', 'names', 'wrappers', 'avoided'].map((id) => ({ id, kind: 'float', scale: 1 })),
     ],
     fingerprint: print,
     rounds: [],

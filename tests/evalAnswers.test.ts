@@ -54,7 +54,7 @@ describe('eval:answers scoring', () => {
     const row = scoreRun(testCase, run, { checked: 3, missing: [] });
     expect(row.pass).toBe(true);
     expect(row.d365Calls).toEqual(['get_task_guidance']);
-    expect(renderMarkdown([{ ...row, guidance: 'repo' }], { client: 'copilot', url: 'u', started: 't' })).toContain('| c | repo | yes | 1 (get_task_guidance) | d365-xpp-code | - | 0 | - |');
+    expect(renderMarkdown([{ ...row, guidance: 'repo' }], { client: 'copilot', url: 'u', started: 't' })).toContain('| c | repo | yes | 1 (get_task_guidance) | d365-xpp-code | - | 0 | - | - |');
   });
   it('fails on no calls, a missing mention or an invented name', () => {
     const run: Run = { toolCalls: [], answer: 'Use SalesTable.createOrder', exitCode: 0, errors: [] };
@@ -76,6 +76,11 @@ describe('eval:answers placeholders and wrappers', () => {
     expect(namesLeft(own, false)).toEqual(own);
     const invented = ['salesTable.initFromMyOrder()', 'SalesTable.createOrder(myOrder)', 'mySalesTable.createOrder()', 'NewsletterHelper::run', 'CustomerHelper::find'];
     expect(namesLeft(invented, true)).toEqual(invented);
+  });
+  it('looks for what to avoid in the code only', () => {
+    const avoided = (answer: string) => (scoreRun({ id: 'c', mention: [], avoid: ['settleTransact('] }, { ...run, answer }, { checked: 1, missing: [] }) as { avoided: string[] }).avoided;
+    expect(avoided('Do not use settleTransact().\n```xpp\nttsbegin; // not settleTransact(x)\n```')).toEqual([]);
+    expect(avoided('```xpp\nttsbegin; CustTrans::settletransact(x);\n```')).toEqual(['settleTransact(']);
   });
   it('finds wrappers that repeat a default value, and nothing else', () => {
     const wrapper = (params: string, body = '') => `[ExtensionOf(tableStr(CustInvoiceJour))]\nfinal class X\n{\n    void init(${params})\n    {\n        ${body}next init(_a, _b);\n    }\n}`;

@@ -149,7 +149,8 @@ export function wrappersWithDefaults(blocks) {
  * Scores one run against its case. `verified` is verify_xpp_names' answer for the answer's X++ (null when there was
  * no code or no server to ask; an answer with X++ and no check fails noInventedNames). A run passes when the client completed without an error, called enough d365-fno tools (and one of `anyTool` when the
  * case names some), mentioned every group, its code used no name the index lacks (names of the developer's own are
- * allowed in a case with `ownNames`), and no Chain of Command wrapper in it repeats a default value.
+ * allowed in a case with `ownNames`), and no Chain of Command wrapper in it repeats a default value. The
+ * code must also hold none of the case's `avoid` strings.
  */
 export function scoreRun(testCase, run, verified) {
   const d365Calls = run.toolCalls.filter((c) => c.d365Tool).map((c) => c.d365Tool);
@@ -160,6 +161,9 @@ export function scoreRun(testCase, run, verified) {
   const notInIndex = verified ? verified.missing.map((m) => m.text ?? JSON.stringify(m)) : [];
   const missingNames = testCase.ownNames ? notInIndex.filter((name) => !isPlaceholder(name)) : notInIndex;
   const badWrappers = wrappersWithDefaults(blocks);
+  // Only the code counts: an answer may well say in words what not to use.
+  const code = blocks.map(codeOnly).join('\n').toLowerCase();
+  const avoided = (testCase.avoid ?? []).filter((s) => code.includes(s.toLowerCase()));
   // X++ whose names could not be checked (no server) never counts as grounded.
   const namesUnchecked = xppBlocks > 0 && !verified;
   const checks = {
@@ -171,6 +175,7 @@ export function scoreRun(testCase, run, verified) {
     mentions: mentions.every((m) => m.found !== null),
     noInventedNames: missingNames.length === 0 && !namesUnchecked,
     validWrappers: badWrappers.length === 0,
+    nothingToAvoid: avoided.length === 0,
   };
   return {
     id: testCase.id,
@@ -185,6 +190,7 @@ export function scoreRun(testCase, run, verified) {
     namesChecked: verified?.checked ?? 0,
     namesMissing: missingNames,
     badWrappers,
+    avoided,
     errors: run.errors,
     // A client that read the cases knows what the scorer looks for; its answer measures nothing.
     sawCases: run.toolCalls.some((c) => /evals[\\/]+answers|answers-lib/.test(JSON.stringify(c.args ?? {}))),
@@ -202,12 +208,12 @@ export function renderMarkdown(rows, meta) {
     '',
     `Client: ${meta.client}. Server: ${meta.url}. Run: ${meta.started}.`,
     '',
-    '| Case | Guidance | Pass | d365-fno calls | Skills | Missing mentions | Names not in index | Wrappers with default values |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| Case | Guidance | Pass | d365-fno calls | Skills | Missing mentions | Names not in index | Wrappers with default values | Used but to avoid |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const r of rows) {
     lines.push(
-      `| ${r.id} | ${r.guidance} | ${r.pass ? 'yes' : 'no'} | ${r.d365Calls.length}${r.d365Calls.length ? ` (${[...new Set(r.d365Calls)].join(', ')})` : ''} | ${r.skills.join(', ') || '-'} | ${r.mentionsMissing.join('; ') || '-'} | ${r.namesUnchecked ? 'not checked' : r.namesMissing.join(', ') || (r.xppBlocks ? '0' : 'no code')} | ${r.badWrappers.join(', ') || '-'} |`
+      `| ${r.id} | ${r.guidance} | ${r.pass ? 'yes' : 'no'} | ${r.d365Calls.length}${r.d365Calls.length ? ` (${[...new Set(r.d365Calls)].join(', ')})` : ''} | ${r.skills.join(', ') || '-'} | ${r.mentionsMissing.join('; ') || '-'} | ${r.namesUnchecked ? 'not checked' : r.namesMissing.join(', ') || (r.xppBlocks ? '0' : 'no code')} | ${r.badWrappers.join(', ') || '-'} | ${r.avoided.join(', ') || '-'} |`
     );
   }
   return `${lines.join('\n')}\n`;

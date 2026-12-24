@@ -36,7 +36,7 @@ export function fingerprint(meta, cases) {
   };
 }
 
-/** The scores of one scored run. `grounded` is the mean of the five checks: it moves before `pass` does. */
+/** The scores of one scored run. `grounded` is the mean of the six checks: it moves before `pass` does. */
 export function gradeRow(row, testCase) {
   const groups = testCase.mention?.length ?? 0;
   const mentions = groups ? 1 - row.mentionsMissing.length / groups : 1;
@@ -44,7 +44,9 @@ export function gradeRow(row, testCase) {
   const tool = Number(row.checks.rightTool);
   const names = Number(row.checks.noInventedNames);
   const wrappers = Number(row.checks.validWrappers);
-  return { pass: Number(row.pass), grounded: (calls + tool + mentions + names + wrappers) / 5, mentions, calls, tool, names, wrappers };
+  const avoided = Number(row.checks.nothingToAvoid);
+  const grounded = (calls + tool + mentions + names + wrappers + avoided) / 6;
+  return { pass: Number(row.pass), grounded, mentions, calls, tool, names, wrappers, avoided };
 }
 
 /**
@@ -78,7 +80,7 @@ export function toRound(report, cases, guidance) {
         ...(row.costUsd !== null && row.costUsd !== undefined ? { cost_usd: row.costUsd } : {}),
         ...(row.seconds !== null && row.seconds !== undefined ? { latency_s: row.seconds } : {}),
         tool_calls: row.d365Calls.length,
-        meta: { mentionsMissing: row.mentionsMissing, namesMissing: row.namesMissing, badWrappers: row.badWrappers, d365Calls: row.d365Calls, skills: row.skills },
+        meta: { mentionsMissing: row.mentionsMissing, namesMissing: row.namesMissing, badWrappers: row.badWrappers, avoided: row.avoided, d365Calls: row.d365Calls, skills: row.skills },
       });
     }
   }

@@ -30,7 +30,8 @@ work: creating and posting documents, extending standard code, finding who write
 menu paths. Give each case a `tags` list; the first tag balances the split.
 
 Put a name in `mention` only after a d365-fno tool returned it from the standard index, and list every correct
-alternative in the same group. Check each case both ways: a correct answer passes, a plausible wrong one fails. Fix the
+alternative in the same group. `avoid` lists what the code
+must not use, such as an obsolete method. Check each case both ways: a correct answer passes, a plausible wrong one fails. Fix the
 case set before the baseline and leave it alone until the climb ends.
 
 ## 3. Agree on the plan
