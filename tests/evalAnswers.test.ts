@@ -71,10 +71,10 @@ describe('eval:answers placeholders and wrappers', () => {
   const namesLeft = (names: string[], ownNames: boolean) =>
     (scoreRun({ id: 'c', mention: [], ownNames }, run, { checked: 1, missing: names.map((text) => ({ text })) }) as { namesMissing: string[] }).namesMissing;
   it("accepts names of the developer's own only where the question implies them", () => {
-    const own = ['salesTable.ContosoField', 'salesTable.MyOrderField', 'custInvoiceJour.My_Field', 'salesTable.myField', 'ContosoSalesOrderCheck::validate', 'MySalesOrderCheck::newFromSalesTable()', 'new ContosoCheck', 'classStr(ContosoCheck)', 'fieldStr(SalesTable, MyField)'];
+    const own = ['salesTable.ContosoField', 'salesTable.MyOrderField', 'custInvoiceJour.My_Field', 'salesTable.myField', 'ContosoSalesOrderCheck::validate', 'MySalesOrderCheck::newFromSalesTable()', 'new ContosoCheck', 'classStr(ContosoCheck)', 'classNum(MyVendOutPaymRecord)', 'classnum(VendOutPaymRecord_MyFormat)', 'new VendOutPaym_Contoso', 'fieldStr(SalesTable, MyField)'];
     expect(namesLeft(own, true)).toEqual([]);
     expect(namesLeft(own, false)).toEqual(own);
-    const invented = ['salesTable.initFromMyOrder()', 'SalesTable.createOrder(myOrder)', 'mySalesTable.createOrder()', 'NewsletterHelper::run', 'CustomerHelper::find', 'SalesFormLetter::newFromSalesTable', 'new SalesOrderHelper', 'fieldStr(SalesTable, OrderField)'];
+    const invented = ['salesTable.initFromMyOrder()', 'SalesTable.createOrder(myOrder)', 'mySalesTable.createOrder()', 'NewsletterHelper::run', 'CustomerHelper::find', 'SalesFormLetter::newFromSalesTable', 'new SalesOrderHelper', 'classNum(VendOutPaymRecord_Format)', 'fieldStr(SalesTable, OrderField)'];
     expect(namesLeft(invented, true)).toEqual(invented);
   });
   it('looks for what to avoid in the code only', () => {

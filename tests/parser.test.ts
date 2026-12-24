@@ -107,6 +107,9 @@ describe('parseXppMethods', () => {
       parser.parseAxClass(`<AxClass><Name>X</Name><SourceCode><Declaration><![CDATA[${declaration}]]></Declaration></SourceCode></AxClass>`);
     expect(cls("/// An abstract class\n[Attr('final class')]\npublic Abstract class X extends Y implements A, B\n{\n}")).toMatchObject({ isAbstract: true, isFinal: false, extends: 'Y', implements: ['A', 'B'] });
     expect(cls('internal final class X\n{\n}')).toMatchObject({ isAbstract: false, isFinal: true, extends: '' });
+    expect(cls('class X\n    extends Y\n    implements A,\n        B,\n        C\n{\n}')).toMatchObject({ extends: 'Y', implements: ['A', 'B', 'C'] });
+    expect(cls('interface X extends A, B\n{\n}')).toMatchObject({ extends: 'A', implements: [] });
+    expect(cls('class X\n#Macro\n{\n}')).toMatchObject({ extends: '', implements: [] });
     expect(cls('// final\nclass X\n{\n}')).toMatchObject({ isAbstract: false, isFinal: false });
   });
 
