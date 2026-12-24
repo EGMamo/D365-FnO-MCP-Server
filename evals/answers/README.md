@@ -13,10 +13,10 @@ tools denied), once per guidance setting:
 A run passes when the client:
 
 1. made at least `minD365Calls` d365-fno tool calls (and one of `anyTool`, when the case names some),
-2. mentioned every `mention` group (any string of a group, case-insensitive), and
+2. mentioned every `mention` group (any string of a group, case-insensitive),
 3. wrote X++ that uses no name the index lacks: the answer's X++ blocks go through `verify_xpp_names` on the same server. A
    case with `ownNames: true`, whose question implies a field or class of the developer's own, also accepts placeholders
-   such as `salesTable.MyField` or `ContosoCheck::validate`, and
+   such as `salesTable.MyField` or `ContosoCheck::validate`,
 4. repeated no default parameter value in a Chain of Command wrapper, which X++ does not allow, and
 5. used nothing from the case's `avoid` list in its code (an obsolete method, a table that is the wrong one); saying in
    words that it should not be used is fine.
