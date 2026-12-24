@@ -28,3 +28,5 @@ models/
 vs-extension/node-gateway/
 # eval:answers raw client output and reports
 evals/answers/out/
+# eval:climb rounds: transcripts quote the indexed source code
+evals/answers/climb/

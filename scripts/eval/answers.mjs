@@ -10,15 +10,19 @@
 //   npm run eval:answers -- --url http://127.0.0.1:3101/mcp --token-file .d365/gateway-token
 //   npm run eval:answers -- --url https://<app>.azurewebsites.net/mcp --api-key-file key.txt --client claude
 //   npm run eval:answers -- --rescore evals/answers/out/<run>     (score saved raw output again, no client)
+//   npm run eval:answers -- --resume evals/answers/out/<run>      (run again only what is missing or did not finish)
 //
 // Options: --cases <file> --case <id,...> --guidance none,repo (default both) --repeat <n> --out <dir> --model <id>
+// --expect <text>: stop before the first client run unless the text is in what the client will see (see findExpected).
 // The client runs in an empty temporary git repository, with only the d365-fno server registered and its shell and
 // web tools denied. Raw output is kept under --out so a run can be scored again after the scorer changes.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { SERVER_NAME, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, extractXpp } from './answers-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -49,8 +53,6 @@ function headersFrom(flags) {
 }
 
 async function connect(url, headers) {
-  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
-  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
   const client = new Client({ name: 'eval-answers', version: '1' });
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
   return client;
@@ -70,6 +72,42 @@ async function verifyAnswer(client, answer) {
   } catch {
     return null;
   }
+}
+
+/** What the client is steered by, as one hash: the commit plus every change to the files that reach it. */
+function steeringTree() {
+  const paths = ['src', 'agents', 'd365-fno-assistant-knowledge'];
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return r.status === 0 ? r.stdout : '';
+  };
+  const hash = createHash('sha256').update(git('rev-parse', 'HEAD')).update(git('diff', 'HEAD', '--', ...paths));
+  for (const file of git('ls-files', '-z', '--others', '--exclude-standard', '--', ...paths).split('\0').filter(Boolean)) {
+    hash.update(file).update(fs.readFileSync(path.join(root, file)));
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+/** Where `text` reaches the client: the server's instructions, a tool, the task guidance of a case, or a guidance file. */
+async function findExpected(server, cases, guidanceDir, text) {
+  const places = [];
+  if ((server.getInstructions() ?? '').includes(text)) places.push('server instructions');
+  for (const tool of (await server.listTools()).tools) {
+    if ([tool.description ?? '', JSON.stringify(tool.inputSchema)].some((s) => s.includes(text))) places.push(`tool ${tool.name}`);
+  }
+  for (const testCase of cases) {
+    const res = await server.callTool({ name: 'get_task_guidance', arguments: { task: testCase.prompt } }).catch(() => null);
+    // The result is JSON text, so the phrase is looked for as JSON spells it too.
+    const spelled = [text, JSON.stringify(text).slice(1, -1)];
+    if (res?.content?.some((c) => c.type === 'text' && spelled.some((s) => c.text.includes(s)))) places.push(`get_task_guidance for ${testCase.id}`);
+  }
+  if (guidanceDir) {
+    for (const entry of fs.readdirSync(guidanceDir, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath, entry.name);
+      if (entry.isFile() && fs.readFileSync(file, 'utf8').includes(text)) places.push(path.relative(guidanceDir, file));
+    }
+  }
+  return places;
 }
 
 /** An empty git repository, with the guidance installed when asked: the folder the client runs in. */
@@ -115,7 +153,10 @@ function runClaude(dir, prompt, url, headers, flags) {
 
 async function main() {
   const flags = parseFlags(process.argv.slice(2));
-  const rescoreDir = typeof flags.rescore === 'string' ? path.resolve(flags.rescore) : null;
+  const resume = typeof flags.resume === 'string';
+  const savedDir = resume ? flags.resume : flags.rescore;
+  if (resume && flags.cases) fail('--resume keeps the cases of the run; use --cases with --rescore');
+  const rescoreDir = typeof savedDir === 'string' ? path.resolve(savedDir) : null;
   // A rescore reads the cases the run saved, so a run made with --cases <file> is scored against the same cases.
   const savedCases = rescoreDir && !flags.cases ? path.join(rescoreDir, 'cases.json') : null;
   const casesFile = savedCases && fs.existsSync(savedCases) ? savedCases : (flags.cases ?? path.join(root, 'evals', 'answers', 'cases.json'));
@@ -128,15 +169,26 @@ async function main() {
   }
   const headers = headersFrom(flags);
   const rescore = rescoreDir;
+  const clientVersion = (client) => {
+    const r = spawnSync(flags['client-bin'] ?? client, ['--version'], { encoding: 'utf8', timeout: 60_000 });
+    if (r.error) fail(`${client} did not run: ${r.error.message}`);
+    return r.stdout.trim().split(/\r?\n/)[0] ?? '';
+  };
   let meta;
   if (rescore) {
     meta = JSON.parse(fs.readFileSync(path.join(rescore, 'meta.json'), 'utf8'));
     if (flags.url) meta.url = flags.url;
+    if (resume) {
+      // Half a run with one version of the guidance or client and half with another measures neither.
+      if (meta.tree !== steeringTree()) fail('src, agents or the knowledge base changed since this run started; start a new run');
+      if (meta.clientVersion !== clientVersion(meta.client)) fail(`${meta.client} is no longer ${meta.clientVersion}; start a new run`);
+      if (meta.model) flags.model = meta.model;
+    }
   } else {
     if (typeof flags.url !== 'string') fail('--url <server or gateway /mcp URL> is required');
     const client = flags.client ?? 'copilot';
     if (!['copilot', 'claude'].includes(client)) fail('--client is copilot or claude');
-    meta = { client, url: flags.url, started: new Date().toISOString(), model: flags.model ?? null };
+    meta = { client, url: flags.url, started: new Date().toISOString(), model: flags.model ?? null, clientVersion: clientVersion(client), tree: steeringTree() };
   }
   const outDir = rescore ?? path.resolve(flags.out ?? path.join(root, 'evals', 'answers', 'out', meta.started.replace(/[:.]/g, '-')));
   fs.mkdirSync(path.join(outDir, 'raw'), { recursive: true });
@@ -145,7 +197,14 @@ async function main() {
   try {
     server = await connect(meta.url, headers);
   } catch (err) {
+    // Every answer with X++ would fail unchecked, so a run that costs model calls does not start.
+    if (!rescore || resume) fail(`cannot reach ${meta.url} (${err.message}); no client was run`);
     console.error(`eval:answers: cannot reach ${meta.url} (${err.message}); names in code are not checked, so answers with X++ fail.`);
+  }
+
+  if (server && !(await verifyAnswer(server, '```xpp\nSalesTable salesTable;\n```'))) {
+    if (!rescore || resume) fail(`verify_xpp_names does not answer on ${meta.url}; no client was run`);
+    console.error('eval:answers: verify_xpp_names does not answer; names in code are not checked, so answers with X++ fail.');
   }
 
   // A rescore uses the settings the run was made with, so that no repetition is left out of the new report.
@@ -161,13 +220,20 @@ async function main() {
   }
   const parse = meta.client === 'claude' ? parseClaudeStreamJson : parseCopilotJsonl;
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'eval-answers-'));
+  if (typeof flags.expect === 'string' && server) {
+    const dir = guidances.includes('repo') ? workspace(base, 'expect', 'repo', meta.client) : null;
+    const places = await findExpected(server, cases, dir, flags.expect);
+    if (places.length === 0) fail('the --expect text reaches the client nowhere: rebuild, restart the server and check the text; no client was run');
+    console.error(`eval:answers: the --expect text is in ${places.join(', ')}`);
+  }
   const rows = [];
   for (const testCase of cases) {
     for (const guidance of guidances) {
       for (let n = 1; n <= repeat; n++) {
         const tag = `${testCase.id}--${guidance}--${n}`;
         const rawFile = path.join(outDir, 'raw', `${tag}.jsonl`);
-        if (!rescore) {
+        const finished = () => fs.existsSync(rawFile) && parse(fs.readFileSync(rawFile, 'utf8')).exitCode === 0;
+        if (!rescore || (resume && !finished())) {
           const dir = workspace(base, tag, guidance, meta.client);
           console.error(`running ${tag} ...`);
           const started = Date.now();
@@ -188,6 +254,9 @@ async function main() {
   await server?.close();
   if (rows.length === 0) fail(rescore ? `no saved output in ${rescore} matches the cases; the reports were left as they were` : 'no case ran');
   fs.rmSync(base, { recursive: true, force: true });
+  // The run is now scored against these cases, so they are the ones eval:climb and a later rescore must read.
+  if (rescore && flags.cases) fs.writeFileSync(path.join(outDir, 'cases.json'), `${JSON.stringify({ cases: allCases }, null, 2)}\n`);
+  meta.scorer = createHash('sha256').update(fs.readFileSync(new URL('./answers-lib.mjs', import.meta.url))).digest('hex').slice(0, 16);
   fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify({ meta, rows }, null, 2)}\n`);
   const md = renderMarkdown(rows, meta);
   fs.writeFileSync(path.join(outDir, 'report.md'), md);
