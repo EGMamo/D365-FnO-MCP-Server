@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CustTrans.settleTransact` obsolete; they came out as `void` without parameters. Classes are recorded as abstract or
   final when their declaration says so, and with every interface of a list that runs over several lines. The next index run
   re-reads classes, tables, maps and views, without a rebuild.
+- The guidance that `install-guidance` writes says that a Chain of Command wrapper leaves out the default values of the
+  method's parameters, the most common mistake in the 49-question baseline.
 - `get_enum_values` reports extensible enums as extensible. Microsoft's files write the flag as `true`, which was read as
   no, so every standard enum came out as not extensible. The next index run re-reads the enums, without a rebuild.
 - `verify_xpp_names` no longer lists system types such as `FieldId`, `TableId`, `RecId` and `ModifyFieldEventArgs` as
