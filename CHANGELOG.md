@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   menus, with every name confirmed on the real 10.0.2790.105 index.
 - `verify_xpp_names` no longer lists system types such as `FieldId`, `TableId`, `RecId` and `ModifyFieldEventArgs` as
   missing.
+- `eval:answers` accepts placeholder names such as `salesTable.MyField` in cases whose question implies something of the
+  developer's own (`ownNames`), and fails Chain of Command wrappers that repeat a parameter's default value.
 - `eval:answers` checks names again: it still loaded the MCP SDK v1 package that the move to v2 removed, so every answer
   with X++ failed as unchecked. A run no longer starts when the server cannot check names.
 - `find_in_client`: where something is in the client's menus. Give an AOT name (form, report, class, menu item, menu) or

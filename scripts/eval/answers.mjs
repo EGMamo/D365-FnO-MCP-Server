@@ -155,6 +155,7 @@ async function main() {
   const flags = parseFlags(process.argv.slice(2));
   const resume = typeof flags.resume === 'string';
   const savedDir = resume ? flags.resume : flags.rescore;
+  if (resume && flags.cases) fail('--resume keeps the cases of the run; use --cases with --rescore');
   const rescoreDir = typeof savedDir === 'string' ? path.resolve(savedDir) : null;
   // A rescore reads the cases the run saved, so a run made with --cases <file> is scored against the same cases.
   const savedCases = rescoreDir && !flags.cases ? path.join(rescoreDir, 'cases.json') : null;
@@ -253,6 +254,8 @@ async function main() {
   await server?.close();
   if (rows.length === 0) fail(rescore ? `no saved output in ${rescore} matches the cases; the reports were left as they were` : 'no case ran');
   fs.rmSync(base, { recursive: true, force: true });
+  // The run is now scored against these cases, so they are the ones eval:climb and a later rescore must read.
+  if (rescore && flags.cases) fs.writeFileSync(path.join(outDir, 'cases.json'), `${JSON.stringify({ cases: allCases }, null, 2)}\n`);
   meta.scorer = createHash('sha256').update(fs.readFileSync(new URL('./answers-lib.mjs', import.meta.url))).digest('hex').slice(0, 16);
   fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify({ meta, rows }, null, 2)}\n`);
   const md = renderMarkdown(rows, meta);

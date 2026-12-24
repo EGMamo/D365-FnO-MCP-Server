@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
-import { extractXpp, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, skillsUsed } from '../scripts/eval/answers-lib.mjs';
+import { extractXpp, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, skillsUsed, wrappersWithDefaults } from '../scripts/eval/answers-lib.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import { MIN_CASES_TO_SPLIT } from '../scripts/eval/climb-lib.mjs';
 
@@ -54,7 +54,7 @@ describe('eval:answers scoring', () => {
     const row = scoreRun(testCase, run, { checked: 3, missing: [] });
     expect(row.pass).toBe(true);
     expect(row.d365Calls).toEqual(['get_task_guidance']);
-    expect(renderMarkdown([{ ...row, guidance: 'repo' }], { client: 'copilot', url: 'u', started: 't' })).toContain('| c | repo | yes | 1 (get_task_guidance) | d365-xpp-code | - | 0 |');
+    expect(renderMarkdown([{ ...row, guidance: 'repo' }], { client: 'copilot', url: 'u', started: 't' })).toContain('| c | repo | yes | 1 (get_task_guidance) | d365-xpp-code | - | 0 | - |');
   });
   it('fails on no calls, a missing mention or an invented name', () => {
     const run: Run = { toolCalls: [], answer: 'Use SalesTable.createOrder', exitCode: 0, errors: [] };
@@ -63,6 +63,28 @@ describe('eval:answers scoring', () => {
     expect(row.checks).toMatchObject({ enoughCalls: false, rightTool: false, mentions: false, noInventedNames: false });
     expect(row.mentionsMissing).toEqual(['initFromCustTable']);
     expect(row.namesMissing).toEqual(['SalesTable.createOrder()']);
+  });
+});
+
+describe('eval:answers placeholders and wrappers', () => {
+  const run = { toolCalls: [{ name: 'x', args: {}, d365Tool: 'search_symbols' }], answer: ANSWER, exitCode: 0, errors: [] };
+  const namesLeft = (names: string[], ownNames: boolean) =>
+    (scoreRun({ id: 'c', mention: [], ownNames }, run, { checked: 1, missing: names.map((text) => ({ text })) }) as { namesMissing: string[] }).namesMissing;
+  it("accepts names of the developer's own only where the question implies them", () => {
+    const own = ['salesTable.ContosoField', 'salesTable.MyOrderField', 'custInvoiceJour.My_Field', 'salesTable.myField', 'ContosoSalesOrderCheck::validate', 'MySalesOrderCheck::newFromSalesTable()'];
+    expect(namesLeft(own, true)).toEqual([]);
+    expect(namesLeft(own, false)).toEqual(own);
+    const invented = ['salesTable.initFromMyOrder()', 'SalesTable.createOrder(myOrder)', 'mySalesTable.createOrder()', 'NewsletterHelper::run', 'CustomerHelper::find'];
+    expect(namesLeft(invented, true)).toEqual(invented);
+  });
+  it('finds wrappers that repeat a default value, and nothing else', () => {
+    const wrapper = (params: string, body = '') => `[ExtensionOf(tableStr(CustInvoiceJour))]\nfinal class X\n{\n    void init(${params})\n    {\n        ${body}next init(_a, _b);\n    }\n}`;
+    expect(wrappersWithDefaults([wrapper('SalesTable _a, Common _b = null')])).toEqual(['init']);
+    expect(wrappersWithDefaults([wrapper('SalesTable _a, date _b = DateTimeUtil::date(DateTimeUtil::utcNow())')])).toEqual(['init']);
+    expect(wrappersWithDefaults([wrapper('SalesTable _a, Common _b')])).toEqual([]);
+    expect(wrappersWithDefaults([wrapper('SalesTable _a, Common _b /* = null in the base */', 'int i = 0; if (i == 1) { i = 2; } ')])).toEqual([]);
+    expect(wrappersWithDefaults(['void other(int _a = 1)\n{\n}\nvoid init()\n{\n    next init();\n}'])).toEqual([]);
+    expect(wrappersWithDefaults(['void other(int _a = 1)\n{\n}'])).toEqual([]);
   });
 });
 

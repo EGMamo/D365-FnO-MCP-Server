@@ -15,9 +15,9 @@ import {
 
 const API_KEY = 'eval-climb-test-key-0123456789abcdefghijkl';
 const caseOf = (id: string, tags?: string[]) => ({ id, prompt: `Question ${id}`, mention: [['SalesTable'], ['CustTable']], ...(tags ? { tags } : {}) });
-const checks = { completed: true, answered: true, enoughCalls: true, rightTool: true, mentions: true, noInventedNames: true };
+const checks = { completed: true, answered: true, enoughCalls: true, rightTool: true, mentions: true, noInventedNames: true, validWrappers: true };
 const rowOf = (id: string, repeat: number, over: Record<string, unknown> = {}) => ({
-  id, guidance: 'repo', repeat, pass: true, checks, d365Calls: ['search_symbols'], skills: [], mentionsMissing: [], namesMissing: [],
+  id, guidance: 'repo', repeat, pass: true, checks, d365Calls: ['search_symbols'], skills: [], mentionsMissing: [], namesMissing: [], badWrappers: [],
   namesUnchecked: false, errors: [], sawCases: false, model: 'm', usage: null, costUsd: null, seconds: null, ...over,
 });
 
@@ -44,7 +44,7 @@ describe('eval:climb rounds', () => {
     const { results, problems } = toRound({ meta, rows }, cases, 'repo');
     expect(problems).toEqual([]);
     expect(results).toHaveLength(2);
-    expect(results[1].grade).toEqual({ pass: 0, grounded: 0.875, mentions: 0.5, calls: 1, tool: 1, names: 1 });
+    expect(results[1].grade).toEqual({ pass: 0, grounded: 0.9, mentions: 0.5, calls: 1, tool: 1, names: 1, wrappers: 1 });
     expect(score(results, ['a'], 'pass')).toBe(0.5);
   });
   it('refuses runs that measured nothing instead of scoring them zero', () => {
@@ -183,9 +183,16 @@ out({ type: 'result', is_error: false, result: fs.readFileSync(${JSON.stringify(
     expect((await record('r0', 'baseline')).stderr).toContain('rate limited');
     expect(fs.existsSync(at('flow'))).toBe(false);
     const resumed = await script('answers', ['--resume', at('r0'), '--api-key-file', at('key.txt'), '--client-bin', at('client.mjs')]);
-    expect(resumed.stdout).toContain('| c0 | none | no | 1 (search_symbols) | - | - | inventedMethod |');
+    expect(resumed.stdout).toContain('| c0 | none | no | 1 (search_symbols) | - | - | inventedMethod | - |');
     expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(6);
     expect((await record('r0', 'baseline')).code).toBe(0);
+
+    // A rescore against changed cases leaves the run with the cases it was scored against.
+    fs.cpSync(at('r0'), at('rescored'), { recursive: true });
+    fs.writeFileSync(at('changed.json'), fs.readFileSync(at('cases.json'), 'utf8').replaceAll('"SalesTable"', '"PurchTable"'));
+    await script('answers', ['--rescore', at('rescored'), '--cases', at('changed.json'), '--api-key-file', at('key.txt')]);
+    expect(fs.readFileSync(at('rescored/cases.json'), 'utf8')).toContain('PurchTable');
+    expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(6);
 
     answer('salesTable.insert();');
     await run('r1');

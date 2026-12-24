@@ -130,6 +130,7 @@
     {
       "id": "extend-block-sales-confirmation",
       "tags": ["extend"],
+      "ownNames": true,
       "prompt": "We must stop users from confirming a sales order when our own check on the order fails, whether they do it from the form or in batch. Where do I hook this in without overlayering, and what does the X++ look like? D365 Supply Chain.",
       "minD365Calls": 2,
       "mention": [
@@ -151,6 +152,7 @@
     {
       "id": "extend-vendor-payment-terms-changed",
       "tags": ["extend"],
+      "ownNames": true,
       "prompt": "When a user changes the terms of payment on a vendor, I want to run my own code right away, before the record is saved. How do I catch that in X++ with an extension? D365 Finance.",
       "minD365Calls": 2,
       "mention": [
@@ -162,6 +164,7 @@
     {
       "id": "extend-order-field-to-invoice",
       "tags": ["extend"],
+      "ownNames": true,
       "prompt": "I added a custom field to the sales order header and the same field to the posted customer invoice header. What X++ copies the value over when the order is invoiced? D365 F&O, extensions only.",
       "minD365Calls": 2,
       "mention": [
