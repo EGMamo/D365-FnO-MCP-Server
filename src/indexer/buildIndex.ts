@@ -208,6 +208,9 @@ export async function buildIndex(
   // And one that predates form layouts re-reads every form, and what gives its fields their captions, once.
   const builtLayout = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.layoutVersion) ?? 0);
   const rereadLayout = builtLayout < dbUtils.LAYOUT_VERSION;
+  // And one from before the extensible flag was read right re-reads every enum, once.
+  const builtEnums = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.enumsVersion) ?? 0);
+  const rereadEnums = builtEnums < dbUtils.ENUMS_VERSION;
   // And one without method source rows re-reads every element with code, once (src/indexer/methodSource.ts).
   const methodSourceReady =
     dbUtils.getMeta(db, dbUtils.META_KEYS.methodSourceVersion) === String(methodSource.METHOD_SOURCE_VERSION);
@@ -260,7 +263,7 @@ export async function buildIndex(
     // A re-read for a new version that failed keeps the old rows; clear the row's mtime so the next run reads it again,
     // although the version is recorded at the end of this one.
     const reread =
-      (rereadMethods && SIGNATURE_TYPES.has(file.type)) || (rereadMenus && MENU_TYPES.has(file.type)) || (rereadLayout && LAYOUT_TYPES.has(file.type));
+      (rereadMethods && SIGNATURE_TYPES.has(file.type)) || (rereadMenus && MENU_TYPES.has(file.type)) || (rereadLayout && LAYOUT_TYPES.has(file.type)) || (rereadEnums && file.type === 'Enum');
     if (reread && existing) {
       db.prepare(`UPDATE ax_objects SET file_mtime = -1 WHERE id = ?`).run(existing.id);
     }
@@ -427,6 +430,7 @@ export async function buildIndex(
             (rereadMethods && SIGNATURE_TYPES.has(file.type)) ||
             (rereadMenus && MENU_TYPES.has(file.type)) ||
             (rereadLayout && LAYOUT_TYPES.has(file.type)) ||
+            (rereadEnums && file.type === 'Enum') ||
             (rereadMethodSource && methodSource.isSourceType(file.type));
           if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime && sameSize(existing.file_size, file.size)) {
             stats.skipped++;
@@ -538,11 +542,12 @@ export async function buildIndex(
   }
 
   stats.durationMs = Date.now() - startTime;
-  // A partial scan left objects this run did not re-read: keep the signature, menu and layout re-reads pending for the next run.
+  // A partial scan left objects this run did not re-read: keep the signature, menu, layout and enum re-reads pending for the next run.
   recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs, {
     methods: !rereadMethods || scanCoversIndex,
     menus: !rereadMenus || scanCoversIndex,
     layout: !rereadLayout || scanCoversIndex,
+    enums: !rereadEnums || scanCoversIndex,
   });
   dbUtils.recordIndexCounts(db);
   logger.info('Indexing complete', { ...stats });
@@ -573,7 +578,7 @@ export function packagesDirHash(packagesDir: string): string {
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
 
-function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, done: { methods: boolean; menus: boolean; layout: boolean }): void {
+function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, done: { methods: boolean; menus: boolean; layout: boolean; enums: boolean }): void {
   const resolved = path.resolve(packagesDir);
   const hash = packagesDirHash(resolved);
   db.exec('BEGIN');
@@ -597,6 +602,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     dbUtils.setMeta(db, dbUtils.META_KEYS.labelRefsVersion, String(dbUtils.LABEL_REFS_VERSION));
     if (done.menus) dbUtils.setMeta(db, dbUtils.META_KEYS.menusVersion, String(dbUtils.MENUS_VERSION));
     if (done.layout) dbUtils.setMeta(db, dbUtils.META_KEYS.layoutVersion, String(dbUtils.LAYOUT_VERSION));
+    if (done.enums) dbUtils.setMeta(db, dbUtils.META_KEYS.enumsVersion, String(dbUtils.ENUMS_VERSION));
     if (done.methods) dbUtils.setMeta(db, dbUtils.META_KEYS.methodsVersion, String(dbUtils.METHODS_VERSION));
     db.exec('COMMIT');
   } catch (err) {

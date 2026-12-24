@@ -18,7 +18,7 @@ The result is the difference between the baseline and the winner, not the best n
   (`index-standard`, or a hosted server). The test fixtures are not enough. Do not reindex between rounds.
 - **A signed-in client.** GitHub Copilot CLI (default) or Claude Code (`--client claude`). Always pass `--model`.
 - **Enough cases.** From 20 cases the recorder holds half of them out as a test set, and the verdict needs at least 5 of
-  those to move the same way. `evals/answers/cases.json` has 25, enough to show a broad gain but not a small one: add
+  those to move the same way. `evals/answers/cases.json` has 49, enough to show a broad gain but not a small one: add
   cases (section 2) for the kind of failure you want to fix.
 - **A fair scorer.** Read the answers of a few failed runs (`raw/*.answer.md`). If a correct answer failed, fix the case
   or `scripts/eval/answers-lib.mjs` first, then `--rescore`. Scores from before and after such a fix do not compare.

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIndex } from '../src/indexer/buildIndex.js';
-import { META_KEYS, MENUS_VERSION, getMeta, openDb, openDbReadOnly, type Database } from '../src/indexer/db.js';
+import { META_KEYS, MENUS_VERSION, getMeta, getObjectByName, openDb, openDbReadOnly, type Database } from '../src/indexer/db.js';
 import { findInClient, type NavigationMatch, type NavigationResult } from '../src/indexer/navigation.js';
 import { parseAxMenuExtension } from '../src/indexer/parser.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
@@ -212,6 +212,23 @@ describe('menu entries in the index', () => {
       fs.rmSync(path.join(dir, 'App/App/AxMenu/OrphanMenu.xml'));
       await buildIndex(db, dir, false);
       expect(count()).toBe(full - 1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('re-read enums of an index from before the extensible flag was read right', async () => {
+    const dir = path.join(root, 'enums');
+    stage(dir, 'App', [['AxEnum', 'OpenEnum', '<AxEnum><Name>OpenEnum</Name><IsExtensible>true</IsExtensible></AxEnum>']]);
+    const db = openDb(':memory:');
+    try {
+      await buildIndex(db, dir, true);
+      const flag = () => getObjectByName(db, 'OpenEnum', 'Enum')?.properties.isExtensible;
+      expect(flag()).toBe('true');
+      db.exec(`UPDATE ax_properties SET value = 'false' WHERE key = 'isExtensible'; DELETE FROM ax_meta WHERE key = 'enums_version'`);
+      expect(flag()).toBe('false');
+      await buildIndex(db, dir, false);
+      expect(flag()).toBe('true');
     } finally {
       db.close();
     }
