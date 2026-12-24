@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
 import { extractXpp, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, skillsUsed } from '../scripts/eval/answers-lib.mjs';
+// @ts-expect-error plain ESM script without type declarations
+import { MIN_CASES_TO_SPLIT } from '../scripts/eval/climb-lib.mjs';
 
 interface Call { name: string; args: unknown; d365Tool: string | null }
 interface Run { toolCalls: Call[]; answer: string; exitCode: number | null; errors: string[] }
@@ -66,11 +68,15 @@ describe('eval:answers scoring', () => {
 
 describe('eval:answers cases', () => {
   it('are well formed', () => {
-    const { cases } = JSON.parse(fs.readFileSync('evals/answers/cases.json', 'utf8')) as { cases: Array<{ id: string; prompt: string; mention: string[][] }> };
-    expect(cases.length).toBeGreaterThanOrEqual(3);
+    const { cases } = JSON.parse(fs.readFileSync('evals/answers/cases.json', 'utf8')) as { cases: Array<{ id: string; tags: string[]; prompt: string; anyTool?: string[]; mention: string[][] }> };
+    // eval:climb holds a test half out from this many cases on.
+    expect(cases.length).toBeGreaterThanOrEqual(MIN_CASES_TO_SPLIT);
+    const tools = new Set((JSON.parse(fs.readFileSync('evals/tool-selection/tools.json', 'utf8')) as Array<{ name: string }>).map((t) => t.name));
     expect(new Set(cases.map((c) => c.id)).size).toBe(cases.length);
     for (const c of cases) {
       expect(c.prompt.length).toBeGreaterThan(20);
+      expect(c.tags.length).toBeGreaterThan(0);
+      expect((c.anyTool ?? []).filter((t) => !tools.has(t))).toEqual([]);
       expect(c.mention.every((g) => g.length > 0)).toBe(true);
     }
   });
