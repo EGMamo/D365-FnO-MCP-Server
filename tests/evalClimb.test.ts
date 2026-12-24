@@ -187,6 +187,13 @@ out({ type: 'result', is_error: false, result: fs.readFileSync(${JSON.stringify(
     expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(6);
     expect((await record('r0', 'baseline')).code).toBe(0);
 
+    // A run of one case asks only that case when it is resumed.
+    const callsBefore = fs.readFileSync(at('calls'), 'utf8').length;
+    fs.writeFileSync(at('break'), '');
+    await run('one', '--case', 'c1');
+    await script('answers', ['--resume', at('one'), '--api-key-file', at('key.txt'), '--client-bin', at('client.mjs')]);
+    expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(callsBefore + 2);
+
     // A rescore against changed cases leaves the run with the cases it was scored against.
     fs.cpSync(at('r0'), at('rescored'), { recursive: true });
     fs.writeFileSync(at('changed.json'), fs.readFileSync(at('cases.json'), 'utf8').replaceAll('"SalesTable"', '"PurchTable"'));

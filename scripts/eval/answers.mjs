@@ -183,6 +183,9 @@ async function main() {
       if (meta.tree !== steeringTree()) fail('src, agents or the knowledge base changed since this run started; start a new run');
       if (meta.clientVersion !== clientVersion(meta.client)) fail(`${meta.client} is no longer ${meta.clientVersion}; start a new run`);
       if (meta.model) flags.model = meta.model;
+      // A run made with --case asks only those questions, also when it is resumed.
+      if (meta.cases) cases = cases.filter((c) => meta.cases.includes(c.id));
+      if (cases.length === 0) fail(`this run was made for ${meta.cases.join(', ')} only`);
     }
   } else {
     if (typeof flags.url !== 'string') fail('--url <server or gateway /mcp URL> is required');
@@ -215,6 +218,7 @@ async function main() {
   if (!rescore) {
     meta.guidances = guidances;
     meta.repeat = repeat;
+    if (typeof flags.case === 'string') meta.cases = cases.map((c) => c.id);
     fs.writeFileSync(path.join(outDir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
     fs.writeFileSync(path.join(outDir, 'cases.json'), `${JSON.stringify({ cases: allCases }, null, 2)}\n`);
   }

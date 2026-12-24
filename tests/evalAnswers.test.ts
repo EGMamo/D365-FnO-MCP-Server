@@ -71,16 +71,17 @@ describe('eval:answers placeholders and wrappers', () => {
   const namesLeft = (names: string[], ownNames: boolean) =>
     (scoreRun({ id: 'c', mention: [], ownNames }, run, { checked: 1, missing: names.map((text) => ({ text })) }) as { namesMissing: string[] }).namesMissing;
   it("accepts names of the developer's own only where the question implies them", () => {
-    const own = ['salesTable.ContosoField', 'salesTable.MyOrderField', 'custInvoiceJour.My_Field', 'salesTable.myField', 'ContosoSalesOrderCheck::validate', 'MySalesOrderCheck::newFromSalesTable()'];
+    const own = ['salesTable.ContosoField', 'salesTable.MyOrderField', 'custInvoiceJour.My_Field', 'salesTable.myField', 'ContosoSalesOrderCheck::validate', 'MySalesOrderCheck::newFromSalesTable()', 'new ContosoCheck', 'classStr(ContosoCheck)', 'fieldStr(SalesTable, MyField)'];
     expect(namesLeft(own, true)).toEqual([]);
     expect(namesLeft(own, false)).toEqual(own);
-    const invented = ['salesTable.initFromMyOrder()', 'SalesTable.createOrder(myOrder)', 'mySalesTable.createOrder()', 'NewsletterHelper::run', 'CustomerHelper::find'];
+    const invented = ['salesTable.initFromMyOrder()', 'SalesTable.createOrder(myOrder)', 'mySalesTable.createOrder()', 'NewsletterHelper::run', 'CustomerHelper::find', 'SalesFormLetter::newFromSalesTable', 'new SalesOrderHelper', 'fieldStr(SalesTable, OrderField)'];
     expect(namesLeft(invented, true)).toEqual(invented);
   });
   it('looks for what to avoid in the code only', () => {
     const avoided = (answer: string) => (scoreRun({ id: 'c', mention: [], avoid: ['settleTransact('] }, { ...run, answer }, { checked: 1, missing: [] }) as { avoided: string[] }).avoided;
     expect(avoided('Do not use settleTransact().\n```xpp\nttsbegin; // not settleTransact(x)\n```')).toEqual([]);
     expect(avoided('```xpp\nttsbegin; CustTrans::settletransact(x);\n```')).toEqual(['settleTransact(']);
+    expect(avoided('```xpp\nttsbegin; CustTrans::settleTransact (x);\n```')).toEqual(['settleTransact(']);
   });
   it('finds wrappers that repeat a default value, and nothing else', () => {
     const wrapper = (params: string, body = '') => `[ExtensionOf(tableStr(CustInvoiceJour))]\nfinal class X\n{\n    void init(${params})\n    {\n        ${body}next init(_a, _b);\n    }\n}`;
