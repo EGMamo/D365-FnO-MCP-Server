@@ -26,7 +26,9 @@ memory.
    record is set in the table's `initValue`. If the server offers `search_code`, use it to find how standard code
    calls an API (for example `salesTable.initFromCustTable(`).
 4. Before you extend an object, run `find_extensions` on it (with `member` for one method) to reuse the Chain of
-   Command classes and event handlers that already exist. Never suggest overlayering.
+   Command classes and event handlers that already exist. Never suggest overlayering. Write a wrapper
+   with the method's parameters and types but without default values (`boolean _force`, not `boolean _force = false`),
+   although `get_method_source` shows them: X++ does not allow them in a wrapper. Pass every parameter on to `next`.
 5. Before you change a method or field, run `find_usages` or `find_references`, and `find_field_access` for a
    table field, and say who depends on it.
 6. Draft the code. Then run `verify_xpp_names` on the final code exactly as you will show it (all of it, not a

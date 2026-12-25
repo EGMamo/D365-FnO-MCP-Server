@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
+import { maskXpp } from '../xpp/scanner.js';
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -36,8 +37,9 @@ function text(value: unknown): string {
   return String(value);
 }
 
+/** Metadata writes most flags as Yes/No, but some, such as IsExtensible of an enum, as true/false. */
 function isYes(value: unknown): boolean {
-  return text(value).toLowerCase() === 'yes';
+  return ['yes', 'true'].includes(text(value).toLowerCase());
 }
 
 function isNo(value: unknown): boolean {
@@ -315,13 +317,6 @@ const KEYWORD_BLOCKLIST = new Set([
   'changecompany',
 ]);
 
-/** Remove block and line comments while preserving line structure. */
-function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .replace(/\/\/[^\n]*/g, '');
-}
-
 function splitParams(raw: string): AxParam[] {
   const inner = raw.trim();
   if (!inner) return [];
@@ -403,7 +398,8 @@ function matchMethodDeclaration(signature: string): AxMethod | null {
  * comments, attributes, and optional access modifiers / return types.
  */
 export function parseXppMethods(source: string): AxMethod[] {
-  const cleaned = stripComments(source);
+  // Text in strings is blanked too: a web address in an attribute is no comment, a bracket in it opens nothing.
+  const cleaned = maskXpp(source).code;
   const methods: AxMethod[] = [];
   const seen = new Set<string>();
 
@@ -478,16 +474,16 @@ export function parseAxClass(xml: string, _name?: string, _pkg?: string) {
   }
 
   const declarationSource = collectSource(sourceCode['Declaration']) || classSource;
-  const declMatch = /\b(?:class|interface)\s+[\w.]+((?:\s+(?:extends|implements)\s+[\w.,\s]+?)?)\s*(?:\{|$)/m.exec(
-    stripComments(declarationSource)
-  );
-  const declExtends = declMatch ? /\bextends\s+([\w.]+)/.exec(declMatch[1])?.[1] ?? '' : '';
-  const declImplements = declMatch
-    ? (/\bimplements\s+([\w.,\s]+)/.exec(declMatch[1])?.[1] ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
-    : [];
+  const declMatch =
+    /((?:\b(?:public|internal|static|abstract|final)\s+)*)\b(?:class|interface)\s+[\w.]+((?:\s+(?:extends|implements)\s+[\w.]+(?:\s*,\s*[\w.]+)*)*)/i.exec(maskXpp(declarationSource).code);
+  // Microsoft's files have no IsAbstract or IsFinal element for a class; only the declaration says it.
+  const modifiers = (declMatch?.[1] ?? '').toLowerCase().split(/\s+/);
+  const declExtends = /\bextends\s+([\w.]+)/i.exec(declMatch?.[2] ?? '')?.[1] ?? '';
+  // The list may run over several lines.
+  const declImplements = (/\bimplements\s+([\w.]+(?:\s*,\s*[\w.]+)*)/i.exec(declMatch?.[2] ?? '')?.[1] ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 
   const implementsRaw = root['Implements'];
   const implementsList = (
@@ -513,8 +509,8 @@ export function parseAxClass(xml: string, _name?: string, _pkg?: string) {
       [declarationSource, ...methodNodes.map((m) => collectSource(m['Source']))].filter(Boolean).join('\n'),
     extends: text(root['Extends']) || declExtends,
     implements: implementsList.length > 0 ? implementsList : declImplements,
-    isAbstract: isYes(root['IsAbstract']),
-    isFinal: isYes(root['IsFinal']),
+    isAbstract: isYes(root['IsAbstract']) || modifiers.includes('abstract'),
+    isFinal: isYes(root['IsFinal']) || modifiers.includes('final'),
     properties: root,
   };
 }

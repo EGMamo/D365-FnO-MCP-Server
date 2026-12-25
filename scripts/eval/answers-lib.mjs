@@ -114,6 +114,8 @@ export function extractXpp(answer) {
 
 /** How answers name what the developer would name: MyField, ContosoOrderCheck, YourClass_Extension. */
 const PLACEHOLDER = /^(My|Our|Your|Contoso|Custom|Fabrikam|ABC|Abc|XYZ|Xyz|New)(?=[A-Z_])/;
+/** The same after the name of a standard class, as extensions are named: VendOutPaymRecord_MyFormat, VendOutPaym_Contoso. */
+const PLACEHOLDER_SUFFIX = /_(My|Our|Your|Contoso|Custom|Fabrikam|ABC|Abc|XYZ|Xyz)(?=[A-Z_]|$)/;
 
 /**
  * Whether a name the index lacks stands for something of the developer's own, in a case with `ownNames`. Only the part
@@ -121,12 +123,19 @@ const PLACEHOLDER = /^(My|Our|Your|Contoso|Custom|Fabrikam|ABC|Abc|XYZ|Xyz|New)(
  * method on the variable `mySalesTable` do not.
  */
 function isPlaceholder(text) {
-  const [owner, member] = text.replace(/\(.*$/s, '').split(/::|\./);
-  return PLACEHOLDER.test(owner) || (Boolean(member) && PLACEHOLDER.test(member[0].toUpperCase() + member.slice(1)));
+  // verify_xpp_names also spells names as `new MyClass`, `classNum(MyClass)` and `fieldStr(SalesTable, MyField)`.
+  const intrinsic = /^\w+(?:Str|Num)\(([^,)]+)(?:,\s*([^,)]+))?/i.exec(text);
+  const [owner, member] = intrinsic ? [intrinsic[1], intrinsic[2]] : text.replace(/^new\s+/, '').replace(/\(.*$/s, '').split(/::|\./);
+  if (PLACEHOLDER.test(owner) || PLACEHOLDER_SUFFIX.test(owner)) return true;
+  // `new...` starts the name of many standard factory methods, so it says nothing about a member.
+  return Boolean(member) && !/^new/i.test(member) && PLACEHOLDER.test(member[0].toUpperCase() + member.slice(1));
 }
 
 /** The code without comments and strings, so that neither is read as code. */
 const codeOnly = (code) => code.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === '/' ? ' ' : "''"));
+
+/** Lower case, without the spaces around punctuation: `CustTrans :: find (` is the same code as `CustTrans::find(`. */
+const squeeze = (code) => code.toLowerCase().replace(/\s*([^\w\s])\s*/g, '$1');
 
 /**
  * Chain of Command wrappers that repeat a parameter's default value, by method name. X++ wants it left out:
@@ -162,8 +171,8 @@ export function scoreRun(testCase, run, verified) {
   const missingNames = testCase.ownNames ? notInIndex.filter((name) => !isPlaceholder(name)) : notInIndex;
   const badWrappers = wrappersWithDefaults(blocks);
   // Only the code counts: an answer may well say in words what not to use.
-  const code = blocks.map(codeOnly).join('\n').toLowerCase();
-  const avoided = (testCase.avoid ?? []).filter((s) => code.includes(s.toLowerCase()));
+  const code = squeeze(blocks.map(codeOnly).join('\n'));
+  const avoided = (testCase.avoid ?? []).filter((s) => code.includes(squeeze(s)));
   // X++ whose names could not be checked (no server) never counts as grounded.
   const namesUnchecked = xppBlocks > 0 && !verified;
   const checks = {

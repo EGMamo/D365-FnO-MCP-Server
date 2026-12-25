@@ -476,8 +476,11 @@ export const LABEL_REFS_VERSION = 1;
  *   1  parameters whose default value calls a method (`conNull()`), and map and view methods.
  *   2  delegates, modifiers in any case, array and sized return types (`System.String[]`, `str 30`), and a body on
  *      the signature's line; these were recorded as public instance methods without parameters.
+ *   3  signatures after an attribute with `//` or brackets in a string, such as a web address (recorded as `void`,
+ *      without parameters), whether a class is abstract or final, which only its declaration says, and
+ *      every interface of an `implements` list that runs over several lines (only the first was read).
  */
-export const METHODS_VERSION = 2;
+export const METHODS_VERSION = 3;
 
 /**
  * Version of the menu extraction (`ax_menu_elements`), recorded as `menus_version` in `ax_meta`. Kept apart from
@@ -494,6 +497,13 @@ export const MENUS_VERSION = 1;
  *   1  controls and parts of AxForm and AxFormExtension; field groups, enum types, view bindings and changed field labels.
  */
 export const LAYOUT_VERSION = 1;
+
+/**
+ * Version of the enum extraction, recorded as `enums_version` in `ax_meta`. Kept apart from INDEX_SCHEMA_VERSION like
+ * RELATIONS_VERSION. An index run re-reads every enum while the recorded value is lower.
+ *   1  `isExtensible` also read from `true`, as Microsoft's files write it; before, every such enum was "not extensible".
+ */
+export const ENUMS_VERSION = 1;
 
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
@@ -530,6 +540,8 @@ export const META_KEYS = {
   menusVersion: 'menus_version',
   /** LAYOUT_VERSION of the run that last filled `ax_form_layout` and `ax_caption_sources`; absent on older indexes. */
   layoutVersion: 'layout_version',
+  /** ENUMS_VERSION of the run that last read the enums; absent on older indexes. */
+  enumsVersion: 'enums_version',
   /**
    * Object and label counts for get_index_stats (IndexCounts as JSON). Written at the end of an index run and when a
    * snapshot is normalized; removed by every write to objects or labels, so a missing key means "count live".

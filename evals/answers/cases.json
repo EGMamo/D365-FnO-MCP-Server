@@ -1,5 +1,5 @@
 {
-  "about": "Plain-language questions a D365 F&O developer asks an AI client, and what a grounded answer contains. Used by npm run eval:answers. A mention group passes when the answer contains any of its strings (case-insensitive). The first tag groups the cases by kind of work and balances the split of eval:climb. Names are for the standard application (10.0.4x); keep them to what the standard index confirms.",
+  "about": "Plain-language questions a D365 F&O developer asks an AI client, and what a grounded answer contains. Used by npm run eval:answers. A mention group passes when the answer contains any of its strings (case-insensitive); `avoid` lists what its X++ must not contain. The first tag groups the cases by kind of work and balances the split of eval:climb. Names are for the standard application (10.0.4x); keep them to what the standard index confirms.",
   "cases": [
     {
       "id": "sales-order-create",
@@ -125,7 +125,8 @@
         ["SpecTransManager", "markForSettlement", "CustVendOpenTransManager"],
         ["CustTransOpen", "markForSettlement"],
         ["settleTransact", "CustVendSettle", "settleMarkedTrans"]
-      ]
+      ],
+      "avoid": ["::settleTransact(", ".settleTransact("]
     },
     {
       "id": "extend-block-sales-confirmation",
@@ -281,6 +282,283 @@
       "mention": [
         ["All vendors"],
         ["Invoice and delivery"]
+      ]
+    },
+    {
+      "id": "wrap-sales-line-insert",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "Our own code has to run right after a sales order line has been inserted, whichever screen or import created it. Give me the complete Chain of Command class around the insert method of the SalesLine table, ready to compile. D365 Supply Chain.",
+      "minD365Calls": 1,
+      "mention": [
+        ["tableStr(SalesLine)"],
+        ["_skipCreditLimitCheck"],
+        ["_interCompanyInventTransId", "InventRefTransId"]
+      ]
+    },
+    {
+      "id": "wrap-sales-order-check-update",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "I want to add my own rule to the standard check that decides whether a sales order header may still be changed, method checkUpdate on class SalesTableType. Write the Chain of Command extension for it. D365 F&O.",
+      "minD365Calls": 1,
+      "mention": [
+        ["classStr(SalesTableType)"],
+        ["_interCompanyCheck"],
+        ["_treatInvoicedOrderUpdateWarningAsError"]
+      ]
+    },
+    {
+      "id": "wrap-sales-line-item-defaults",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "When an item is put on a sales order line, SalesLineType.initFromInventTable fills the defaults from the item. I want to set one more field after that. Please write the Chain of Command class in X++ for D365 F&O.",
+      "minD365Calls": 1,
+      "mention": [
+        ["classStr(SalesLineType)"],
+        ["_matchingAgreement", "AgreementHeaderRecId"],
+        ["_executeOnlyIfProductIsFullySpecified"]
+      ]
+    },
+    {
+      "id": "wrap-exchange-rate-lookup",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "For one currency we want to replace the rate that ExchangeRateHelper::exchRate returns with our own rate and leave all other currencies alone. Can that be done with Chain of Command, and what does the extension class look like? D365 Finance X++.",
+      "minD365Calls": 1,
+      "mention": [
+        ["static ExchRate exchRate", "static public ExchRate exchRate"],
+        ["classStr(ExchangeRateHelper)"],
+        ["_exchRatesTriangulation", "ExchRatesTriangulation"],
+        ["_governmentExchRate", "GovernmentExchRate"]
+      ]
+    },
+    {
+      "id": "wrap-released-product-form-validate",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "On the Released product details form, and only there, not in imports, I want an extra check before the item record is saved. How do I wrap the validateWrite of the form's item data source with Chain of Command in X++? D365 Supply Chain.",
+      "minD365Calls": 1,
+      "mention": [
+        ["formDataSourceStr(EcoResProductDetailsExtended, InventTable)", "formDataSourceStr(EcoResProductDetailsExtended,InventTable)"],
+        ["next validateWrite"]
+      ]
+    },
+    {
+      "id": "wrap-line-amount-calculation",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "For some items the net amount of a sales order line has to be calculated differently. Write the Chain of Command extension on SalesLine.calcLineAmount for that. D365 F&O.",
+      "minD365Calls": 1,
+      "mention": [
+        ["Wrappable(false)", "Hookable(false)", "not wrappable", "non-wrappable", "isn't wrappable", "isn’t wrappable", "not hookable", "can't be extended", "can’t be extended", "can't be wrapped", "can’t be wrapped", "cannot be wrapped", "cannot wrap", "can't wrap", "can’t wrap", "cannot be extended"],
+        ["SalesLineSalesPurchLine", "SalesPurchLineInterface", "calcPrice2LineAmount"]
+      ]
+    },
+    {
+      "id": "main-account-by-number",
+      "tags": ["process"],
+      "prompt": "In X++ I have a main account number, for example 110110, and I need its MainAccount record in the current company's chart of accounts. What is the standard call? D365 Finance.",
+      "minD365Calls": 1,
+      "mention": [
+        ["findByMainAccountIdAndCOA", "LedgerChartOfAccounts"]
+      ],
+      "avoid": ["MainAccount::findByMainAccountId("]
+    },
+    {
+      "id": "customer-item-number",
+      "tags": ["process"],
+      "prompt": "A customer uses its own item numbers for our products. Given the customer account, our item number and the inventory dimension ID, how do I read the customer's item number in X++? D365 Supply Chain.",
+      "minD365Calls": 1,
+      "mention": [
+        ["CustVendExternalItem"],
+        ["ExternalItemId"]
+      ],
+      "avoid": ["CustVendExternalItem::find("]
+    },
+    {
+      "id": "batch-task-retry",
+      "tags": ["process"],
+      "ownNames": true,
+      "prompt": "Our nightly batch class extends RunBaseBatch. When the database connection drops for a moment, the task ends in error. It is safe to run again. What do I change in the X++ class so that the batch framework retries it by itself? D365 F&O.",
+      "minD365Calls": 1,
+      "mention": [
+        ["BatchRetryable"],
+        ["isRetryable"]
+      ],
+      "avoid": ["parmRetryable("]
+    },
+    {
+      "id": "ledger-balance-table",
+      "tags": ["lookup"],
+      "prompt": "For a fast trial balance in X++ we do not want to add up all general ledger entries. In which table does D365 Finance keep the ledger balances it has already summed per date and dimension combination? Show a short query for the total debit and credit of the current ledger up to a date.",
+      "minD365Calls": 1,
+      "mention": [
+        ["GeneralLedgerBalance"],
+        ["DebitAccountingCurrencyAmount"],
+        ["CreditAccountingCurrencyAmount"]
+      ],
+      "avoid": ["DimensionFocusBalance"]
+    },
+    {
+      "id": "entity-security-subroles",
+      "tags": ["entity"],
+      "prompt": "For an audit we read the security setup from D365 F&O over OData. Which data entity tells us which roles are contained in other roles, and what is its name in the service URL?",
+      "minD365Calls": 1,
+      "mention": [
+        ["SystemSecuritySubRoleEntityV2", "SecuritySubRolesV2"]
+      ]
+    },
+    {
+      "id": "transactions-of-a-lot",
+      "tags": ["process"],
+      "prompt": "Give me the X++ select that reads the InventTrans records of one sales order line, filtered on InventTransId and on TransType Sales, and shows the quantity of each. D365 Supply Chain.",
+      "minD365Calls": 1,
+      "mention": [
+        ["InventTransOrigin"],
+        ["ReferenceCategory", "findByInventTransId", "InventTransOrigin.InventTransId", "inventTransOrigin.InventTransId"]
+      ],
+      "avoid": ["inventTrans.InventTransId", "inventTrans.TransType", "inventTrans.TransRefId"]
+    },
+    {
+      "id": "fixed-assets-still-open",
+      "tags": ["process"],
+      "prompt": "Write me an X++ job for D365 Finance that lists all fixed assets with assetTable.Status equal to AssetStatus::Open, with their number and name.",
+      "minD365Calls": 1,
+      "mention": [
+        ["AssetBook"]
+      ],
+      "avoid": ["assetTable.Status"]
+    },
+    {
+      "id": "invoice-amount-still-to-pay",
+      "tags": ["process"],
+      "prompt": "Write an X++ loop over the CustTrans records of a customer that shows for each invoice what is still to be paid in accounting currency, with custTrans.openAmountMST(). D365 Finance.",
+      "minD365Calls": 1,
+      "mention": [
+        ["remainAmountMST", "SettleAmountMST", "CustTransOpen", "transOpen"]
+      ],
+      "avoid": [".openAmountMST("]
+    },
+    {
+      "id": "vendor-payment-file-class",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "I'm writing a class for a new vendor payment file format. It extends VendOutPaym. Which methods do I have to override at least, so that the payment file is written and the format shows up with a name, and what do their signatures look like? D365 Finance X++.",
+      "minD365Calls": 2,
+      "mention": [
+        ["void open("],
+        ["custVendOutPaymRecordRootClassId"],
+        ["interfaceName"]
+      ]
+    },
+    {
+      "id": "sales-order-type-classes",
+      "tags": ["lookup"],
+      "prompt": "Which classes extend SalesTableType directly in the standard application? I need the complete list, because our change has to work for every kind of order. D365 F&O.",
+      "minD365Calls": 1,
+      "mention": [
+        ["_Sales"],
+        ["_Journal"],
+        ["_Subscription"],
+        ["_ReturnItem"],
+        ["_ItemReq"],
+        ["_Prepayment"],
+        ["_Project"]
+      ]
+    },
+    {
+      "id": "item-price-unique-key",
+      "tags": ["lookup"],
+      "prompt": "Our import into the table InventItemPrice fails with a duplicate key error. Which fields together must be unique in that table? Please list all of them. D365 Supply Chain.",
+      "minD365Calls": 1,
+      "mention": [
+        ["ItemId"],
+        ["InventDimId"],
+        ["PriceType"],
+        ["ActivationDate"],
+        ["createdDateTime"],
+        ["LastPriceUniquenessAllowance"]
+      ]
+    },
+    {
+      "id": "bank-account-delete",
+      "tags": ["lookup"],
+      "prompt": "We want to delete an unused bank account (table BankAccountTable). According to the delete actions on that table, which related records are deleted with it without a question, and which existing records stop the deletion? D365 Finance.",
+      "minD365Calls": 1,
+      "mention": [
+        ["BankAccountStatement"],
+        ["BankChequeLayout"],
+        ["CustPrenote"],
+        ["VendPrenote"],
+        ["BankAccountTrans"],
+        ["BankDocumentFacilityAgreement"]
+      ]
+    },
+    {
+      "id": "journal-posted-subscriber",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "After a general ledger journal has been posted we must notify another system, also when posting failed. LedgerJournalCheckPost has a delegate for the moment after posting. Which one is it, and how do I write the subscriber with the right parameters in X++? D365 Finance.",
+      "minD365Calls": 1,
+      "mention": [
+        ["SubscribesTo"],
+        ["delegateStr(LedgerJournalCheckPost, runInternalPostPostJournalDelegate)", "delegateStr(LedgerJournalCheckPost,runInternalPostPostJournalDelegate)"],
+        ["intercompany"]
+      ]
+    },
+    {
+      "id": "customer-hold-new-value",
+      "tags": ["extend"],
+      "ownNames": true,
+      "prompt": "The field for the invoicing and delivery hold on a customer has values such as Invoice, All and Payment. We need one value of our own that stops new orders. Which standard enum is that, is it open for extension, and which standard method on the customer table ignores our value until we extend it too? D365 F&O.",
+      "minD365Calls": 1,
+      "mention": [
+        ["CustVendorBlocked"],
+        ["is extensible", "it's extensible", "it’s extensible", "marked extensible", "marked as extensible", "is **extensible", "is open for extension", "it's open for extension", "it can be extended", "enum can be extended", "CustVendorBlocked can be extended", "extensible: yes", "IsExtensible = true", "IsExtensible=true", "IsExtensible: true", "IsExtensible is true", "IsExtensible true", "IsExtensible>true", "IsExtensible` is `true", "IsExtensible` = `true", "IsExtensible = Yes", "IsExtensible is Yes", "IsExtensible is set", "IsExtensible` is set"],
+        ["checkAccountBlocked", "checkBlockedAll", "validateBlocked"]
+      ]
+    },
+    {
+      "id": "customer-set-one-dimension",
+      "tags": ["process"],
+      "prompt": "In X++, how do I set only the CostCenter financial dimension on an existing customer to 007 and keep the values of its other dimensions? D365 Finance.",
+      "minD365Calls": 2,
+      "mention": [
+        ["DefaultDimension"],
+        ["DimensionAttributeValueSetStorage::find", "serviceReplaceAttributeValue", "serviceMergeDefaultDimensions"],
+        ["findByDimensionAttributeAndValue", "addItemValues", "serviceReplaceAttributeValue", "serviceMergeDefaultDimensions"]
+      ],
+      "avoid": ["AxdDimensionUtil"]
+    },
+    {
+      "id": "security-number-sequences",
+      "tags": ["security"],
+      "prompt": "A key user has to maintain number sequences in D365 F&O without becoming system administrator. Which standard privilege opens the Number sequences page (menu item NumberSequenceTableListPage) with edit rights, through which duty, and which standard role has it?",
+      "minD365Calls": 1,
+      "mention": [
+        ["NumberSequenceTableMaintain"],
+        ["SystemSequencesMaintain"],
+        ["SysServerITManager", "Information technology manager"]
+      ]
+    },
+    {
+      "id": "menu-posting-level-item-or-group",
+      "tags": ["navigation"],
+      "prompt": "Our finance lead wants inventory posting accounts to be set per item group only, not per single item. Where in the D365 Supply Chain menu do I switch off the single-item option for inventory posting?",
+      "minD365Calls": 1,
+      "mention": [
+        ["Transaction combinations"],
+        ["Inventory management", "Cost management"]
+      ]
+    },
+    {
+      "id": "entity-field-coverage-group",
+      "tags": ["entity"],
+      "prompt": "We load released products through OData (ReleasedProductsV2). The coverage group from the Plan tab, InventTable.ReqGroupId, has to be filled as well. What is the property called in the JSON? D365 Supply Chain.",
+      "minD365Calls": 1,
+      "mention": [
+        ["ProductCoverageGroupId"]
       ]
     }
   ]

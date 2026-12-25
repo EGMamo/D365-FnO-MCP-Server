@@ -183,6 +183,9 @@ async function main() {
       if (meta.tree !== steeringTree()) fail('src, agents or the knowledge base changed since this run started; start a new run');
       if (meta.clientVersion !== clientVersion(meta.client)) fail(`${meta.client} is no longer ${meta.clientVersion}; start a new run`);
       if (meta.model) flags.model = meta.model;
+      // A run made with --case asks only those questions, also when it is resumed.
+      if (meta.cases) cases = cases.filter((c) => meta.cases.includes(c.id));
+      if (cases.length === 0) fail(`this run was made for ${meta.cases.join(', ')} only`);
     }
   } else {
     if (typeof flags.url !== 'string') fail('--url <server or gateway /mcp URL> is required');
@@ -215,6 +218,7 @@ async function main() {
   if (!rescore) {
     meta.guidances = guidances;
     meta.repeat = repeat;
+    if (typeof flags.case === 'string') meta.cases = cases.map((c) => c.id);
     fs.writeFileSync(path.join(outDir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
     fs.writeFileSync(path.join(outDir, 'cases.json'), `${JSON.stringify({ cases: allCases }, null, 2)}\n`);
   }
@@ -226,13 +230,18 @@ async function main() {
     if (places.length === 0) fail('the --expect text reaches the client nowhere: rebuild, restart the server and check the text; no client was run');
     console.error(`eval:answers: the --expect text is in ${places.join(', ')}`);
   }
+  const reachable = server !== null;
   const rows = [];
   for (const testCase of cases) {
     for (const guidance of guidances) {
       for (let n = 1; n <= repeat; n++) {
         const tag = `${testCase.id}--${guidance}--${n}`;
         const rawFile = path.join(outDir, 'raw', `${tag}.jsonl`);
-        const finished = () => fs.existsSync(rawFile) && parse(fs.readFileSync(rawFile, 'utf8')).exitCode === 0;
+        const finished = () => {
+          if (!fs.existsSync(rawFile)) return false;
+          const { exitCode, errors } = parse(fs.readFileSync(rawFile, 'utf8'));
+          return exitCode === 0 && errors.length === 0;
+        };
         if (!rescore || (resume && !finished())) {
           const dir = workspace(base, tag, guidance, meta.client);
           console.error(`running ${tag} ...`);
@@ -244,7 +253,14 @@ async function main() {
           console.error(`  done in ${Math.round((Date.now() - started) / 1000)} s`);
         } else if (!fs.existsSync(rawFile)) continue;
         const run = parse(fs.readFileSync(rawFile, 'utf8'));
-        const verified = await verifyAnswer(server, run.answer);
+        let verified = await verifyAnswer(server, run.answer);
+        if (reachable && !verified && extractXpp(run.answer).length > 0) {
+          // The process is blocked while the client runs, so the server may have closed the connection meanwhile.
+          await server?.close().catch(() => {});
+          server = await connect(meta.url, headers).catch(() => null);
+          verified = await verifyAnswer(server, run.answer);
+          if (!verified) console.error(`eval:answers: the names of ${tag} were not checked, so it fails; use --rescore when the server answers again`);
+        }
         const row = { ...scoreRun(testCase, run, verified), guidance, repeat: n };
         rows.push(row);
         fs.writeFileSync(path.join(outDir, 'raw', `${tag}.answer.md`), run.answer);

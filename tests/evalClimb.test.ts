@@ -125,9 +125,15 @@ describe.skipIf(process.platform === 'win32')('eval:answers and eval:climb toget
     const mcp = createHttpApp(
       () => {
         const server = new McpServer({ name: 'stand-in', version: '1' }, { instructions: 'Use the stand-in tools.' });
-        server.registerTool('verify_xpp_names', { description: 'Checks names.', inputSchema: z.object({ source: z.string() }) }, async ({ source }) => ({
-          content: [{ type: 'text' as const, text: JSON.stringify({ checked: 1, missing: source.includes('inventedMethod') ? [{ text: 'inventedMethod' }] : [] }) }],
-        }));
+        server.registerTool('verify_xpp_names', { description: 'Checks names.', inputSchema: z.object({ source: z.string() }) }, async ({ source }) => {
+          // While the file `lost` exists, one check of an answer fails and removes it.
+          const lost = path.join(dir, 'lost');
+          if (source.includes('salesTable.') && fs.existsSync(lost)) {
+            fs.rmSync(lost);
+            throw new Error('connection lost');
+          }
+          return { content: [{ type: 'text' as const, text: JSON.stringify({ checked: 1, missing: source.includes('inventedMethod') ? [{ text: 'inventedMethod' }] : [] }) }] };
+        });
         return server;
       },
       { port: 0, apiKeys: [{ name: 'eval', key: API_KEY }], version: '1', rateLimitMaxRequests: 10_000, rateLimitWindowMs: 60_000, requestTimeoutMs: 5_000 }
@@ -187,12 +193,26 @@ out({ type: 'result', is_error: false, result: fs.readFileSync(${JSON.stringify(
     expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(6);
     expect((await record('r0', 'baseline')).code).toBe(0);
 
+    // A name check that fails once is asked again on a new connection.
+    fs.writeFileSync(at('lost'), '');
+    const checked = await script('answers', ['--rescore', at('r0'), '--case', 'c0', '--api-key-file', at('key.txt')]);
+    expect(fs.existsSync(at('lost'))).toBe(false);
+    expect(checked.stdout).toContain('| c0 | none | no | 1 (search_symbols) | - | - | inventedMethod |');
+    await script('answers', ['--rescore', at('r0'), '--api-key-file', at('key.txt')]);
+
+    // A run of one case asks only that case when it is resumed.
+    const callsBefore = fs.readFileSync(at('calls'), 'utf8').length;
+    fs.writeFileSync(at('break'), '');
+    await run('one', '--case', 'c1');
+    await script('answers', ['--resume', at('one'), '--api-key-file', at('key.txt'), '--client-bin', at('client.mjs')]);
+    expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(callsBefore + 2);
+
     // A rescore against changed cases leaves the run with the cases it was scored against.
     fs.cpSync(at('r0'), at('rescored'), { recursive: true });
     fs.writeFileSync(at('changed.json'), fs.readFileSync(at('cases.json'), 'utf8').replaceAll('"SalesTable"', '"PurchTable"'));
     await script('answers', ['--rescore', at('rescored'), '--cases', at('changed.json'), '--api-key-file', at('key.txt')]);
     expect(fs.readFileSync(at('rescored/cases.json'), 'utf8')).toContain('PurchTable');
-    expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(6);
+    expect(fs.readFileSync(at('calls'), 'utf8')).toHaveLength(callsBefore + 2);
 
     answer('salesTable.insert();');
     await run('r1');
