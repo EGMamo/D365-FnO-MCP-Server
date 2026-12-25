@@ -75,7 +75,9 @@ export const KERNEL_TYPES = new Set(
     'modifyfieldeventargs modifyfieldvalueeventargs ' +
     // System enums: the real 10.0.2790.105 index has no NoYes, yet every confirm/post answer uses NoYes::No. A name the
     // index does have is still checked against it, because the index lookup comes before this list.
-    'noyes dialogbutton dialogboxtype sortorder joinmode fieldgroupextendedfieldtype querytype dbbackend'
+    'noyes dialogbutton dialogboxtype sortorder joinmode fieldgroupextendedfieldtype querytype dbbackend ' +
+    // Kernel enums standard code checks files and records with (`file.status() != IO_Status::Ok`).
+    'io_status concurrencymodel utilelementtype tabletype'
   ).split(/\s+/)
 );
 

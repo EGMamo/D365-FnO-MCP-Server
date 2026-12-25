@@ -146,6 +146,11 @@ describe('verifyXppNames', () => {
     expect(result.missing).toEqual([]);
   });
 
+  it('leaves the kernel enum IO_Status unchecked instead of missing', () => {
+    const result = verifyXppNames(db, 'void open(AsciiIo file)\n{\n    if (file.status() != IO_Status::Ok)\n    {\n        throw error("x");\n    }\n}');
+    expect(result.missing).toEqual([]);
+  });
+
   it('checks names passed as parts', () => {
     const result = verifyNameRefs(db, [
       { kind: 'method', owner: 'GoldCustTable', member: 'validateWrite' },

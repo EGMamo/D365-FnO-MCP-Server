@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_enum_values` reports extensible enums as extensible. Microsoft's files write the flag as `true`, which was read as
   no, so every standard enum came out as not extensible. The next index run re-reads the enums, without a rebuild.
 - `verify_xpp_names` no longer lists system types such as `FieldId`, `TableId`, `RecId` and `ModifyFieldEventArgs` as
-  missing.
+  missing, nor the kernel enum `IO_Status` that standard file code checks.
 - `eval:answers` accepts placeholder names such as `salesTable.MyField` in cases whose question implies something of the
   developer's own (`ownNames`), and fails Chain of Command wrappers that repeat a parameter's default value.
 - `eval:answers` checks names again: it still loaded the MCP SDK v1 package that the move to v2 removed, so every answer
