@@ -253,8 +253,34 @@ describe('prepare-bundle', () => {
     expect(counts).not.toHaveProperty('ax_fts_data');
 
     // The file is a complete index: the bundle producer accepts it.
+    // What the bundle step strips from its copy is already gone from the file, so that step has nothing to rewrite.
+    const column = (file: string, sql: string): unknown[] => {
+      const db = openDbReadOnly(file);
+      try {
+        return db.prepare(sql).all().map((row) => Object.values(row)[0]);
+      } finally {
+        db.close();
+      }
+    };
+    const paths = column(memoryDb, 'SELECT file_path FROM ax_objects ORDER BY file_path');
+    expect(paths).toContain(path.join('TestPackage', 'TestModel', 'AxTable', 'SampleTable.xml'));
+    expect(column(memoryDb, 'SELECT DISTINCT source_file FROM ax_labels')).toEqual(['']);
+    expect(column(dbPath, 'SELECT file_path FROM ax_objects ORDER BY file_path')[0]).toContain(packagesDir);
+
+    // The file is a complete index, and the bundle made from it serves the rows a build on disk gives.
     const bundle = createArtifactBundle(memoryDb, path.join(root, 'memory-store'), readOptions(memoryOptions));
     expect(validateArtifactBundle(bundle.directory, resolveAcquisitionPolicy()).manifest.d365.applicationVersion).toBe(APP_VERSION);
+    const diskBundle = createArtifactBundle(dbPath, path.join(root, 'disk-store'), onDisk.options);
+    const served = (directory: string, sql: string) => column(path.join(directory, ARTIFACT_DATABASE_FILE), sql);
+    for (const sql of [
+      'SELECT file_path FROM ax_objects ORDER BY file_path',
+      `SELECT type || ':' || name FROM ax_objects ORDER BY 1`,
+      `SELECT label_id || '=' || value || '@' || source_file FROM ax_labels ORDER BY 1`,
+      `SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name`,
+    ]) {
+      expect(served(bundle.directory, sql), sql).toEqual(served(diskBundle.directory, sql));
+    }
+    expect(served(bundle.directory, 'SELECT file_path FROM ax_objects ORDER BY file_path')).toEqual(paths);
   });
 
   it('refuses to build in memory over an existing database, and leaves it alone', async () => {

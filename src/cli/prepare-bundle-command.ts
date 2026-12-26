@@ -15,6 +15,7 @@ import { detectAppVersionFromPackagesDir } from '../indexer/appVersion.js';
 import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../indexer/capabilityCoverage.js';
 import { getMeta, INDEX_SCHEMA_VERSION, META_KEYS, openDb } from '../indexer/db.js';
 import { runIndexPass } from './index-command.js';
+import { stripBuildOnlyData } from '../indexer/indexSnapshot.js';
 
 export interface PrepareBundleOptions {
   sources?: string;
@@ -222,7 +223,11 @@ export async function prepareBundleCommand(options: PrepareBundleOptions): Promi
     const inMemory = options.inMemory === true;
     console.error(`Indexing ${packagesDir} -> ${dbPath} (force${inMemory ? ', in memory' : ''})`);
     const indexStarted = Date.now();
-    const { stats, summary } = await runIndexPass(packagesDir, dbPath, true, undefined, { inMemory });
+    const { stats, summary } = await runIndexPass(packagesDir, dbPath, true, undefined, {
+      inMemory,
+      // The bundle step strips this from its copy of the file; done here, it costs no disk writes there.
+      beforeWrite: (db) => stripBuildOnlyData(db, packagesDir),
+    });
     console.error(`Indexed ${summary.totalObjects} objects in ${Math.round((Date.now() - indexStarted) / 1000)} s.`);
     if (stats.errors > 0) {
       console.error(

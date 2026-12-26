@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { IndexProgress, IndexStats, IndexStatsSummary } from '../indexer/buildIndex.js';
+import type { Database } from '../indexer/db.js';
 
 export interface IndexPassResult {
   stats: IndexStats;
@@ -15,6 +16,8 @@ export interface IndexPassOptions {
    * suits a new index: `dbPath` must not exist.
    */
   inMemory?: boolean;
+  /** With `inMemory`: runs on the finished index, in one transaction, before the file is written. */
+  beforeWrite?: (db: Database) => void;
 }
 
 /**
@@ -53,6 +56,16 @@ export async function runIndexPass(
     const stats = await buildIndex(db, packagesDir, force, onProgress ? { onProgress } : {});
     const summary = getIndexStats(db);
     if (inMemory) {
+      if (options.beforeWrite) {
+        db.exec('BEGIN');
+        try {
+          options.beforeWrite(db);
+          db.exec('COMMIT');
+        } catch (err) {
+          db.exec('ROLLBACK');
+          throw err;
+        }
+      }
       try {
         db.exec(`VACUUM INTO '${dbPath.replaceAll("'", "''")}'`);
       } catch (err) {

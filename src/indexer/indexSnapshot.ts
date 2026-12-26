@@ -53,6 +53,26 @@ function rewritePathsRelative(db: SqliteDatabase, root: string): void {
 }
 
 /**
+ * Removes what only an index run needs and a served snapshot must not carry. The caller owns the transaction.
+ *
+ * `normalizeSnapshot` runs it on the scratch copy. A build that holds the index in memory can run it before the
+ * file is written (`prepare-bundle --in-memory`); the snapshot then finds nothing left to change, which matters on a
+ * disk that is slow at small writes: the path rewrite alone touches a page per element, all over the file.
+ */
+export function stripBuildOnlyData(db: SqliteDatabase, relativePathsRoot?: string): void {
+  // Versions before the d365-trace-analysis skill imported traces (user names, SQL text); never publish them.
+  const traces = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ax_trace_imports'`).get();
+  if (traces) {
+    db.exec('DELETE FROM ax_trace_sql; DELETE FROM ax_trace_methods; DELETE FROM ax_trace_sessions; DELETE FROM ax_trace_imports');
+  }
+  // Label rows carry their file path only so an index run can replace one file's labels. A
+  // snapshot is served read-only, and on a full SDK the repeated paths and their index would
+  // take gigabytes of the bundle.
+  db.exec(`DROP INDEX IF EXISTS idx_ax_labels_source_file; UPDATE ax_labels SET source_file = '' WHERE source_file <> ''`);
+  if (relativePathsRoot) rewritePathsRelative(db, relativePathsRoot);
+}
+
+/**
  * Strips build-only data from a scratch copy and compacts it into `destination`.
  *
  * The scratch file is thrown away whatever happens, so it runs without a journal, and VACUUM
@@ -63,16 +83,7 @@ function normalizeSnapshot(scratchFile: string, destination: string, relativePat
   try {
     db.exec('PRAGMA journal_mode = OFF');
     db.exec('BEGIN');
-    // Versions before the d365-trace-analysis skill imported traces (user names, SQL text); never publish them.
-    const traces = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ax_trace_imports'`).get();
-    if (traces) {
-      db.exec('DELETE FROM ax_trace_sql; DELETE FROM ax_trace_methods; DELETE FROM ax_trace_sessions; DELETE FROM ax_trace_imports');
-    }
-    // Label rows carry their file path only so an index run can replace one file's labels. A
-    // snapshot is served read-only, and on a full SDK the repeated paths and their index would
-    // take gigabytes of the bundle.
-    db.exec(`DROP INDEX IF EXISTS idx_ax_labels_source_file; UPDATE ax_labels SET source_file = '' WHERE source_file <> ''`);
-    if (relativePathsRoot) rewritePathsRelative(db, relativePathsRoot);
+    stripBuildOnlyData(db, relativePathsRoot);
     // The method source rows hold the code of these types, so their XML can stay out of a hosted bundle on request.
     if (dropRawXml && getMeta(db, META_KEYS.methodSourceVersion) === String(METHOD_SOURCE_VERSION)) {
       db.prepare(`UPDATE ax_objects SET raw_xml = NULL WHERE type IN (${SOURCE_TYPES.map(() => '?').join(', ')}) AND raw_xml IS NOT NULL`).run(...SOURCE_TYPES);
