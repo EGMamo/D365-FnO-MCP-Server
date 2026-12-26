@@ -213,7 +213,7 @@ describe('definitions and shapeKeys', () => {
   it('has shapeKeys equal to the zod keys of every tool', () => {
     const { tools } = setup();
     expect(tools.shapeKeys('search_symbols')).toEqual(['query', 'type', 'limit', 'explain']);
-    expect(tools.shapeKeys('get_table_schema')).toEqual(['tableName', 'xrefLimit', 'maxItems']);
+    expect(tools.shapeKeys('get_table_schema')).toEqual(['tableName', 'include', 'xrefLimit', 'maxItems']);
     expect(tools.shapeKeys('local_index_status')).toEqual([]);
     for (const definition of tools.definitions()) {
       expect(tools.shapeKeys(definition.name), definition.name).toEqual(Object.keys(definition.inputSchema.properties ?? {}));

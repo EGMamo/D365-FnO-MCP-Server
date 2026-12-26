@@ -280,6 +280,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `get_method_source` reads several methods in one call: `methods: ["SalesTable.insert", "SalesLine.initFromSalesTable"]`
+  returns one entry per method under `results`, sharing `maxChars`; a method that is not found is reported in its own
+  entry and does not fail the others. The gateway routes every entry by its own element, so a custom class in the list
+  is answered on the machine and never named to the hosted server. In 147 recorded answers of a coding assistant, 631
+  of 1,720 tool calls read one method each, and the cost of an answer followed its number of calls.
+- `get_method_source` returns a method the class or table inherits, or that a Chain of Command class adds to it, from
+  the element that declares it, with a note naming that element, instead of a miss. A miss on an element with more than 30 methods names the closest ones instead of
+  the first 50.
+- `get_table_schema` leaves the method signatures and the incoming references out unless asked for with
+  `include: ["methods", "references"]`; it gives `methodCount` and says how to get them. On a real standard index the
+  default answer for SalesTable goes from 146,000 characters to about 19,000: a client that keeps large results in a
+  file (VS Code chat did for every 40 to 145 KB answer) had the model call the tool again.
+- What `get_table_schema` lists is about half the size: a field lists `edt`, `label_id`, `data_source` and `data_field` only when
+  set, `mandatory` only when 1 and `allow_edit` only when 0; a method is one signature line
+  (`static CustTable find(CustAccount _custAccount, boolean _forUpdate)`); a reference row no longer repeats the table
+  it points at or the index's row id; empty lists are left out. It also answers for a view or a map of that name, and
+  sends a data entity to `get_data_entity_details`.
+- The gateway's instructions no longer ask the client to call `local_index_status` (it was called in 126 of 147
+  recorded answers, none of which needed it), and in local mode they no longer name `get_task_guidance`, which local
+  mode does not offer.
 - The index is smaller: a label row names its label file by a number instead of repeating the file's full path, in the
   row and again in an index on it. Measured on the standard application (SDK 10.0.2790.105, five label languages, 1.8
   million labels): 2.58 GB before, 1.96 GB after, with every label kept. An index written by an earlier version is

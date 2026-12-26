@@ -128,12 +128,24 @@
     "type": "function",
     "function": {
       "name": "get_table_schema",
-      "description": "Table details: fields, methods, properties, incoming references and the fields table extensions add (extensions), read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.",
+      "description": "Table, view or map details read from the index (use it instead of reading the XML): fields (mandatory and allow_edit shown only when 1 and 0), properties and the fields table extensions add (extensions). Method signatures and incoming references are large and come only with include. A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.",
       "parameters": {
         "type": "object",
         "properties": {
           "tableName": {
             "type": "string"
+          },
+          "include": {
+            "default": [],
+            "description": "Add \"methods\" (signatures) or \"references\" (who points at the table).",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "methods",
+                "references"
+              ]
+            }
           },
           "xrefLimit": {
             "default": 100,
@@ -1275,11 +1287,12 @@
     "type": "function",
     "function": {
       "name": "get_method_source",
-      "description": "Return the X++ source of one method (or \"classDeclaration\") of an indexed class, table, form, data entity, view, map or query. Omit methodName to list the element's methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); name one with \"<owner>.<method>\", e.g. \"CustTable.init\", or pass owner. Finding code by text: search_code; field reads and writes: find_field_access.",
+      "description": "Return the X++ source of methods (or \"classDeclaration\") of an indexed class, table, form, data entity, view, map or query. Read several in one call with methods [\"SalesTable.insert\", \"SalesLine.initFromSalesTable\"]; an inherited method comes from its base type. Omit methodName to list the element's methods. Form methods are grouped by owner; name one \"<owner>.<method>\" or pass owner. Finding code by text: search_code; field reads and writes: find_field_access.",
       "parameters": {
         "type": "object",
         "properties": {
           "objectName": {
+            "description": "The element; not needed with methods.",
             "type": "string",
             "minLength": 1
           },
@@ -1287,6 +1300,17 @@
             "description": "Method name; on forms \"<owner>.<method>\" also works. Omit to list the methods.",
             "type": "string",
             "minLength": 1
+          },
+          "methods": {
+            "description": "\"Object.method\" entries to read together.",
+            "minItems": 1,
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 300
+            }
           },
           "objectType": {
             "description": "Element type to try first when names collide; a wrong type falls back to the type the element has.",
@@ -1313,9 +1337,6 @@
             "maximum": 500000
           }
         },
-        "required": [
-          "objectName"
-        ],
         "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
