@@ -255,7 +255,10 @@ export function splitClassSource(source: string): XppMethodSource[] | null {
     }
   }
   if (methods.length === 0) return null;
-  const declaration = `${source.slice(0, open + 1)}${fields.trimEnd()}\n}`;
+  // Whatever follows the last member, inside the class and after it, is comments and blank lines: they stay with the
+  // declaration, so a comment check (a TODO left at the end) still sees them.
+  fields += source.slice(start, close - 1);
+  const declaration = `${source.slice(0, open + 1)}${fields.trimEnd()}\n}${source.slice(close).trimEnd()}`;
   return [{ name: 'classDeclaration', source: declaration }, ...methods];
 }
 

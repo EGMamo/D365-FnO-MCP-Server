@@ -208,6 +208,39 @@ function objectsOfTypes(db: Database, ids: Iterable<number | bigint>, types: rea
   return found;
 }
 
+/** Rows resolved to their owners at a time by `rowsOwnedBy`. */
+const OWNER_BATCH = 1000;
+
+/**
+ * The rows of `sql` (each with an `object_id`) whose owner is an object of one of `types`, with that owner, in the
+ * order the statement gives them. The rows are read as the caller takes them and the owners are looked up a batch at a
+ * time, so a caller that stops after its first N pays for those only, and no row cap on the statement can cut off the
+ * rows of the wanted types behind rows of other types.
+ */
+function* rowsOwnedBy<T extends { object_id: number | bigint }>(
+  db: Database,
+  sql: string,
+  params: readonly (string | number)[],
+  types: readonly string[]
+): Generator<[T, ObjectName]> {
+  let batch: T[] = [];
+  const owned = function* (rows: T[]): Generator<[T, ObjectName]> {
+    const owners = objectsOfTypes(db, rows.map((row) => row.object_id), types);
+    for (const row of rows) {
+      const owner = owners.get(row.object_id);
+      if (owner) yield [row, owner];
+    }
+  };
+  // Not a cached statement: an open iterator on one would be reset by a nested call with the same SQL.
+  for (const row of db.prepare(sql).iterate(...params) as Iterable<T>) {
+    batch.push(row);
+    if (batch.length < OWNER_BATCH) continue;
+    yield* owned(batch);
+    batch = [];
+  }
+  yield* owned(batch);
+}
+
 /** Which of these objects are public entities (property isPublic). */
 function publicAmong(db: Database, ids: Iterable<number | bigint>): Set<number | bigint> {
   const rows = rowsByIds<{ object_id: number | bigint }>(
@@ -940,13 +973,9 @@ function objectsWithLabels(db: Database, labels: LabelMatch[], types: string[]):
   const byRef = new Map<string, LabelMatch>();
   for (const l of labels) for (const ref of labelReferences(l.labelId)) if (!byRef.has(ref)) byRef.set(ref, l);
   const refs = [...byRef.keys()];
-  const labelled = prepareCached(db, `SELECT object_id, value FROM ax_properties WHERE key = 'label' AND value IN (${refs.map(() => '?').join(', ')}) LIMIT 20000`)
-    .all(...refs) as { object_id: number | bigint; value: string }[];
-  const objects = objectsOfTypes(db, labelled.map((row) => row.object_id), types);
+  const labelled = `SELECT object_id, value FROM ax_properties WHERE key = 'label' AND value IN (${refs.map(() => '?').join(', ')})`;
   const rows: (LabelledObject & { match: LabelMatch })[] = [];
-  for (const { object_id, value } of labelled) {
-    const object = objects.get(object_id);
-    if (!object) continue;
+  for (const [{ value }, object] of rowsOwnedBy<{ object_id: number | bigint; value: string }>(db, labelled, refs, types)) {
     rows.push({ ...object, label: value, match: byRef.get(value)! });
     if (rows.length === 500) break;
   }
@@ -1109,25 +1138,17 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
     const refs = [...byRef.keys()];
     const placeholders = refs.map(() => '?').join(', ');
 
-    const values = prepareCached(db, `SELECT object_id, name, label_id FROM ax_enum_values WHERE label_id IN (${placeholders}) LIMIT 5000`)
-      .all(...refs) as { object_id: number | bigint; name: string; label_id: string }[];
-    const enumOf = objectsOfTypes(db, values.map((row) => row.object_id), ['Enum']);
+    const valueRows = `SELECT object_id, name, label_id FROM ax_enum_values WHERE label_id IN (${placeholders})`;
     let enumRows = 0;
-    for (const v of values) {
-      const owner = enumOf.get(v.object_id);
-      if (!owner) continue;
+    for (const [v, owner] of rowsOwnedBy<{ object_id: number | bigint; name: string; label_id: string }>(db, valueRows, refs, ['Enum'])) {
       const match = byRef.get(v.label_id)!;
       enums.push({ enum: owner.name, value: v.name, label: match.value, score: match.score * 0.9 });
       if (++enumRows === 100) break;
     }
 
-    const fieldRows = prepareCached(db, `SELECT object_id, name, label_id, edt FROM ax_fields WHERE label_id <> '' AND label_id IN (${placeholders}) LIMIT 20000`)
-      .all(...refs) as { object_id: number | bigint; name: string; label_id: string; edt: string | null }[];
-    const ownerOf = objectsOfTypes(db, fieldRows.map((row) => row.object_id), ['Table', 'DataEntity']);
+    const fieldRows = `SELECT object_id, name, label_id, edt FROM ax_fields WHERE label_id <> '' AND label_id IN (${placeholders})`;
     let kept = 0;
-    for (const r of fieldRows) {
-      const owner = ownerOf.get(r.object_id);
-      if (!owner) continue;
+    for (const [r, owner] of rowsOwnedBy<{ object_id: number | bigint; name: string; label_id: string; edt: string | null }>(db, fieldRows, refs, ['Table', 'DataEntity'])) {
       const match = byRef.get(r.label_id)!;
       fields.push({ objectType: owner.type, object: owner.name, field: r.name, label: match.value, edt: r.edt ?? '', score: match.score * 0.8 });
       if (++kept === 300) break;

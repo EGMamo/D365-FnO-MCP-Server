@@ -320,6 +320,16 @@ describe('splitClassSource', () => {
     expect(splitClassSource('class First\n{\n    void a()\n    {\n    }\n}\n// only a comment follows\n')).not.toBeNull();
   });
 
+  it('keeps the comments after the last member and after the class', () => {
+    const source = 'class Sample\n{\n    void run()\n    {\n    }\n\n    // TODO inside the class\n}\n// FIXME after the class\n';
+    const parts = splitClassSource(source)!;
+    expect(parts.map((part) => part.name)).toEqual(['classDeclaration', 'run']);
+    expect(parts[0].source).toContain('// TODO inside the class');
+    expect(parts[0].source).toContain('// FIXME after the class');
+    const found = checkXppMethods(parts).filter((finding) => finding.rule === 'TODOComments');
+    expect(found).toHaveLength(2);
+  });
+
   it('leaves anything that is not one class with methods alone', () => {
     expect(splitClassSource('public void post()\n{\n    info("x");\n}')).toBeNull();
     expect(splitClassSource('class Empty\n{\n    int a;\n}')).toBeNull();
