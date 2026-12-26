@@ -260,6 +260,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The index is smaller: a label row names its label file by a number instead of repeating the file's full path, in the
+  row and again in an index on it. Measured on the standard application (SDK 10.0.2790.105, five label languages, 1.8
+  million labels): 2.58 GB before, 1.96 GB after, with every label kept. An index written by an earlier version is
+  moved the first time it is opened for writing (`index`, `index-standard`, `prepare-bundle`, the gateway's own custom
+  index) and its file is compacted once; that took 25 seconds on this index and needs free disk space for a second
+  copy while it runs. Hosted bundles already left the paths out, so their size does not change, and a server of the
+  earlier version still reads an index of this one.
+
 - The build and type check run on TypeScript 7 (`tsc`, installed as `@typescript/native`). The `typescript` package
   stays on the TypeScript 6 API (`@typescript/typescript6`) for typescript-eslint, `scripts/pack-client.mjs` and the
   tests that read source files, until those tools support the TypeScript 7 API.
