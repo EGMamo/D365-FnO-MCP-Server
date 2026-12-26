@@ -67,7 +67,8 @@ describe('minimal infrastructure profile', () => {
   });
 
   it('deploys without a staging slot by replacing the image in production', () => {
-    const workflow = read('.github/workflows/deploy.yml');
+    // A Windows checkout has CRLF line endings.
+    const workflow = read('.github/workflows/deploy.yml').replace(/\r\n/g, '\n');
     const step = (name: string): string => {
       const start = workflow.indexOf(`- name: ${name}`);
       expect(start, name).toBeGreaterThan(-1);
