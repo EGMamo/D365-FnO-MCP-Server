@@ -1,6 +1,6 @@
 import type { Database } from './db.js';
 import { ENTITIES_VERSION, getMeta, getObjectHeader, getTableExtensions, META_KEYS, notFoundMessage, prepareCached } from './db.js';
-import { labelText, tableLineage } from './semantic.js';
+import { labelText, relationsStatus, tableLineage } from './semantic.js';
 
 /**
  * Which data entities read or load a table: the reverse of an entity's data sources. Read one table per statement:
@@ -104,6 +104,17 @@ export function compareEntitiesOverTable(a: EntityOverTable, b: EntityOverTable)
   return at === -1 ? a.entity.localeCompare(b.entity) : left[at] - right[at];
 }
 
+/**
+ * Whether a load writes the table through one of `sources`; with the `fields` that map a field asked for, whether it
+ * writes that field. Null when only the missing flags of an older index stand in the way.
+ */
+export function writesTable(isReadOnly: boolean, sources: readonly EntityTableSource[], fields?: readonly EntityTableField[]): boolean | null {
+  if (isReadOnly) return false;
+  const used = fields ? fields.filter((f) => f.allowEdit).flatMap((f) => sources.filter((ds) => same(ds.name, f.dataSource))) : sources;
+  if (used.some((ds) => ds.readOnly === false)) return true;
+  return used.some((ds) => ds.readOnly === null) ? null : false;
+}
+
 /** The data entities over `table`, best one to load it first; a message when nothing here knows the table. */
 export function findEntitiesForTable(db: Database, table: string, options: EntitiesForTableOptions = {}): EntitiesForTable | { error: string } {
   const { field, limit = 25, language = 'en-US' } = options;
@@ -114,10 +125,10 @@ export function findEntitiesForTable(db: Database, table: string, options: Entit
     object_id: number;
     name: string;
   }[];
-  const joined = prepareCached(db, `SELECT object_id, name FROM ax_relations WHERE kind = 'datasource' AND related = ? COLLATE NOCASE ORDER BY id`).all(table) as {
-    object_id: number;
-    name: string;
-  }[];
+  const relations = relationsStatus(db);
+  const joined = (
+    relations.available ? prepareCached(db, `SELECT object_id, name FROM ax_relations WHERE kind = 'datasource' AND related = ? COLLATE NOCASE ORDER BY id`).all(table) : []
+  ) as { object_id: number; name: string }[];
   const ids = [...new Set([...direct, ...joined].map((row) => row.object_id))];
   const entities = prepareCached(db, `SELECT id, name, package FROM ax_objects WHERE id ${IN_IDS} AND type = 'DataEntity'`).all(JSON.stringify(ids)) as {
     id: number;
@@ -146,10 +157,14 @@ export function findEntitiesForTable(db: Database, table: string, options: Entit
   const joinedOf = groupBy(joined, (row) => row.object_id);
 
   const mappedTo = (id: number, source: string): FieldMapping[] => (mappings.get(id) ?? []).filter((row) => same(row.data_source, source));
+  // An entity whose file could not be read again keeps its old rows, without the flags: isObsolete is always recorded.
+  const flagsOf = (props: Record<string, string> | undefined): boolean => flagsRead && props?.isObsolete !== undefined;
+  const stale = entities.filter((row) => flagsRead && !flagsOf(properties.get(row.id)));
+  const staleIds = new Set(stale.map((row) => row.id));
   const sourceOf = (id: number, name: string, role: EntityTableSource['role']): EntityTableSource => ({
     name,
     role,
-    readOnly: flagsRead ? (properties.get(id)?.readOnlyDataSources ?? '').split(',').some((ds) => ds !== '' && same(ds, name)) : null,
+    readOnly: flagsRead && !staleIds.has(id) ? (properties.get(id)?.readOnlyDataSources ?? '').split(',').some((ds) => ds !== '' && same(ds, name)) : null,
     mappedFields: mappedTo(id, name).length,
   });
   const asked = (rows: readonly FieldMapping[]): EntityTableField[] =>
@@ -168,13 +183,6 @@ export function findEntitiesForTable(db: Database, table: string, options: Entit
         return [{ extension: ext.name, dataSources, mappedFields: mapped.length, ...(field ? { fields } : {}) }];
       });
 
-  const canWrite = (isReadOnly: boolean, sources: readonly EntityTableSource[], fields: readonly EntityTableField[]): boolean | null => {
-    if (isReadOnly) return false;
-    const used = field ? fields.filter((f) => f.allowEdit).flatMap((f) => sources.filter((ds) => same(ds.name, f.dataSource))) : sources;
-    if (used.some((ds) => ds.readOnly === false)) return true;
-    return used.some((ds) => ds.readOnly === null) ? null : false;
-  };
-
   const rowOf = (
     entity: { name: string; package: string },
     props: Record<string, string>,
@@ -189,12 +197,12 @@ export function findEntitiesForTable(db: Database, table: string, options: Entit
     package: entity.package,
     isPublic: props.isPublic === 'true',
     isReadOnly: props.isReadOnly === 'true',
-    ...(flagsRead ? { isObsolete: props.isObsolete === 'true', dataManagementEnabled: props.dataManagementEnabled === 'true' } : {}),
+    ...(flagsOf(props) ? { isObsolete: props.isObsolete === 'true', dataManagementEnabled: props.dataManagementEnabled === 'true' } : {}),
     stagingTable: props.stagingTable ?? '',
-    canWrite: canWrite(
+    canWrite: writesTable(
       props.isReadOnly === 'true',
       [...dataSources, ...added.flatMap((ext) => ext.dataSources)],
-      [...fields, ...added.flatMap((ext) => ext.fields ?? [])]
+      field ? [...fields, ...added.flatMap((ext) => ext.fields ?? [])] : undefined
     ),
     dataSources,
     ...(field ? { fields } : {}),
@@ -240,6 +248,9 @@ export function findEntitiesForTable(db: Database, table: string, options: Entit
   if (!flagsRead) {
     notes.push('This index predates read-only data sources and extension data sources, so canWrite can be null and extensions can be missing. Run the index command again; it re-reads the entities once.');
   }
+  // The layered index reads this marker from the standard index, which may be older than the custom one.
+  if (relations.note) notes.push('Joined data sources can be missing: this index was built before they were read. Run the index command again.');
+  if (stale.length) notes.push(`${stale.map((row) => row.name).join(', ')}: the file could not be read again, so whether it writes the table is unknown.`);
   if (rows.length === 0) {
     const parents = target?.type === 'Table' ? tableLineage(db, target.name).slice(1) : [];
     const known = !field || !target || target.type !== 'Table' || hasField(db, [target.name, ...parents], field);

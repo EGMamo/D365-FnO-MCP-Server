@@ -109,6 +109,9 @@ beforeAll(async () => {
   custom('AxDataEntityViewExtension', 'CustomerV2Entity.Contoso', extension('CustomerV2Entity.Contoso', [], [['ContosoRating', 'CustTable', 'ContosoRating']]));
   custom('AxDataEntityViewExtension', 'OrderEntity.Contoso', extension('OrderEntity.Contoso', [{ name: 'ContosoCustomer', table: 'CustTable' }], [['ContosoCredit', 'ContosoCustomer', 'CreditMax']]));
 
+  custom('AxTable', 'ContosoTable', table('ContosoTable', ['Id']));
+  custom('AxDataEntityViewExtension', 'SmallCustomerEntity.Contoso', extension('SmallCustomerEntity.Contoso', [], [['ContosoLimit', 'CustTable', 'CreditMax']]));
+
   standardDb = path.join(root, 'standard.db');
   db = openDb(standardDb);
   await buildIndex(db, standardDir, false);
@@ -172,6 +175,19 @@ describe('findEntitiesForTable', () => {
     expect(ask('PersonTable').notes.join(' ')).toContain('PersonTable extends PartyTable');
     expect(ask('PersonTable', { field: 'Name' }).notes[0]).toContain('No indexed entity maps PersonTable.Name');
     expect(findEntitiesForTable(db, 'CustTabel')).toEqual({ error: expect.stringContaining('Did you mean: CustTable') });
+  });
+
+  it('does not call an entity writable when its file could not be read again', () => {
+    db.exec('BEGIN');
+    try {
+      db.exec(`DELETE FROM ax_properties WHERE key IN ('isObsolete', 'readOnlyDataSources') AND object_id = (SELECT id FROM ax_objects WHERE name = 'OrderEntity')`);
+      const result = ask('CustTable');
+      expect(row(result, 'OrderEntity').canWrite).toBeNull();
+      expect(row(result, 'CustomerV2Entity').canWrite).toBe(true);
+      expect(result.notes).toEqual([expect.stringContaining('OrderEntity: the file could not be read again')]);
+    } finally {
+      db.exec('ROLLBACK');
+    }
   });
 
   it('re-reads the entities of an older index once, and says so until then', async () => {
@@ -241,13 +257,63 @@ describe('find_entities_for_table through the gateway', () => {
     expect((await call({ table: 'PartyTable' }, contextOf({ upstream: hosted }))).entities.every((r) => (r as { source?: string }).source === 'hosted')).toBe(true);
   });
 
+  it('joins an extension to its entity before the list is cut', async () => {
+    // The hosted list cut at 3 leaves out entities that custom extensions belong to, which then counted twice.
+    const one = await call({ table: 'CustTable', limit: 3 }, contextOf({ upstream: hosted }));
+    expect(one.entityCount).toBe(7);
+    expect(one.entities).toHaveLength(3);
+    const all = await call({ table: 'CustTable' }, contextOf({ upstream: hosted }));
+    expect(names(all).filter((name) => name === 'OrderEntity')).toHaveLength(1);
+    expect(names(one)).toEqual(['CustomerV2Entity', 'SmallCustomerEntity', 'ContosoCustomerEntity']);
+  });
+
+  it('gives the same canWrite for a field with a hosted server as with a standard index', async () => {
+    const layered = openLayeredIndex(standardDb, index.attachUri);
+    try {
+      const both = contextOf({ upstream: hosted, layered: captureLocalTools(layered.db, index, workspace) });
+      for (const field of ['CreditMax', 'AccountNum', 'Memo']) {
+        const writes = (result: EntitiesForTable) => Object.fromEntries(result.entities.map((r) => [r.entity, r.canWrite]));
+        const merged = await call({ table: 'CustTable', field }, contextOf({ upstream: hosted }));
+        expect(writes(merged)).toEqual(writes(await call({ table: 'CustTable', field }, both)));
+      }
+      // A second, editable mapping of a field the standard entity shows read-only; a data source that does not map it.
+      const credit = await call({ table: 'CustTable', field: 'CreditMax' }, contextOf({ upstream: hosted }));
+      expect(row(credit, 'SmallCustomerEntity').canWrite).toBe(true);
+      expect(row(await call({ table: 'CustTable', field: 'Memo' }, contextOf({ upstream: hosted })), 'CustomerEntity').canWrite).toBe(true);
+    } finally {
+      layered.close();
+    }
+  });
+
+  it('says that a custom table has no entities when the hosted server does not know it', async () => {
+    const upstream = upstreamOf(async () => ({ content: [{ type: 'text', text: 'Table ContosoTable not found.' }] }));
+    const result = await call({ table: 'ContosoTable' }, contextOf({ upstream }));
+    expect(result).toMatchObject({ table: 'ContosoTable', entityCount: 0, notes: [expect.stringContaining('No indexed entity')] });
+    const neither = await executeToolCall('find_entities_for_table', { table: 'NoSuchTable' }, contextOf({ upstream }));
+    expect(neither.content).toEqual([{ type: 'text', text: 'Table ContosoTable not found.' }]);
+  });
+
+  it('says so when the standard index is from before joined data sources were read', async () => {
+    const old = path.join(root, 'no-relations.db');
+    db.exec(`VACUUM INTO '${old.replace(/'/g, "''")}'`);
+    const writable = openDb(old);
+    writable.exec(`DROP TABLE ax_relations; DELETE FROM ax_meta WHERE key = '${META_KEYS.relationsVersion}'`);
+    writable.close();
+    const layered = openLayeredIndex(old, index.attachUri);
+    try {
+      expect(ask('CustTable', {}, layered.db).notes.join(' ')).toContain('Joined data sources can be missing');
+    } finally {
+      layered.close();
+    }
+  });
+
   it('keeps the custom answer when the hosted server fails or lacks the tool', async () => {
     for (const upstream of [
       upstreamOf(async () => { throw new Error('connection refused'); }),
       upstreamOf(async () => ({ content: [{ type: 'text', text: 'Tool find_entities_for_table not found' }], isError: true })),
     ]) {
       const result = await executeToolCall('find_entities_for_table', { table: 'CustTable' }, contextOf({ upstream }));
-      expect(names(payload(result))).toEqual(['ContosoCustomerEntity', 'OrderEntity', 'CustomerV2Entity']);
+      expect(names(payload(result))).toEqual(['ContosoCustomerEntity', 'OrderEntity', 'CustomerV2Entity', 'SmallCustomerEntity']);
       expect(warningsOf(result)).toHaveLength(1);
     }
   });

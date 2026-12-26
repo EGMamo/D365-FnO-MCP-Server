@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
 import { capLists, type TruncationInfo } from '../../tools/bounds.js';
-import { compareEntitiesOverTable, type EntityOverTable } from '../../indexer/entityTables.js';
+import { compareEntitiesOverTable, writesTable, type EntityOverTable } from '../../indexer/entityTables.js';
 import { CODE_TYPES, fieldAccessReport } from '../../tools/codeQuality.js';
 import {
   dedupeAcrossSides,
@@ -556,7 +556,12 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   );
 };
 
-const entitiesForTableArgs = z.object({ limit: z.number().int().min(1).default(25) });
+const entitiesForTableArgs = z.object({ field: z.string().optional(), limit: z.number().int().min(1).default(25) });
+
+/** The most entities one call may ask for (tools/semantic.ts). Both sides are asked for that many before they are joined. */
+const MAX_ENTITIES = 200;
+
+const entityFieldSchema = z.looseObject({ name: z.string(), dataSource: z.string(), allowEdit: z.boolean() });
 
 const entitySourceSchema = z.looseObject({ name: z.string(), role: z.enum(['root', 'joined']), readOnly: z.boolean().nullable(), mappedFields: z.number() });
 
@@ -571,7 +576,10 @@ const entitiesForTableSchema = z.looseObject({
       isObsolete: z.boolean().optional(),
       canWrite: z.boolean().nullable(),
       dataSources: z.array(entitySourceSchema),
-      extensions: z.array(z.looseObject({ extension: z.string(), dataSources: z.array(entitySourceSchema), mappedFields: z.number() })).optional(),
+      fields: z.array(entityFieldSchema).optional(),
+      extensions: z
+        .array(z.looseObject({ extension: z.string(), dataSources: z.array(entitySourceSchema), mappedFields: z.number(), fields: z.array(entityFieldSchema).optional() }))
+        .optional(),
     })
   ),
   notes: z.array(z.string()),
@@ -582,14 +590,17 @@ const entitiesForTableSchema = z.looseObject({
  * same table. What a custom extension adds to a standard entity joins that entity's hosted row.
  */
 const entitiesForTable: MergeFn = async (args, ctx, raw) => {
-  const { limit } = entitiesForTableArgs.parse(args);
-  const [hosted, localResult] = await Promise.all([askHosted('find_entities_for_table', raw, ctx), ctx.local.call('find_entities_for_table', args)]);
+  const { field, limit } = entitiesForTableArgs.parse(args);
+  const localResult = await ctx.local.call('find_entities_for_table', { ...args, limit: MAX_ENTITIES });
   const localAnswer = entitiesForTableSchema.safeParse(parsePayload(localResult).json);
   const local = localAnswer.success ? localAnswer.data : null;
+  // With custom rows to join, a hosted list cut at the caller's limit would hide the entity an extension belongs to.
+  const hosted = await askHosted('find_entities_for_table', local?.entities.length ? { ...raw, limit: MAX_ENTITIES } : raw, ctx);
   const hostedAnswer = hosted.kind === 'answer' ? entitiesForTableSchema.safeParse(hosted.payload) : null;
   if (!hostedAnswer?.success) {
-    // A hosted server that does not know the table, or the tool, must not hide the custom entities.
-    if (hosted.kind === 'miss' && local?.entities.length) return withWarnings(localResult, legWarnings(hosted));
+    // A hosted server that does not know the table, or the tool, must not hide what the custom index knows: its
+    // entities, or that a custom table has none. A table the custom index lacks too gives no local answer.
+    if (hosted.kind === 'miss' && local) return withWarnings(await ctx.local.call('find_entities_for_table', args), legWarnings(hosted));
     return withoutMerge(hosted, 'find_entities_for_table', args, ctx);
   }
   const answer = hostedAnswer.data;
@@ -605,9 +616,13 @@ const entitiesForTable: MergeFn = async (args, ctx, raw) => {
     // An entity the custom index holds itself replaces the standard one; otherwise only extensions of it are custom.
     if (custom.isPublic !== undefined) return { ...custom, source: 'local' as const };
     const added = custom.extensions ?? [];
-    // Fields may be all the extension adds; without the field asked for, only its data sources change what is written.
-    const writes = row.isReadOnly !== true && added.some((ext) => ext.dataSources.some((ds) => ds.readOnly === false));
-    return { ...row, canWrite: writes || row.canWrite, extensions: [...(row.extensions ?? []), ...tag(added, 'local')], source: 'hosted' as const };
+    const extensions = [...(row.extensions ?? []), ...added];
+    const canWrite = writesTable(
+      row.isReadOnly === true,
+      [...row.dataSources, ...extensions.flatMap((ext) => ext.dataSources)],
+      field ? [...(row.fields ?? []), ...extensions.flatMap((ext) => ext.fields ?? [])] : undefined
+    );
+    return { ...row, canWrite, extensions: [...(row.extensions ?? []), ...tag(added, 'local')], source: 'hosted' as const };
   });
   const all = [...rows, ...[...customOf.values()].map((row) => ({ ...row, source: 'local' as const }))].sort((a, b) =>
     compareEntitiesOverTable(a as unknown as EntityOverTable, b as unknown as EntityOverTable)
