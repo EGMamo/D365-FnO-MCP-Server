@@ -366,6 +366,25 @@ describe('next and this inside a class the code declares', () => {
     expect(result.verified).toBe(3);
   });
 
+  it('never lets the class around a this call vouch for a next call of the same name', () => {
+    // helperOnly is private in the indexed extension class and GoldCustPosting has no such method: `this.helperOnly()`
+    // is fine there, `next helperOnly()` wraps nothing, whichever comes first.
+    const header = '[ExtensionOf(classStr(GoldCustPosting))]\nfinal class GoldCustPosting_GoldenExt_Extension';
+    for (const body of ['        this.helperOnly();\n        next helperOnly();', '        next helperOnly();\n        this.helperOnly();']) {
+      const result = verifyXppNames(db, extension(`    public void post()\n    {\n${body}\n    }`, header));
+      expect(result.missing.map((m) => [m.text, m.problem])).toEqual([['next helperOnly', 'class GoldCustPosting has no method helperOnly']]);
+    }
+  });
+
+  it('keeps the methods and variables of one class out of the next class in the same code', () => {
+    const first = extension('    int counter;\n\n    public void localThing()\n    {\n    }');
+    const second = extension(
+      '    public void insert()\n    {\n        this.localThing();\n        this.counter = 1;\n        this.own();\n        next insert();\n    }\n\n    void own()\n    {\n    }',
+      '[ExtensionOf(tableStr(GoldCustTable))]\nfinal class GoldCustTable_Draft_Extension'
+    );
+    expect(texts(`${first}\n\n${second}`).filter((t) => t.includes('this.'))).toEqual(['method:this.localThing:GoldCustTable', 'field:this.counter:GoldCustTable']);
+  });
+
   it('accepts a private method of the class itself when the index already has that class', () => {
     // helperOnly is private in the indexed extension class, so it is callable only from inside that class.
     const call = '    public void post()\n    {\n        this.helperOnly();\n        next post();\n    }';
@@ -421,6 +440,7 @@ describe('extension methods of a static _Extension class', () => {
           { name: 'forRunners', isStatic: true, params: [{ name: '_runner', type: 'OrderRunnerBase' }] },
           { name: 'notStatic', params: [{ name: '_line', type: 'OrderLine' }] },
           { name: 'noTarget', isStatic: true },
+          { name: 'forAnyBuffer', isStatic: true, params: [{ name: '_record', type: 'Common' }] },
         ],
       },
       { type: 'Class', name: 'OrderLineTools', methods: [{ name: 'looksAlike', isStatic: true, params: [{ name: '_line', type: 'OrderLine' }] }] },
@@ -438,11 +458,39 @@ describe('extension methods of a static _Extension class', () => {
     expect(check('OrderLine', 'markChecked')).toBe(true);
     expect(check('OrderLine', 'MARKCHECKED')).toBe(true);
     expect(check('OrderRunner', 'forRunners')).toBe(true);
+    // `Common` is every table buffer, and no class.
+    expect([check('OrderLine', 'forAnyBuffer'), check('OrderRunner', 'forAnyBuffer')]).toEqual([true, false]);
     // Private, an instance method, no first parameter, another target, and a class not named _Extension.
     for (const member of ['hiddenHelper', 'notStatic', 'noTarget', 'forRunners', 'looksAlike']) expect([member, check('OrderLine', member)]).toEqual([member, false]);
     expect(check('OrderRunner', 'markChecked')).toBe(false);
     // Called on an instance only: `OrderLine::markChecked()` names no static method of the table.
     expect(verifyNameRefs(seededDb, [{ kind: 'staticMethod', owner: 'OrderLine', member: 'markChecked' }]).missing).toHaveLength(1);
+    seededDb.close();
+  });
+
+  it('leaves out a Chain of Command class, whose static methods are not methods of their first parameter', () => {
+    const seededDb = seeded();
+    // The same class as a Chain of Command class of OrderRunner: a static helper that takes an OrderLine adds nothing
+    // to OrderLine.
+    seededDb
+      .prepare(`INSERT INTO ax_xref (from_type, from_name, to_type, to_name, xref_kind) VALUES ('Class', 'OrderLineTools_Extension', 'Class', 'OrderRunner', 'extension_of')`)
+      .run();
+    const result = verifyNameRefs(seededDb, [{ kind: 'method', owner: 'OrderLine', member: 'markChecked' }]);
+    expect(result.missing.map((m) => m.problem)).toEqual(['table OrderLine has no method markChecked']);
+    seededDb.close();
+  });
+
+  it('finds the method in an index that has the extension class and not the type it extends', () => {
+    const seededDb = seeded();
+    seededDb.exec(`DELETE FROM ax_objects WHERE name IN ('OrderLine', 'OrderRunnerBase', 'OrderRunner')`);
+    const result = verifyNameRefs(seededDb, [
+      { kind: 'method', owner: 'OrderLine', member: 'markChecked' },
+      { kind: 'method', owner: 'OrderLine', member: 'hiddenHelper' },
+      // The owner may be a table, so a method for every table buffer counts, unless the reference says it is a class.
+      { kind: 'method', owner: 'OrderLine', member: 'forAnyBuffer' },
+      { kind: 'method', owner: 'OrderRunner', member: 'forAnyBuffer', elementType: 'Class' },
+    ]);
+    expect([result.verified, result.missing.map((m) => m.problem)]).toEqual([2, ['no class or table named OrderLine', 'no class named OrderRunner']]);
     seededDb.close();
   });
 });

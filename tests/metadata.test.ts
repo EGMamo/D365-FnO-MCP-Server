@@ -430,7 +430,7 @@ describe('get_method_signature on methods the element does not declare itself', 
 
   beforeAll(() => {
     index = seedDb([
-      { type: 'Class', name: 'PostingBase', methods: [{ name: 'run', returnType: 'boolean', params: [{ name: '_force', type: 'boolean' }] }, { name: 'own', returnType: 'int' }] },
+      { type: 'Class', name: 'PostingBase', methods: [{ name: 'run', returnType: 'boolean', params: [{ name: '_force', type: 'boolean' }] }, { name: 'own', returnType: 'int' }, { name: 'baseOnly', accessModifier: 'private' }, { name: 'forSubclasses', accessModifier: 'protected' }] },
       { type: 'Class', name: 'PostingMid', properties: { extends: 'PostingBase' } },
       { type: 'Class', name: 'PostingLeaf', properties: { extends: 'PostingMid' }, methods: [{ name: 'own', returnType: 'str' }] },
       { type: 'Class', name: 'PostingMid_Extension', methods: [{ name: 'added', returnType: 'void' }, { name: 'secret', accessModifier: 'private' }] },
@@ -454,6 +454,13 @@ describe('get_method_signature on methods the element does not declare itself', 
     const own = JSON.parse(await signature('PostingLeaf', 'own'));
     expect(own).toMatchObject({ name: 'own', return_type: 'str' });
     expect(own).not.toHaveProperty('declaredIn');
+  });
+
+  it('leaves a private method of a base class out, since a subclass cannot call it', async () => {
+    expect(await signature('PostingLeaf', 'baseOnly')).toMatch(/^Method baseOnly not found in Class PostingLeaf or its base types and extension classes\./);
+    expect(JSON.parse(await signature('PostingLeaf', 'forSubclasses'))).toMatchObject({ name: 'forSubclasses', declaredIn: 'PostingBase' });
+    // Asked on the class that declares it, it is still returned.
+    expect(JSON.parse(await signature('PostingBase', 'baseOnly'))).toMatchObject({ name: 'baseOnly' });
   });
 
   it('finds a method a Chain of Command class adds to a base type, but not a private one', async () => {

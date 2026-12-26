@@ -234,6 +234,9 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
       else if (declaredOnSelf(ref)) result.verified++;
       // A member an extension in this index adds (a custom index holds the extension but not the standard owner).
       else if (has(extensionMembersOf(ref.owner, ref.kind, memberTypes), ref.member!)) result.verified++;
+      // Or a static extension class adds: its first parameter names the owner, wherever the owner itself is indexed.
+      // An owner this index lacks may be a table, so a method added to every table buffer (`Common`) counts too.
+      else if (ref.kind === 'method' && hasExtensionMethod(db, ref.elementType === 'Class' ? [ref.owner] : [ref.owner, 'Common'], ref.member!)) result.verified++;
       // A variable of an unknown type was already reported once, under its declaration.
       else if ((ref.kind === 'method' || ref.kind === 'field') && declaredTypes.has(ref.owner.toLowerCase())) skip(ref, `type ${ref.owner} is not in the index`);
       else if (ref.mayBeClr) skip(ref, CLR_REASON);
@@ -267,7 +270,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     if (ref.kind === 'staticMethod' && found.length > 0 && found.every((m) => m.isStatic === false)) {
       miss(ref, `${ref.member} is an instance method of ${owner.name}; call it on a variable, not with ::`, []);
     } else if (found.length > 0 || (ref.kind === 'method' && inherited.has(ref.member!.toLowerCase())) || declaredOnSelf(ref)) result.verified++;
-    else if (ref.kind === 'method' && hasExtensionMethod(db, owner, ref.member!)) result.verified++;
+    else if (ref.kind === 'method' && hasExtensionMethod(db, FIELD_TYPES.has(owner.type) ? [...owner.names, 'Common'] : owner.names, ref.member!)) result.verified++;
     else if (owner.type === 'Class' && extendsKernel(db, owner)) skip(ref, `${owner.name} extends a kernel class whose methods are not indexed`);
     else if (owner.type === 'DataEntity' && !all.some((m) => m.own)) skip(ref, `no methods of data entity ${owner.name} are indexed`);
     else if (!extensionsIndexed(db)) skip(ref, 'this index predates Chain of Command extension rows, so extension methods cannot be ruled out; re-index');
@@ -344,8 +347,8 @@ export interface InheritedMethod {
 }
 
 /**
- * Looks for `method` above and beside the element `name` of `type`: its base types (`extends`), nearest first, then
- * the non-private methods of the Chain of Command classes that extend it or a base type. `unindexedBase` is the
+ * Looks for `method` above and beside the element `name` of `type`: the non-private methods of its base types
+ * (`extends`), nearest first, then those of the Chain of Command classes that extend it or a base type. `unindexedBase` is the
  * base type the chain stops at when the index does not have it (a kernel class, or a standard one a custom index
  * lacks); `kernel` says the method is one every class or table buffer has without a declaration in the AOT.
  */
@@ -359,18 +362,19 @@ export function findInheritedMethod(
   const { chain, names } = chainOf(db, name, type);
   const select = dbUtils.prepareCached(db, `SELECT name, access_modifier FROM ax_methods WHERE object_id = ?`);
   type Row = { name: string; access_modifier: string | null };
-  const declares = (id: number | bigint, callableOnly: boolean) =>
-    (select.all(id) as Row[]).some((row) => row.name.toLowerCase() === lower && !(callableOnly && (row.access_modifier ?? '').toLowerCase() === 'private'));
+  const declares = (id: number | bigint) =>
+    (select.all(id) as Row[]).some((row) => row.name.toLowerCase() === lower && (row.access_modifier ?? '').toLowerCase() !== 'private');
   const top = chain.at(-1);
   const base = top === undefined ? null : extendsOf(db, top);
   const unindexedBase = base && !dbUtils.getObjectHeader(db, base, type) ? base : null;
   const kernel = (type === 'Class' ? OBJECT_METHODS : RECORD_METHODS).has(lower);
   for (let i = 1; i < chain.length; i++) {
-    if (declares(chain[i], false)) return { found: { declaredIn: names[i], declaredInType: type, via: 'base' }, unindexedBase, kernel };
+    // A private method of a base type is not inherited: the subclass cannot call it.
+    if (declares(chain[i])) return { found: { declaredIn: names[i], declaredInType: type, via: 'base' }, unindexedBase, kernel };
   }
   for (const owner of names) {
     for (const extension of cocClasses(db, owner, type)) {
-      if (declares(extension.id, true)) return { found: { declaredIn: extension.name, declaredInType: 'Class', via: 'extension' }, unindexedBase, kernel };
+      if (declares(extension.id)) return { found: { declaredIn: extension.name, declaredInType: 'Class', via: 'extension' }, unindexedBase, kernel };
     }
   }
   return { found: null, unindexedBase, kernel };
@@ -461,23 +465,24 @@ function loadMethodRows(db: Database, owner: Owner): MethodRow[] {
 }
 
 /**
- * Whether a static `_Extension` class gives the owner this method: the extension-method form that predates Chain of
- * Command (`public static class X_Extension`, a public static method whose first parameter is the target), called on
- * an instance of the target. The first parameter may also be a base type, or `Common` for anything with a table
- * buffer. Read only for a name nothing else explains, so the unindexed scan of method names runs on that path alone.
+ * Whether a static `_Extension` class gives one of the target types this method: the extension-method form that
+ * predates Chain of Command (`public static class X_Extension`, a public static method whose first parameter is the
+ * target), called on an instance of the target. `targets` are the owner, its base types, and `Common` for anything
+ * with a table buffer. A Chain of Command class is left out: it is not static, and its static methods are called
+ * with `::`. Read only for a name nothing else explains, so the unindexed scan of method names runs on that path alone.
  */
-function hasExtensionMethod(db: Database, owner: Owner, method: string): boolean {
+function hasExtensionMethod(db: Database, targets: readonly string[], method: string): boolean {
   const rows = dbUtils
     .prepareCached(db, `SELECT object_id, params FROM ax_methods WHERE name = ? COLLATE NOCASE AND is_static = 1 AND lower(coalesce(access_modifier, '')) <> 'private'`)
     .all(method) as { object_id: number | bigint; params: string | null }[];
   if (rows.length === 0) return false;
-  const targets = new Set(owner.names.map((name) => name.toLowerCase()));
-  if (FIELD_TYPES.has(owner.type)) targets.add('common');
+  const wanted = new Set(targets.map((name) => name.toLowerCase()));
   const holder = dbUtils.prepareCached(db, `SELECT name FROM ax_objects WHERE id = ? AND type = 'Class'`);
+  const wraps = dbUtils.prepareCached(db, `SELECT 1 FROM ax_xref WHERE from_type = 'Class' AND from_name = ? COLLATE NOCASE AND xref_kind = 'extension_of' LIMIT 1`);
   return rows.some((row) => {
-    if (!targets.has(firstParameterType(row.params))) return false;
+    if (!wanted.has(firstParameterType(row.params))) return false;
     const found = holder.get(row.object_id) as { name: string } | undefined;
-    return found !== undefined && found.name.toLowerCase().endsWith('_extension');
+    return found !== undefined && found.name.toLowerCase().endsWith('_extension') && wraps.get(found.name) === undefined;
   });
 }
 

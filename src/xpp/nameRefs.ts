@@ -226,9 +226,13 @@ export function extractNameRefs(source: string): NameRef[] {
   const add = (ref: NameRef) => {
     const key = identity(ref);
     const first = refs.get(key);
+    const wraps = (r: NameRef) => r.text.startsWith('next ');
     if (!first) refs.set(key, ref);
+    // `next m()` needs m on the extended element itself, so it replaces a `this.m()` of the same name and never takes
+    // that call's class: a method of the class around it would otherwise vouch for the wrapped one.
+    else if (wraps(ref) && !wraps(first)) refs.set(key, ref);
     // The same name read again from inside its class: keep that class, so its own methods still count.
-    else if (ref.self && !first.self) refs.set(key, { ...first, self: ref.self });
+    else if (ref.self && !first.self && !wraps(first)) refs.set(key, { ...first, self: ref.self });
   };
   const typeRef = (type: string, at: number) => {
     if (!isKeyword(type)) add({ kind: 'type', owner: type, line: lineAt(code, at), text: type });
@@ -261,18 +265,28 @@ export function extractNameRefs(source: string): NameRef[] {
     }
   }
 
+  /** The class whose header is the nearest one above `at`. */
+  const classAt = (at: number): ClassScope | undefined => classes.findLast((scope) => scope.at < at);
+  /** The names collected for the class around `at`: what one class declares says nothing about the next one. */
+  const namesIn = (byClass: Map<ClassScope | undefined, Set<string>>, at: number): Set<string> => {
+    const scope = classAt(at);
+    let names = byClass.get(scope);
+    if (!names) byClass.set(scope, (names = new Set()));
+    return names;
+  };
+
   // Variables with their declared types and positions; a member access binds to the nearest declaration before it
   // (scopes are not tracked, so a name declared in two methods takes the one above the access).
   const declarations: Declaration[] = [];
   // Every variable name the code declares, those of primitive types included (`int counter;`): `this.counter` is then
   // a variable of the class, not a field of the element it extends.
-  const declaredNames = new Set<string>();
+  const declaredNames = new Map<ClassScope | undefined, Set<string>>();
   for (const m of code.matchAll(DECLARATION)) {
     const [, type, name] = m;
     if (isKeyword(name) || STATEMENT_WORDS.has(type.toLowerCase())) continue;
     // `Type a = x, b, c;`: the names after the first share its type.
     const more = moreDeclarators(code, m.index + m[0].length).filter((next) => !isKeyword(next.name));
-    for (const declared of [name, ...more.map((next) => next.name)]) declaredNames.add(declared.toLowerCase());
+    for (const declared of [name, ...more.map((next) => next.name)]) namesIn(declaredNames, m.index).add(declared.toLowerCase());
     if (isKeyword(type)) continue;
     declarations.push({ name: name.toLowerCase(), type, at: m.index });
     typeRef(type, m.index);
@@ -285,16 +299,13 @@ export function extractNameRefs(source: string): NameRef[] {
   };
 
   // Methods the code declares (`void run(`, `public SalesTable parmTable(`): callable on `this` without the index.
-  const ownMethods = new Set<string>();
+  const ownMethods = new Map<ClassScope | undefined, Set<string>>();
   for (const m of code.matchAll(SIGNATURE)) {
     const [, type, name] = m;
-    if (!isKeyword(name) && !STATEMENT_WORDS.has(type.toLowerCase())) ownMethods.add(name.toLowerCase());
+    if (!isKeyword(name) && !STATEMENT_WORDS.has(type.toLowerCase())) namesIn(ownMethods, m.index).add(name.toLowerCase());
     if (isKeyword(type) || isKeyword(name)) continue;
     typeRef(type, m.index);
   }
-  /** The class whose header is the nearest one above `at`. */
-  const classAt = (at: number): ClassScope | undefined => classes.findLast((scope) => scope.at < at);
-
   for (const m of code.matchAll(NEW_CALL)) {
     add({ kind: 'new', owner: m[1], line: lineAt(code, m.index), text: `new ${m[1]}` });
   }
@@ -331,7 +342,7 @@ export function extractNameRefs(source: string): NameRef[] {
       // code declares itself (a method, a class variable) needs no index.
       const scope = classAt(m.index);
       const lower = member.toLowerCase();
-      if (!scope || ownMethods.has(lower) || declaredNames.has(lower)) continue;
+      if (!scope || ownMethods.get(scope)?.has(lower) || declaredNames.get(scope)?.has(lower)) continue;
       const at = { line: lineAt(code, m.index), text: `this.${member}` };
       if (scope.target && call) {
         add({ kind: 'method', owner: scope.target.name, member, elementType: scope.target.type, self: scope.name, ...at });
