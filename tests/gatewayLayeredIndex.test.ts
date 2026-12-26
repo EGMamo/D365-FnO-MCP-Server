@@ -422,3 +422,113 @@ describe('router with a standard index', () => {
     expect(names).not.toContain('search_symbols');
   });
 });
+
+describe('custom code checked against the standard objects it extends', () => {
+  const klass = (name: string, declaration: string, methods: [string, string][]) =>
+    `<?xml version="1.0" encoding="utf-8"?><AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>${name}</Name><SourceCode><Declaration><![CDATA[${declaration}]]></Declaration><Methods>${methods
+      .map(([method, source]) => `<Method><Name>${method}</Name><Source><![CDATA[${source}]]></Source></Method>`)
+      .join('')}</Methods></SourceCode></AxClass>`;
+  const wrapper = (target: string, intrinsic: string, name: string) =>
+    klass(name, `[ExtensionOf(${intrinsic}(${target}))]\nfinal class ${name}\n{\n}`, [
+      ['post', 'public void post()\n{\n    info("posted");\n}'],
+      ['validate', 'public boolean validate()\n{\n    return next validate();\n}'],
+    ]);
+  const NEXT_NOTE = 'Chain of Command next() calls were not checked';
+
+  let standardDir: string;
+  let standardFile: string;
+  let customDir: string;
+  let localIndex: LocalIndex;
+  let layered: LayeredIndex;
+  let upstream: UpstreamPort & { callTool: Mock<UpstreamPort['callTool']> };
+
+  beforeAll(async () => {
+    standardDir = fs.mkdtempSync(path.join(root, 'coc-standard-'));
+    stage(standardDir, 'ApplicationSuite', [
+      ['AxClass', 'SamplePosting', klass('SamplePosting', 'class SamplePosting\n{\n}', [
+        ['post', 'public void post()\n{\n}'],
+        ['validate', 'public boolean validate()\n{\n    return true;\n}'],
+      ])],
+      // A standard class with the name of a custom form.
+      ['AxClass', 'ContosoWorkspace', klass('ContosoWorkspace', 'class ContosoWorkspace\n{\n}', [['run', 'public void run()\n{\n    while (true)\n    {\n    }\n}']])],
+    ]);
+    standardFile = path.join(root, 'coc-standard.db');
+    const db = openDb(standardFile);
+    await buildIndex(db, standardDir, true);
+    db.close();
+
+    customDir = fs.mkdtempSync(path.join(root, 'coc-custom-'));
+    stage(customDir, 'ContosoExt', [
+      ['AxClass', 'SamplePosting_Contoso_Extension', wrapper('SamplePosting', 'classStr', 'SamplePosting_Contoso_Extension')],
+      ['AxClass', 'ContosoMissing_Contoso_Extension', wrapper('ContosoMissing', 'classStr', 'ContosoMissing_Contoso_Extension')],
+      ['AxForm', 'ContosoWorkspace', `<?xml version="1.0" encoding="utf-8"?><AxForm xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>ContosoWorkspace</Name><SourceCode><Methods xmlns=""><Method><Name>init</Name><Source><![CDATA[public void init()\n{\n    super();\n}]]></Source></Method></Methods></SourceCode></AxForm>`],
+    ]);
+    localIndex = await openLocalIndex({ customDir, dbPath: path.join(root, 'coc-custom.db'), ttlMs: 0, debounceMs: 0 });
+    await localIndex.ensureFresh();
+    layered = openLayeredIndex(standardFile, localIndex.attachUri);
+  });
+
+  afterAll(() => {
+    layered.close();
+    localIndex.close();
+  });
+
+  const contextOf = (withStandard: boolean): RouteContext => {
+    upstream = {
+      isAvailable: () => true,
+      listTools: async () => [],
+      callTool: vi.fn<UpstreamPort['callTool']>(async () => ({ content: [{ type: 'text', text: '{"hosted":true}' }] })),
+      serverVersion: '1.0.0',
+    };
+    return {
+      local: captureLocalTools(localIndex.db, localIndex, workspace(customDir)),
+      localIndex,
+      upstream,
+      hostedTools: new Map(),
+      privatePrefixes: [],
+      skewedTools: new Set(),
+      layered: withStandard ? captureLocalTools(layered.db, localIndex, workspace(customDir)) : null,
+    };
+  };
+  interface Report {
+    target: { type?: string; name?: string; extensionOf?: { type: string; name: string } };
+    findings: { rule: string; method: string }[];
+    notes: string[];
+  }
+  const check = async (args: Record<string, unknown>, ctx: RouteContext) => {
+    const result = await executeToolCall('check_xpp_best_practices', args, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    return JSON.parse(textOf(result)) as Report;
+  };
+
+  it('finds the wrapper that leaves out next when the wrapped class is a standard one', async () => {
+    const report = await check({ objectName: 'SamplePosting_Contoso_Extension' }, contextOf(true));
+    expect(report.target).toMatchObject({ type: 'Class', name: 'SamplePosting_Contoso_Extension', extensionOf: { type: 'Class', name: 'SamplePosting' } });
+    expect(report.notes.join(' ')).not.toContain(NEXT_NOTE);
+    expect(report.findings.filter((finding) => finding.rule === 'CallsNext').map((finding) => finding.method)).toEqual(['post']);
+  });
+
+  it('checks pasted source against the standard class too', async () => {
+    const source = '[ExtensionOf(classStr(SamplePosting))]\nfinal class SamplePosting_Draft_Extension\n{\n    public void post()\n    {\n        info("x");\n    }\n}';
+    const report = await check({ source }, contextOf(true));
+    expect(report.notes.join(' ')).not.toContain(NEXT_NOTE);
+  });
+
+  it('still says so when no index holds the wrapped class', async () => {
+    const report = await check({ objectName: 'ContosoMissing_Contoso_Extension' }, contextOf(true));
+    expect(report.notes.join(' ')).toContain(`Class ContosoMissing is not indexed, so ${NEXT_NOTE}`);
+  });
+
+  it('keeps to the custom index without a standard index', async () => {
+    const report = await check({ objectName: 'SamplePosting_Contoso_Extension' }, contextOf(false));
+    expect(report.notes.join(' ')).toContain(`Class SamplePosting is not indexed, so ${NEXT_NOTE}`);
+  });
+
+  it('never answers about a standard object that shares the name of the custom one', async () => {
+    const ctx = contextOf(true);
+    expect((await check({ objectName: 'ContosoWorkspace' }, ctx)).target).toMatchObject({ type: 'Form', name: 'ContosoWorkspace' });
+    // Asked for as a class: the custom form answers with its note, as it does without a standard index.
+    expect((await check({ objectName: 'ContosoWorkspace', objectType: 'Class' }, ctx)).target).toMatchObject({ type: 'Form', name: 'ContosoWorkspace' });
+  });
+});

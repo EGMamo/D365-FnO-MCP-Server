@@ -245,6 +245,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Gateway with a standard index on the machine: `check_xpp_best_practices` on a custom Chain of Command class (or on
+  pasted source) now finds the standard class or table it wraps, so wrappers that leave out `next` are reported. It
+  looked in the custom index alone and said the wrapped object "is not indexed".
 - `search_code` with `regex: true` stops a pattern that takes more than 2 seconds and returns an error that says so.
   Before, a pattern with nested repeats (`(\s+\s*)+x`) could hold the whole server for minutes, for every client.
 - `find_message_source` matches a message against a label in one pass. A label with several placeholders in a row
