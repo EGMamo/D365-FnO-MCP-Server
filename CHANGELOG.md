@@ -291,6 +291,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An index built on Linux left out every object whose type folder the standard SDK spells in another letter case:
+  `axsecurityprivilege`, `axsecurityduty`, `axsecurityrole`, `axMap`, `AxEDT`, and label files under `AxlabelFile`. On
+  SDK 10.0.2919.42 that is 16,756 of 194,512 objects, among them two thirds of the security privileges, with no error.
+  Windows and macOS ignore letter case in file names by themselves, so an index built there was complete. The folder
+  walk now ignores letter case on every platform, and a file ending in `.XML` is read as well.
 - `index-standard` keeps the application version of the last run when it runs again over the same SDK folder without
   `--app-version`. It cleared the version in the file beside the index and in the recorded provenance.
 - Gateway with a standard index on the machine: `check_xpp_best_practices` on a custom Chain of Command class (or on

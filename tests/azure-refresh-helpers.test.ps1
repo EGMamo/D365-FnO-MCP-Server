@@ -221,6 +221,22 @@ try {
     Assert-Equal 'files extracted from a wrapped zip' $expected.Count (Expand-IndexedSdkFiles $wrappedZip $wrapped)
     Assert-Equal 'the wrapping folder is kept, as a full extraction keeps it' (@($expected | ForEach-Object { "PackagesLocalDirectory/$_" } | Sort-Object) -join '|') ((Get-RelativeFiles $wrapped) -join '|')
 
+    # The standard SDK spells some folders and endings in another letter case; a Linux run must still get them.
+    $oddCase = @(
+        'bin/xppc.exe',
+        'ApplicationSuite/Foundation/axsecurityprivilege/CustTableView.xml',
+        'ApplicationSuite/Foundation/axsecurityduty/CustTableMaintain.xml',
+        'ApplicationPlatform/ApplicationPlatform/axMap/SysDataSetCacheTableMap.xml',
+        'PersonnelManagement/PersonnelManagement/AxEDT/PayrollRate.xml',
+        'Directory/Directory/AxClass/Upper.XML',
+        'FinancialReporting/FinancialReporting/AxlabelFile/LabelResources/en-us/FinancialReporting.en-US.label.txt'
+    )
+    $oddCaseZip = Join-Path $extractRoot 'oddcase.zip'
+    New-TestZip $oddCaseZip $oddCase
+    $odd = Join-Path $extractRoot 'oddcase'
+    Assert-Equal 'files extracted whatever their letter case' $oddCase.Count (Expand-IndexedSdkFiles $oddCaseZip $odd)
+    Assert-Equal 'folders and endings in another letter case are kept as spelled' (@($oddCase | Sort-Object) -join '|') ((Get-RelativeFiles $odd) -join '|')
+
     $noSdkZip = Join-Path $extractRoot 'nosdk.zip'
     New-TestZip $noSdkZip @('ApplicationSuite/Foundation/AxClass/A.xml')
     $refused = $false

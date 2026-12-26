@@ -17,6 +17,11 @@ export interface ScannedFile {
 const AOT_FOLDERS =
   'Ax{Table,TableExtension,View,ViewExtension,Map,Service,ServiceGroup,Report,Menu,MenuExtension,MenuItemDisplayExtension,MenuItemActionExtension,MenuItemOutputExtension,WorkflowType,WorkflowApproval,WorkflowTask,WorkflowAutomatedTask,WorkflowCategory,AggregateMeasurement,AggregateDimension,KPI,FormExtension,EdtExtension,EnumExtension,DataEntityViewExtension,QueryExtension,QuerySimpleExtension,SecurityPolicy,Class,Enum,Form,Query,DataEntityView,Edt,SecurityRole,SecurityRoleExtension,SecurityDuty,SecurityDutyExtension,SecurityPrivilege,MenuItemDisplay,MenuItemAction,MenuItemOutput}';
 
+/** The folder names above, by their lower-case spelling: the SDK spells some in another case (axsecurityprivilege, AxEDT). */
+const CANONICAL_FOLDER = new Map(
+  AOT_FOLDERS.slice('Ax{'.length, -1).split(',').map((name) => [`ax${name.toLowerCase()}`, `Ax${name}`])
+);
+
 // Map AOT folder names to canonical type names used throughout the codebase
 const FOLDER_TO_TYPE: Record<string, string> = {
   AxTable: 'Table',
@@ -107,11 +112,13 @@ async function isInside(realRoot: string, filePath: string): Promise<boolean> {
 async function* scanAt(dir: string, prefix: string, realRoot: string | null): AsyncGenerator<ScannedFile> {
   // The folder goes in as cwd, not into the pattern: a folder name with glob syntax ([x], {a,b}, +(x)) would
   // otherwise be read as a pattern and match nothing, with no error.
+  // Letter case is ignored on every platform, as Windows (where the SDK is made) and macOS do by themselves. The
+  // standard SDK spells thousands of its folders and files another way: axsecurityprivilege, axsecurityduty, AxEDT,
+  // axMap, AxlabelFile, .Label.txt. A case-sensitive walk on Linux leaves all of those out, with no error.
   const files = globIterate([
     `${prefix}${AOT_FOLDERS}/*.xml`,
-    // Some SDK label files end in .Label.txt (Leave, in 15 languages); glob is case-sensitive on Linux.
-    `${prefix}AxLabelFile/LabelResources/*/*.[Ll]abel.txt`
-  ], { cwd: dir, windowsPathsNoEscape: true, stat: true, withFileTypes: true });
+    `${prefix}AxLabelFile/LabelResources/*/*.label.txt`
+  ], { cwd: dir, windowsPathsNoEscape: true, stat: true, withFileTypes: true, nocase: true });
 
   for await (const file of files) {
     const filePath = file.fullpath();
@@ -132,14 +139,15 @@ async function* scanAt(dir: string, prefix: string, realRoot: string | null): As
     let pkg = '';
     let model = '';
 
-    if (filePath.endsWith('.xml')) {
+    if (/\.xml$/i.test(filePath)) {
       const fileName = parts[parts.length - 1];
       const typeDir = parts[parts.length - 2];
       model = parts[parts.length - 3];
       pkg = parts[parts.length - 4];
 
-      name = fileName.replace('.xml', '');
-      type = FOLDER_TO_TYPE[typeDir] ?? typeDir.replace('Ax', '');
+      name = fileName.replace(/\.xml$/i, '');
+      const folder = CANONICAL_FOLDER.get(typeDir.toLowerCase()) ?? typeDir;
+      type = FOLDER_TO_TYPE[folder] ?? folder.replace('Ax', '');
     } else if (/\.label\.txt$/i.test(filePath)) {
       // Format: .../PackageName/ModelName/AxLabelFile/LabelResources/<language>/<LabelFileId>.<language>.label.txt
       const fileName = parts[parts.length - 1];

@@ -156,6 +156,63 @@ describe('scanPackagesDir', () => {
     ]);
   });
 
+  // The standard SDK spells some type folders in another case (axsecurityprivilege, AxEDT, axMap, AxlabelFile).
+  // Windows and macOS find them whatever the spelling; a Linux file system does not, so the walk must not care.
+  const oddCase: [string[], string][] = [
+    [['ApplicationSuite', 'Foundation', 'axsecurityprivilege', 'CustTableView.xml'], 'SecurityPrivilege:CustTableView'],
+    [['ApplicationSuite', 'Foundation', 'axsecurityduty', 'CustTableMaintain.xml'], 'SecurityDuty:CustTableMaintain'],
+    [['ApplicationFoundation', 'ApplicationFoundation', 'axsecurityrole', 'SystemUser.xml'], 'SecurityRole:SystemUser'],
+    [['ApplicationPlatform', 'ApplicationPlatform', 'axMap', 'SysDataSetCacheTableMap.xml'], 'Map:SysDataSetCacheTableMap'],
+    [['PersonnelManagement', 'PersonnelManagement', 'AxEDT', 'PayrollRate.xml'], 'Edt:PayrollRate'],
+    [['Directory', 'Directory', 'AxClass', 'Upper.XML'], 'Class:Upper'],
+    [['FinancialReporting', 'FinancialReporting', 'AxlabelFile', 'LabelResources', 'en-us', 'FinancialReporting.en-US.label.txt'], 'Label:FinancialReporting.en-US'],
+    [['FleetManagement', 'FleetManagement', 'AxLabelFile', 'labelresources', 'en-Us', 'FLM.en-us.label.txt'], 'Label:FLM.en-us'],
+  ];
+
+  it('finds type folders, label folders and file endings spelled in another letter case', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-scanner-'));
+    roots.push(root);
+    for (const [parts] of oddCase) {
+      const file = path.join(root, ...parts);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '<x/>');
+    }
+
+    const found: string[] = [];
+    for await (const file of scanPackagesDir(root, { labelLanguages: ['en-US'] })) {
+      found.push(`${file.type}:${file.name}`);
+      // The path is the one on disk, so the file can be opened where names are case-sensitive.
+      expect(fs.existsSync(file.filePath)).toBe(true);
+    }
+    expect(found.sort()).toEqual(oddCase.map(([, expected]) => expected).sort());
+
+    // The same at the fallback depth, pointed at one package.
+    const inner: string[] = [];
+    for await (const file of scanPackagesDir(path.join(root, 'ApplicationSuite'))) inner.push(`${file.type}:${file.name}`);
+    expect(inner.sort()).toEqual(['SecurityDuty:CustTableMaintain', 'SecurityPrivilege:CustTableView']);
+  });
+
+  it('reads both folders when one model holds a type folder in two spellings', async (context) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-scanner-'));
+    roots.push(root);
+    const model = path.join(root, 'ApplicationSuite', 'Foundation');
+    fs.mkdirSync(path.join(model, 'AxSecurityPrivilege'), { recursive: true });
+    // Only a case-sensitive file system can hold both folders.
+    if (fs.existsSync(path.join(model, 'axsecurityprivilege'))) return context.skip();
+    fs.mkdirSync(path.join(model, 'axsecurityprivilege'));
+    fs.writeFileSync(path.join(model, 'AxSecurityPrivilege', 'First.xml'), '<x/>');
+    fs.writeFileSync(path.join(model, 'axsecurityprivilege', 'Second.xml'), '<x/>');
+    fs.mkdirSync(path.join(model, 'AxEdt'));
+    fs.mkdirSync(path.join(model, 'AxEDT'));
+    fs.writeFileSync(path.join(model, 'AxEdt', 'One.xml'), '<x/>');
+    fs.writeFileSync(path.join(model, 'AxEDT', 'Two.xml'), '<x/>');
+
+    const found: string[] = [];
+    for await (const file of scanPackagesDir(root)) found.push(`${file.type}:${file.name}`);
+
+    expect(found.sort()).toEqual(['Edt:One', 'Edt:Two', 'SecurityPrivilege:First', 'SecurityPrivilege:Second']);
+  });
+
   describe.skipIf(process.platform === 'win32')('confined to the scanned folder', () => {
     function tree() {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-scanner-'));
