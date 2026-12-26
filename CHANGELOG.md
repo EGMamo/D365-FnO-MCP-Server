@@ -204,6 +204,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The build and type check run on TypeScript 7 (`tsc`, installed as `@typescript/native`). The `typescript` package
+  stays on the TypeScript 6 API (`@typescript/typescript6`) for typescript-eslint, `scripts/pack-client.mjs` and the
+  tests that read source files, until those tools support the TypeScript 7 API.
 - `verify_xpp_names` over the gateway's standard index no longer reads whole tables to find extensions.
 - A request of a 2026-07-28 client reuses the tool schemas instead of rebuilding them, so it costs about as much as a
   request in a 2025-era session.

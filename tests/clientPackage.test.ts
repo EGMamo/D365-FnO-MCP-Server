@@ -16,7 +16,7 @@ describe('developer package (d365-fno-mcp-client)', () => {
 
   beforeAll(async () => {
     out = fs.mkdtempSync(path.join(os.tmpdir(), 'client-pack-'));
-    await run(process.execPath, [path.join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.client.json', '--outDir', out], { cwd: root });
+    await run(process.execPath, [path.join(root, 'node_modules', '@typescript', 'native', 'bin', 'tsc'), '-p', 'tsconfig.client.json', '--outDir', out], { cwd: root });
     // Its own npm cache, so the dry run writes nothing outside the temporary folder.
     const { stdout } = await run(process.execPath, [path.join(root, 'scripts', 'pack-client.mjs'), '--out', out, '--dry-run'], {
       cwd: root,

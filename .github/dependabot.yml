@@ -10,6 +10,12 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    # `typescript` is an alias of @typescript/typescript6: the TypeScript 6 API that typescript-eslint,
+    # scripts/pack-client.mjs and some tests import. The compiler itself is `@typescript/native` (TypeScript 7).
+    # Keep the alias on 6.x until typescript-eslint supports the TypeScript 7 API.
+    ignore:
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: nuget
     directory: /vs-extension
