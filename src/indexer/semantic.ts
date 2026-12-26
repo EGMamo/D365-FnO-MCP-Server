@@ -169,6 +169,87 @@ function entitiesOverTable(db: Database, table: string): { id: number | bigint; 
   return rows.map((r) => ({ id: r.id, name: r.name, isPublic: r.is_public === 1 }));
 }
 
+/** Ids per statement when rows are read by a list of ids; a fixed count, so one prepared statement serves every call. */
+const ID_CHUNK = 200;
+const ID_PLACEHOLDERS = Array.from({ length: ID_CHUNK }, () => '?').join(', ');
+
+/**
+ * Rows of one table read by a list of ids, `ID_CHUNK` ids a statement. `sql` gets the placeholder list for the ids,
+ * which are bound first; `rest` is bound after them. One table per statement on purpose: over the gateway's layered
+ * index every ax_* name is a view of two indexes, and a join of two of them makes SQLite read both whole, on every
+ * call. Reading the first table, then the rows of the second by id, stays on the indexes of both.
+ */
+function rowsByIds<T>(db: Database, sql: (ids: string) => string, ids: readonly (number | bigint)[], rest: readonly (string | number)[] = []): T[] {
+  if (ids.length === 0) return [];
+  const statement = prepareCached(db, sql(ID_PLACEHOLDERS));
+  const rows: T[] = [];
+  for (let start = 0; start < ids.length; start += ID_CHUNK) {
+    const chunk = ids.slice(start, start + ID_CHUNK);
+    // No row has a negative id, so the padding matches nothing.
+    while (chunk.length < ID_CHUNK) chunk.push(-1);
+    rows.push(...(statement.all(...chunk, ...rest) as T[]));
+  }
+  return rows;
+}
+
+interface ObjectName {
+  id: number | bigint;
+  type: string;
+  name: string;
+}
+
+/** The objects with these ids that are of one of `types`, by id. */
+function objectsOfTypes(db: Database, ids: Iterable<number | bigint>, types: readonly string[]): Map<number | bigint, ObjectName> {
+  const wanted = new Set(types);
+  const found = new Map<number | bigint, ObjectName>();
+  for (const row of rowsByIds<ObjectName>(db, (list) => `SELECT id, type, name FROM ax_objects WHERE id IN (${list})`, [...new Set(ids)])) {
+    if (wanted.has(row.type)) found.set(row.id, row);
+  }
+  return found;
+}
+
+/** Which of these objects are public entities (property isPublic). */
+function publicAmong(db: Database, ids: Iterable<number | bigint>): Set<number | bigint> {
+  const rows = rowsByIds<{ object_id: number | bigint }>(
+    db,
+    (list) => `SELECT object_id FROM ax_properties WHERE object_id IN (${list}) AND key = 'isPublic' AND value = 'true'`,
+    [...new Set(ids)]
+  );
+  return new Set(rows.map((row) => row.object_id));
+}
+
+/**
+ * Every data entity of the index and, on the first request, the table of each one's root data source: read once for a
+ * call that asks about many tables. Two statements over the entities replace one scan of all data sources per table.
+ */
+function entityRoots(db: Database): { entities: ObjectName[]; overTable: (table: string) => ObjectName[] } {
+  const entities = prepareCached(db, `SELECT id, type, name FROM ax_objects WHERE type = 'DataEntity'`).all() as unknown as ObjectName[];
+  let byTable: Map<string, ObjectName[]> | undefined;
+  const group = (): Map<string, ObjectName[]> => {
+    // The root data source is the first one stored for an entity.
+    const first = new Map<number | bigint, { id: number | bigint; table: string }>();
+    const sources = rowsByIds<{ id: number | bigint; object_id: number | bigint; table_name: string | null }>(
+      db,
+      (list) => `SELECT id, object_id, table_name FROM ax_datasources WHERE object_id IN (${list})`,
+      entities.map((entity) => entity.id)
+    );
+    for (const source of sources) {
+      const seen = first.get(source.object_id);
+      if (!seen || source.id < seen.id) first.set(source.object_id, { id: source.id, table: source.table_name ?? '' });
+    }
+    const grouped = new Map<string, ObjectName[]>();
+    for (const entity of entities) {
+      const table = first.get(entity.id)?.table.toLowerCase();
+      if (!table) continue;
+      const list = grouped.get(table);
+      if (list) list.push(entity);
+      else grouped.set(table, [entity]);
+    }
+    return grouped;
+  };
+  return { entities, overTable: (table) => (byTable ??= group()).get(table.toLowerCase()) ?? [] };
+}
+
 // ---------------------------------------------------------------------------
 // get_entity_relationships
 // ---------------------------------------------------------------------------
@@ -787,29 +868,47 @@ interface LabelMatch {
   score: number;
 }
 
+/** Label rows read per search, before scoring. */
+const LABEL_ROWS = 400;
+
+/**
+ * Label rows in `language` that the full-text query matches, shortest first. Each index behind the connection is
+ * searched on its own, in its own tables (the gateway's layered connection attaches two): the full-text tables are not
+ * layered, and joining one to the layered label view reads every label of both indexes on each call. A label of a
+ * later index (the custom one) replaces the label with the same id of an earlier one, as the layered view does.
+ */
+function labelsByFullText(db: Database, match: string, language: string): { label_id: string; value: string }[] {
+  const byId = new Map<string, { label_id: string; value: string }>();
+  for (const { name } of prepareCached(db, `PRAGMA database_list`).all() as { name: string }[]) {
+    const schema = `"${name.replace(/"/g, '""')}"`;
+    try {
+      if (!prepareCached(db, `SELECT 1 FROM ${schema}.sqlite_master WHERE name = 'ax_labels_fts'`).get()) continue;
+      const rows = prepareCached(
+        db,
+        `SELECT l.label_id, l.value FROM ${schema}.ax_labels_fts f JOIN ${schema}.ax_labels l ON l.id = f.rowid
+         WHERE f.ax_labels_fts MATCH ? AND l.language = ? COLLATE NOCASE AND length(l.value) <= 80
+         ORDER BY length(l.value) LIMIT ${LABEL_ROWS}`
+      ).all(match, language) as { label_id: string; value: string }[];
+      for (const row of rows) byId.set(row.label_id.toLowerCase(), row);
+    } catch {
+      // An index whose full-text table cannot be searched adds nothing; the LIKE scan below still reads its labels.
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.value.length - b.value.length).slice(0, LABEL_ROWS);
+}
+
 /** Labels in `language` whose text matches the term, best first. FTS prefix search, falling back to LIKE. */
 function matchingLabels(db: Database, term: string, language: string): LabelMatch[] {
   const words = normalize(term).split(' ').filter(Boolean);
   if (words.length === 0) return [];
   const forms = termForms(term);
-  let rows: { label_id: string; value: string }[] = [];
-  try {
-    // Every word as a prefix of its singular stem, so 'customer' finds 'Customers' and 'orders' finds 'order'.
-    const stem = (w: string) => (w.length > 3 && w.endsWith('ies') ? w.slice(0, -3) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
-    const match = words.map((w) => `"${stem(w).replace(/"/g, '""')}"*`).join(' ');
-    rows = prepareCached(db, 
-        `SELECT l.label_id, l.value FROM ax_labels_fts f JOIN ax_labels l ON l.id = f.rowid
-         WHERE f.ax_labels_fts MATCH ? AND l.language = ? COLLATE NOCASE AND length(l.value) <= 80
-         ORDER BY length(l.value) LIMIT 400`
-      )
-      .all(match, language) as { label_id: string; value: string }[];
-  } catch {
-    rows = [];
-  }
+  // Every word as a prefix of its singular stem, so 'customer' finds 'Customers' and 'orders' finds 'order'.
+  const stem = (w: string) => (w.length > 3 && w.endsWith('ies') ? w.slice(0, -3) : w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+  let rows = labelsByFullText(db, words.map((w) => `"${stem(w).replace(/"/g, '""')}"*`).join(' '), language);
   if (rows.length === 0) {
     rows = prepareCached(db, 
         `SELECT label_id, value FROM ax_labels WHERE value LIKE ? ESCAPE '\\' AND language = ? COLLATE NOCASE
-           AND length(value) <= 80 ORDER BY length(value) LIMIT 400`
+           AND length(value) <= 80 ORDER BY length(value) LIMIT ${LABEL_ROWS}`
       )
       .all(`%${words.join(' ').replace(/[\\%_]/g, (c) => `\\${c}`)}%`, language) as { label_id: string; value: string }[];
   }
@@ -833,14 +932,17 @@ function objectsWithLabels(db: Database, labels: LabelMatch[], types: string[]):
   const byRef = new Map<string, LabelMatch>();
   for (const l of labels) for (const ref of labelReferences(l.labelId)) if (!byRef.has(ref)) byRef.set(ref, l);
   const refs = [...byRef.keys()];
-  const rows = prepareCached(db, 
-      `SELECT o.id, o.type, o.name, p.value AS label FROM ax_properties p JOIN ax_objects o ON o.id = p.object_id
-       WHERE p.key = 'label' AND p.value IN (${refs.map(() => '?').join(', ')})
-         AND o.type IN (${types.map(() => '?').join(', ')})
-       LIMIT 500`
-    )
-    .all(...refs, ...types) as unknown as LabelledObject[];
-  return rows.map((r) => ({ ...r, match: byRef.get(r.label)! }));
+  const labelled = prepareCached(db, `SELECT object_id, value FROM ax_properties WHERE key = 'label' AND value IN (${refs.map(() => '?').join(', ')}) LIMIT 20000`)
+    .all(...refs) as { object_id: number | bigint; value: string }[];
+  const objects = objectsOfTypes(db, labelled.map((row) => row.object_id), types);
+  const rows: (LabelledObject & { match: LabelMatch })[] = [];
+  for (const { object_id, value } of labelled) {
+    const object = objects.get(object_id);
+    if (!object) continue;
+    rows.push({ ...object, label: value, match: byRef.get(value)! });
+    if (rows.length === 500) break;
+  }
+  return rows;
 }
 
 /** Objects of `types` whose name contains the term with its spaces removed. */
@@ -889,12 +991,14 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
     notes.push(`No ${language} label matches '${term}'; results come from ${glossaryMatches.length > 0 ? 'the glossary and ' : ''}object names only.`);
   }
 
-  const entityHits = new Map<string, { record: EntityRecord; score: number; matchedBy: TermMatch[] }>();
+  // A term can match hundreds of entities and only `limit` are returned, so a hit keeps the id and the full record
+  // (properties, root data source, label) is read for the ones that make the list.
+  const entityHits = new Map<string, { id: number | bigint; name: string; score: number; matchedBy: TermMatch[] }>();
   const addEntity = (id: number | bigint, name: string, score: number, match: TermMatch) => {
     const key = name.toLowerCase();
     let hit = entityHits.get(key);
     if (!hit) {
-      hit = { record: entityRecord(db, id, name, language), score: 0, matchedBy: [] };
+      hit = { id, name, score: 0, matchedBy: [] };
       entityHits.set(key, hit);
     }
     hit.score = Math.max(hit.score, score);
@@ -932,15 +1036,23 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
     if (obj.type === 'DataEntity') addEntity(obj.id, obj.name, score, { source: 'entity-name', text: obj.name });
     else addTable(obj.name, '', score, { source: 'table-name', text: obj.name });
   }
+  let roots: ReturnType<typeof entityRoots> | undefined;
+  const entityIndex = () => (roots ??= entityRoots(db));
   const compact = normalize(term).replace(/ /g, '');
   if (compact.length >= 3) {
-    const publicNames = prepareCached(db, 
-        `SELECT o.id, o.name, p.value FROM ax_properties p JOIN ax_objects o ON o.id = p.object_id
-         WHERE o.type = 'DataEntity' AND p.key IN ('publicEntityName', 'publicCollectionName') AND p.value LIKE ? ESCAPE '\\'
-         ORDER BY length(p.value) LIMIT 200`
-      )
-      .all(`%${compact.replace(/[\\%_]/g, (c) => `\\${c}`)}%`) as { id: number | bigint; name: string; value: string }[];
-    for (const row of publicNames) addEntity(row.id, row.name, nameScore(row.value, term), { source: 'public-name', text: row.value });
+    const { entities: all } = entityIndex();
+    const nameOf = new Map(all.map((entity) => [entity.id, entity.name]));
+    const publicNames = rowsByIds<{ object_id: number | bigint; value: string }>(
+      db,
+      (list) =>
+        `SELECT object_id, value FROM ax_properties
+         WHERE object_id IN (${list}) AND key IN ('publicEntityName', 'publicCollectionName') AND value LIKE ? ESCAPE '\\'`,
+      all.map((entity) => entity.id),
+      [`%${compact.replace(/[\\%_]/g, (c) => `\\${c}`)}%`]
+    )
+      .sort((a, b) => a.value.length - b.value.length)
+      .slice(0, 200);
+    for (const row of publicNames) addEntity(row.object_id, nameOf.get(row.object_id)!, nameScore(row.value, term), { source: 'public-name', text: row.value });
   }
 
   // Curated glossary entries: only the objects this index holds are used; the rest are dropped.
@@ -965,59 +1077,67 @@ export function resolveBusinessTerm(db: Database, term: string, options: Busines
   }
 
   // Entities over the matched tables inherit the table's score, a little lower than a direct match.
-  for (const table of tableHits.values()) {
-    const over = entitiesOverTable(db, table.name);
-    table.entities = over.slice(0, 5).map((e) => e.name);
-    for (const e of over.slice(0, 10)) {
-      addEntity(e.id, e.name, table.score * 0.9, { source: 'backing-table', text: table.label || table.name, table: table.name });
+  if (tableHits.size > 0) {
+    const { overTable } = entityIndex();
+    const over = new Map([...tableHits.values()].map((table) => [table, overTable(table.name)]));
+    const isPublic = publicAmong(db, [...over.values()].flat().map((entity) => entity.id));
+    for (const [table, found] of over) {
+      // Public entities first, then the shortest name.
+      const ordered = found
+        .map((entity) => ({ ...entity, isPublic: isPublic.has(entity.id) }))
+        .sort((a, b) => Number(b.isPublic) - Number(a.isPublic) || a.name.length - b.name.length || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      table.entities = ordered.slice(0, 5).map((e) => e.name);
+      for (const e of ordered.slice(0, 10)) {
+        addEntity(e.id, e.name, table.score * 0.9, { source: 'backing-table', text: table.label || table.name, table: table.name });
+      }
     }
   }
 
-  // Enum values with a matching label.
-  if (labels.length > 0) {
-    const byRef = new Map<string, LabelMatch>();
-    for (const l of labels.slice(0, 60)) for (const ref of labelReferences(l.labelId)) if (!byRef.has(ref)) byRef.set(ref, l);
-    const refs = [...byRef.keys()];
-    const values = prepareCached(db, 
-        `SELECT o.name AS enum_name, v.name AS value_name, v.label_id FROM ax_enum_values v JOIN ax_objects o ON o.id = v.object_id
-         WHERE v.label_id IN (${refs.map(() => '?').join(', ')}) AND o.type = 'Enum' LIMIT 100`
-      )
-      .all(...refs) as { enum_name: string; value_name: string; label_id: string }[];
-    for (const v of values) {
-      const match = byRef.get(v.label_id)!;
-      enums.push({ enum: v.enum_name, value: v.value_name, label: match.value, score: match.score * 0.9 });
-    }
-  }
-
-  // Fields of tables and entities with a matching label.
+  // Enum values and fields of tables and entities with a matching label.
   const fields: TermField[] = [...glossaryFields];
   if (labels.length > 0) {
     const byRef = new Map<string, LabelMatch>();
     for (const l of labels.slice(0, 60)) for (const ref of labelReferences(l.labelId)) if (!byRef.has(ref)) byRef.set(ref, l);
     const refs = [...byRef.keys()];
-    const rows = prepareCached(db, 
-        `SELECT o.type, o.name AS object_name, f.name AS field_name, f.label_id, f.edt FROM ax_fields f JOIN ax_objects o ON o.id = f.object_id
-         WHERE f.label_id <> '' AND f.label_id IN (${refs.map(() => '?').join(', ')}) AND o.type IN ('Table', 'DataEntity')
-         LIMIT 300`
-      )
-      .all(...refs) as { type: string; object_name: string; field_name: string; label_id: string; edt: string }[];
-    for (const r of rows) {
+    const placeholders = refs.map(() => '?').join(', ');
+
+    const values = prepareCached(db, `SELECT object_id, name, label_id FROM ax_enum_values WHERE label_id IN (${placeholders}) LIMIT 5000`)
+      .all(...refs) as { object_id: number | bigint; name: string; label_id: string }[];
+    const enumOf = objectsOfTypes(db, values.map((row) => row.object_id), ['Enum']);
+    let enumRows = 0;
+    for (const v of values) {
+      const owner = enumOf.get(v.object_id);
+      if (!owner) continue;
+      const match = byRef.get(v.label_id)!;
+      enums.push({ enum: owner.name, value: v.name, label: match.value, score: match.score * 0.9 });
+      if (++enumRows === 100) break;
+    }
+
+    const fieldRows = prepareCached(db, `SELECT object_id, name, label_id, edt FROM ax_fields WHERE label_id <> '' AND label_id IN (${placeholders}) LIMIT 20000`)
+      .all(...refs) as { object_id: number | bigint; name: string; label_id: string; edt: string | null }[];
+    const ownerOf = objectsOfTypes(db, fieldRows.map((row) => row.object_id), ['Table', 'DataEntity']);
+    let kept = 0;
+    for (const r of fieldRows) {
+      const owner = ownerOf.get(r.object_id);
+      if (!owner) continue;
       const match = byRef.get(r.label_id)!;
-      fields.push({ objectType: r.type, object: r.object_name, field: r.field_name, label: match.value, edt: r.edt ?? '', score: match.score * 0.8 });
+      fields.push({ objectType: owner.type, object: owner.name, field: r.name, label: match.value, edt: r.edt ?? '', score: match.score * 0.8 });
+      if (++kept === 300) break;
     }
   }
 
   const rank = <T extends { score: number }>(items: T[], tie: (a: T, b: T) => number) =>
     items.sort((a, b) => b.score - a.score || tie(a, b)).slice(0, limit);
 
+  const publicHits = publicAmong(db, [...entityHits.values()].map((hit) => hit.id));
   const entities = rank(
-    [...entityHits.values()].map(({ record, score, matchedBy }) => {
+    [...entityHits.values()].map((hit) => {
       // Public entities are the ones code and integrations can call; prefer them among equals.
-      const final = Math.min(1, Math.round((score + (record.isPublic ? 0.05 : 0)) * 100) / 100);
-      return { ...summary(record), score: final, confidence: confidenceOf(final), matchedBy };
+      const isPublic = publicHits.has(hit.id);
+      return { ...hit, isPublic, score: Math.min(1, Math.round((hit.score + (isPublic ? 0.05 : 0)) * 100) / 100) };
     }),
     (a, b) => Number(b.isPublic) - Number(a.isPublic) || a.name.length - b.name.length || a.name.localeCompare(b.name)
-  );
+  ).map(({ id, name, score, matchedBy }) => ({ ...summary(entityRecord(db, id, name, language)), score, confidence: confidenceOf(score), matchedBy }));
   const tables = rank(
     [...tableHits.values()].map((t) => ({ ...t, score: Math.round(t.score * 100) / 100, confidence: confidenceOf(t.score) })),
     (a, b) => a.name.length - b.name.length || a.name.localeCompare(b.name)

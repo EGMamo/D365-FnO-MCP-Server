@@ -532,3 +532,100 @@ describe('custom code checked against the standard objects it extends', () => {
     expect((await check({ objectName: 'ContosoWorkspace', objectType: 'Class' }, ctx)).target).toMatchObject({ type: 'Form', name: 'ContosoWorkspace' });
   });
 });
+
+describe('resolve_business_term over the layered index', () => {
+  const NS = 'xmlns:i="http://www.w3.org/2001/XMLSchema-instance"';
+  const labelled = (name: string, labelId: string, fields: string[]) =>
+    `<?xml version="1.0" encoding="utf-8"?><AxTable ${NS}><Name>${name}</Name><Label>${labelId}</Label><Fields>${fields
+      .map((field) => `<AxTableField i:type="AxTableFieldString"><Name>${field}</Name></AxTableField>`)
+      .join('')}</Fields></AxTable>`;
+  const entity = (name: string, publicName: string, rootTable: string) =>
+    `<?xml version="1.0" encoding="utf-8"?><AxDataEntityView ${NS}><Name>${name}</Name><PublicEntityName>${publicName}</PublicEntityName><PublicCollectionName>${publicName}s</PublicCollectionName><IsPublic>Yes</IsPublic><Fields /><ViewMetadata><DataSources><AxQuerySimpleRootDataSource><Name>${rootTable}</Name><Table>${rootTable}</Table></AxQuerySimpleRootDataSource></DataSources></ViewMetadata></AxDataEntityView>`;
+  const labels = (dir: string, pkg: string, file: string, rows: string[]) => {
+    const folder = path.join(dir, pkg, pkg, 'AxLabelFile', 'LabelResources', 'en-US');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, `${file}.en-US.label.txt`), `${rows.join('\n')}\n`);
+  };
+
+  let customDir: string;
+  let localIndex: LocalIndex;
+  let layered: LayeredIndex;
+  let statements: string[];
+
+  beforeAll(async () => {
+    const standardDir = fs.mkdtempSync(path.join(root, 'term-standard-'));
+    stage(standardDir, 'ApplicationSuite', [
+      ['AxTable', 'SampleVoucherTable', labelled('SampleVoucherTable', '@SampleLabels:Voucher', ['VoucherId'])],
+      ['AxDataEntityView', 'SampleVoucherEntity', entity('SampleVoucherEntity', 'SampleVoucher', 'SampleVoucherTable')],
+    ]);
+    labels(standardDir, 'ApplicationSuite', 'SampleLabels', ['Voucher=Loyalty voucher', 'Other=Something else']);
+    const standardFile = path.join(root, 'term-standard.db');
+    const db = openDb(standardFile);
+    await buildIndex(db, standardDir, true);
+    db.close();
+
+    customDir = fs.mkdtempSync(path.join(root, 'term-custom-'));
+    stage(customDir, 'ContosoExt', [
+      ['AxTable', 'ContosoSchemeTable', labelled('ContosoSchemeTable', '@ContosoLabels:Scheme', ['SchemeId'])],
+      // A custom entity over the standard table: only both layers together show it under that table.
+      ['AxDataEntityView', 'ContosoVoucherEntity', entity('ContosoVoucherEntity', 'ContosoVoucher', 'SampleVoucherTable')],
+    ]);
+    labels(customDir, 'ContosoExt', 'ContosoLabels', ['Scheme=Loyalty scheme']);
+    localIndex = await openLocalIndex({ customDir, dbPath: path.join(root, 'term-custom.db'), ttlMs: 0, debounceMs: 0 });
+    await localIndex.ensureFresh();
+    layered = openLayeredIndex(standardFile, localIndex.attachUri);
+    // Installed before the first call, so the statements the tool prepares (and then caches) are all seen.
+    statements = [];
+    const prepare = layered.db.prepare.bind(layered.db);
+    vi.spyOn(layered.db, 'prepare').mockImplementation((sql: string) => {
+      statements.push(sql);
+      return prepare(sql);
+    });
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+    layered.close();
+    localIndex.close();
+  });
+
+  interface Answer {
+    tables: { name: string; label: string; entities: string[] }[];
+    entities: { name: string; rootTable: string; matchedBy: { source: string }[] }[];
+  }
+  const resolve = async (term: string): Promise<Answer> => {
+    const tools = captureLocalTools(layered.db, localIndex, workspace(customDir));
+    const result = await tools.call('resolve_business_term', { term });
+    expect(result.isError).toBeFalsy();
+    return JSON.parse(textOf(result)) as Answer;
+  };
+
+  it('matches the labels of both indexes and joins custom entities to standard tables', async () => {
+    const answer = await resolve('loyalty');
+    // The custom label matches although the standard index has matches of its own.
+    expect(answer.tables.map((table) => [table.name, table.label]).sort()).toEqual([
+      ['ContosoSchemeTable', 'Loyalty scheme'],
+      ['SampleVoucherTable', 'Loyalty voucher'],
+    ]);
+    const voucher = answer.tables.find((table) => table.name === 'SampleVoucherTable')!;
+    expect([...voucher.entities].sort()).toEqual(['ContosoVoucherEntity', 'SampleVoucherEntity']);
+    const custom = answer.entities.find((found) => found.name === 'ContosoVoucherEntity')!;
+    expect(custom).toMatchObject({ rootTable: 'SampleVoucherTable', matchedBy: [{ source: 'backing-table' }] });
+    // The public name of the custom entity is found too.
+    expect((await resolve('ContosoVoucher')).entities.map((found) => found.name)).toContain('ContosoVoucherEntity');
+  });
+
+  it('never joins two layered views: each statement reads one of them, or the tables of one index', () => {
+    const joins = statements.filter((sql) => /\bJOIN\b/i.test(sql));
+    expect(statements.length).toBeGreaterThan(5);
+    // The only joins left name the index they read ("std".ax_labels_fts JOIN "std".ax_labels).
+    for (const sql of joins) expect(sql).toMatch(/FROM "(\w+)"\.ax_labels_fts f JOIN "\1"\.ax_labels l/);
+  });
+
+  it('hides a standard label behind a custom one through an index of the custom labels', () => {
+    const plan = layered.db.prepare(`EXPLAIN QUERY PLAN SELECT label_id FROM ax_labels WHERE language = 'en-US'`).all() as { detail: string }[];
+    const details = plan.map((row) => row.detail).join('\n');
+    expect(details).toContain('SEARCH c USING COVERING INDEX idx_ax_labels_id_nocase');
+    expect(details).not.toMatch(/SCAN c USING COVERING INDEX sqlite_autoindex_ax_labels/);
+  });
+});

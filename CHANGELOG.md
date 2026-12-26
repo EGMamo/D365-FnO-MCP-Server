@@ -252,6 +252,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and fields of each). A table extended by another model in the same index showed only its own fields; through the
   gateway that was every custom table extended by a second custom model, while standard tables already had
   `localExtensions`.
+- Gateway with a standard index on the machine: `resolve_business_term` no longer takes many seconds. It joined the
+  label search to the layered label view, which checked every standard label against every custom label, and scanned
+  all data sources once per matching table. A term now takes well under a second on a made-up index of 60,000 objects,
+  600,000 labels and 4,000 custom labels (13 s before). It also matches custom labels when standard labels match too;
+  before, custom labels were searched only when no standard label matched.
 - `search_code` with `regex: true` stops a pattern that takes more than 2 seconds and returns an error that says so.
   Before, a pattern with nested repeats (`(\s+\s*)+x`) could hold the whole server for minutes, for every client.
 - `find_message_source` matches a message against a label in one pass. A label with several placeholders in a row
