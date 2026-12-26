@@ -244,6 +244,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `get_method_source` reads several methods in one call: `methods: ["SalesTable.insert", "SalesLine.initFromSalesTable"]`
+  returns one entry per method under `results`, sharing `maxChars`; a method that is not found is reported in its own
+  entry and does not fail the others. The gateway routes every entry by its own element, so a custom class in the list
+  is answered on the machine and never named to the hosted server. In 147 recorded answers of a coding assistant, 631
+  of 1,720 tool calls read one method each, and the cost of an answer followed its number of calls.
+- `get_method_source` returns a method the class or table inherits from the base type that declares it, with a note
+  naming that type, instead of a miss. A miss on an element with more than 30 methods names the closest ones instead of
+  the first 50.
+- `get_table_schema` is about half the size: a field lists `edt`, `label_id`, `data_source` and `data_field` only when
+  set, `mandatory` only when 1 and `allow_edit` only when 0; a method is one signature line
+  (`static CustTable find(CustAccount _custAccount, boolean _forUpdate)`); a reference row no longer repeats the table
+  it points at or the index's row id; empty lists are left out. It also answers for a view or a map of that name, and
+  sends a data entity to `get_data_entity_details`.
+- The gateway's instructions no longer ask the client to call `local_index_status` (it was called in 126 of 147
+  recorded answers, none of which needed it), and in local mode they no longer name `get_task_guidance`, which local
+  mode does not offer.
+
 - The build and type check run on TypeScript 7 (`tsc`, installed as `@typescript/native`). The `typescript` package
   stays on the TypeScript 6 API (`@typescript/typescript6`) for typescript-eslint, `scripts/pack-client.mjs` and the
   tests that read source files, until those tools support the TypeScript 7 API.

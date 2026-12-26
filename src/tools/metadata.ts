@@ -137,16 +137,21 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   server.registerTool(
     'get_table_schema',
     {
-      description: 'Table details: fields, methods, properties, incoming references and the fields table extensions add (extensions), read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). ' +
+      description: 'Table, view or map details: fields (mandatory and allow_edit shown only when 1 and 0), method signatures, properties, incoming references and the fields table extensions add (extensions), read from the index (use it instead of reading the XML). ' +
         'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.',
       inputSchema: z.object({ tableName: z.string(), xrefLimit: z.number().int().min(1).max(500).default(100), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') }),
       annotations: READ_ONLY_TOOL,
     },
     async ({ tableName, xrefLimit, maxItems = DEFAULT_MAX_ITEMS }) => {
-      const obj = dbUtils.getObjectByName(db, tableName, 'Table');
-      if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Table', tableName, 'Table') }] };
-      const xrefs = dbUtils.getXrefsTo(db, obj.name, 'Table', xrefLimit);
-      const extensions = dbUtils.getTableExtensions(db, obj.name);
+      // A view or a map is selected from like a table, and callers rarely know which of the three a name is.
+      const obj = TABLE_LIKE_TYPES.reduce<ReturnType<typeof dbUtils.getObjectByName>>((found, type) => found ?? dbUtils.getObjectByName(db, tableName, type), null);
+      if (!obj) {
+        const entity = dbUtils.getObjectHeader(db, tableName, 'DataEntity');
+        const text = entity ? `${entity.name} is a data entity, not a table: use get_data_entity_details.` : dbUtils.notFoundMessage(db, 'Table', tableName, 'Table');
+        return { content: [{ type: 'text', text }] };
+      }
+      const xrefs = dbUtils.getXrefsTo(db, obj.name, obj.type, xrefLimit);
+      const extensions = obj.type === 'Table' ? dbUtils.getTableExtensions(db, obj.name) : [];
       return { content: [{ type: 'text', text: jsonText(tableSchemaView(obj, xrefs, maxItems, extensions)) }] };
     }
   );
@@ -547,6 +552,8 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 }
 
 /** Lists of a table's detail that maxItems caps. */
+/** What get_table_schema answers for, in the order a name is tried. */
+export const TABLE_LIKE_TYPES = ['Table', 'View', 'Map'] as const;
 const TABLE_SCHEMA_LISTS = ['fields', 'methods', 'xrefs', 'enumValues', 'dataSources', 'controls'] as const;
 
 /**
@@ -564,17 +571,34 @@ function rawXmlDropped(db: Database, type: string): boolean {
   }
 }
 
-/** A field row of an extension as the table's own `fields` list shows it, minus the index's row ids. */
+/**
+ * A field as get_table_schema lists it: name and type always, the rest only when it says something. `mandatory` appears
+ * (1) on a mandatory field and `allow_edit` (0) on a read-only one; an empty EDT, label or data source is left out.
+ * Half of a large table's answer used to be these defaults.
+ */
 const extensionField = (field: dbUtils.FieldRow) => ({
   name: field.name,
   type: field.type,
-  edt: field.edt,
-  label_id: field.label_id,
-  mandatory: field.mandatory,
-  allow_edit: field.allow_edit,
-  data_source: field.data_source,
-  data_field: field.data_field,
+  ...(field.edt ? { edt: field.edt } : {}),
+  ...(field.label_id ? { label_id: field.label_id } : {}),
+  ...(field.mandatory ? { mandatory: 1 } : {}),
+  ...(field.allow_edit ? {} : { allow_edit: 0 }),
+  ...(field.data_source ? { data_source: field.data_source } : {}),
+  ...(field.data_field ? { data_field: field.data_field } : {}),
 });
+
+/** A method as one X++ signature line: "static CustTable find(CustAccount _custAccount, boolean _forUpdate)"; public is not written. */
+export function methodSignatureLine(method: Pick<dbUtils.MethodRow, 'name' | 'access_modifier' | 'return_type' | 'params' | 'is_static' | 'is_abstract'>): string {
+  const access = (method.access_modifier ?? '').toLowerCase();
+  const words = [
+    ...(access && access !== 'public' ? [access] : []),
+    ...(method.is_static ? ['static'] : []),
+    ...(method.is_abstract ? ['abstract'] : []),
+    method.return_type || 'void',
+  ];
+  const params = method.params.map((param) => [param.type, param.name].filter(Boolean).join(' ')).join(', ');
+  return `${words.join(' ')} ${method.name}(${params})`;
+}
 
 /**
  * Table extensions as get_table_schema lists them: name, package, model and the fields each adds. The list and the
@@ -597,16 +621,17 @@ export function tableSchemaView(
 ): Record<string, unknown> {
   const header: Record<string, unknown> = { ...obj };
   for (const key of ['id', 'raw_xml', 'file_mtime', 'file_size', 'extends_object', 'properties', 'fields', 'methods']) delete header[key];
-  const withoutRowIds = (rows: object[]) =>
-    rows.map((row) => {
-      const copy: Record<string, unknown> = { ...row };
-      delete copy.id;
-      delete copy.object_id;
-      return copy;
-    });
+  // A table has no enum values, data sources or controls; a view lists its data sources.
+  for (const key of ['enumValues', 'dataSources', 'controls']) if (Array.isArray(header[key]) && header[key].length === 0) delete header[key];
+  // Every row points at this table, so only where it comes from is shown.
+  const incoming = xrefs.map((xref) => {
+    const copy: Record<string, unknown> = { ...xref };
+    for (const key of ['id', 'to_type', 'to_name']) delete copy[key];
+    return copy;
+  });
   const { properties } = obj;
   const capped = capLists<Record<string, unknown>>(
-    { ...header, fields: withoutRowIds(obj.fields), methods: withoutRowIds(obj.methods), xrefs },
+    { ...header, fields: obj.fields.map(extensionField), methods: obj.methods.map(methodSignatureLine), xrefs: incoming },
     TABLE_SCHEMA_LISTS,
     maxItems
   ) as Record<string, unknown> & { truncated?: Record<string, { returned: number; total: number }> };

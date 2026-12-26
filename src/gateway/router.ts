@@ -2,7 +2,7 @@ import { ProtocolError } from '@modelcontextprotocol/server';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { ZodError } from 'zod';
 import { getObjectHeader, prepareCached } from '../indexer/db.js';
-import { CODE_TYPES } from '../tools/codeQuality.js';
+import { batchMethodSources, CODE_TYPES, type MethodSourceArgs } from '../tools/codeQuality.js';
 import { SECURITY_TYPE_TO_AOT } from '../tools/security.js';
 import { logger } from '../utils/logger.js';
 import {
@@ -783,6 +783,24 @@ async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext):
   return finish({ ...local, missing: [...kept.missing, ...remote.missing], notChecked: [...kept.notChecked, ...remote.notChecked] }, hosted.warnings());
 }
 
+const METHOD_SOURCE = 'get_method_source';
+
+/**
+ * get_method_source with `methods`: every entry is routed on its own, as a call for that one method would be, so each
+ * is answered by the index that owns its element and passes the same privacy checks. The answers are joined here.
+ */
+async function runMethodBatch(args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
+  const checked = parseLocally(METHOD_SOURCE, args, ctx);
+  if ('rejected' in checked) return checked.rejected;
+  const { methods, maxChars } = checked.parsed as { methods: string[]; maxChars?: number };
+  const one = async (single: MethodSourceArgs) => {
+    const result = await executeToolCall(METHOD_SOURCE, { ...single }, ctx);
+    const content = result.content.filter((item): item is { type: 'text'; text: string } => item.type === 'text');
+    return { content, isError: result.isError === true };
+  };
+  return batchMethodSources(methods, maxChars, one);
+}
+
 /** A forwarded tool answered over the standard index with the custom one on top; nothing is sent upstream. */
 async function runLayered(name: string, args: Record<string, unknown>, layered: LocalTools, ctx: RouteContext): Promise<CallToolResult> {
   let parsed: Record<string, unknown>;
@@ -829,6 +847,9 @@ export async function executeToolCall(
 ): Promise<CallToolResult> {
   try {
     const args = argsOf(rawArgs);
+    if (name === METHOD_SOURCE && Array.isArray(args.methods) && args.methods.length > 0 && ctx.local.has(name)) {
+      return await runMethodBatch(args, ctx);
+    }
     switch (routeFor(name)) {
       case 'local':
         return await runLocal(name, args, ctx);

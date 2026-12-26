@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
 import type { TruncationInfo } from '../../tools/bounds.js';
-import { tableExtensionsView } from '../../tools/metadata.js';
+import { TABLE_LIKE_TYPES, tableExtensionsView } from '../../tools/metadata.js';
 import { compareEntitiesOverTable, writesTable, type EntityOverTable } from '../../indexer/entityTables.js';
 import { CODE_TYPES, fieldAccessReport } from '../../tools/codeQuality.js';
 import {
@@ -129,13 +129,18 @@ function clippedRows(truncated: Record<string, TruncationInfo>, key: string): nu
 const tableSchema: MergeFn = async (args, ctx, raw) => {
   const { tableName, xrefLimit, maxItems } = tableSchemaArgs.parse(args);
   const db = ctx.localIndex.db;
-  if (dbUtils.getObjectHeader(db, tableName, 'Table')) return ctx.local.call('get_table_schema', args);
+  if (TABLE_LIKE_TYPES.some((type) => dbUtils.getObjectHeader(db, tableName, type))) return ctx.local.call('get_table_schema', args);
 
   const hosted = await askHosted('get_table_schema', raw, ctx);
   const answer = hosted.kind === 'answer' ? hosted.payload : undefined;
   const table = typeof answer?.name === 'string' ? answer.name : tableName;
-  const extensions = dbUtils.getTableExtensions(db, table);
-  const localXrefs = tag(dbUtils.getXrefsTo(db, table, 'Table', xrefLimit), 'local');
+  // The hosted answer may be a view or a map of that name; only a table has table extensions.
+  const type = TABLE_LIKE_TYPES.find((candidate) => candidate === answer?.type) ?? 'Table';
+  const extensions = type === 'Table' ? dbUtils.getTableExtensions(db, table) : [];
+  const localXrefs = tag(
+    dbUtils.getXrefsTo(db, table, type, xrefLimit).map(({ from_type, from_name, xref_kind }) => ({ from_type, from_name, xref_kind })),
+    'local'
+  );
   if (!answer && extensions.length === 0 && localXrefs.length === 0) return withoutMerge(hosted, 'get_table_schema', args, ctx);
 
   // Without a hosted answer the table itself is unknown, so only what the custom models say about it is shown.

@@ -17,7 +17,8 @@ import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
 import { prepareCached } from '../indexer/db.js';
 import { jsonText } from './result.js';
-import { verifyNameRefs, verifyXppNames } from './verifyNames.js';
+import { findInheritedMethod, verifyNameRefs, verifyXppNames } from './verifyNames.js';
+import { closestMemberNames } from '../indexer/memberHints.js';
 import { ELEMENT_TYPES, NAME_PATTERN, NAME_REF_KINDS } from '../xpp/nameRefs.js';
 import { methodsWithSource, methodSourceCapability, objectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
 
@@ -298,16 +299,84 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
 }
 
 export interface MethodSourceArgs {
-  objectName: string;
+  /** Required unless `methods` is given. */
+  objectName?: string;
   objectType?: string;
   /** Omit to list the element's methods. On forms, "Owner.method" (e.g. "CustTable.init") picks one owner. */
   methodName?: string;
   /** Forms only: "form", or the data source, "DataSource.Field" or control that owns the method. */
   owner?: string;
   maxChars?: number;
+  /** Set by the tool itself when the method is read from a base type: the element that was asked for. */
+  inheritedFrom?: string;
+  /** Several methods in one call, each "Object.method"; the other arguments but maxChars are then ignored. */
+  methods?: string[];
 }
 
+/** Element types whose methods a base type can declare. */
+const INHERITING_TYPES: ReadonlySet<string> = new Set(['Class', 'Table']);
 const MAX_LISTED_METHODS = 300;
+/** A miss lists every method of an element with this many or fewer; a longer list is cut to the closest names. */
+const SHORT_METHOD_LIST = 30;
+/** Methods one get_method_source call may ask for. */
+export const MAX_BATCH_METHODS = 12;
+const DEFAULT_SOURCE_CHARS = 60_000;
+
+/** One entry of `methods`: the element before the first dot, the method (on a form "<owner>.<method>") after it. */
+export function splitMethodRef(ref: string): { objectName: string; methodName?: string } {
+  const text = ref.trim().replace(/::/g, '.').replace(/\(\)$/, '');
+  const dot = text.indexOf('.');
+  return dot <= 0 || dot === text.length - 1 ? { objectName: dot > 0 ? text.slice(0, dot) : text } : { objectName: text.slice(0, dot), methodName: text.slice(dot + 1) };
+}
+
+/** Source characters in a single-method answer, to share `maxChars` between the entries of a batch. */
+function sourceChars(result: ToolResult): number {
+  try {
+    const parsed = JSON.parse(result.content[0]?.text ?? '') as { sources?: { source?: string }[] };
+    return (parsed.sources ?? []).reduce((sum, entry) => sum + (entry.source?.length ?? 0), 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * The answer to a call with `methods`: one entry per request, in order. An entry is the single-method answer, or
+ * `{ request, error }` when that method could not be returned; a miss never fails the others. Content items after the
+ * first of any answer (a gateway's warnings) are kept after the combined item.
+ */
+export function combineMethodSources(answers: { request: string; result: ToolResult }[]): ToolResult {
+  const extras: ToolResult['content'] = [];
+  const results = answers.map(({ request, result }) => {
+    extras.push(...result.content.slice(1).filter((item) => !extras.some((kept) => kept.text === item.text)));
+    const text = result.content[0]?.text ?? '';
+    if (result.isError) return { request, error: text };
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return { request, error: text };
+    }
+  });
+  return { content: [{ type: 'text', text: jsonText({ results }) }, ...extras] };
+}
+
+/**
+ * Runs the entries of `methods` one after the other through `one` (the single-method call), sharing `maxChars`.
+ * The gateway passes its own routed call, so each entry is answered by the index that owns its element.
+ */
+export async function batchMethodSources(
+  methods: readonly string[],
+  maxChars: number | undefined,
+  one: (args: MethodSourceArgs) => Promise<ToolResult>
+): Promise<ToolResult> {
+  let room = maxChars ?? DEFAULT_SOURCE_CHARS;
+  const answers: { request: string; result: ToolResult }[] = [];
+  for (const request of [...new Set(methods)]) {
+    const result = await one({ ...splitMethodRef(request), maxChars: Math.max(500, room) });
+    room -= sourceChars(result);
+    answers.push({ request, result });
+  }
+  return combineMethodSources(answers);
+}
 
 function ownerLabel(owner: XppMethodOwner): string {
   if (owner.kind === 'form') return 'form';
@@ -340,6 +409,8 @@ function ownerMatches(owner: XppMethodOwner, wanted: string): boolean {
  * active or selectionChanged repeat across owners.
  */
 export async function getMethodSource(db: Database, args: MethodSourceArgs): Promise<ToolResult> {
+  if (args.methods?.length) return batchMethodSources(args.methods, args.maxChars, (one) => getMethodSource(db, one));
+  if (!args.objectName) return fail('Give objectName, or methods with "Object.method" entries.');
   const obj = findCodeObject(db, args.objectName, args.objectType);
   if (!obj) {
     return fail(dbUtils.notFoundMessage(db, args.objectType ?? 'Object', args.objectName, args.objectType ?? 'Class') +
@@ -395,14 +466,31 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
         'Call get_method_source without methodName to list methods; use "<owner>.<method>" to pick a data source or control method.',
       ]);
     }
+    // Not declared here: a base type may declare it, and its source is what the caller is after.
+    if (!args.inheritedFrom && INHERITING_TYPES.has(obj.type)) {
+      const inherited = findInheritedMethod(db, obj.name, obj.type, methodName).found;
+      if (inherited?.via === 'base') {
+        return getMethodSource(db, { objectName: inherited.declaredIn, objectType: inherited.declaredInType, methodName, maxChars: args.maxChars, inheritedFrom: obj.name });
+      }
+      if (inherited) {
+        return fail(`Method ${methodName} is not declared in ${obj.type} ${obj.name}: the extension class ${inherited.declaredIn} adds it. Ask for ${inherited.declaredIn}.${methodName}.`);
+      }
+    }
     const names = all.map((m) => m.name);
+    const closest = closestMemberNames(names, methodName);
     return fail([
-      `${obj.note ? `${obj.note} ` : ''}Method ${methodName} was not found in ${obj.type} ${obj.name}.`,
-      names.length ? `Methods with source: ${names.slice(0, 50).join(', ')}${names.length > 50 ? ', ...' : ''}.` : 'No method source is present in this element.',
+      `${obj.note ? `${obj.note} ` : ''}Method ${methodName} was not found in ${obj.type} ${obj.name} or its base types.`,
+      names.length === 0
+        ? 'No method source is present in this element.'
+        : names.length <= SHORT_METHOD_LIST
+          ? `Methods with source: ${names.join(', ')}.`
+          : closest.length
+            ? `Closest of its ${names.length} methods: ${closest.join(', ')}.`
+            : `It has ${names.length} methods, none with a similar name.`,
       'Call get_method_source without methodName to list all methods.',
     ]);
   }
-  const maxChars = args.maxChars ?? 60_000;
+  const maxChars = args.maxChars ?? DEFAULT_SOURCE_CHARS;
   let used = 0;
   let truncated = false;
   const sources = matches.map((m) => {
@@ -416,6 +504,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
       : { method: m.name, source: body, totalChars: m.source.length, truncated: cut };
   });
   const result: Record<string, unknown> = { object, ...typeNote, sources, truncated };
+  if (args.inheritedFrom) result.note = `${args.inheritedFrom} does not declare ${methodName}; it inherits it from ${obj.name}.`;
   if (isForm && matches.length > 1) {
     result.note = `${matches.length} owners define ${methodName}: ${matches.map((m) => m.qualifiedName).join(', ')}. Use "<owner>.<method>" to fetch only one.`;
   }
@@ -714,12 +803,14 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
   server.registerTool(
     'get_method_source',
     {
-      description: 'Return the X++ source of one method (or "classDeclaration") of an indexed class, table, form, data entity, view, map or query. ' +
-        'Omit methodName to list the element\'s methods first instead of guessing. Form methods are grouped by owner (form, data source, data source field, control); ' +
-        'name one with "<owner>.<method>", e.g. "CustTable.init", or pass owner. Finding code by text: search_code; field reads and writes: find_field_access.',
+      description: 'Return the X++ source of methods (or "classDeclaration") of an indexed class, table, form, data entity, view, map or query. ' +
+        'Read several in one call with methods ["SalesTable.insert", "SalesLine.initFromSalesTable"]; an inherited method comes from its base type. ' +
+        'Omit methodName to list the element\'s methods. Form methods are grouped by owner; name one "<owner>.<method>" or pass owner. ' +
+        'Finding code by text: search_code; field reads and writes: find_field_access.',
       inputSchema: z.object({
-        objectName: z.string().min(1),
+        objectName: z.string().min(1).optional().describe('The element; not needed with methods.'),
         methodName: z.string().min(1).optional().describe('Method name; on forms "<owner>.<method>" also works. Omit to list the methods.'),
+        methods: z.array(z.string().min(3).max(300)).min(1).max(MAX_BATCH_METHODS).optional().describe('"Object.method" entries to read together.'),
         objectType: z.enum(CODE_TYPES).optional().describe('Element type to try first when names collide; a wrong type falls back to the type the element has.'),
         owner: z.string().min(1).optional().describe('Forms only: "form", or the data source, "DataSource.Field" or control that owns the method.'),
         maxChars: z.number().int().min(500).max(500_000).optional().describe('Maximum source characters to return (default 60000); truncation is reported.'),

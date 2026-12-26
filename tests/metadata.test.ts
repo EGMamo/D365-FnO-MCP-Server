@@ -250,7 +250,9 @@ describe.each(['local', 'snapshot', 'legacy-snapshot'])('case-insensitive metada
     const result = await metadata.get('get_table_schema')!({ tableName: 'invoicetable', xrefLimit: 100 });
     const body = JSON.parse(result.content[0].text);
     expect(body.name).toBe('InvoiceTable');
-    expect(body.xrefs).toMatchObject([{ from_name: 'InvoiceService', to_name: 'INVOICETABLE' }]);
+    // Every row points at the table asked for, so only its origin is shown.
+    expect(body.xrefs).toEqual([expect.objectContaining({ from_name: 'InvoiceService' })]);
+    expect(body.xrefs[0]).not.toHaveProperty('to_name');
   });
 
   it('returns only derived classes for a differently cased base class name', async () => {
@@ -278,6 +280,43 @@ describe.each(['local', 'snapshot', 'legacy-snapshot'])('case-insensitive metada
     expect(JSON.parse(result.content[0].text)).toMatchObject([{
       sourceName: 'InvoiceCaller', targetName: 'InvoiceService', targetMethod: 'postInvoice', sourceLine: 42,
     }]);
+  });
+});
+
+describe('get_table_schema answer', () => {
+  const db = seedDb([
+    {
+      type: 'Table',
+      name: 'InvoiceTable',
+      fields: [{ name: 'InvoiceId', type: 'String', edt: 'InvoiceId' }, { name: 'Note', type: 'String' }],
+      methods: [
+        { name: 'find', returnType: 'InvoiceTable', isStatic: true, params: [{ name: '_id', type: 'InvoiceId' }, { name: '_forUpdate', type: 'boolean' }] },
+        { name: 'check', accessModifier: 'private', returnType: 'boolean' },
+        { name: 'post' },
+      ],
+    },
+    { type: 'View', name: 'InvoiceView', fields: [{ name: 'InvoiceId', type: 'String' }] },
+    { type: 'DataEntity', name: 'InvoiceEntity' },
+  ]);
+  db.exec(`UPDATE ax_fields SET mandatory = 1, allow_edit = 0 WHERE name = 'InvoiceId' AND object_id = (SELECT id FROM ax_objects WHERE name = 'InvoiceTable')`);
+  const schema = async (tableName: string) => (await collectMetadataTools(db).get('get_table_schema')!({ tableName, xrefLimit: 100 })).content[0].text;
+
+  it('lists a field with only what is set, and a method as one signature line', async () => {
+    const body = JSON.parse(await schema('InvoiceTable'));
+    expect(body.fields).toEqual([
+      { name: 'InvoiceId', type: 'String', edt: 'InvoiceId', mandatory: 1, allow_edit: 0 },
+      { name: 'Note', type: 'String' },
+    ]);
+    expect(body.methods).toEqual(['static InvoiceTable find(InvoiceId _id, boolean _forUpdate)', 'private boolean check()', 'void post()']);
+    for (const key of ['enumValues', 'dataSources', 'controls', 'raw_xml']) expect(body).not.toHaveProperty(key);
+  });
+
+  it('answers for a view of that name, and points a data entity to its own tool', async () => {
+    const view = JSON.parse(await schema('invoiceview'));
+    expect(view).toMatchObject({ type: 'View', name: 'InvoiceView', fields: [{ name: 'InvoiceId', type: 'String' }] });
+    expect(view).not.toHaveProperty('extensions');
+    expect(await schema('InvoiceEntity')).toBe('InvoiceEntity is a data entity, not a table: use get_data_entity_details.');
+    expect(await schema('InvoiceTabel')).toContain('Did you mean: InvoiceTable');
   });
 });
 

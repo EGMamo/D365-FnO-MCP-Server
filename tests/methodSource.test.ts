@@ -23,6 +23,56 @@ describe('get_method_source', () => {
     expect(decl.sources[0].source).toContain('class Calc');
   });
 
+  it('reads several methods of several elements in one call, and a miss does not fail the others', async () => {
+    const two = seedDb([
+      { type: 'Class', name: 'Calc', raw_xml: xml({ add: 'public int add(int a, int b)\n{\n    return a + b;\n}', sub: 'public int sub()\n{\n    return 1;\n}' }) },
+      { type: 'Class', name: 'Other', raw_xml: xml({ run: 'public void run()\n{\n}' }).replace('<Name>Calc</Name>', '<Name>Other</Name>') },
+    ]);
+    const res = await getMethodSource(two, { methods: ['Calc.add', 'Other::run()', 'Calc.nope', 'Calc.add'] });
+    expect(res.isError).not.toBe(true);
+    const { results } = JSON.parse(res.content[0].text);
+    expect(results).toHaveLength(3);
+    expect(results[0]).toMatchObject({ object: { name: 'Calc' }, sources: [{ method: 'add' }] });
+    expect(results[1]).toMatchObject({ object: { name: 'Other' }, sources: [{ method: 'run' }] });
+    expect(results[2].request).toBe('Calc.nope');
+    expect(results[2].error).toContain('Method nope was not found in Class Calc');
+    // An entry without a method lists the element's methods, as a call without methodName does.
+    const listed = JSON.parse((await getMethodSource(two, { methods: ['Other'] })).content[0].text);
+    expect(listed.results[0].methods).toContain('run');
+    expect((await getMethodSource(two, {})).isError).toBe(true);
+  });
+
+  it('shares maxChars between the methods of one call', async () => {
+    const res = JSON.parse((await getMethodSource(db, { methods: ['Calc.big', 'Calc.add'], maxChars: 1000 })).content[0].text);
+    expect(res.results[0].sources[0].source).toHaveLength(1000);
+    expect(res.results[0].truncated).toBe(true);
+    expect(res.results[1].sources[0].source.length).toBeLessThanOrEqual(500);
+  });
+
+  it('returns an inherited method from the base type that declares it, and says so', async () => {
+    const base = xml({ run: 'public void run()\n{\n    info("base");\n}', secret: 'private void secret()\n{\n}' }).replace('<Name>Calc</Name>', '<Name>BaseJob</Name>');
+    const chain = seedDb([
+      { type: 'Class', name: 'BaseJob', raw_xml: base, methods: [{ name: 'run' }, { name: 'secret', accessModifier: 'private' }] },
+      { type: 'Class', name: 'ChildJob', raw_xml: xml({ init: 'public void init()\n{\n}' }).replace('<Name>Calc</Name>', '<Name>ChildJob</Name>'), methods: [{ name: 'init' }], properties: { extends: 'BaseJob' } },
+    ]);
+    const res = JSON.parse((await getMethodSource(chain, { objectName: 'ChildJob', methodName: 'run' })).content[0].text);
+    expect(res.object).toEqual({ type: 'Class', name: 'BaseJob' });
+    expect(res.sources[0].source).toContain('info("base")');
+    expect(res.note).toBe('ChildJob does not declare run; it inherits it from BaseJob.');
+    // A private method of the base is not inherited.
+    const hidden = await getMethodSource(chain, { objectName: 'ChildJob', methodName: 'secret' });
+    expect(hidden.isError).toBe(true);
+    expect(hidden.content[0].text).toContain('was not found in Class ChildJob or its base types');
+  });
+
+  it('names only the closest methods when a long method list misses', async () => {
+    const many = Object.fromEntries([...Array(40).keys()].map((n) => [`step${n}`, 'public void x()\n{\n}']));
+    const wide = seedDb([{ type: 'Class', name: 'Calc', raw_xml: xml({ ...many, initFromCustTable: 'public void x()\n{\n}' }) }]);
+    const text = (await getMethodSource(wide, { objectName: 'Calc', methodName: 'initFromCustTabel' })).content[0].text;
+    expect(text).toContain('Closest of its 42 methods: initFromCustTable.');
+    expect(text).not.toContain('step30');
+  });
+
   it('truncates to maxChars and reports it', async () => {
     const res = JSON.parse((await getMethodSource(db, { objectName: 'Calc', methodName: 'big', maxChars: 500 })).content[0].text);
     expect(res.truncated).toBe(true);
@@ -33,7 +83,7 @@ describe('get_method_source', () => {
   it('lists available methods for an unknown method and suggests names for an unknown object', async () => {
     const missing = await getMethodSource(db, { objectName: 'Calc', methodName: 'nope' });
     expect(missing.isError).toBe(true);
-    expect(missing.content[0].text).toContain('Methods with source: classDeclaration, add, big');
+    expect(missing.content[0].text).toContain('Methods with source: classDeclaration, add, big.');
     const ghost = await getMethodSource(db, { objectName: 'Calcc', methodName: 'add', objectType: 'Class' });
     expect(ghost.isError).toBe(true);
     expect(ghost.content[0].text).toContain('Did you mean: Calc');

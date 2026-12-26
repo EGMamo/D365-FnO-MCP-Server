@@ -38,7 +38,7 @@ import { HOSTED_RETRY_MS, UpstreamSession, UpstreamUnavailableError, compareVers
 import { computeSurfaceSkew, describeSurfaceSkew, type SurfaceSkew } from './surface.js';
 import { describeForProfile, inToolProfile, type ToolProfile } from '../tools/profiles.js';
 import { READ_ONLY_TOOL } from '../tools/annotations.js';
-import { TOOL_FIRST_GUIDANCE } from '../server/toolGuidance.js';
+import { LOCAL_TOOL_FIRST_GUIDANCE, TOOL_FIRST_GUIDANCE } from '../server/toolGuidance.js';
 import { addFileTargets } from '../workspace/fileTargets.js';
 import type { GatewayConfig, LocalIndex, LocalToolDefinition, LocalTools, RouteContext, StandardNameCheck, UpstreamPort } from './types.js';
 
@@ -90,24 +90,24 @@ const HYBRID_NOTE = [
   'This server is a local gateway in front of the hosted D365 Finance and Operations MCP server.',
   'Standard Microsoft and ISV metadata comes from the hosted index; the custom models on this machine are indexed locally and their code is never sent to the hosted server.',
   'Search, label, listing, schema and reference tools merge both sides and tag rows with source "local" or "hosted"; a trailing {"gateway":{"warnings":[...]}} item says when one side could not answer.',
-  'Call local_index_status to see the local index and the hosted connection.',
+  'local_index_status reports the local index and the hosted connection when something looks wrong; no lookup needs it first.',
 ].join(' ');
 
 const LOCAL_MODE_NOTE = [
   'This server is a local gateway in local mode: it answers from the custom models on this machine only, indexed here; there is no hosted server.',
   'Standard Microsoft and ISV objects are not indexed, so a lookup of one finds nothing; the tools that need the hosted index are not offered.',
-  'Call local_index_status to see the local index.',
+  'local_index_status reports the local index when something looks wrong; no lookup needs it first.',
 ].join(' ');
 
-const LOCAL_MODE_INSTRUCTIONS = `${LOCAL_MODE_NOTE}\n\n${TOOL_FIRST_GUIDANCE}`;
+const LOCAL_MODE_INSTRUCTIONS = `${LOCAL_MODE_NOTE}\n\n${LOCAL_TOOL_FIRST_GUIDANCE}`;
 
 const LOCAL_STANDARD_NOTE = [
   'This server is a local gateway in local mode with a standard index: standard Microsoft objects come from a standard index on this machine, and the custom models on this machine are indexed here; there is no hosted server.',
   'Search, label, listing, schema and reference tools merge both and tag rows with source "local" (custom) or "standard".',
-  'Call local_index_status to see both indexes.',
+  'local_index_status reports both indexes when something looks wrong; no lookup needs it first.',
 ].join(' ');
 
-const LOCAL_STANDARD_INSTRUCTIONS = `${LOCAL_STANDARD_NOTE}\n\n${TOOL_FIRST_GUIDANCE}`;
+const LOCAL_STANDARD_INSTRUCTIONS = `${LOCAL_STANDARD_NOTE}\n\n${LOCAL_TOOL_FIRST_GUIDANCE}`;
 
 /** Stands in for the hosted server in local mode: nothing is configured, so nothing is ever sent anywhere. */
 const NO_UPSTREAM: UpstreamPort = {

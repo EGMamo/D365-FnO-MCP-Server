@@ -17,7 +17,7 @@ enable the d365-fno server in the tools picker.
 | Fields, indexes, relations and methods of a table | `get_table_schema` |
 | Enum values, EDT details, data entity fields, form data sources | `get_enum_values`, `get_edt_details`, `get_data_entity_details`, `get_form_datasources` |
 | A class's parents, children and methods; one method's parameters | `get_class_hierarchy`, `get_method_signature` |
-| The X++ of one method | `get_method_source` |
+| The X++ of one method, or of several in one call (`methods`) | `get_method_source` |
 | Chain of Command wrappers and event handlers on an object or method | `find_extensions` |
 | Who calls a method (compiler call sites) | `find_usages` |
 | Metadata that points at an object, one level | `find_references` |

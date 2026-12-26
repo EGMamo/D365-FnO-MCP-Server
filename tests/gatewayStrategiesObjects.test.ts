@@ -229,7 +229,7 @@ describe('get_table_schema', () => {
     expect(upstream.callTool).toHaveBeenCalledWith('get_table_schema', { tableName: 'custtable' });
     expect(table).toMatchObject({ type: 'Table', name: 'CustTable', package: 'ApplicationSuite' });
     expect(table.fields.map((field: { name: string }) => field.name)).toEqual(['AccountNum', 'CreditMax', 'Name']);
-    expect(table.methods.map((m: { name: string }) => m.name)).toEqual(['find']);
+    expect(table.methods).toEqual(['static CustTable find()']);
 
     expect(table.localExtensions.map((extension: { name: string }) => extension.name)).toEqual(['CustTable.Contoso', 'CustTable.Fabrikam']);
     const [contoso] = table.localExtensions;
@@ -244,8 +244,8 @@ describe('get_table_schema', () => {
     expect(bySource('hosted')).toEqual(['CustTableForm', 'CustTransQuery']);
     expect(bySource('local').sort()).toEqual(['ContosoCustForm', 'CustTable.Contoso', 'CustTable.Fabrikam']);
     expect(table.xrefs.map((row: { source: string }) => row.source)).toEqual(['hosted', 'hosted', 'local', 'local', 'local']);
-    expect(table.xrefs.filter((row: { source: string }) => row.source === 'local').every((row: object) => !('id' in row))).toBe(true);
-    expect(table.xrefs.filter((row: { source: string }) => row.source === 'hosted').every((row: object) => 'id' in row)).toBe(true);
+    // Neither side repeats the table every row points at, or the index's row ids.
+    expect(table.xrefs.every((row: object) => !('id' in row) && !('to_name' in row))).toBe(true);
     expect(table.truncated).toBeUndefined();
 
     expect(result.content[1]).toEqual(KNOWLEDGE);

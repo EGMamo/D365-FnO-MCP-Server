@@ -10,133 +10,62 @@
         "package": "GoldenApp",
         "model": "GoldenApp",
         "file_path": "<fixtures>/GoldenApp/GoldenApp/AxTable/GoldCustTable.xml",
-        "enumValues": [],
-        "dataSources": [],
-        "controls": [],
         "fields": [
           {
             "name": "AccountNum",
             "type": "String",
             "edt": "GoldCustAccount",
-            "label_id": "",
-            "mandatory": 1,
-            "allow_edit": 1,
-            "data_source": "",
-            "data_field": ""
+            "mandatory": 1
           },
           {
             "name": "Name",
             "type": "String",
-            "edt": "",
-            "label_id": "@GoldLabels:CustName",
-            "mandatory": 0,
-            "allow_edit": 1,
-            "data_source": "",
-            "data_field": ""
+            "label_id": "@GoldLabels:CustName"
           },
           {
             "name": "Status",
-            "type": "Enum",
-            "edt": "",
-            "label_id": "",
-            "mandatory": 0,
-            "allow_edit": 1,
-            "data_source": "",
-            "data_field": ""
+            "type": "Enum"
           },
           {
             "name": "CreditLimit",
             "type": "Real",
-            "edt": "",
-            "label_id": "@GoldLabels:CreditLimit",
-            "mandatory": 0,
-            "allow_edit": 1,
-            "data_source": "",
-            "data_field": ""
+            "label_id": "@GoldLabels:CreditLimit"
           }
         ],
         "methods": [
-          {
-            "name": "find",
-            "access_modifier": "public",
-            "return_type": "GoldCustTable",
-            "params": [
-              {
-                "name": "_accountNum",
-                "type": "GoldCustAccount"
-              },
-              {
-                "name": "_forUpdate",
-                "type": "boolean"
-              }
-            ],
-            "is_static": 1,
-            "is_abstract": 0
-          },
-          {
-            "name": "validateWrite",
-            "access_modifier": "public",
-            "return_type": "boolean",
-            "params": [],
-            "is_static": 0,
-            "is_abstract": 0
-          },
-          {
-            "name": "insert",
-            "access_modifier": "public",
-            "return_type": "void",
-            "params": [],
-            "is_static": 0,
-            "is_abstract": 0
-          }
+          "static GoldCustTable find(GoldCustAccount _accountNum, boolean _forUpdate)",
+          "boolean validateWrite()",
+          "void insert()"
         ],
         "xrefs": [
           {
-            "id": "<volatile>",
             "from_type": "DataEntity",
             "from_name": "GoldCustomerEntity",
-            "to_type": "Table",
-            "to_name": "GoldCustTable",
             "xref_kind": "datasource"
           },
           {
-            "id": "<volatile>",
             "from_type": "Form",
             "from_name": "GoldCustTable",
-            "to_type": "Table",
-            "to_name": "GoldCustTable",
             "xref_kind": "datasource"
           },
           {
-            "id": "<volatile>",
             "from_type": "Query",
             "from_name": "GoldCustQuery",
-            "to_type": "Table",
-            "to_name": "GoldCustTable",
             "xref_kind": "datasource"
           },
           {
-            "id": "<volatile>",
             "from_type": "Class",
             "from_name": "GoldCustEventHandlers",
-            "to_type": "Table",
-            "to_name": "GoldCustTable",
             "xref_kind": "event_handler"
           },
           {
-            "id": "<volatile>",
             "from_type": "TableExtension",
             "from_name": "GoldCustTable.GoldenExt",
-            "to_type": "Table",
-            "to_name": "GoldCustTable",
             "xref_kind": "extends"
           },
           {
-            "id": "<volatile>",
             "from_type": "Class",
             "from_name": "GoldCustTable_GoldenExt_Extension",
-            "to_type": "Table",
-            "to_name": "GoldCustTable",
             "xref_kind": "extension_of"
           }
         ],
@@ -154,12 +83,7 @@
               {
                 "name": "ExtLoyaltyTier",
                 "type": "String",
-                "edt": "",
-                "label_id": "@GoldLabels:CustName",
-                "mandatory": 0,
-                "allow_edit": 1,
-                "data_source": "",
-                "data_field": ""
+                "label_id": "@GoldLabels:CustName"
               }
             ]
           }
@@ -178,59 +102,30 @@
         "package": "GoldenApp",
         "model": "GoldenApp",
         "file_path": "<fixtures>/GoldenApp/GoldenApp/AxTable/GoldCustTrans.xml",
-        "enumValues": [],
-        "dataSources": [],
-        "controls": [],
         "fields": [
           {
             "name": "AccountNum",
             "type": "String",
-            "edt": "GoldCustAccount",
-            "label_id": "",
-            "mandatory": 0,
-            "allow_edit": 1,
-            "data_source": "",
-            "data_field": ""
+            "edt": "GoldCustAccount"
           },
           {
             "name": "AmountCur",
-            "type": "Real",
-            "edt": "",
-            "label_id": "",
-            "mandatory": 0,
-            "allow_edit": 1,
-            "data_source": "",
-            "data_field": ""
+            "type": "Real"
           },
           {
             "name": "TransDate",
-            "type": "Date",
-            "edt": "",
-            "label_id": "",
-            "mandatory": 0,
-            "allow_edit": 1,
-            "data_source": "",
-            "data_field": ""
+            "type": "Date"
           },
           {
             "name": "Posted",
-            "type": "Enum",
-            "edt": "",
-            "label_id": "",
-            "mandatory": 0,
-            "allow_edit": 1,
-            "data_source": "",
-            "data_field": ""
+            "type": "Enum"
           }
         ],
         "methods": [],
         "xrefs": [
           {
-            "id": "<volatile>",
             "from_type": "Query",
             "from_name": "GoldCustQuery",
-            "to_type": "Table",
-            "to_name": "GoldCustTrans",
             "xref_kind": "datasource"
           }
         ],
