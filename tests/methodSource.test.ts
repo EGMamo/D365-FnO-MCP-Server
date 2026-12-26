@@ -53,12 +53,18 @@ describe('get_method_source', () => {
     const base = xml({ run: 'public void run()\n{\n    info("base");\n}', secret: 'private void secret()\n{\n}' }).replace('<Name>Calc</Name>', '<Name>BaseJob</Name>');
     const chain = seedDb([
       { type: 'Class', name: 'BaseJob', raw_xml: base, methods: [{ name: 'run' }, { name: 'secret', accessModifier: 'private' }] },
+      { type: 'Class', name: 'Calc', raw_xml: xml({ add: 'public int add()\n{\n    return 1;\n}' }), methods: [{ name: 'add' }] },
       { type: 'Class', name: 'ChildJob', raw_xml: xml({ init: 'public void init()\n{\n}' }).replace('<Name>Calc</Name>', '<Name>ChildJob</Name>'), methods: [{ name: 'init' }], properties: { extends: 'BaseJob' } },
     ]);
     const res = JSON.parse((await getMethodSource(chain, { objectName: 'ChildJob', methodName: 'run' })).content[0].text);
     expect(res.object).toEqual({ type: 'Class', name: 'BaseJob' });
     expect(res.sources[0].source).toContain('info("base")');
     expect(res.note).toBe('ChildJob does not declare run; it inherits it from BaseJob.');
+    // A method a Chain of Command class adds is read from that class.
+    chain.exec(`INSERT INTO ax_xref (from_type, from_name, to_type, to_name, xref_kind) VALUES ('Class', 'Calc', 'Class', 'ChildJob', 'extension_of')`);
+    const added = JSON.parse((await getMethodSource(chain, { objectName: 'ChildJob', methodName: 'add' })).content[0].text);
+    expect(added.object.name).toBe('Calc');
+    expect(added.note).toBe('ChildJob does not declare add; the extension class Calc adds it.');
     // A private method of the base is not inherited.
     const hidden = await getMethodSource(chain, { objectName: 'ChildJob', methodName: 'secret' });
     expect(hidden.isError).toBe(true);

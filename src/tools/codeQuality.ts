@@ -307,7 +307,7 @@ export interface MethodSourceArgs {
   /** Forms only: "form", or the data source, "DataSource.Field" or control that owns the method. */
   owner?: string;
   maxChars?: number;
-  /** Set by the tool itself when the method is read from a base type: the element that was asked for. */
+  /** Set by the tool itself when the method is read from a base type or an extension class: the note that says so. */
   inheritedFrom?: string;
   /** Several methods in one call, each "Object.method"; the other arguments but maxChars are then ignored. */
   methods?: string[];
@@ -466,14 +466,18 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
         'Call get_method_source without methodName to list methods; use "<owner>.<method>" to pick a data source or control method.',
       ]);
     }
-    // Not declared here: a base type may declare it, and its source is what the caller is after.
+    // Not declared here: a base type or an extension class may declare it, and its source is what the caller is after.
     if (!args.inheritedFrom && INHERITING_TYPES.has(obj.type)) {
       const inherited = findInheritedMethod(db, obj.name, obj.type, methodName).found;
-      if (inherited?.via === 'base') {
-        return getMethodSource(db, { objectName: inherited.declaredIn, objectType: inherited.declaredInType, methodName, maxChars: args.maxChars, inheritedFrom: obj.name });
-      }
       if (inherited) {
-        return fail(`Method ${methodName} is not declared in ${obj.type} ${obj.name}: the extension class ${inherited.declaredIn} adds it. Ask for ${inherited.declaredIn}.${methodName}.`);
+        const how = inherited.via === 'base' ? `it inherits it from ${inherited.declaredIn}` : `the extension class ${inherited.declaredIn} adds it`;
+        return getMethodSource(db, {
+          objectName: inherited.declaredIn,
+          objectType: inherited.declaredInType,
+          methodName,
+          maxChars: args.maxChars,
+          inheritedFrom: `${obj.name} does not declare ${methodName}; ${how}.`,
+        });
       }
     }
     const names = all.map((m) => m.name);
@@ -504,7 +508,7 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
       : { method: m.name, source: body, totalChars: m.source.length, truncated: cut };
   });
   const result: Record<string, unknown> = { object, ...typeNote, sources, truncated };
-  if (args.inheritedFrom) result.note = `${args.inheritedFrom} does not declare ${methodName}; it inherits it from ${obj.name}.`;
+  if (args.inheritedFrom) result.note = args.inheritedFrom;
   if (isForm && matches.length > 1) {
     result.note = `${matches.length} owners define ${methodName}: ${matches.map((m) => m.qualifiedName).join(', ')}. Use "<owner>.<method>" to fetch only one.`;
   }

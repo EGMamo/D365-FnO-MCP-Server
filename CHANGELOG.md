@@ -249,8 +249,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entry and does not fail the others. The gateway routes every entry by its own element, so a custom class in the list
   is answered on the machine and never named to the hosted server. In 147 recorded answers of a coding assistant, 631
   of 1,720 tool calls read one method each, and the cost of an answer followed its number of calls.
-- `get_method_source` returns a method the class or table inherits from the base type that declares it, with a note
-  naming that type, instead of a miss. A miss on an element with more than 30 methods names the closest ones instead of
+- `get_method_source` returns a method the class or table inherits, or that a Chain of Command class adds to it, from
+  the element that declares it, with a note naming that element, instead of a miss. A miss on an element with more than 30 methods names the closest ones instead of
   the first 50.
 - `get_table_schema` is about half the size: a field lists `edt`, `label_id`, `data_source` and `data_field` only when
   set, `mandatory` only when 1 and `allow_edit` only when 0; a method is one signature line
