@@ -235,7 +235,11 @@ describe('prepare-bundle', () => {
     const rows = (file: string): Record<string, number> => {
       const db = openDbReadOnly(file);
       try {
-        const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ax\\_%' ESCAPE '\\' ORDER BY name`).all() as { name: string }[];
+        const all = db.prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'ax\\_%' ESCAPE '\\' ORDER BY name`).all() as { name: string; sql: string }[];
+        // A search table keeps its segments in tables of its own (<name>_data, <name>_idx, ...). How many rows those
+        // hold depends on the order the files were written in, not on what was indexed.
+        const search = all.filter(({ sql }) => /^CREATE VIRTUAL TABLE/i.test(sql)).map(({ name }) => name);
+        const tables = all.filter(({ name }) => !search.some((virtual) => name.startsWith(`${virtual}_`)));
         return Object.fromEntries(tables.map(({ name }) => [name, Number((db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get() as { n: number }).n)]));
       } finally {
         db.close();
@@ -245,6 +249,8 @@ describe('prepare-bundle', () => {
     expect(counts).toEqual(rows(dbPath));
     expect(counts.ax_objects).toBeGreaterThan(0);
     expect(counts.ax_labels).toBeGreaterThan(0);
+    expect(counts.ax_fts).toBe(counts.ax_objects);
+    expect(counts).not.toHaveProperty('ax_fts_data');
 
     // The file is a complete index: the bundle producer accepts it.
     const bundle = createArtifactBundle(memoryDb, path.join(root, 'memory-store'), readOptions(memoryOptions));
