@@ -71,7 +71,13 @@ describe('eval:answers scoring', () => {
     expect(row.pass).toBe(true);
     const invented = scoreRun(testCase, run, { checked: 1, missing: [{ text: 'SalesTable.createOrder()' }] }, { withoutServer: true });
     expect(invented.pass).toBe(false);
-    expect(invented.checks).toMatchObject({ enoughCalls: true, rightTool: true, noInventedNames: false });
+    expect(invented.checks).toMatchObject({ enoughCalls: true, rightTool: true, noInventedNames: false, withoutProject: true });
+    // A baseline that reached the server or one of this project's skills did not run without the project.
+    const called: Run = { ...run, toolCalls: [{ name: 'x', args: {}, d365Tool: 'get_task_guidance' }] };
+    expect(scoreRun(testCase, called, null, { withoutServer: true }).checks.withoutProject).toBe(false);
+    const skill: Run = { ...run, toolCalls: [{ name: 'Skill', args: { skill: 'd365-xpp-code' }, d365Tool: null }] };
+    expect(scoreRun(testCase, skill, null, { withoutServer: true }).pass).toBe(false);
+    expect(scoreRun(testCase, called, null).checks.withoutProject).toBe(true);
   });
   it('totals each guidance setting for a comparison', () => {
     const row = (guidance: string, pass: boolean, costUsd: number | null, seconds: number | null, out: number | null) => ({

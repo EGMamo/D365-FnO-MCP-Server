@@ -129,6 +129,22 @@ function workspace(base, name, guidance, client, sdkDir) {
   return dir;
 }
 
+/**
+ * What `install-guidance --user` leaves in the home folder (the block it writes says "d365-fno-mcp guidance", its
+ * skills are named d365-*): a client loads these in every folder, so a baseline run would not be without this project.
+ */
+function personalGuidance(home = os.homedir()) {
+  const found = [];
+  for (const file of [path.join(home, '.claude', 'CLAUDE.md'), path.join(home, '.copilot', 'copilot-instructions.md')]) {
+    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('d365-fno-mcp guidance')) found.push(file);
+  }
+  for (const dir of [path.join(home, '.claude', 'skills'), path.join(home, '.copilot', 'skills')]) {
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir)) if (name.startsWith('d365-')) found.push(path.join(dir, name));
+  }
+  return found;
+}
+
 /** The folder an sdkfolder run may search: --sdk-dir, or the one a resumed run was made with. Null when not asked for. */
 function sdkFolder(guidances, meta, flags) {
   if (!guidances.includes(SDK_FOLDER)) return null;
@@ -234,6 +250,10 @@ async function main() {
   if (unknown.length > 0) fail(`--guidance is a list of ${GUIDANCES.join(', ')}; got ${unknown.join(', ')}`);
   // Only a run that asks the client needs the folder; a rescore reads saved answers.
   const sdkDir = rescore && !resume ? null : sdkFolder(guidances, meta, flags);
+  if ((!rescore || resume) && guidances.some((g) => !usesServer(g))) {
+    const personal = personalGuidance();
+    if (personal.length > 0) fail(`a run without the server cannot start while this project's personal guidance is installed (${personal.join(', ')}); remove it with install-guidance --user --remove`);
+  }
   const savedRepeat = () =>
     Math.max(1, ...fs.readdirSync(path.join(outDir, 'raw')).map((f) => Number(/--(\d+)\.jsonl$/.exec(f)?.[1] ?? 0)));
   const repeat = rescore ? (meta.repeat ?? savedRepeat()) : Math.max(1, Number(flags.repeat ?? 1));
@@ -247,6 +267,8 @@ async function main() {
   }
   const parse = meta.client === 'claude' ? parseClaudeStreamJson : parseCopilotJsonl;
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'eval-answers-'));
+  // The text can only reach a client that gets the server or the guidance files.
+  if (typeof flags.expect === 'string' && !guidances.some(usesServer)) fail('--expect needs a guidance setting that gives the client the server (none or repo); no client was run');
   if (typeof flags.expect === 'string' && server) {
     const dir = guidances.includes('repo') ? workspace(base, 'expect', 'repo', meta.client) : null;
     const places = await findExpected(server, cases, dir, flags.expect);

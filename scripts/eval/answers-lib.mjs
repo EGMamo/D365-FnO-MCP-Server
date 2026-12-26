@@ -172,7 +172,8 @@ export function wrappersWithDefaults(blocks) {
  * case names some), mentioned every group, its code used no name the index lacks (names of the developer's own are
  * allowed in a case with `ownNames`), and no Chain of Command wrapper in it repeats a default value. The
  * code must also hold none of the case's `avoid` strings. With `withoutServer` (the client had no d365-fno server)
- * the two tool-call checks do not apply.
+ * the two tool-call checks do not apply, and the run fails if it called the server or loaded one of this project's
+ * skills all the same.
  */
 export function scoreRun(testCase, run, verified, { withoutServer = false } = {}) {
   const d365Calls = run.toolCalls.filter((c) => c.d365Tool).map((c) => c.d365Tool);
@@ -183,6 +184,7 @@ export function scoreRun(testCase, run, verified, { withoutServer = false } = {}
   const notInIndex = verified ? verified.missing.map((m) => m.text ?? JSON.stringify(m)) : [];
   const missingNames = testCase.ownNames ? notInIndex.filter((name) => !isPlaceholder(name)) : notInIndex;
   const badWrappers = wrappersWithDefaults(blocks);
+  const skills = skillsUsed(run.toolCalls);
   // Only the code counts: an answer may well say in words what not to use.
   const code = squeeze(blocks.map(codeOnly).join('\n'));
   const avoided = (testCase.avoid ?? []).filter((s) => code.includes(squeeze(s)));
@@ -199,6 +201,9 @@ export function scoreRun(testCase, run, verified, { withoutServer = false } = {}
     noInventedNames: missingNames.length === 0 && !namesUnchecked,
     validWrappers: badWrappers.length === 0,
     nothingToAvoid: avoided.length === 0,
+    // A baseline that reached the server or one of this project's skills anyway (a personal MCP entry, a personal
+    // skill) did not run without the project, so it measures nothing.
+    withoutProject: !withoutServer || (d365Calls.length === 0 && skills.length === 0),
   };
   return {
     id: testCase.id,
@@ -206,7 +211,7 @@ export function scoreRun(testCase, run, verified, { withoutServer = false } = {}
     checks,
     d365Calls,
     otherCalls: run.toolCalls.filter((c) => !c.d365Tool).map((c) => c.name),
-    skills: skillsUsed(run.toolCalls),
+    skills,
     mentionsMissing: mentions.filter((m) => m.found === null).map((m) => m.group.join(' | ')),
     xppBlocks,
     namesUnchecked,

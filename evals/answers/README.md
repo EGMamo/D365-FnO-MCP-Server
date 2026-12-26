@@ -16,6 +16,11 @@ tools denied), once per guidance setting:
   search and read the folder with the standard application's source, and a one-line `CLAUDE.md` says what the folder
   is. It measures what a developer gets by opening the source next to the question instead of using this project.
 
+A `noserver` or `sdkfolder` run does not start while this project's personal guidance (`install-guidance --user`) is
+installed, and a run that called the server or loaded one of this project's skills all the same fails. Claude Code runs
+with only the eval's own MCP configuration; Copilot CLI also loads the servers of your own configuration, so check that
+none of them is this server before a Copilot baseline. `--expect` needs a setting that gives the client the server.
+
 The report ends with totals per setting: runs passed, names the index lacks, and the cost, time and output tokens the
 client reported (Claude Code reports them; Copilot CLI does not).
 
