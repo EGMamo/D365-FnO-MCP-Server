@@ -184,8 +184,9 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     const self = ownerOf(ref.self, ['Class']);
     return self !== null && has(methodNames(db, self), ref.member);
   };
-  // Owners the code declares a variable of: a missing one is reported once, under that declaration.
-  const declaredTypes = new Set(refs.filter((ref) => ref.kind === 'type').map((ref) => ref.owner.toLowerCase()));
+  // Owners the code declares a variable of, or names in an intrinsic (the `classStr(X)` of an ExtensionOf): a missing
+  // one is reported once, under that declaration or intrinsic, not again for every member read from it.
+  const declaredTypes = new Set(refs.filter((ref) => ref.kind === 'type' || ref.kind === 'element').map((ref) => ref.owner.toLowerCase()));
 
   for (const ref of refs) {
     if (ref.declaredHere) {

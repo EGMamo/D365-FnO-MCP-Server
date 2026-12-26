@@ -365,6 +365,18 @@ describe('next and this inside a class the code declares', () => {
     expect(verifyNameRefs(db, [parts]).missing).toHaveLength(1);
   });
 
+  it('reports an extended element the index lacks once, not again for each call on it', () => {
+    const result = verifyXppNames(
+      db,
+      extension('    public void post()\n    {\n        this.prepare();\n        next post();\n    }', '[ExtensionOf(classStr(GoldNoSuchClass))]\nfinal class GoldNoSuchClass_Draft_Extension')
+    );
+    expect(result.missing.map((m) => [m.text, m.problem])).toEqual([['classStr(GoldNoSuchClass)', 'no class named GoldNoSuchClass']]);
+    expect(result.notChecked.map((n) => [n.text, n.reason])).toEqual([
+      ['this.prepare', 'type GoldNoSuchClass is not in the index'],
+      ['next post', 'type GoldNoSuchClass is not in the index'],
+    ]);
+  });
+
   it('checks fields and kernel methods of an extended table', () => {
     const result = verifyXppNames(
       db,
