@@ -1010,6 +1010,49 @@
     }
   },
   {
+    "name": "find_entities_for_table",
+    "description": "Which data entities load or read a table: the ones that write it (canWrite) first, then the ones that only read it, obsolete ones last, with public and staging names and custom entity extensions. With field, only the entities that map that table field, and under which name. For what is in one entity use get_data_entity_details.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "AOT table name, e.g. CustTable."
+        },
+        "field": {
+          "description": "Table field, e.g. CreditMax.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "limit": {
+          "default": 25,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "language": {
+          "default": "en-US",
+          "description": "Language of the label texts returned.",
+          "type": "string",
+          "maxLength": 20
+        }
+      },
+      "required": [
+        "table"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "resolve_business_term",
     "description": "Map a plain business term ('customer', 'sales order', 'on-hand') to the data entities, tables, fields and enums it most likely means, ranked, with the reason for each match (label, name, public name, backing table) and a confidence. Matches labels in one language and object names; nothing is guessed",
     "inputSchema": {

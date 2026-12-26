@@ -28,6 +28,7 @@
     "search_labels_fts",
     "find_message_source",
     "get_entity_relationships",
+    "find_entities_for_table",
     "resolve_business_term",
     "get_query_patterns",
     "generate_kql_query",

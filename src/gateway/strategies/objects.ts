@@ -2,6 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
 import { capLists, type TruncationInfo } from '../../tools/bounds.js';
+import { compareEntitiesOverTable, writesTable, type EntityOverTable } from '../../indexer/entityTables.js';
 import { CODE_TYPES, fieldAccessReport } from '../../tools/codeQuality.js';
 import {
   dedupeAcrossSides,
@@ -555,8 +556,101 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   );
 };
 
+const entitiesForTableArgs = z.object({ field: z.string().optional(), limit: z.number().int().min(1).default(25) });
+
+/** The most entities one call may ask for (tools/semantic.ts). Both sides are asked for that many before they are joined. */
+const MAX_ENTITIES = 200;
+
+const entityFieldSchema = z.looseObject({ name: z.string(), dataSource: z.string(), allowEdit: z.boolean() });
+
+const entitySourceSchema = z.looseObject({ name: z.string(), role: z.enum(['root', 'joined']), readOnly: z.boolean().nullable(), mappedFields: z.number() });
+
+/** A find_entities_for_table answer, narrowed to what the merge reads; everything else in a row is passed through. */
+const entitiesForTableSchema = z.looseObject({
+  entityCount: z.number(),
+  entities: z.array(
+    z.looseObject({
+      entity: z.string(),
+      isPublic: z.boolean().optional(),
+      isReadOnly: z.boolean().optional(),
+      isObsolete: z.boolean().optional(),
+      canWrite: z.boolean().nullable(),
+      dataSources: z.array(entitySourceSchema),
+      fields: z.array(entityFieldSchema).optional(),
+      extensions: z
+        .array(z.looseObject({ extension: z.string(), dataSources: z.array(entitySourceSchema), mappedFields: z.number(), fields: z.array(entityFieldSchema).optional() }))
+        .optional(),
+    })
+  ),
+  notes: z.array(z.string()),
+});
+
+/**
+ * find_entities_for_table without a standard index on this machine: the hosted entities and the custom ones over the
+ * same table. What a custom extension adds to a standard entity joins that entity's hosted row.
+ */
+const entitiesForTable: MergeFn = async (args, ctx, raw) => {
+  const { field, limit } = entitiesForTableArgs.parse(args);
+  const localResult = await ctx.local.call('find_entities_for_table', { ...args, limit: MAX_ENTITIES });
+  const localAnswer = entitiesForTableSchema.safeParse(parsePayload(localResult).json);
+  const local = localAnswer.success ? localAnswer.data : null;
+  // A hosted list cut at the caller's limit would hide the entity a custom extension belongs to.
+  const hosted = await askHosted('find_entities_for_table', { ...raw, limit: MAX_ENTITIES }, ctx);
+  const hostedAnswer = hosted.kind === 'answer' ? entitiesForTableSchema.safeParse(hosted.payload) : null;
+  if (!hostedAnswer?.success) {
+    // A hosted server that does not know the table, or the tool, must not hide what the custom index knows: its
+    // entities, or that a custom table has none. A table the custom index lacks too gives no local answer.
+    if (hosted.kind === 'miss' && local) return withWarnings(await ctx.local.call('find_entities_for_table', args), legWarnings(hosted));
+    return withoutMerge(hosted, 'find_entities_for_table', args, ctx);
+  }
+  const answer = hostedAnswer.data;
+  const customRows = local?.entities ?? [];
+  const customOf = new Map(customRows.map((row) => [row.entity.toLowerCase(), row]));
+  // A custom entity replaces the standard one of its name, also when it does not use the table or field any more.
+  const standard = answer.entities.filter((row) => customOf.has(row.entity.toLowerCase()) || dbUtils.getObjectHeader(ctx.localIndex.db, row.entity, 'DataEntity') === null);
+  let shared = 0;
+  const rows = standard.map((row) => {
+    const custom = customOf.get(row.entity.toLowerCase());
+    if (!custom) return { ...row, source: 'hosted' as const };
+    shared += 1;
+    customOf.delete(row.entity.toLowerCase());
+    // An entity the custom index holds itself replaces the standard one; otherwise only extensions of it are custom.
+    if (custom.isPublic !== undefined) return { ...custom, source: 'local' as const };
+    const added = custom.extensions ?? [];
+    const extensions = [...(row.extensions ?? []), ...added];
+    const canWrite = writesTable(
+      row.isReadOnly === true,
+      [...row.dataSources, ...extensions.flatMap((ext) => ext.dataSources)],
+      field ? [...(row.fields ?? []), ...extensions.flatMap((ext) => ext.fields ?? [])] : undefined
+    );
+    return { ...row, canWrite, extensions: [...(row.extensions ?? []), ...tag(added, 'local')], source: 'hosted' as const };
+  });
+  const all = [...rows, ...[...customOf.values()].map((row) => ({ ...row, source: 'local' as const }))].sort((a, b) =>
+    compareEntitiesOverTable(a as unknown as EntityOverTable, b as unknown as EntityOverTable)
+  );
+  const cut = customRows.length > 0 && (answer.entityCount > answer.entities.length || local!.entityCount > customRows.length);
+  return jsonResult(
+    {
+      ...answer,
+      entityCount: answer.entityCount - (answer.entities.length - standard.length) + (local?.entityCount ?? 0) - shared,
+      entities: limitKeepingLocal(all, limit),
+      notes: [
+        ...new Set([
+          ...(standard.length || !customRows.length ? answer.notes : []),
+          ...(customRows.length ? local!.notes : []),
+          ...(cut
+            ? [`Only the first ${MAX_ENTITIES} standard and custom entities were joined: entityCount can count an entity twice, and an extension can be listed apart from its entity. Ask for one field to narrow the list.`]
+            : []),
+        ]),
+      ],
+    },
+    hosted.kind === 'answer' ? hosted.extras : []
+  );
+};
+
 export const objectStrategies: Record<string, MergeFn> = {
   find_in_client: inClient,
+  find_entities_for_table: entitiesForTable,
   get_table_schema: tableSchema,
   get_class_hierarchy: classHierarchy,
   find_field_access: fieldAccess,

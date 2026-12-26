@@ -8,7 +8,7 @@ const names = (tools: { name: string }[]) => tools.map((tool) => tool.name).sort
 
 describe('tool profiles', () => {
   it('registers every tool in the full profile, unchanged', async () => {
-    expect(await listSurface({ profile: 'full' })).toHaveLength(58);
+    expect(await listSurface({ profile: 'full' })).toHaveLength(59);
   });
 
   it('registers only the core read tools in the core profile, even with write tools on', async () => {
