@@ -168,17 +168,22 @@ never cross your own connection.
 - **Identity and secrets:** the container runs as the worker identity the template creates. It reads
   the client secret from the worker vault and writes to the artifact containers with that identity.
   No key, password or secret is passed to the container, stored in its definition or printed.
-- **Cost:** billed per second while it runs, at the list price of 4 vCPU and 16 GB (about $0.27 an
-  hour in Sweden Central in December 2026; `-Cpu` and `-MemoryGb` change the size). Nothing stays
-  deployed between runs: the container group is deleted after a successful run. After a failed run
-  it is kept, stopped and not billed, so `az container logs` still shows what happened; the script
-  prints the command that deletes it.
+- **Time and cost:** a run on SDK 10.0.2919.42 with five label languages took 21 minutes from start
+  to a promoted 3.7 GiB bundle (measured in Sweden Central, December 2026): download 5 min,
+  extraction 3 min, index 7 min, bundle 3 min, validation and publishing 2 min. It is billed per
+  second while it runs, at the list price of 4 vCPU and 16 GB (about $0.27 an hour there; `-Cpu`
+  and `-MemoryGb` change the size): that run used 1.41 vCPU hours and 5.63 GB hours, about $0.10.
+  Nothing stays deployed between runs: the container group is deleted after a successful run. After
+  a failed run it is kept, stopped and not billed, so `az container logs` still shows what
+  happened; the script prints the command that deletes it.
 - **Limits:** a container group has 50 GB of disk, enough for one version, and that disk is slow at
   many small writes (about 75 a second, measured). So the run extracts only the files the index
   reads from the SDK zip (`-IndexedFilesOnly`) and builds the index in memory, writing the database
   once at the end (`prepare-bundle --in-memory`); the default 16 GB of memory covers a full SDK with
-  five label languages. There is no cache between runs, so every run downloads the SDK again,
-  inside Azure. The run is stopped after `-TimeoutMinutes` (180).
+  five label languages (the run above never had less than 22 GB of disk free). Without those two
+  switches the same run was stopped after 97 minutes, before it had published. There is no cache
+  between runs, so every run downloads the SDK again, inside Azure. The run is stopped after
+  `-TimeoutMinutes` (180).
 - **After the run:** the script restarts the web app, which answers `/health` 503 while it loads the
   new bundle, and waits until it answers 200. `-NoRestart` leaves the app on the bundle it has
   loaded, for example when a new image is about to be deployed anyway. The previous bundle stays the
