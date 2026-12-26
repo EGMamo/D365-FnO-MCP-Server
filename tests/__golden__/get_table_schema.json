@@ -32,48 +32,13 @@
             "label_id": "@GoldLabels:CreditLimit"
           }
         ],
-        "methods": [
-          "static GoldCustTable find(GoldCustAccount _accountNum, boolean _forUpdate)",
-          "boolean validateWrite()",
-          "void insert()"
-        ],
-        "xrefs": [
-          {
-            "from_type": "DataEntity",
-            "from_name": "GoldCustomerEntity",
-            "xref_kind": "datasource"
-          },
-          {
-            "from_type": "Form",
-            "from_name": "GoldCustTable",
-            "xref_kind": "datasource"
-          },
-          {
-            "from_type": "Query",
-            "from_name": "GoldCustQuery",
-            "xref_kind": "datasource"
-          },
-          {
-            "from_type": "Class",
-            "from_name": "GoldCustEventHandlers",
-            "xref_kind": "event_handler"
-          },
-          {
-            "from_type": "TableExtension",
-            "from_name": "GoldCustTable.GoldenExt",
-            "xref_kind": "extends"
-          },
-          {
-            "from_type": "Class",
-            "from_name": "GoldCustTable_GoldenExt_Extension",
-            "xref_kind": "extension_of"
-          }
-        ],
         "properties": {
           "indexes": "AccountIdx",
           "label": "@GoldLabels:CustTable",
           "saveDataPerCompany": "true"
         },
+        "methodCount": 3,
+        "notIncluded": "methods and references: pass include [\"methods\",\"references\"]; one method: get_method_signature.",
         "extensions": [
           {
             "name": "GoldCustTable.GoldenExt",
@@ -121,19 +86,13 @@
             "type": "Enum"
           }
         ],
-        "methods": [],
-        "xrefs": [
-          {
-            "from_type": "Query",
-            "from_name": "GoldCustQuery",
-            "xref_kind": "datasource"
-          }
-        ],
         "properties": {
           "indexes": "AccountDateIdx",
           "label": "@GoldLabels:CustTrans",
           "saveDataPerCompany": "true"
-        }
+        },
+        "methodCount": 0,
+        "notIncluded": "methods and references: pass include [\"methods\",\"references\"]; one method: get_method_signature."
       }
     ]
   },

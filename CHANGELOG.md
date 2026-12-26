@@ -252,7 +252,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_method_source` returns a method the class or table inherits, or that a Chain of Command class adds to it, from
   the element that declares it, with a note naming that element, instead of a miss. A miss on an element with more than 30 methods names the closest ones instead of
   the first 50.
-- `get_table_schema` is about half the size: a field lists `edt`, `label_id`, `data_source` and `data_field` only when
+- `get_table_schema` leaves the method signatures and the incoming references out unless asked for with
+  `include: ["methods", "references"]`; it gives `methodCount` and says how to get them. On a real standard index the
+  default answer for SalesTable goes from 146,000 characters to about 19,000: a client that keeps large results in a
+  file (VS Code chat did for every 40 to 145 KB answer) had the model call the tool again.
+- What `get_table_schema` lists is about half the size: a field lists `edt`, `label_id`, `data_source` and `data_field` only when
   set, `mandatory` only when 1 and `allow_edit` only when 0; a method is one signature line
   (`static CustTable find(CustAccount _custAccount, boolean _forUpdate)`); a reference row no longer repeats the table
   it points at or the index's row id; empty lists are left out. It also answers for a view or a map of that name, and

@@ -14,7 +14,7 @@ enable the d365-fno server in the tools picker.
 | Question | Tool |
 | --- | --- |
 | Find an object or member from part of its name | `search_symbols` (`CustTable`, `SalesTable.initFrom*`, type `TableExtension`) |
-| Fields, indexes, relations and methods of a table | `get_table_schema` |
+| Fields, indexes and properties of a table, view or map (its methods and who references it with `include`) | `get_table_schema` |
 | Enum values, EDT details, data entity fields, form data sources | `get_enum_values`, `get_edt_details`, `get_data_entity_details`, `get_form_datasources` |
 | A class's parents, children and methods; one method's parameters | `get_class_hierarchy`, `get_method_signature` |
 | The X++ of one method, or of several in one call (`methods`) | `get_method_source` |

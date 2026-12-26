@@ -23,6 +23,7 @@ import type { MergeFn, ResultSource, RouteContext } from '../types.js';
 // them to typed values for the strategy; the bounds are the ones in tools/metadata.ts and tools/codeQuality.ts.
 const tableSchemaArgs = z.object({
   tableName: z.string(),
+  include: z.array(z.string()).default([]),
   xrefLimit: z.number().int().min(1).default(100),
   maxItems: z.number().int().min(1).default(1000),
 });
@@ -127,7 +128,8 @@ function clippedRows(truncated: Record<string, TruncationInfo>, key: string): nu
  * custom objects that reference it merged into `xrefs`.
  */
 const tableSchema: MergeFn = async (args, ctx, raw) => {
-  const { tableName, xrefLimit, maxItems } = tableSchemaArgs.parse(args);
+  const { tableName, include, xrefLimit, maxItems } = tableSchemaArgs.parse(args);
+  const withReferences = include.includes('references');
   const db = ctx.localIndex.db;
   if (TABLE_LIKE_TYPES.some((type) => dbUtils.getObjectHeader(db, tableName, type))) return ctx.local.call('get_table_schema', args);
 
@@ -137,10 +139,10 @@ const tableSchema: MergeFn = async (args, ctx, raw) => {
   // The hosted answer may be a view or a map of that name; only a table has table extensions.
   const type = TABLE_LIKE_TYPES.find((candidate) => candidate === answer?.type) ?? 'Table';
   const extensions = type === 'Table' ? dbUtils.getTableExtensions(db, table) : [];
-  const localXrefs = tag(
-    dbUtils.getXrefsTo(db, table, type, xrefLimit).map(({ from_type, from_name, xref_kind }) => ({ from_type, from_name, xref_kind })),
-    'local'
-  );
+  // References are part of the answer only when asked for (include), on both sides.
+  const localXrefs = withReferences
+    ? tag(dbUtils.getXrefsTo(db, table, type, xrefLimit).map(({ from_type, from_name, xref_kind }) => ({ from_type, from_name, xref_kind })), 'local')
+    : [];
   if (!answer && extensions.length === 0 && localXrefs.length === 0) return withoutMerge(hosted, 'get_table_schema', args, ctx);
 
   // Without a hosted answer the table itself is unknown, so only what the custom models say about it is shown.
@@ -155,7 +157,7 @@ const tableSchema: MergeFn = async (args, ctx, raw) => {
   const total = Math.min(xrefLimit, merged.length + clippedRows(truncated, 'xrefs'));
   const xrefs = limitKeepingLocal(merged, Math.min(xrefLimit, maxItems));
   delete truncated.xrefs;
-  if (total > xrefs.length) truncated.xrefs = { returned: xrefs.length, total };
+  if (withReferences && total > xrefs.length) truncated.xrefs = { returned: xrefs.length, total };
 
   const shown = tableExtensionsView(extensions, maxItems);
   const shownExtensions = tag(shown.items, 'local');
@@ -163,6 +165,8 @@ const tableSchema: MergeFn = async (args, ctx, raw) => {
 
   // An older hosted server still sends the table's stored XML; it is never part of the schema answer.
   const result: Record<string, unknown> = { ...base, xrefs, localExtensions: shownExtensions };
+  // An older hosted server sends its references unasked; they are shown only on request.
+  if (!withReferences) delete result.xrefs;
   delete result.raw_xml;
   if (Object.keys(truncated).length > 0) result.truncated = truncated;
   else delete result.truncated;

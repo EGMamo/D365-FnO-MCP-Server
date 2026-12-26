@@ -558,7 +558,7 @@ describe('gateway with the hosted server up', () => {
 
   it('adds the custom fields of table extensions to the hosted get_table_schema as localExtensions', async () => {
     const mark = stack().hosted.requests.length;
-    const result = await stack().call('get_table_schema', { tableName: 'CustTable' });
+    const result = await stack().call('get_table_schema', { tableName: 'CustTable', include: ['references'] });
     const schema = payloadOf<{
       name: string;
       fields: { name: string }[];
@@ -576,7 +576,9 @@ describe('gateway with the hosted server up', () => {
     const referencing = schema.xrefs.map((xref) => `${xref.source}:${String(xref.from_type)}:${String(xref.from_name)}`);
     expect(referencing).toEqual(expect.arrayContaining(['hosted:Form:CustTable', 'local:Query:ContosoCustQuery']));
     expect(warningsOf(result)).toEqual([]);
-    expect(stack().hosted.toolCalls(mark)).toEqual([{ name: 'get_table_schema', arguments: { tableName: 'CustTable' } }]);
+    expect(stack().hosted.toolCalls(mark)).toEqual([{ name: 'get_table_schema', arguments: { tableName: 'CustTable', include: ['references'] } }]);
+    // Without include, neither side's references are in the answer.
+    expect(payloadOf<object>(await stack().call('get_table_schema', { tableName: 'CustTable' }))).not.toHaveProperty('xrefs');
   }, TEST_TIMEOUT_MS);
 
   it('includes custom dependents in find_references and analyze_impact of a standard table', async () => {

@@ -337,6 +337,7 @@
     },
     "get_table_schema": {
       "input": [
+        "include",
         "maxItems",
         "tableName*",
         "xrefLimit"

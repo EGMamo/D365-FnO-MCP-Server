@@ -137,12 +137,18 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   server.registerTool(
     'get_table_schema',
     {
-      description: 'Table, view or map details: fields (mandatory and allow_edit shown only when 1 and 0), method signatures, properties, incoming references and the fields table extensions add (extensions), read from the index (use it instead of reading the XML). ' +
+      description: 'Table, view or map details read from the index (use it instead of reading the XML): fields (mandatory and allow_edit shown only when 1 and 0), properties and the fields table extensions add (extensions). ' +
+        'Method signatures and incoming references are large and come only with include. ' +
         'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.',
-      inputSchema: z.object({ tableName: z.string(), xrefLimit: z.number().int().min(1).max(500).default(100), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') }),
+      inputSchema: z.object({
+        tableName: z.string(),
+        include: z.array(z.enum(TABLE_SCHEMA_EXTRAS)).default([]).describe('Add "methods" (signatures) or "references" (who points at the table).'),
+        xrefLimit: z.number().int().min(1).max(500).default(100),
+        maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".'),
+      }),
       annotations: READ_ONLY_TOOL,
     },
-    async ({ tableName, xrefLimit, maxItems = DEFAULT_MAX_ITEMS }) => {
+    async ({ tableName, include = [], xrefLimit, maxItems = DEFAULT_MAX_ITEMS }) => {
       // A view or a map is selected from like a table, and callers rarely know which of the three a name is.
       const obj = TABLE_LIKE_TYPES.reduce<ReturnType<typeof dbUtils.getObjectByName>>((found, type) => found ?? dbUtils.getObjectByName(db, tableName, type), null);
       if (!obj) {
@@ -150,9 +156,9 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
         const text = entity ? `${entity.name} is a data entity, not a table: use get_data_entity_details.` : dbUtils.notFoundMessage(db, 'Table', tableName, 'Table');
         return { content: [{ type: 'text', text }] };
       }
-      const xrefs = dbUtils.getXrefsTo(db, obj.name, obj.type, xrefLimit);
+      const xrefs = include.includes('references') ? dbUtils.getXrefsTo(db, obj.name, obj.type, xrefLimit) : [];
       const extensions = obj.type === 'Table' ? dbUtils.getTableExtensions(db, obj.name) : [];
-      return { content: [{ type: 'text', text: jsonText(tableSchemaView(obj, xrefs, maxItems, extensions)) }] };
+      return { content: [{ type: 'text', text: jsonText(tableSchemaView(obj, xrefs, maxItems, extensions, include)) }] };
     }
   );
 
@@ -552,6 +558,10 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
 }
 
 /** Lists of a table's detail that maxItems caps. */
+/** The long lists get_table_schema leaves out unless asked for. */
+export const TABLE_SCHEMA_EXTRAS = ['methods', 'references'] as const;
+export type TableSchemaExtra = (typeof TABLE_SCHEMA_EXTRAS)[number];
+
 /** What get_table_schema answers for, in the order a name is tried. */
 export const TABLE_LIKE_TYPES = ['Table', 'View', 'Map'] as const;
 const TABLE_SCHEMA_LISTS = ['fields', 'methods', 'xrefs', 'enumValues', 'dataSources', 'controls'] as const;
@@ -617,7 +627,8 @@ export function tableSchemaView(
   obj: dbUtils.ObjectDetails,
   xrefs: dbUtils.Xref[],
   maxItems: number,
-  extensions: dbUtils.TableExtensionDetails[] = []
+  extensions: dbUtils.TableExtensionDetails[] = [],
+  include: readonly TableSchemaExtra[] = TABLE_SCHEMA_EXTRAS
 ): Record<string, unknown> {
   const header: Record<string, unknown> = { ...obj };
   for (const key of ['id', 'raw_xml', 'file_mtime', 'file_size', 'extends_object', 'properties', 'fields', 'methods']) delete header[key];
@@ -639,6 +650,18 @@ export function tableSchemaView(
   const truncated = { ...(capped.truncated ?? {}) };
   if (truncation) truncated.properties = truncation;
   const result: Record<string, unknown> = { ...capped, properties: kept };
+  // The two long lists: a large table has hundreds of methods, and they are rarely what a schema is asked for.
+  if (!include.includes('methods')) {
+    delete result.methods;
+    delete truncated.methods;
+    result.methodCount = obj.methods.length;
+  }
+  if (!include.includes('references')) {
+    delete result.xrefs;
+    delete truncated.xrefs;
+  }
+  const left = TABLE_SCHEMA_EXTRAS.filter((extra) => !include.includes(extra));
+  if (left.length > 0) result.notIncluded = `${left.join(' and ')}: pass include ${JSON.stringify(left)}; one method: get_method_signature.`;
   // The fields table extensions add are part of the table a developer sees; a table without extensions has no such list.
   if (extensions.length > 0) {
     const shown = tableExtensionsView(extensions, maxItems);

@@ -222,11 +222,11 @@ describe('get_table_schema', () => {
     const upstream = hostedServer(hostedDb(), [KNOWLEDGE]);
     const ctx = contextFor(localDb(), upstream);
     // lower case on purpose: the hosted server resolves the name, and the strategy uses the name it answers with
-    const result = await run('get_table_schema', { tableName: 'custtable' }, ctx);
+    const result = await run('get_table_schema', { tableName: 'custtable', include: ['methods', 'references'] }, ctx);
     const table = payloadOf(result);
 
     expect(upstream.callTool).toHaveBeenCalledTimes(1);
-    expect(upstream.callTool).toHaveBeenCalledWith('get_table_schema', { tableName: 'custtable' });
+    expect(upstream.callTool).toHaveBeenCalledWith('get_table_schema', { tableName: 'custtable', include: ['methods', 'references'] });
     expect(table).toMatchObject({ type: 'Table', name: 'CustTable', package: 'ApplicationSuite' });
     expect(table.fields.map((field: { name: string }) => field.name)).toEqual(['AccountNum', 'CreditMax', 'Name']);
     expect(table.methods).toEqual(['static CustTable find()']);
@@ -255,7 +255,7 @@ describe('get_table_schema', () => {
   it('removes a hosted reference that a local one repeats and says the local row hides it', async () => {
     const hosted = hostedDb();
     addXrefs(hosted, [['Form', 'ContosoCustForm', 'Table', 'CustTable', 'datasource']]);
-    const result = await run('get_table_schema', { tableName: 'CustTable' }, contextFor(localDb(), hostedServer(hosted)));
+    const result = await run('get_table_schema', { tableName: 'CustTable', include: ['methods', 'references'] }, contextFor(localDb(), hostedServer(hosted)));
     const same = payloadOf(result).xrefs.filter((row: { from_name: string }) => row.from_name === 'ContosoCustForm');
     expect(same).toHaveLength(1);
     expect(same[0]).toMatchObject({ source: 'local', shadowedHosted: true });
@@ -265,7 +265,7 @@ describe('get_table_schema', () => {
     // Two data sources of one form on the same table: two `datasource` rows, as the original tool lists them.
     const hosted = hostedDb();
     addXrefs(hosted, [['Form', 'CustTableForm', 'Table', 'CustTable', 'datasource']]);
-    const result = await run('get_table_schema', { tableName: 'CustTable' }, contextFor(seedDb([]), hostedServer(hosted)));
+    const result = await run('get_table_schema', { tableName: 'CustTable', include: ['methods', 'references'] }, contextFor(seedDb([]), hostedServer(hosted)));
     const forms = payloadOf(result).xrefs.filter((row: { from_name: string }) => row.from_name === 'CustTableForm');
     expect(forms).toHaveLength(2);
     expect(forms.every((row: { source: string }) => row.source === 'hosted')).toBe(true);
@@ -279,13 +279,13 @@ describe('get_table_schema', () => {
     addXrefs(local, customForms);
 
     // xrefLimit is a silent query limit in the original tool: 5 rows, local ones first in line to stay
-    const limited = payloadOf(await run('get_table_schema', { tableName: 'CustTable', xrefLimit: 5 }, contextFor(local, hostedServer(hosted))));
+    const limited = payloadOf(await run('get_table_schema', { tableName: 'CustTable', include: ['methods', 'references'], xrefLimit: 5 }, contextFor(local, hostedServer(hosted))));
     expect(limited.xrefs).toHaveLength(5);
     expect(limited.xrefs.every((row: { source: string }) => row.source === 'local')).toBe(true);
     expect(limited.truncated).toBeUndefined();
 
     // hosted cut its own list at maxItems=10 (30 refs -> 10, truncated.xrefs 10 of 30); the merged list is cut again
-    const capped = payloadOf(await run('get_table_schema', { tableName: 'CustTable', maxItems: 10 }, contextFor(local, hostedServer(hosted))));
+    const capped = payloadOf(await run('get_table_schema', { tableName: 'CustTable', include: ['methods', 'references'], maxItems: 10 }, contextFor(local, hostedServer(hosted))));
     expect(capped.xrefs).toHaveLength(10);
     expect(capped.xrefs.every((row: { source: string }) => row.source === 'local')).toBe(true);
     // 30 hosted + 3 local extensions/forms + 12 custom forms, limited to xrefLimit 100
@@ -298,7 +298,7 @@ describe('get_table_schema', () => {
   it('keeps what the hosted server clipped from other lists', async () => {
     const hosted = hostedDb();
     hosted.exec(`INSERT INTO ax_fields (object_id, name) SELECT id, 'F' || n FROM ax_objects, (WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 12) SELECT n FROM c) WHERE type = 'Table' AND name = 'CustTable'`);
-    const table = payloadOf(await run('get_table_schema', { tableName: 'CustTable', maxItems: 10 }, contextFor(localDb(), hostedServer(hosted))));
+    const table = payloadOf(await run('get_table_schema', { tableName: 'CustTable', include: ['methods', 'references'], maxItems: 10 }, contextFor(localDb(), hostedServer(hosted))));
     expect(table.truncated).toEqual({ fields: { returned: 10, total: 15 } });
     expect(table.fields).toHaveLength(10);
   });
@@ -308,7 +308,7 @@ describe('get_table_schema', () => {
     const local = localDb([
       { type: 'TableExtension', name: 'ContosoCustTable.Fabrikam', package: 'FabrikamExt', model: 'FabrikamModel', fields: [standardField('FabrikamScore')] },
     ]);
-    const table = payloadOf(await run('get_table_schema', { tableName: 'ContosoCustTable' }, contextFor(local, upstream)));
+    const table = payloadOf(await run('get_table_schema', { tableName: 'ContosoCustTable', include: ['methods', 'references'] }, contextFor(local, upstream)));
     expect(upstream.callTool).not.toHaveBeenCalled();
     expect(table.fields.map((field: { name: string }) => field.name)).toEqual(['ContosoAccount']);
     expect(table.extensions).toHaveLength(1);
@@ -343,7 +343,7 @@ describe('get_table_schema', () => {
 
   it('shows only the local extensions and references when the hosted server does not know the table', async () => {
     const hosted = hostedServer(seedDb([]), [KNOWLEDGE]);
-    const result = await run('get_table_schema', { tableName: 'CustTable' }, contextFor(localDb(), hosted));
+    const result = await run('get_table_schema', { tableName: 'CustTable', include: ['methods', 'references'] }, contextFor(localDb(), hosted));
     const table = payloadOf(result);
     expect(table).toMatchObject({ name: 'CustTable', type: 'Table' });
     expect(table.notes[0]).toContain('not available from the hosted server');
@@ -355,7 +355,7 @@ describe('get_table_schema', () => {
   });
 
   it('gives the local extensions and a warning when the hosted server is down', async () => {
-    const result = await run('get_table_schema', { tableName: 'CustTable' }, contextFor(localDb(), cannedUpstream(timeout())));
+    const result = await run('get_table_schema', { tableName: 'CustTable', include: ['methods', 'references'] }, contextFor(localDb(), cannedUpstream(timeout())));
     const table = payloadOf(result);
     expect(table.localExtensions).toHaveLength(2);
     expect(table.xrefs.every((row: { source: string }) => row.source === 'local')).toBe(true);
@@ -383,7 +383,7 @@ describe('get_table_schema', () => {
   });
 
   it('adds an empty localExtensions list for a standard table without custom extensions', async () => {
-    const table = payloadOf(await run('get_table_schema', { tableName: 'CustTable' }, contextFor(seedDb([]), hostedServer(hostedDb()))));
+    const table = payloadOf(await run('get_table_schema', { tableName: 'CustTable', include: ['methods', 'references'] }, contextFor(seedDb([]), hostedServer(hostedDb()))));
     expect(table.localExtensions).toEqual([]);
     expect(table.xrefs).toHaveLength(2);
   });
