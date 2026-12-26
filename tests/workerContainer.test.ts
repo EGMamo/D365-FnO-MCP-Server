@@ -6,9 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const read = (file: string): string => fs.readFileSync(path.join(root, file), 'utf8');
+/** With LF line ends, as a Windows checkout can hold these files with CRLF. */
+const read = (file: string): string => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 
 describe('worker image', () => {
+  it('keeps the entry script with LF line ends on every checkout', () => {
+    // /bin/sh in the image reads a CR as part of the command, and the registry build sends the checkout as it is.
+    expect(read('.gitattributes')).toMatch(/^scripts\/worker\/\*\.sh text eol=lf$/m);
+    expect(fs.readFileSync(path.join(root, 'scripts/worker/container-acquire.sh'), 'utf8')).not.toContain('\r');
+  });
+
   it('is the server image of the same build plus a pinned PowerShell', () => {
     const dockerfile = read('Dockerfile.worker');
 
