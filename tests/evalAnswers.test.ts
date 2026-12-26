@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
-import { extractXpp, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, skillsUsed, wrappersWithDefaults } from '../scripts/eval/answers-lib.mjs';
+import { GUIDANCES, NO_SERVER, SDK_FOLDER, sdkFolderNote, usesServer, totals, extractXpp, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, skillsUsed, wrappersWithDefaults } from '../scripts/eval/answers-lib.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import { MIN_CASES_TO_SPLIT } from '../scripts/eval/climb-lib.mjs';
 
@@ -63,6 +63,34 @@ describe('eval:answers scoring', () => {
     expect(row.checks).toMatchObject({ enoughCalls: false, rightTool: false, mentions: false, noInventedNames: false });
     expect(row.mentionsMissing).toEqual(['initFromCustTable']);
     expect(row.namesMissing).toEqual(['SalesTable.createOrder()']);
+  });
+  it('judges a run without the server on its answer alone', () => {
+    const run: Run = { toolCalls: [], answer: 'Call initFromCustTable on SalesTable.', exitCode: 0, errors: [] };
+    expect(scoreRun(testCase, run, null).pass).toBe(false);
+    const row = scoreRun(testCase, run, null, { withoutServer: true });
+    expect(row.pass).toBe(true);
+    const invented = scoreRun(testCase, run, { checked: 1, missing: [{ text: 'SalesTable.createOrder()' }] }, { withoutServer: true });
+    expect(invented.pass).toBe(false);
+    expect(invented.checks).toMatchObject({ enoughCalls: true, rightTool: true, noInventedNames: false, withoutProject: true });
+    // A baseline that reached the server or one of this project's skills did not run without the project.
+    const called: Run = { ...run, toolCalls: [{ name: 'x', args: {}, d365Tool: 'get_task_guidance' }] };
+    expect(scoreRun(testCase, called, null, { withoutServer: true }).checks.withoutProject).toBe(false);
+    const skill: Run = { ...run, toolCalls: [{ name: 'Skill', args: { skill: 'd365-xpp-code' }, d365Tool: null }] };
+    expect(scoreRun(testCase, skill, null, { withoutServer: true }).pass).toBe(false);
+    expect(scoreRun(testCase, called, null).checks.withoutProject).toBe(true);
+  });
+  it('totals each guidance setting for a comparison', () => {
+    const row = (guidance: string, pass: boolean, costUsd: number | null, seconds: number | null, out: number | null) => ({
+      guidance, pass, namesMissing: pass ? [] : ['A.b()'], costUsd, seconds, usage: out === null ? null : { output_tokens: out },
+    });
+    const rows = [row('noserver', false, 0.1, 20, 400), row('noserver', true, 0.3, 40, 600), row('repo', true, null, null, null)];
+    expect(totals(rows)).toEqual([
+      { guidance: 'noserver', runs: 2, passed: 1, namesMissing: 1, costUsd: 0.4, seconds: 30, outputTokens: 500 },
+      { guidance: 'repo', runs: 1, passed: 1, namesMissing: 0, costUsd: null, seconds: null, outputTokens: null },
+    ]);
+    expect(GUIDANCES).toContain(NO_SERVER);
+    expect(GUIDANCES.filter((g: string) => !usesServer(g))).toEqual([NO_SERVER, SDK_FOLDER]);
+    expect(sdkFolderNote('/sdk')).toContain(' is in /sdk. ');
   });
 });
 

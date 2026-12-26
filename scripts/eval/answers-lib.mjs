@@ -4,6 +4,18 @@
 /** The server name the guidance, agents and skills use; the eval registers the server under it. */
 export const SERVER_NAME = 'd365-fno';
 
+/** The guidance setting of a run whose client has no d365-fno server and no guidance files. */
+export const NO_SERVER = 'noserver';
+/** As NO_SERVER, but the client may read and search a folder that holds the standard application's source. */
+export const SDK_FOLDER = 'sdkfolder';
+export const GUIDANCES = ['none', 'repo', NO_SERVER, SDK_FOLDER];
+/** Whether a run with this guidance setting gets the d365-fno server. */
+export const usesServer = (guidance) => guidance !== NO_SERVER && guidance !== SDK_FOLDER;
+
+/** The one instruction file of an SDK_FOLDER run: what a developer would tell the client about the folder. */
+export const sdkFolderNote = (dir) =>
+  `The source of the standard Dynamics 365 Finance and Operations application (X++ classes, tables, forms and the rest, as XML metadata files) is in ${dir}. Search and read it to answer.\n`;
+
 /**
  * One `copilot -p --output-format json` run: JSON Lines with `{type, data}` events. Tool calls are
  * `tool.execution_start` (MCP tools carry `mcpServerName`/`mcpToolName`), the answer is the content of the last
@@ -159,9 +171,11 @@ export function wrappersWithDefaults(blocks) {
  * no code or no server to ask; an answer with X++ and no check fails noInventedNames). A run passes when the client completed without an error, called enough d365-fno tools (and one of `anyTool` when the
  * case names some), mentioned every group, its code used no name the index lacks (names of the developer's own are
  * allowed in a case with `ownNames`), and no Chain of Command wrapper in it repeats a default value. The
- * code must also hold none of the case's `avoid` strings.
+ * code must also hold none of the case's `avoid` strings. With `withoutServer` (the client had no d365-fno server)
+ * the two tool-call checks do not apply, and the run fails if it called the server or loaded one of this project's
+ * skills all the same.
  */
-export function scoreRun(testCase, run, verified) {
+export function scoreRun(testCase, run, verified, { withoutServer = false } = {}) {
   const d365Calls = run.toolCalls.filter((c) => c.d365Tool).map((c) => c.d365Tool);
   const answerLower = run.answer.toLowerCase();
   const mentions = (testCase.mention ?? []).map((group) => ({ group, found: group.find((s) => answerLower.includes(s.toLowerCase())) ?? null }));
@@ -170,6 +184,7 @@ export function scoreRun(testCase, run, verified) {
   const notInIndex = verified ? verified.missing.map((m) => m.text ?? JSON.stringify(m)) : [];
   const missingNames = testCase.ownNames ? notInIndex.filter((name) => !isPlaceholder(name)) : notInIndex;
   const badWrappers = wrappersWithDefaults(blocks);
+  const skills = skillsUsed(run.toolCalls);
   // Only the code counts: an answer may well say in words what not to use.
   const code = squeeze(blocks.map(codeOnly).join('\n'));
   const avoided = (testCase.avoid ?? []).filter((s) => code.includes(squeeze(s)));
@@ -179,12 +194,16 @@ export function scoreRun(testCase, run, verified) {
     // The client ran to the end: a result line with exit code 0 and no session error.
     completed: run.exitCode === 0 && run.errors.length === 0,
     answered: run.answer.trim().length > 0,
-    enoughCalls: d365Calls.length >= (testCase.minD365Calls ?? 1),
-    rightTool: !testCase.anyTool || testCase.anyTool.some((t) => d365Calls.includes(t)),
+    // A run without the server cannot call it, so it is judged on its answer alone.
+    enoughCalls: withoutServer || d365Calls.length >= (testCase.minD365Calls ?? 1),
+    rightTool: withoutServer || !testCase.anyTool || testCase.anyTool.some((t) => d365Calls.includes(t)),
     mentions: mentions.every((m) => m.found !== null),
     noInventedNames: missingNames.length === 0 && !namesUnchecked,
     validWrappers: badWrappers.length === 0,
     nothingToAvoid: avoided.length === 0,
+    // A baseline that reached the server or one of this project's skills anyway (a personal MCP entry, a personal
+    // skill) did not run without the project, so it measures nothing.
+    withoutProject: !withoutServer || (d365Calls.length === 0 && skills.length === 0),
   };
   return {
     id: testCase.id,
@@ -192,7 +211,7 @@ export function scoreRun(testCase, run, verified) {
     checks,
     d365Calls,
     otherCalls: run.toolCalls.filter((c) => !c.d365Tool).map((c) => c.name),
-    skills: skillsUsed(run.toolCalls),
+    skills,
     mentionsMissing: mentions.filter((m) => m.found === null).map((m) => m.group.join(' | ')),
     xppBlocks,
     namesUnchecked,
@@ -225,5 +244,31 @@ export function renderMarkdown(rows, meta) {
       `| ${r.id} | ${r.guidance} | ${r.pass ? 'yes' : 'no'} | ${r.d365Calls.length}${r.d365Calls.length ? ` (${[...new Set(r.d365Calls)].join(', ')})` : ''} | ${r.skills.join(', ') || '-'} | ${r.mentionsMissing.join('; ') || '-'} | ${r.namesUnchecked ? 'not checked' : r.namesMissing.join(', ') || (r.xppBlocks ? '0' : 'no code')} | ${r.badWrappers.join(', ') || '-'} | ${r.avoided.join(', ') || '-'} |`
     );
   }
+  lines.push('', '## Totals', '', '| Guidance | Runs | Passed | Names not in index | Cost (USD) | Seconds per run | Output tokens per run |', '| --- | --- | --- | --- | --- | --- | --- |');
+  for (const t of totals(rows)) {
+    lines.push(`| ${t.guidance} | ${t.runs} | ${t.passed} (${Math.round((100 * t.passed) / t.runs)}%) | ${t.namesMissing} | ${t.costUsd === null ? '-' : t.costUsd.toFixed(2)} | ${t.seconds === null ? '-' : Math.round(t.seconds)} | ${t.outputTokens === null ? '-' : Math.round(t.outputTokens)} |`);
+  }
   return `${lines.join('\n')}\n`;
+}
+
+/**
+ * One line of totals per guidance setting, in the order the settings first appear: what a comparison between them
+ * needs. Cost is the sum, seconds and output tokens are the mean of the runs that reported them (null when none did).
+ */
+export function totals(rows) {
+  const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
+  const numbers = (group, pick) => group.map(pick).filter((v) => typeof v === 'number');
+  return [...new Set(rows.map((r) => r.guidance))].map((guidance) => {
+    const group = rows.filter((r) => r.guidance === guidance);
+    const costs = numbers(group, (r) => r.costUsd);
+    return {
+      guidance,
+      runs: group.length,
+      passed: group.filter((r) => r.pass).length,
+      namesMissing: group.reduce((n, r) => n + r.namesMissing.length, 0),
+      costUsd: costs.length ? costs.reduce((a, b) => a + b, 0) : null,
+      seconds: mean(numbers(group, (r) => r.seconds)),
+      outputTokens: mean(numbers(group, (r) => r.usage?.output_tokens)),
+    };
+  });
 }
