@@ -450,7 +450,9 @@ jobs:
             if curl -fsS --max-time 15 "$URL/health" >/dev/null 2>&1; then
               NOW="$(started_at || true)"
               if [ -z "$BEFORE" ] || { [ -n "$NOW" ] && [ "$NOW" != "$BEFORE" ]; }; then
-                curl -fsS --max-time 15 "$URL/health"; echo
+                # Only for the log. A container that stops being ready here must reach the restore below,
+                # which the smoke test decides, so a failure of this request is not one of the step.
+                curl -fsS --max-time 15 "$URL/health" || true; echo
                 if smoke "$URL"; then
                   exit 0
                 fi

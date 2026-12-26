@@ -166,6 +166,19 @@ $webApp = & $value outputs webAppName
 # Both are empty in an environment deployed without a worker VM (deployWorker = false).
 $workerVm = & $optional workerVmName
 $scheduler = & $optional schedulerName
+# A redeploy without a worker deletes nothing, so the VM and scheduler of an earlier deployment can
+# still exist, and the VM is deleted below by its tags. Find them by the names the template gives
+# them, so the running-worker check and the scheduler stop apply to them too.
+if (-not $workerVm) {
+    $retainedVm = "vm-worker-$workloadName-$environmentName"
+    Invoke-AzQuiet vm show -g $ResourceGroup -n $retainedVm --query name -o tsv | Out-Null
+    if ($LASTEXITCODE -eq 0) { $workerVm = $retainedVm; Write-Info "Found the worker VM of an earlier deployment: $workerVm." }
+}
+if (-not $scheduler) {
+    $retainedScheduler = "logic-worker-$workloadName-$environmentName"
+    Invoke-AzQuiet resource show -g $ResourceGroup -n $retainedScheduler --resource-type Microsoft.Logic/workflows --query name -o tsv | Out-Null
+    if ($LASTEXITCODE -eq 0) { $scheduler = $retainedScheduler; Write-Info "Found the scheduler of an earlier deployment: $scheduler." }
+}
 $registry = & $value outputs registryName
 $deployClientId = & $value outputs deployClientId
 

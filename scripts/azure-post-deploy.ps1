@@ -187,7 +187,6 @@ $script:RunTimeoutHours = 6
 $script:BundlePromoted = $false
 $script:VmStarted = $false
 $script:BuiltTag = $null
-$script:Selected = @()
 . (Join-Path $PSScriptRoot 'azure-deploy-helpers.ps1')
 
 # -- Helpers ------------------------------------------------------------------------------------
@@ -739,6 +738,12 @@ function Step-BuildImages {
 # in Azure Container Instances, which downloads the SDK and builds, validates and promotes the bundle.
 function Invoke-ContainerAcquisition {
     Write-Step 'Running the first acquisition in a container (no worker VM)'
+    # The container group has no place in the VNet, so it cannot reach a vault and a storage
+    # account that are closed to public traffic.
+    if ($script:PrivateNetworking) {
+        throw ('This environment uses private networking and has no worker VM. The acquisition container runs outside the VNet and cannot reach ' +
+            'the worker vault or the storage account. Redeploy with -Worker Vm, or with -CostProfile minimal (no private networking).')
+    }
     $refresh = @{
         ResourceGroup    = $ResourceGroup
         SubscriptionId   = $SubscriptionId
@@ -752,14 +757,16 @@ function Invoke-ContainerAcquisition {
     if ($AppVersion) { $refresh.AppVersion = $AppVersion }
     if ($LabelLanguages) { $refresh.LabelLanguages = $LabelLanguages }
     if ($script:BuiltTag) { $refresh.ImageTag = $script:BuiltTag }
-    # The refresh restarts the web app and waits for it. That is pointless when the Deploy step
-    # restarts it next, and cannot succeed while the app is not serving (no image yet).
+    # The refresh restarts the web app and waits for it, which cannot succeed while the app is not
+    # serving (no image yet). A serving app is restarted even when the Deploy step follows: the
+    # Deploy workflow pins the bundle production serves when it starts, and the new container
+    # loads the newly promoted one, so production must serve the new bundle first.
     $serving = $false
     if ($WebAppHost) {
         try { $serving = (Invoke-WebRequest -Uri "https://$WebAppHost/health" -TimeoutSec 30 -SkipHttpErrorCheck).StatusCode -eq 200 }
         catch { Write-Verbose "The health check failed: $($_.Exception.Message)" }
     }
-    if ($script:Selected -contains 'Deploy' -or -not $serving) { $refresh.NoRestart = $true }
+    if (-not $serving) { $refresh.NoRestart = $true }
     Write-Verbose "azure-refresh-bundle.ps1 with $(@($refresh.Keys | Sort-Object) -join ', ')."
     & (Join-Path $PSScriptRoot 'azure-refresh-bundle.ps1') @refresh
     $script:BundlePromoted = $true
@@ -946,7 +953,6 @@ Resolve-Environment
 # Which steps apply depends on whether the environment has a worker VM, so they are chosen here.
 $selected = @(Get-PostDeploySteps -Requested $Step -WorkerDeployed ([bool]$WorkerVm) -CanPrepare $canPrepare `
         -HasAcquisitionConfig ([bool]$AcquisitionConfig))
-$script:Selected = $selected
 if ($selected -contains 'PrepareWorker' -and -not $canPrepare) {
     throw 'PrepareWorker needs -DataverseUrl (the environment linked to F&O) and -WorkerApplicationId (the app whose secret SeedWorkerSecret stored).'
 }

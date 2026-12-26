@@ -136,7 +136,9 @@ fixed costs of `minimal`:
 ```
 
 `-Worker None` writes `deployWorker = false` and asks for no VM password; `-ApiPlanSku` writes
-`apiPlanSku`. A later `azure-deploy.ps1` without those switches keeps both, so a redeploy never adds
+`apiPlanSku`. `-Worker None` needs the `minimal` profile: the container that builds the bundle runs
+outside the VNet and cannot reach a vault and a storage account behind private networking, so the
+script refuses the combination. A later `azure-deploy.ps1` without those switches keeps both, so a redeploy never adds
 the VM or moves the plan back by accident (`-Worker Vm` and another `-ApiPlanSku` change them). An
 incremental deployment deletes nothing: when a worker VM from an earlier deployment still exists, the
 script says so and names `azure-pause.ps1`, which deletes it. `azure-post-deploy.ps1` sees that there
@@ -202,7 +204,9 @@ never cross your own connection.
   `-TimeoutMinutes` (180).
 - **After the run:** the script restarts the web app, which answers `/health` 503 while it loads the
   new bundle, and waits until it answers 200. `-NoRestart` leaves the app on the bundle it has
-  loaded, for example when a new image is about to be deployed anyway. The previous bundle stays the
+  loaded, for example when a new image is about to be deployed anyway (the Deploy workflow pins the
+  bundle production serves when it starts, so give it the new bundle as its `expected_*` inputs
+  then). The previous bundle stays the
   rollback target (`artifact rollback`).
 
 Only Microsoft's standard code belongs in a hosted bundle: the acquire step downloads it from

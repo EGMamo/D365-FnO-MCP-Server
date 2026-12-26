@@ -631,6 +631,14 @@ $targetWorker = (& $paramValue 'deployWorker' 'true') -ne 'false'
 $targetPlanSku = & $paramValue 'apiPlanSku' ''
 $targetSlot = Test-PlanHasSlots $targetPlanSku
 Write-Info "Worker VM: $(if ($targetWorker) { 'yes' } else { 'no' }). Staging slot: $(if ($targetSlot) { 'yes' } else { "no (plan size $targetPlanSku)" })."
+# Without a worker VM the bundle is built in a container group outside the VNet, which cannot reach
+# a vault and a storage account closed to public traffic. Matches privateNetworking in infra/main.bicep.
+$targetPrivateNetworking = (& $paramValue 'enablePrivateNetworking' 'true') -ne 'false' -and (& $paramValue 'costProfile' 'standard') -ne 'minimal'
+if (-not $targetWorker -and $targetPrivateNetworking) {
+    throw ("An environment without a worker VM needs the 'minimal' cost profile (or enablePrivateNetworking = false in a parameter file): " +
+        'with private networking, the container that builds the bundle cannot reach the worker vault or the storage account. ' +
+        'Add -CostProfile minimal, or keep the worker with -Worker Vm.')
+}
 
 # Without a worker VM the template needs no password, so none is read or asked for.
 $passwordWasSet = -not $targetWorker -or [bool][Environment]::GetEnvironmentVariable($PasswordVariable)

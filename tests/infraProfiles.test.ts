@@ -90,6 +90,8 @@ describe('minimal infrastructure profile', () => {
     // The old container can still answer, so the smoke test waits for a new start time, and a failure restores the image.
     expect(inPlace).toMatch(/\[ "\$NOW" != "\$BEFORE" \]/);
     expect(inPlace).toMatch(/set_image "\$PREVIOUS"/);
+    // Under `bash -e` an unguarded failing command would end the step before the restore.
+    expect(inPlace).not.toMatch(/curl -fsS[^\n|]*\/health"; echo/);
     expect(step('Build and push the worker image')).toMatch(/if: vars\.WORKER_IMAGE == 'true'[\s\S]*file: Dockerfile\.worker/);
   });
 
@@ -107,5 +109,14 @@ describe('minimal infrastructure profile', () => {
     expect(postDeploy).toMatch(/WORKER_IMAGE = if \(\$WorkerVm\) \{ 'false' \} else \{ 'true' \}/);
     expect(pause).toMatch(/\$workerVm = & \$optional workerVmName/);
     expect(pause).toMatch(/if \(\$workerVm\) \{\s+\$power = /);
+    // A worker left by an earlier deployment is found by name, so it is checked before it is deleted.
+    expect(pause).toMatch(/\$retainedVm = "vm-worker-\$workloadName-\$environmentName"/);
+    expect(read('infra/modules/worker.bicep')).toMatch(/name: 'vm-worker-\$\{namePrefix\}'/);
+    expect(read('infra/modules/worker.bicep')).toMatch(/name: 'logic-worker-\$\{namePrefix\}'/);
+    // The acquisition container is outside the VNet, so private networking without a worker VM is refused.
+    expect(deploy).toMatch(/if \(-not \$targetWorker -and \$targetPrivateNetworking\) \{\s+throw/);
+    expect(postDeploy).toMatch(/if \(\$script:PrivateNetworking\) \{\s+throw/);
+    // A serving app is restarted onto the new bundle before the Deploy workflow pins what production serves.
+    expect(postDeploy).toMatch(/if \(-not \$serving\) \{ \$refresh\.NoRestart = \$true \}/);
   });
 });
