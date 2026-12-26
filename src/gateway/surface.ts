@@ -25,6 +25,7 @@ export const KNOWN_HOSTED_TOOL_NAMES: readonly string[] = Object.freeze([
   'create_sys_operation',
   'create_table_extension',
   'diff_roles',
+  'find_entities_for_table',
   'find_extensions',
   'find_field_access',
   'find_in_client',

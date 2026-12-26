@@ -705,13 +705,13 @@ gateway accepts the same setting. Measured on this version (tokens estimated as 
 
 | Profile | Tools | Description tokens | Schema tokens | Total tokens |
 | --- | --- | --- | --- | --- |
-| `full` (server) | 58 | 4,317 | 7,278 | 11,595 |
+| `full` (server) | 59 | 4,399 | 7,403 | 11,801 |
 | `core` (server) | 30 | 2,290 | 3,754 | 6,043 |
-| `full` (gateway, adds `local_index_status`) | 59 | 4,371 | 7,301 | 11,671 |
+| `full` (gateway, adds `local_index_status`) | 60 | 4,453 | 7,425 | 11,878 |
 | `core` (gateway) | 31 | 2,343 | 3,777 | 6,120 |
 
-The 58 counts every tool the server can register (write tools and the knowledge filter on); a server with the
-default `D365_ENABLE_WRITE_TOOLS=0` lists 56. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
+The 59 counts every tool the server can register (write tools and the knowledge filter on); a server with the
+default `D365_ENABLE_WRITE_TOOLS=0` lists 57. `tests/toolSurfaceSnapshot.test.ts` fails when a tool or one of its
 input keys is removed, renamed or added without updating `tests/__surface__/tool-surface.json`, and when the
 full profile's descriptions grow past 4,800 tokens. The tool-selection benchmark that measures the descriptions
 lives in [`evals/tool-selection`](evals/tool-selection/README.md).
@@ -732,7 +732,7 @@ Data entities and agent exposure (previews only; table and entity keys are read 
 `check_entity_odata_readiness` (public names, key backed by a unique index, unsupported fields, OData URL, granting privileges/roles), `create_data_entity` (read-only entity for a table, keyed on its natural key), `create_security_privilege` (menu item and data entity grants with view/maintain presets), `create_readonly_role_for_entities` (privilege + duty + role granting Read on a list of entities, e.g. for an AI agent), `create_odata_action` (entity extension with a `[SysODataActionAttribute]` method)
 
 Semantic layer (derived from the index; relations need an index built by this version):
-`get_entity_relationships` (an entity's neighbours with kind such as header-lines, lines-header, lookup or extends, cardinality and join fields, from relations declared on the entity, on its root table and table extensions, and table inheritance; plus how its own data sources join; `depth` up to 3), `resolve_business_term` (a plain term such as "customer", "sales order" or "open PO" to ranked entities, tables, fields and enums, each with the label, name or curated glossary entry that matched and a confidence). The curated glossary lives in `src/indexer/glossaryTerms.ts`; `search_symbols` falls back to it when no name matches (and then to misspelt or abbreviated names, rows tagged `fuzzy`), and `doctor` lists glossary names the index does not hold (they are left out of results). `get_data_entity_details` and `check_entity_odata_readiness` add the same data on request (`includeRelationships`, `includeBusinessTerms`). `get_query_patterns` (curated recipes for reading an entity or concept: OData `$filter`/`$select`/`$expand`, keys, `cross-company`, enum literals, and the matching X++ select; by entity, term or slug; recipes live in `d365-fno-assistant-knowledge/query-patterns/`)
+`get_entity_relationships` (an entity's neighbours with kind such as header-lines, lines-header, lookup or extends, cardinality and join fields, from relations declared on the entity, on its root table and table extensions, and table inheritance; plus how its own data sources join; `depth` up to 3), `find_entities_for_table` (which entities load or read a table, or one of its fields: the ones that write it first, obsolete ones last, with public and staging names and what custom entity extensions add), `resolve_business_term` (a plain term such as "customer", "sales order" or "open PO" to ranked entities, tables, fields and enums, each with the label, name or curated glossary entry that matched and a confidence). The curated glossary lives in `src/indexer/glossaryTerms.ts`; `search_symbols` falls back to it when no name matches (and then to misspelt or abbreviated names, rows tagged `fuzzy`), and `doctor` lists glossary names the index does not hold (they are left out of results). `get_data_entity_details` and `check_entity_odata_readiness` add the same data on request (`includeRelationships`, `includeBusinessTerms`). `get_query_patterns` (curated recipes for reading an entity or concept: OData `$filter`/`$select`/`$expand`, keys, `cross-company`, enum literals, and the matching X++ select; by entity, term or slug; recipes live in `d365-fno-assistant-knowledge/query-patterns/`)
 
 Batch and telemetry:
 `analyze_batch_class` (framework, batch capability, retryability, pack/unpack and idempotency findings, plus KQL for the class), `generate_kql_query` (KQL templates for Application Insights and Log Analytics; see below)

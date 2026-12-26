@@ -127,6 +127,7 @@ const CASES: Record<string, Args[]> = {
   ],
   // semantic
   get_entity_relationships: [{ entity: 'GoldCustomerEntity' }, { entity: 'GoldCustomers', includeIncoming: true }],
+  find_entities_for_table: [{ table: 'GoldCustTable' }, { table: 'GoldCustTable', field: 'Name' }, { table: 'GoldCustTrans' }, { table: 'GoldCustTabel' }],
   resolve_business_term: [{ term: 'customer' }, { term: 'credit limit' }],
   // security
   get_security_object: [

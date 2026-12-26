@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `find_entities_for_table`: which data entities load or read a table. It tells an entity that
+  writes the table from one that only reads it, gives the public and staging names, puts obsolete entities last and
+  includes custom entities and entity extensions. With `field` it lists only the entities that map that table field, and
+  under which name. The next index run re-reads the data entities and their extensions, without a rebuild.
+- Data sources that an entity extension adds are read. Their files hold them one level deeper than the parser looked, so
+  none reached the index; `find_references` now lists those extensions too.
 - Claude Code skill `hill-climb` (`.claude/skills`, for work on this repository; not shipped): raises the `eval:answers`
   score one measured change at a time. `npm run eval:climb` records each round, holds out half of the cases from 20 on,
   refuses runs that are incomplete or not comparable, and calls a change better only when chance is an unlikely

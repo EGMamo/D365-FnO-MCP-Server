@@ -1,0 +1,104 @@
+[
+  {
+    "args": {
+      "table": "GoldCustTable"
+    },
+    "content": [
+      {
+        "table": "GoldCustTable",
+        "entityCount": 1,
+        "entities": [
+          {
+            "entity": "GoldCustomerEntity",
+            "publicEntityName": "GoldCustomer",
+            "publicCollectionName": "GoldCustomers",
+            "label": "Gold customers",
+            "package": "GoldenApp",
+            "isPublic": true,
+            "isReadOnly": false,
+            "isObsolete": false,
+            "dataManagementEnabled": false,
+            "stagingTable": "",
+            "canWrite": true,
+            "dataSources": [
+              {
+                "name": "GoldCustTable",
+                "role": "root",
+                "readOnly": false,
+                "mappedFields": 2
+              }
+            ]
+          }
+        ],
+        "notes": []
+      }
+    ]
+  },
+  {
+    "args": {
+      "table": "GoldCustTable",
+      "field": "Name"
+    },
+    "content": [
+      {
+        "table": "GoldCustTable",
+        "field": "Name",
+        "entityCount": 1,
+        "entities": [
+          {
+            "entity": "GoldCustomerEntity",
+            "publicEntityName": "GoldCustomer",
+            "publicCollectionName": "GoldCustomers",
+            "label": "Gold customers",
+            "package": "GoldenApp",
+            "isPublic": true,
+            "isReadOnly": false,
+            "isObsolete": false,
+            "dataManagementEnabled": false,
+            "stagingTable": "",
+            "canWrite": true,
+            "dataSources": [
+              {
+                "name": "GoldCustTable",
+                "role": "root",
+                "readOnly": false,
+                "mappedFields": 2
+              }
+            ],
+            "fields": [
+              {
+                "name": "Name",
+                "dataSource": "GoldCustTable",
+                "allowEdit": true
+              }
+            ]
+          }
+        ],
+        "notes": []
+      }
+    ]
+  },
+  {
+    "args": {
+      "table": "GoldCustTrans"
+    },
+    "content": [
+      {
+        "table": "GoldCustTrans",
+        "entityCount": 0,
+        "entities": [],
+        "notes": [
+          "No indexed entity has GoldCustTrans as a data source. One that reaches it through a view or another entity is not listed."
+        ]
+      }
+    ]
+  },
+  {
+    "args": {
+      "table": "GoldCustTabel"
+    },
+    "content": [
+      "Table GoldCustTabel not found. Did you mean: GoldCustTable, GoldCustTrans? (use search_symbols to browse)"
+    ]
+  }
+]

@@ -63,6 +63,9 @@ export const MENU_TYPES = new Set(['Menu', 'MenuExtension']);
 /** Element types with rows in ax_form_layout or ax_caption_sources; re-read once by an index that predates them. */
 export const LAYOUT_TYPES = new Set(['Form', 'FormExtension', 'Table', 'TableExtension', 'View', 'Edt']);
 
+/** Element types find_entities_for_table reads; re-read once by an index that predates ENTITIES_VERSION. */
+export const ENTITY_TYPES = new Set(['DataEntity', 'DataEntityExtension']);
+
 /** Element types whose method signatures go to ax_methods. */
 export const SIGNATURE_TYPES = new Set(['Class', 'Table', 'View', 'Map']);
 
@@ -172,7 +175,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
         const ext = parser.parseAxDataEntityExtension(content);
         out.fields = ext.fields;
         out.dataSources = ext.dataSources;
-        out.properties = { ...ext.propertyModifications };
+        out.properties = { ...ext.propertyModifications, readOnlyDataSources: JSON.stringify(ext.readOnlyDataSources) };
         for (const ds of ext.dataSources) {
           if (ds.table) out.xrefs.push({ fromType: file.type, fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
         }
@@ -337,6 +340,10 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
         primaryKey: parsed.primaryKey,
         isPublic: parsed.isPublic,
         isReadOnly: parsed.isReadOnly,
+        isObsolete: parsed.isObsolete,
+        dataManagementEnabled: parsed.dataManagementEnabled,
+        // JSON, so an entity without any still has the property: a missing one means the row predates it.
+        readOnlyDataSources: JSON.stringify(parsed.readOnlyDataSources),
         entityCategory: parsed.entityCategory,
         label: parsed.label,
       };

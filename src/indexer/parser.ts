@@ -814,6 +814,18 @@ export function parseAxQuery(xml: string, _name?: string, _pkg?: string) {
   };
 }
 
+/** A data source of an entity and the ones joined below it, flattened in design order. */
+function entityDataSources(ds: XmlNode, depth = 0): (AxDataSource & { readOnly: boolean })[] {
+  if (depth > 10) return [];
+  const joined = node(ds['DataSources']);
+  return [
+    { name: text(ds['Name']), table: text(ds['Table']), readOnly: isYes(ds['IsReadOnly']) },
+    ...Object.keys(joined)
+      .filter((key) => key.startsWith('AxQuery'))
+      .flatMap((key) => nodes(joined[key]).flatMap((child) => entityDataSources(child, depth + 1))),
+  ];
+}
+
 export function parseAxDataEntity(xml: string, _name?: string, _pkg?: string) {
   const parsed = parser.parse(xml) as XmlNode;
   const root = node(parsed['AxDataEntityView']);
@@ -835,12 +847,14 @@ export function parseAxDataEntity(xml: string, _name?: string, _pkg?: string) {
   }
 
   const dataSources: AxDataSource[] = [];
+  const readOnlyDataSources: string[] = [];
   for (const vm of nodes(root['ViewMetadata'])) {
     const dsNode = node(vm['DataSources']);
     for (const key of Object.keys(dsNode)) {
       if (!key.startsWith('AxQuery')) continue;
       for (const ds of nodes(dsNode[key])) {
         dataSources.push({ name: text(ds['Name']), table: text(ds['Table']) });
+        readOnlyDataSources.push(...entityDataSources(ds).filter((d) => d.readOnly).map((d) => d.name));
       }
     }
   }
@@ -854,6 +868,10 @@ export function parseAxDataEntity(xml: string, _name?: string, _pkg?: string) {
     primaryKey: text(root['PrimaryKey']),
     isPublic: isYes(root['IsPublic']),
     isReadOnly: isYes(root['IsReadOnly']),
+    isObsolete: isYes(root['IsObsolete']),
+    dataManagementEnabled: isYes(root['DataManagementEnabled']),
+    /** Data sources at any depth that the entity reads but does not write. */
+    readOnlyDataSources,
     entityCategory: text(root['EntityCategory']),
     label: text(root['Label']),
     relations: collectRelations(node(root['Relations']), 'AxDataEntityViewRelation'),
@@ -1456,15 +1474,17 @@ export function parseAxDataEntityExtension(xml: string) {
       });
     }
   }
-  const dataSources: AxDataSource[] = [];
   const dsNode = node(root['DataSources']);
-  for (const key of Object.keys(dsNode)) {
-    for (const ds of nodes(dsNode[key])) {
-      const name = text(ds['Name']);
-      if (name) dataSources.push({ name, table: text(ds['Table']) });
-    }
-  }
-  return { fields, dataSources, propertyModifications: propertyModifications(root) };
+  // An added data source sits in a wrapper that names its parent: <AxQueryExtensionEmbeddedDataSource><Parent/><DataSource>.
+  const added = Object.keys(dsNode)
+    .flatMap((key) => nodes(dsNode[key]).flatMap((ds) => entityDataSources(ds['DataSource'] === undefined ? ds : node(ds['DataSource']))))
+    .filter((ds) => ds.name);
+  return {
+    fields,
+    dataSources: added.map(({ name, table }): AxDataSource => ({ name, table })),
+    readOnlyDataSources: added.filter((ds) => ds.readOnly).map((ds) => ds.name),
+    propertyModifications: propertyModifications(root),
+  };
 }
 
 /** AxEdtExtension: the properties it changes (StringSize, Label, ...). */

@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Database } from '../indexer/db.js';
+import { findEntitiesForTable } from '../indexer/entityTables.js';
 import { getEntityRelationships, resolveBusinessTerm } from '../indexer/semantic.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { jsonText } from './result.js';
@@ -10,7 +11,7 @@ const text = (value: unknown, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 });
 
-/** The semantic layer: entity relationships and business-term resolution, both derived from the index. */
+/** The semantic layer: entity relationships, the entities over a table and business-term resolution, all derived from the index. */
 export function registerSemanticTools(server: McpServer, db: Database): void {
   server.registerTool(
     'get_entity_relationships',
@@ -31,6 +32,24 @@ export function registerSemanticTools(server: McpServer, db: Database): void {
     async ({ entity, depth, includeIncoming, limit, language }) => {
       const result = getEntityRelationships(db, entity, { depth, includeIncoming, limit, language });
       return 'error' in result ? text(result.error, true) : text(result);
+    }
+  );
+
+  server.registerTool(
+    'find_entities_for_table',
+    {
+      description: 'Which data entities load or read a table: the ones that write it (canWrite) first, then the ones that only read it, obsolete ones last, with public and staging names and custom entity extensions. With field, only the entities that map that table field, and under which name. For what is in one entity use get_data_entity_details.',
+      inputSchema: z.object({
+        table: z.string().trim().min(1).max(200).describe('AOT table name, e.g. CustTable.'),
+        field: z.string().trim().min(1).max(200).optional().describe('Table field, e.g. CreditMax.'),
+        limit: z.number().int().min(1).max(200).default(25),
+        language: z.string().max(20).default('en-US').describe('Language of the label texts returned.'),
+      }),
+      annotations: READ_ONLY_TOOL,
+    },
+    async ({ table, field, limit, language }) => {
+      const result = findEntitiesForTable(db, table, { field, limit, language });
+      return 'error' in result ? text(result.error) : text(result);
     }
   );
 
