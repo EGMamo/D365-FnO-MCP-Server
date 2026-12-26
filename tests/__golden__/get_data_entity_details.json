@@ -12,6 +12,9 @@
         "stagingTable": "",
         "primaryKey": "EntityKey",
         "isPublic": true,
+        "isReadOnly": false,
+        "isObsolete": false,
+        "dataManagementEnabled": false,
         "fields": [
           {
             "id": "<volatile>",

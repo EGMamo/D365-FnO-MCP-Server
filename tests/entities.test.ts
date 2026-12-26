@@ -66,7 +66,7 @@ const GOOD_ENTITY = `<?xml version="1.0" encoding="utf-8"?>
 
 // Not public, and reuses SampleEntity's collection name.
 const DUP_ENTITY = `<?xml version="1.0" encoding="utf-8"?>
-<AxDataEntityView ${NS}><Name>DupEntity</Name><PublicEntityName>Dup</PublicEntityName><PublicCollectionName>SampleEntities</PublicCollectionName></AxDataEntityView>`;
+<AxDataEntityView ${NS}><Name>DupEntity</Name><IsObsolete>Yes</IsObsolete><PublicEntityName>Dup</PublicEntityName><PublicCollectionName>SampleEntities</PublicCollectionName></AxDataEntityView>`;
 
 const splitFiles = (text: string) => {
   const files: Record<string, string> = {};
@@ -170,6 +170,9 @@ describe('entity and security generator tools', () => {
     it('blocks a non-public entity and rejects unknown ones', async () => {
       const body = JSON.parse(text(await call('check_entity_odata_readiness', { entityName: 'DupEntity' })));
       expect(body.blockers.join()).toContain('IsPublic');
+      expect(body.warnings.join()).toContain('IsObsolete is Yes');
+      const current = JSON.parse(text(await call('check_entity_odata_readiness', { entityName: 'GoodEntity' })));
+      expect(current.warnings.join()).not.toContain('IsObsolete');
       expect((await call('check_entity_odata_readiness', { entityName: 'Nope' })).isError).toBe(true);
     });
   });

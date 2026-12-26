@@ -424,13 +424,22 @@ function localTypeOf(ref: ObjectRef, ctx: RouteContext): string | null {
  * standard index on this machine they run over both layers, so those lookups find standard objects too; the custom
  * element is asked for under the type the custom index holds it under, so a standard object of the same name never
  * answers in its place. `typeKey` is the argument that carries the type.
+ *
+ * get_method_signature looks for a method the element does not declare in its base types, which for custom code are
+ * mostly standard classes. It takes no type and tries Class first, so only a custom class is asked for over both
+ * layers (it hides a standard class of the same name); a custom table, view or map is answered by the custom index
+ * alone, where a standard class of that name cannot answer in its place.
  */
-const READS_STANDARD: ReadonlyMap<string, { typeKey: string }> = new Map([['check_xpp_best_practices', { typeKey: 'objectType' }]]);
+const READS_STANDARD: ReadonlyMap<string, { typeKey: string } | { firstType: string }> = new Map<string, { typeKey: string } | { firstType: string }>([
+  ['check_xpp_best_practices', { typeKey: 'objectType' }],
+  ['get_method_signature', { firstType: 'Class' }],
+]);
 
 /** A call about custom code that stays on this machine: over both layers when the tool reads standard objects and there is a standard index. */
 function callHere(name: string, parsed: Record<string, unknown>, ctx: RouteContext, localType: string | null): Promise<CallToolResult> {
   const reads = READS_STANDARD.get(name);
   if (!reads || !ctx.layered?.has(name)) return ctx.local.call(name, parsed);
+  if ('firstType' in reads) return localType === reads.firstType ? ctx.layered.call(name, parsed) : ctx.local.call(name, parsed);
   if (localType === null) return ctx.layered.call(name, parsed);
   // Asked for under a type the custom index does not hold it under: over both layers a standard object of that type
   // and name would answer, so the custom index answers alone, as it does without a standard index.
@@ -608,13 +617,17 @@ async function runMerge(name: string, args: Record<string, unknown>, ctx: RouteC
 
 const VERIFY_NAMES = 'verify_xpp_names';
 
-/** The bare name of a reference, as the hosted tool takes it: no line, no text, so no code goes upstream. */
+/** The bare name of a reference, as the hosted tool takes it: no line, no text, so no code goes upstream. The class
+ * a `this.member()` call is written in (`self`) is a custom name, so it is left out too. */
 const nameParts = ({ kind, owner, member, elementType }: NameRefInput): NameRefInput => ({
   kind,
   owner,
   ...(member === undefined ? {} : { member }),
   ...(elementType === undefined ? {} : { elementType }),
 });
+
+/** A reference as the indexes on this machine take it: the bare name, with the class the call is written in. */
+const localParts = (ref: NameRefInput): NameRefInput => ({ ...nameParts(ref), ...(ref.self === undefined ? {} : { self: ref.self }) });
 
 /** The answer of a name check, or null for an error, an unreadable answer or one the result budget cut (a cut
  * answer may have lost missing rows, which would then count as verified). */
@@ -639,11 +652,12 @@ const HOSTED_BATCH = 100;
 async function checkInBatches(
   refs: readonly NameRefInput[],
   size: number,
-  call: (args: { references: NameRefInput[] }) => Promise<CallToolResult>
+  call: (args: { references: NameRefInput[] }) => Promise<CallToolResult>,
+  parts: (ref: NameRefInput) => NameRefInput = nameParts
 ): Promise<NameCheckResult | null> {
   const joined: NameCheckResult = { checked: 0, verified: 0, missing: [], notChecked: [], note: '' };
   for (let i = 0; i < refs.length; i += size) {
-    const part = nameCheckOf(await call({ references: refs.slice(i, i + size).map(nameParts) }));
+    const part = nameCheckOf(await call({ references: refs.slice(i, i + size).map(parts) }));
     if (part === null) return null;
     joined.checked += part.checked;
     joined.verified += part.verified;
@@ -681,7 +695,7 @@ async function runVerifyNames(args: Record<string, unknown>, ctx: RouteContext):
   const declared = refs.filter((ref) => ref.declaredHere);
   const lookedUp = refs.filter((ref) => !ref.declaredHere);
   const tools = ctx.layered ?? ctx.local;
-  const local = await checkInBatches(lookedUp, LOCAL_BATCH, (batch) => tools.call(VERIFY_NAMES, batch));
+  const local = await checkInBatches(lookedUp, LOCAL_BATCH, (batch) => tools.call(VERIFY_NAMES, batch), localParts);
   if (local === null) return errorResult('verify_xpp_names: the local index could not check these names.');
 
   const byKey = new Map(refs.map((ref) => [refKey(ref), ref]));

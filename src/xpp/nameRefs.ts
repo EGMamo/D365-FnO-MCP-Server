@@ -2,8 +2,10 @@
  * The AOT names a piece of X++ uses, for verify_xpp_names: types in declarations, `new` targets, static calls and
  * enum values (`Owner::member`), members of declared variables (`custTable.AccountNum`, `salesTable.insert()`) and
  * the compile-time intrinsics that name an element (`tableNum(CustTable)`, `fieldNum(CustTable, AccountNum)`).
+ * Inside a class the code declares, `next method()` and `this.member` are tied to the element a Chain of Command
+ * class extends (`[ExtensionOf(classStr(X))]`), and `this.method()` to the base class of a class that `extends` one.
  * Heuristic like the rest of src/xpp: comments and strings are masked first, and anything it cannot tie to a
- * declared type (chained calls, `this`, members of members) is left out rather than guessed.
+ * declared type (chained calls, members of members, `this` without a class header) is left out rather than guessed.
  */
 import { lineAt, maskXpp } from './scanner.js';
 
@@ -40,6 +42,9 @@ export interface NameRef {
   declaredHere?: true;
   /** The code has `using` directives, so an owner the index lacks may be a .NET type rather than an invented name. */
   mayBeClr?: true;
+  /** For `this.member()`: the class the code declares around the call. Its own indexed methods (private ones
+   * included) are callable too, when the pasted code is part of a class the index already has. */
+  self?: string;
 }
 
 /** X++ keywords and primitive types: never AOT names. Compared in lower case. */
@@ -130,6 +135,26 @@ const TYPE_DECLARATION = new RegExp(
   `\\b(?:class|interface)\\s+(${IDENT})(?:\\s+extends\\s+(${IDENT}(?:\\s*,\\s*${IDENT})*))?(?:\\s+implements\\s+(${IDENT}(?:\\s*,\\s*${IDENT})*))?`,
   'g'
 );
+/** `[ExtensionOf(classStr(Target))]`: the intrinsic and the element a Chain of Command class extends. */
+const EXTENSION_OF = new RegExp(`\\bExtensionOf\\s*\\(\\s*(${IDENT})\\s*\\(\\s*(${IDENT})\\s*(?:,[^()]*)?\\)\\s*\\)`, 'gi');
+/** What may stand between an attribute and the class it is on: other attributes and modifiers. */
+const BEFORE_CLASS = /^\s*(?:,[^\]]*)?\]\s*(?:\[[^\]]*\]\s*|(?:public|internal|final|abstract|static)\s+)*$/i;
+/** Element types whose methods the index holds, by the intrinsic an `ExtensionOf` names them with. Forms and their
+ * data sources and controls are left out: their members are not checked. */
+const EXTENSION_TARGETS: Readonly<Record<string, string>> = {
+  classstr: 'Class',
+  tablestr: 'Table',
+  viewstr: 'View',
+  mapstr: 'Map',
+  dataentityviewstr: 'DataEntity',
+};
+/** Element types with fields: `this.Field` in an extension class of one of them is a field. */
+const FIELD_TARGETS = new Set(['Table', 'View', 'Map', 'DataEntity']);
+/** `next method(`: the call a Chain of Command wrapper makes to the method it wraps. */
+const NEXT_CALL = new RegExp(`(?<![\\w.:])next\\s+(${IDENT})\\s*\\(`, 'g');
+/** Words that can stand where a return type does but start a statement: `return f(`, `new X(`, `next f(`. */
+const STATEMENT_WORDS = new Set('return new next throw else case in is as do print retry break continue select where while'.split(' '));
+
 /** `using System.Diagnostics;` at the top of a file (not the `using (var x = ...)` statement). */
 const USING_DIRECTIVE = new RegExp(`\\busing\\s+${IDENT}(?:\\s*\\.\\s*${IDENT})*\\s*(?:=[^;()]*)?;`);
 /** `, name` in a declaration, to be followed by `,`, `;` or `=`. */
@@ -184,13 +209,24 @@ interface Declaration {
   at: number;
 }
 
+/** A class the code declares: where its header is, what it extends, and the element it is a CoC extension of. */
+interface ClassScope {
+  name: string;
+  at: number;
+  base?: string;
+  target?: { name: string; type: string };
+}
+
 /** The names `source` uses, each once per kind, element type, owner and member (the first line it appears on). */
 export function extractNameRefs(source: string): NameRef[] {
   const code = maskXpp(source).code;
   const refs = new Map<string, NameRef>();
   const add = (ref: NameRef) => {
     const key = identity(ref);
-    if (!refs.has(key)) refs.set(key, ref);
+    const first = refs.get(key);
+    if (!first) refs.set(key, ref);
+    // The same name read again from inside its class: keep that class, so its own methods still count.
+    else if (ref.self && !first.self) refs.set(key, { ...first, self: ref.self });
   };
   const typeRef = (type: string, at: number) => {
     if (!isKeyword(type)) add({ kind: 'type', owner: type, line: lineAt(code, at), text: type });
@@ -198,8 +234,25 @@ export function extractNameRefs(source: string): NameRef[] {
 
   // Classes and interfaces the code declares, with their base types and interfaces.
   const declaredTypes = new Set<string>();
+  const classes: ClassScope[] = [];
+  let headerFrom = 0;
   for (const m of code.matchAll(TYPE_DECLARATION)) {
     declaredTypes.add(m[1].toLowerCase());
+    if (/^class/i.test(m[0])) {
+      // The last ExtensionOf since the previous type header, with only attributes and modifiers after it.
+      const before = code.slice(headerFrom, m.index);
+      const attribute = [...before.matchAll(EXTENSION_OF)].at(-1);
+      const type = attribute && EXTENSION_TARGETS[attribute[1].toLowerCase()];
+      const onThisClass = attribute && BEFORE_CLASS.test(before.slice(attribute.index + attribute[0].length));
+      classes.push({
+        name: m[1],
+        at: m.index,
+        // A class extends one class; an extension class extends none.
+        ...(m[2] && !m[2].includes(',') ? { base: m[2].trim() } : {}),
+        ...(type && onThisClass ? { target: { name: attribute[2], type } } : {}),
+      });
+    }
+    headerFrom = m.index + m[0].length;
     for (const list of [m[2], m[3]]) {
       if (!list) continue;
       for (const base of list.split(',')) typeRef(base.trim(), m.index + m[0].indexOf(base.trim()));
@@ -209,15 +262,19 @@ export function extractNameRefs(source: string): NameRef[] {
   // Variables with their declared types and positions; a member access binds to the nearest declaration before it
   // (scopes are not tracked, so a name declared in two methods takes the one above the access).
   const declarations: Declaration[] = [];
+  // Every variable name the code declares, those of primitive types included (`int counter;`): `this.counter` is then
+  // a variable of the class, not a field of the element it extends.
+  const declaredNames = new Set<string>();
   for (const m of code.matchAll(DECLARATION)) {
     const [, type, name] = m;
-    if (isKeyword(type) || isKeyword(name)) continue;
+    if (isKeyword(name) || STATEMENT_WORDS.has(type.toLowerCase())) continue;
+    // `Type a = x, b, c;`: the names after the first share its type.
+    const more = moreDeclarators(code, m.index + m[0].length).filter((next) => !isKeyword(next.name));
+    for (const declared of [name, ...more.map((next) => next.name)]) declaredNames.add(declared.toLowerCase());
+    if (isKeyword(type)) continue;
     declarations.push({ name: name.toLowerCase(), type, at: m.index });
     typeRef(type, m.index);
-    // `Type a = x, b, c;`: the names after the first share its type.
-    for (const next of moreDeclarators(code, m.index + m[0].length)) {
-      if (!isKeyword(next.name)) declarations.push({ name: next.name.toLowerCase(), type, at: next.at });
-    }
+    for (const next of more) declarations.push({ name: next.name.toLowerCase(), type, at: next.at });
   }
   const typeOf = (variable: string, at: number): string | undefined => {
     let best: Declaration | undefined;
@@ -225,11 +282,16 @@ export function extractNameRefs(source: string): NameRef[] {
     return best?.type;
   };
 
+  // Methods the code declares (`void run(`, `public SalesTable parmTable(`): callable on `this` without the index.
+  const ownMethods = new Set<string>();
   for (const m of code.matchAll(SIGNATURE)) {
     const [, type, name] = m;
+    if (!isKeyword(name) && !STATEMENT_WORDS.has(type.toLowerCase())) ownMethods.add(name.toLowerCase());
     if (isKeyword(type) || isKeyword(name)) continue;
     typeRef(type, m.index);
   }
+  /** The class whose header is the nearest one above `at`. */
+  const classAt = (at: number): ClassScope | undefined => classes.findLast((scope) => scope.at < at);
 
   for (const m of code.matchAll(NEW_CALL)) {
     add({ kind: 'new', owner: m[1], line: lineAt(code, m.index), text: `new ${m[1]}` });
@@ -241,8 +303,31 @@ export function extractNameRefs(source: string): NameRef[] {
     add({ kind: call ? 'staticMethod' : 'enumValue', owner, member, line: lineAt(code, m.index), text: `${owner}::${member}` });
   }
 
+  // `next method(...)` in a Chain of Command class calls a method of the element the class extends.
+  for (const m of code.matchAll(NEXT_CALL)) {
+    const target = classAt(m.index)?.target;
+    if (!target || isKeyword(m[1])) continue;
+    add({ kind: 'method', owner: target.name, member: m[1], elementType: target.type, line: lineAt(code, m.index), text: `next ${m[1]}` });
+  }
+
   for (const m of code.matchAll(MEMBER_REF)) {
     const [, variable, member, call] = m;
+    if (variable.toLowerCase() === 'this') {
+      // `this` is the extended element in a CoC class, and an instance of the base class in a subclass. A member the
+      // code declares itself (a method, a class variable) needs no index.
+      const scope = classAt(m.index);
+      const lower = member.toLowerCase();
+      if (!scope || ownMethods.has(lower) || declaredNames.has(lower)) continue;
+      const at = { line: lineAt(code, m.index), text: `this.${member}` };
+      if (scope.target && call) {
+        add({ kind: 'method', owner: scope.target.name, member, elementType: scope.target.type, self: scope.name, ...at });
+      } else if (scope.target && FIELD_TARGETS.has(scope.target.type)) {
+        add({ kind: 'field', owner: scope.target.name, member, elementType: scope.target.type, ...at });
+      } else if (!scope.target && scope.base && call) {
+        add({ kind: 'method', owner: scope.base, member, elementType: 'Class', self: scope.name, ...at });
+      }
+      continue;
+    }
     const type = typeOf(variable.toLowerCase(), m.index);
     if (!type) continue;
     add({ kind: call ? 'method' : 'field', owner: type, member, line: lineAt(code, m.index), text: `${variable}.${member}` });

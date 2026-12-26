@@ -14,6 +14,7 @@ import { findExtensions } from '../indexer/extensionPoints.js';
 import { jsonText } from './result.js';
 import { objectRanks } from '../indexer/objectRank.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
+import { findInheritedMethod } from './verifyNames.js';
 import { NO_SYMBOL_HINT, NO_XREF_HINT } from './missHints.js';
 
 /** Every object type the indexer stores, for tools that accept any indexed type. */
@@ -167,7 +168,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   server.registerTool(
     'get_method_signature',
     {
-      description: 'Signature of a class, table, view or map method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.',
+      description: 'Signature of a class, table, view or map method: return type, parameters, static/abstract, access; an inherited or extension method names where it is declared (declaredIn); a miss lists the closest. Body or form methods: get_method_source.',
       inputSchema: z.object({ className: z.string(), methodName: z.string() }),
       annotations: READ_ONLY_TOOL,
     },
@@ -180,9 +181,21 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
       const method = obj.methods.find((m) => m.name === methodName) ??
         obj.methods.find((m) => m.name.toLowerCase() === methodName.toLowerCase());
       if (!method) {
+        // Not declared on the element itself: a base type or a Chain of Command class may declare it.
+        const inherited = findInheritedMethod(db, obj.name, obj.type, methodName);
+        if (inherited.found) {
+          const { declaredIn, declaredInType, via } = inherited.found;
+          const home = dbUtils.getObjectByName(db, declaredIn, declaredInType);
+          const signature = home?.methods.find((m) => m.name.toLowerCase() === methodName.toLowerCase());
+          if (signature) return { content: [{ type: 'text', text: jsonText({ ...signature, declaredIn, via: via === 'base' ? 'base type' : 'extension class' }) }] };
+        }
         const closest = closestMemberNames(obj.methods.map((m) => m.name), methodName);
         const hint = closest.length ? ` Closest: ${closest.join(', ')}.` : ' Omit methodName in get_method_source to list its methods.';
-        return { content: [{ type: 'text', text: `Method ${methodName} not found in ${obj.type} ${obj.name}.${hint}` }] };
+        const kernel = inherited.kernel ? ` ${methodName} is a kernel method every ${obj.type === 'Class' ? 'class' : 'table buffer'} has; it has no indexed signature.` : '';
+        const base = inherited.unindexedBase
+          ? ` ${obj.name} inherits from ${inherited.unindexedBase}, which is not in this index, so an inherited method cannot be ruled out; ask for ${inherited.unindexedBase}.${methodName}.`
+          : '';
+        return { content: [{ type: 'text', text: `Method ${methodName} not found in ${obj.type} ${obj.name} or its base types and extension classes.${kernel}${base}${hint}` }] };
       }
       return { content: [{ type: 'text', text: jsonText(method) }] };
     }
@@ -388,6 +401,14 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
         stagingTable: obj.properties.stagingTable ?? '',
         primaryKey: obj.properties.primaryKey ?? '',
         isPublic: obj.properties.isPublic === 'true',
+        // Absent on an index built before these flags were read; an obsolete entity should not be used in new work.
+        ...(obj.properties.isObsolete !== undefined
+          ? {
+              isReadOnly: obj.properties.isReadOnly === 'true',
+              isObsolete: obj.properties.isObsolete === 'true',
+              dataManagementEnabled: obj.properties.dataManagementEnabled === 'true',
+            }
+          : {}),
         fields: obj.fields,
         dataSources: obj.dataSources,
         ...(includeRelationships || includeBusinessTerms

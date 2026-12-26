@@ -1031,6 +1031,21 @@ void run()
     content: [{ type: 'text', text: JSON.stringify({ checked: 0, verified: 0, missing, notChecked: [], note: '' }) }],
   });
 
+  it('asks about next and this by the bare name of the extended element, and keeps the class around the call here', async () => {
+    const { ctx, upstream, localCall } = setupCurrent();
+    upstream.callTool.mockResolvedValue(hostedCheck());
+    const source =
+      '[ExtensionOf(tableStr(CustTable))]\nfinal class ContosoCustTable_Extension\n{\n    public void insert()\n    {\n        this.inventedOnStandard();\n        next insert();\n    }\n}';
+    await executeToolCall('verify_xpp_names', { source }, ctx);
+
+    const called = { kind: 'method', owner: 'CustTable', member: 'inventedOnStandard', elementType: 'Table' };
+    const here = localCall.mock.calls.find(([tool]) => tool === 'verify_xpp_names')![1] as { references: unknown[] };
+    expect(here.references).toContainEqual({ ...called, self: 'ContosoCustTable_Extension' });
+    const [, sent] = upstream.callTool.mock.calls[0] as [string, { references: unknown[] }];
+    expect(sent.references).toEqual(expect.arrayContaining([called, { kind: 'method', owner: 'CustTable', member: 'insert', elementType: 'Table' }]));
+    expect(JSON.stringify(upstream.callTool.mock.calls)).not.toContain('ContosoCustTable_Extension');
+  });
+
   it('does not trust a hosted answer the result budget cut', async () => {
     const { ctx, upstream } = setup();
     upstream.callTool.mockResolvedValue({

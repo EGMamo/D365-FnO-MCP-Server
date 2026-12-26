@@ -3,6 +3,7 @@
  * catch an invented class, method, field or enum value before it presents the code. A name is reported missing only
  * when the index has the owner and the owner (its base types and Chain of Command extensions included) does not
  * declare the member; kernel types and anything the reader could not tie to a type are listed as not checked.
+ * `next method()` and `this.member` in a Chain of Command class are checked against the element the class extends.
  */
 import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
@@ -177,6 +178,12 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     if (!names) extensionMembers.set(key, (names = extensionMemberNames(db, owner, kind, types)));
     return names;
   };
+  /** Whether the class around a `this.member()` call is in the index and has the method itself, private or not. */
+  const declaredOnSelf = (ref: NameRefInput): boolean => {
+    if (!ref.self || !ref.member) return false;
+    const self = ownerOf(ref.self, ['Class']);
+    return self !== null && has(methodNames(db, self), ref.member);
+  };
   // Owners the code declares a variable of: a missing one is reported once, under that declaration.
   const declaredTypes = new Set(refs.filter((ref) => ref.kind === 'type').map((ref) => ref.owner.toLowerCase()));
 
@@ -213,6 +220,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     if (!owner) {
       if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else if (ownerOf(ref.owner, ['Edt', 'Enum'])) skip(ref, `${ref.owner} is an EDT or enum`);
+      else if (declaredOnSelf(ref)) result.verified++;
       // A member an extension in this index adds (a custom index holds the extension but not the standard owner).
       else if (has(extensionMembersOf(ref.owner, ref.kind, memberTypes), ref.member!)) result.verified++;
       // A variable of an unknown type was already reported once, under its declaration.
@@ -247,7 +255,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     const inherited = owner.type === 'Class' ? OBJECT_METHODS : RECORD_METHODS;
     if (ref.kind === 'staticMethod' && found.length > 0 && found.every((m) => m.isStatic === false)) {
       miss(ref, `${ref.member} is an instance method of ${owner.name}; call it on a variable, not with ::`, []);
-    } else if (found.length > 0 || (ref.kind === 'method' && inherited.has(ref.member!.toLowerCase()))) result.verified++;
+    } else if (found.length > 0 || (ref.kind === 'method' && inherited.has(ref.member!.toLowerCase())) || declaredOnSelf(ref)) result.verified++;
     else if (owner.type === 'Class' && extendsKernel(db, owner)) skip(ref, `${owner.name} extends a kernel class whose methods are not indexed`);
     else if (owner.type === 'DataEntity' && !all.some((m) => m.own)) skip(ref, `no methods of data entity ${owner.name} are indexed`);
     else if (!extensionsIndexed(db)) skip(ref, 'this index predates Chain of Command extension rows, so extension methods cannot be ruled out; re-index');
@@ -304,13 +312,56 @@ function chainOf(db: Database, name: string, type: string): Pick<Owner, 'chain' 
 // The lookups below read one table per statement and join here: over the gateway's layered index every table is a
 // UNION ALL view, and SQLite cannot push a join key into one, so a joined statement reads both tables whole.
 
-/** Ids of the Chain of Command classes that extend the element `name` of `type`. */
-function cocClassIds(db: Database, name: string, type: string): (number | bigint)[] {
+/** The Chain of Command classes that extend the element `name` of `type`. */
+function cocClasses(db: Database, name: string, type: string): { id: number | bigint; name: string }[] {
   const targets = dbUtils
     .prepareCached(db, `SELECT DISTINCT from_name FROM ax_xref WHERE xref_kind = 'extension_of' AND to_name = ? COLLATE NOCASE AND to_type IN (?, ?)`)
     .all(name, type, cocTargetType(type)) as { from_name: string }[];
   const select = dbUtils.prepareCached(db, `SELECT id FROM ax_objects WHERE type = 'Class' AND name = ?`);
-  return targets.flatMap((row) => (select.all(row.from_name) as { id: number | bigint }[]).map((o) => o.id));
+  return targets.flatMap((row) => (select.all(row.from_name) as { id: number | bigint }[]).map((o) => ({ id: o.id, name: row.from_name })));
+}
+
+const cocClassIds = (db: Database, name: string, type: string) => cocClasses(db, name, type).map((row) => row.id);
+
+/** Where a method that an element does not declare itself comes from. */
+export interface InheritedMethod {
+  /** The base type or Chain of Command class that declares it. */
+  declaredIn: string;
+  declaredInType: string;
+  via: 'base' | 'extension';
+}
+
+/**
+ * Looks for `method` above and beside the element `name` of `type`: its base types (`extends`), nearest first, then
+ * the non-private methods of the Chain of Command classes that extend it or a base type. `unindexedBase` is the
+ * base type the chain stops at when the index does not have it (a kernel class, or a standard one a custom index
+ * lacks); `kernel` says the method is one every class or table buffer has without a declaration in the AOT.
+ */
+export function findInheritedMethod(
+  db: Database,
+  name: string,
+  type: string,
+  method: string
+): { found: InheritedMethod | null; unindexedBase: string | null; kernel: boolean } {
+  const lower = method.toLowerCase();
+  const { chain, names } = chainOf(db, name, type);
+  const select = dbUtils.prepareCached(db, `SELECT name, access_modifier FROM ax_methods WHERE object_id = ?`);
+  type Row = { name: string; access_modifier: string | null };
+  const declares = (id: number | bigint, callableOnly: boolean) =>
+    (select.all(id) as Row[]).some((row) => row.name.toLowerCase() === lower && !(callableOnly && (row.access_modifier ?? '').toLowerCase() === 'private'));
+  const top = chain.at(-1);
+  const base = top === undefined ? null : extendsOf(db, top);
+  const unindexedBase = base && !dbUtils.getObjectHeader(db, base, type) ? base : null;
+  const kernel = (type === 'Class' ? OBJECT_METHODS : RECORD_METHODS).has(lower);
+  for (let i = 1; i < chain.length; i++) {
+    if (declares(chain[i], false)) return { found: { declaredIn: names[i], declaredInType: type, via: 'base' }, unindexedBase, kernel };
+  }
+  for (const owner of names) {
+    for (const extension of cocClasses(db, owner, type)) {
+      if (declares(extension.id, true)) return { found: { declaredIn: extension.name, declaredInType: 'Class', via: 'extension' }, unindexedBase, kernel };
+    }
+  }
+  return { found: null, unindexedBase, kernel };
 }
 
 /** Ids of the extension elements of `name` (`Name.Suffix`) of one type, e.g. TableExtension. */

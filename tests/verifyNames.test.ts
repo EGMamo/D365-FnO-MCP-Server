@@ -299,3 +299,81 @@ describe('verifyNameRefs on inheritance and extensions', () => {
     seededDb.close();
   });
 });
+
+describe('next and this inside a class the code declares', () => {
+  const extension = (body: string, header = '[ExtensionOf(classStr(GoldCustPosting))]\nfinal class GoldCustPosting_Draft_Extension') =>
+    `${header}\n{\n${body}\n}`;
+  const texts = (source: string) => extractNameRefs(source).map((r) => `${r.kind}:${r.text}:${r.owner}`);
+
+  it('ties next and this.method() to the element a Chain of Command class extends', () => {
+    const refs = extractNameRefs(
+      extension('    public void post()\n    {\n        this.localHelper();\n        this.parmAccountNum();\n        next post();\n    }\n\n    private void localHelper()\n    {\n    }')
+    );
+    expect(refs.filter((r) => r.kind === 'method')).toEqual([
+      { kind: 'method', owner: 'GoldCustPosting', member: 'parmAccountNum', elementType: 'Class', self: 'GoldCustPosting_Draft_Extension', line: 7, text: 'this.parmAccountNum' },
+      { kind: 'method', owner: 'GoldCustPosting', member: 'post', elementType: 'Class', line: 8, text: 'next post' },
+    ]);
+  });
+
+  it('reads the target through other attributes and modifiers, and fields only for a table-like target', () => {
+    const table = extension(
+      '    public void insert()\n    {\n        int counter;\n        this.Name = "x";\n        this.counter = 1;\n        next insert();\n    }',
+      '[SomeAttribute, ExtensionOf(tableStr(GoldCustTable)), Other]\n[Wrappable(true)]\npublic final class GoldCustTable_Draft_Extension'
+    );
+    expect(texts(table)).toEqual(expect.arrayContaining(['field:this.Name:GoldCustTable', 'method:next insert:GoldCustTable']));
+    expect(texts(table)).not.toContain('field:this.counter:GoldCustTable');
+    // A class has member variables the index does not hold: this.name without a call is not read.
+    expect(texts(extension('    void run()\n    {\n        this.state = 1;\n    }'))).not.toContain('field:this.state:GoldCustPosting');
+  });
+
+  it('ties this.method() in a subclass to its base class, and reads nothing without a class header', () => {
+    const subclass = 'class GoldDraftPosting extends GoldCustPosting\n{\n    void run()\n    {\n        this.post();\n        this.own();\n    }\n\n    void own()\n    {\n    }\n}';
+    expect(extractNameRefs(subclass).filter((r) => r.kind === 'method')).toEqual([
+      { kind: 'method', owner: 'GoldCustPosting', member: 'post', elementType: 'Class', self: 'GoldDraftPosting', line: 5, text: 'this.post' },
+    ]);
+    expect(extractNameRefs('void run()\n{\n    this.anything();\n    next run();\n}')).toEqual([]);
+    // Forms and their parts are not checked, and an attribute on an earlier class is not carried over.
+    const form = '[ExtensionOf(formStr(GoldCustTable))]\nfinal class GoldCustTableForm_Extension\n{\n    void init()\n    {\n        next init();\n        this.design();\n    }\n}';
+    expect(extractNameRefs(form).filter((r) => r.kind === 'method')).toEqual([]);
+    const two = `${extension('    void post()\n    {\n        next post();\n    }')}\n\nclass GoldPlain\n{\n    void run()\n    {\n        this.missing();\n    }\n}`;
+    expect(extractNameRefs(two).filter((r) => r.kind === 'method').map((r) => r.text)).toEqual(['next post']);
+  });
+
+  it('reports a wrapped or called method the extended class does not have, and confirms inherited ones', () => {
+    const result = verifyXppNames(
+      db,
+      extension('    public void post()\n    {\n        this.parmAccountNum();\n        this.noSuchThing();\n        next bogusMethod();\n        next post();\n    }')
+    );
+    expect(result.missing.map((m) => [m.text, m.problem])).toEqual([
+      ['this.noSuchThing', 'class GoldCustPosting has no method noSuchThing'],
+      ['next bogusMethod', 'class GoldCustPosting has no method bogusMethod'],
+    ]);
+    // classStr(GoldCustPosting), this.parmAccountNum (declared on the base class) and next post.
+    expect(result.verified).toBe(3);
+  });
+
+  it('accepts a private method of the class itself when the index already has that class', () => {
+    // helperOnly is private in the indexed extension class, so it is callable only from inside that class.
+    const call = '    public void post()\n    {\n        this.helperOnly();\n        next post();\n    }';
+    const own = verifyXppNames(db, extension(call, '[ExtensionOf(classStr(GoldCustPosting))]\nfinal class GoldCustPosting_GoldenExt_Extension'));
+    expect(own.missing).toEqual([]);
+    const other = verifyXppNames(db, extension(call));
+    expect(other.missing.map((m) => m.text)).toEqual(['this.helperOnly']);
+    // As parts: the class the call is written in travels as `self`.
+    const parts = { kind: 'method' as const, owner: 'GoldCustPosting', member: 'helperOnly', elementType: 'Class' };
+    expect(verifyNameRefs(db, [{ ...parts, self: 'GoldCustPosting_GoldenExt_Extension' }]).verified).toBe(1);
+    expect(verifyNameRefs(db, [parts]).missing).toHaveLength(1);
+  });
+
+  it('checks fields and kernel methods of an extended table', () => {
+    const result = verifyXppNames(
+      db,
+      extension(
+        '    public void insert()\n    {\n        this.Name = "x";\n        this.NoSuchField = 1;\n        this.RecId;\n        next insert();\n        next bogusInsert();\n    }',
+        '[ExtensionOf(tableStr(GoldCustTable))]\nfinal class GoldCustTable_Draft_Extension'
+      )
+    );
+    expect(result.missing.map((m) => m.text)).toEqual(['this.NoSuchField', 'next bogusInsert']);
+    expect(result.notChecked).toEqual([]);
+  });
+});

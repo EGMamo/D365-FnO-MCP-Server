@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `verify_xpp_names` checks `next method()` and `this.member` in a Chain of Command class against the class, table, view,
+  map or data entity the class extends, and `this.method()` in a subclass against its base class. An invented wrapped
+  method or `this` call used to pass unread. Methods and variables the code declares itself are left alone, and so are
+  the private methods of the class when the index already has it. Extensions of forms are not checked.
+- `get_method_signature` finds a method that a base type declares, or that a Chain of Command class adds, and says where
+  (`declaredIn`). It used to answer "not found" for every inherited method. On the gateway a custom class is read
+  together with the standard index, so a method inherited from a standard class is found. A miss says when the base type
+  is outside the index or the method is a kernel one such as `insert`.
+- `get_data_entity_details` returns `isObsolete`, `isReadOnly` and `dataManagementEnabled`, and
+  `check_entity_odata_readiness` warns about an obsolete entity.
 - `find_entities_for_table`: which data entities load or read a table. It tells an entity that
   writes the table from one that only reads it, gives the public and staging names, puts obsolete entities last and
   includes custom entities and entity extensions. With `field` it lists only the entities that map that table field, and
