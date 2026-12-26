@@ -128,11 +128,82 @@ describe('Indexer DB Tests', () => {
     const db = openDb(dbPath);
     try {
       const labelCols = (db.prepare(`PRAGMA table_info(ax_labels)`).all() as { name: string }[]).map((c) => c.name);
-      expect(labelCols).toContain('source_file');
+      expect(labelCols).toContain('source_id');
+      expect(labelCols).not.toContain('source_file');
       const indexes = (db.prepare(`PRAGMA index_list(ax_labels)`).all() as { name: string }[]).map((i) => i.name);
-      expect(indexes).toContain('idx_ax_labels_source_file');
+      expect(indexes).toContain('idx_ax_labels_source_id');
     } finally {
       db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('moves label rows that carry their file path to numbered label files, keeping every label', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-label-paths-'));
+    const dbPath = path.join(tmpDir, 'index.db');
+    const first = '/pkg/AxLabelFile/LabelResources/en-US/A.en-US.label.txt';
+    const second = '/pkg/AxLabelFile/LabelResources/de/A.de.label.txt';
+    const unlisted = '/pkg/AxLabelFile/LabelResources/fr/A.fr.label.txt';
+    const oldDb = new SqliteDatabase(dbPath);
+    oldDb.exec(`
+      CREATE TABLE ax_labels (
+        id INTEGER PRIMARY KEY,
+        label_id TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT 'en-US',
+        value TEXT NOT NULL,
+        source_file TEXT NOT NULL DEFAULT '',
+        UNIQUE(label_id, language)
+      );
+      CREATE TABLE ax_label_sources (
+        source_file TEXT PRIMARY KEY,
+        file_mtime INTEGER NOT NULL DEFAULT 0,
+        label_count INTEGER NOT NULL DEFAULT 0,
+        file_size INTEGER
+      );
+      CREATE INDEX idx_ax_labels_source_file ON ax_labels(source_file);
+    `);
+    const addLabel = oldDb.prepare(`INSERT INTO ax_labels (label_id, language, value, source_file) VALUES (?, ?, ?, ?)`);
+    addLabel.run('A:One', 'en-US', 'One', first);
+    addLabel.run('A:Two', 'en-US', 'Two', first);
+    addLabel.run('A:One', 'de', 'Eins', second);
+    addLabel.run('A:One', 'fr', 'Un', unlisted);
+    addLabel.run('Legacy', 'en-US', 'No file', '');
+    const addSource = oldDb.prepare(`INSERT INTO ax_label_sources VALUES (?, ?, ?, ?)`);
+    addSource.run(first, 111, 2, 20);
+    addSource.run(second, 222, 1, 10);
+    oldDb.close();
+
+    try {
+      // Opened twice: the second open must find nothing left to move.
+      openDb(dbPath).close();
+      const db = openDb(dbPath);
+      try {
+        const rows = db
+          .prepare(
+            `SELECT l.label_id || '/' || l.language || '=' || l.value AS label, s.source_file, s.file_mtime, s.label_count, s.file_size
+             FROM ax_labels l LEFT JOIN ax_label_sources s ON s.id = l.source_id ORDER BY 1`
+          )
+          .all()
+          .map((row) => ({ ...row }));
+        expect(rows).toEqual([
+          { label: 'A:One/de=Eins', source_file: second, file_mtime: 222, label_count: 1, file_size: 10 },
+          { label: 'A:One/en-US=One', source_file: first, file_mtime: 111, label_count: 2, file_size: 20 },
+          // A path without a source row gets one the next index run reads again.
+          { label: 'A:One/fr=Un', source_file: unlisted, file_mtime: 0, label_count: 0, file_size: null },
+          { label: 'A:Two/en-US=Two', source_file: first, file_mtime: 111, label_count: 2, file_size: 20 },
+          { label: 'Legacy/en-US=No file', source_file: null, file_mtime: null, label_count: null, file_size: null },
+        ]);
+        expect(db.prepare(`SELECT source_id FROM ax_labels WHERE label_id = 'Legacy'`).get()).toEqual({ source_id: 0 });
+        const columns = (db.prepare(`PRAGMA table_info(ax_labels)`).all() as { name: string }[]).map((c) => c.name);
+        expect(columns).not.toContain('source_file');
+        const indexes = (db.prepare(`PRAGMA index_list(ax_labels)`).all() as { name: string }[]).map((i) => i.name);
+        expect(indexes).not.toContain('idx_ax_labels_source_file');
+        // The label search still reads the rows through the rebuilt table.
+        expect(db.prepare(`SELECT COUNT(*) AS n FROM ax_labels`).get()).toEqual({ n: 5 });
+      } finally {
+        db.close();
+      }
+    } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -149,18 +220,19 @@ describe('Indexer DB Tests', () => {
           ('Class', 'Kept', 'Class', 'Gone'),
           ('Class', 'Gone', 'Class', 'Kept'),
           ('Table', 'NeverIndexed', 'Class', 'Kept');
-        INSERT INTO ax_labels (label_id, language, value, source_file) VALUES
-          ('A1', 'en-US', 'Kept label', '/labels/A.en-US.label.txt'),
-          ('B1', 'en-US', 'Gone label', '/labels/B.en-US.label.txt'),
-          ('Legacy1', 'en-US', 'Untracked label', '');
-        INSERT INTO ax_label_sources (source_file, label_count) VALUES
-          ('/labels/A.en-US.label.txt', 1),
-          ('/labels/B.en-US.label.txt', 1);
+        INSERT INTO ax_label_sources (id, source_file, label_count) VALUES
+          (1, '/labels/A.en-US.label.txt', 1),
+          (2, '/labels/B.en-US.label.txt', 1);
+        INSERT INTO ax_labels (label_id, language, value, source_id) VALUES
+          ('A1', 'en-US', 'Kept label', 1),
+          ('B1', 'en-US', 'Gone label', 2),
+          ('Orphan1', 'en-US', 'Label of a file no source row names', 9),
+          ('Legacy1', 'en-US', 'Untracked label', 0);
       `);
 
       const stats = prune(db, new Set(['/pkg/AxClass/Kept.xml']), new Set(['/labels/A.en-US.label.txt']));
 
-      expect(stats).toEqual({ objects: 1, labels: 1, xrefs: 1 });
+      expect(stats).toEqual({ objects: 1, labels: 2, xrefs: 1 });
       const names = (rows: unknown[]) => rows.map((r) => Object.values(r as object).join('>'));
       expect(names(db.prepare(`SELECT name FROM ax_objects`).all())).toEqual(['Kept']);
       expect(db.prepare(`SELECT COUNT(*) AS n FROM ax_methods`).get()).toEqual({ n: 0 });
@@ -533,7 +605,7 @@ describe('index lifecycle: pruning, renames and collisions', () => {
       'SampleLabels.en-US.label.txt'
     );
     const sourced = db
-      .prepare(`SELECT COUNT(*) as count FROM ax_labels WHERE source_file <> ''`)
+      .prepare(`SELECT COUNT(*) as count FROM ax_labels WHERE source_id <> 0`)
       .get() as { count: number };
     expect(sourced.count).toBe(2);
 
@@ -596,7 +668,7 @@ describe('index lifecycle: pruning, renames and collisions', () => {
 
     try {
       await buildIndex(duplicateDb, duplicateRoot, true);
-      const winner = duplicateDb.prepare(`SELECT source_file FROM ax_labels WHERE label_id = ?`).get('SYS1') as {
+      const winner = duplicateDb.prepare(`SELECT s.source_file FROM ax_labels l JOIN ax_label_sources s ON s.id = l.source_id WHERE l.label_id = ?`).get('SYS1') as {
         source_file: string;
       };
       const survivor = winner.source_file === first ? second : first;
@@ -604,7 +676,7 @@ describe('index lifecycle: pruning, renames and collisions', () => {
 
       await buildIndex(duplicateDb, duplicateRoot, false);
 
-      const row = duplicateDb.prepare(`SELECT value, source_file FROM ax_labels WHERE label_id = ?`).get('SYS1') as {
+      const row = duplicateDb.prepare(`SELECT l.value, s.source_file FROM ax_labels l JOIN ax_label_sources s ON s.id = l.source_id WHERE l.label_id = ?`).get('SYS1') as {
         value: string;
         source_file: string;
       };
@@ -630,7 +702,7 @@ describe('index lifecycle: pruning, renames and collisions', () => {
 
     try {
       await buildIndex(retryDb, duplicateRoot, true);
-      const winner = retryDb.prepare(`SELECT source_file FROM ax_labels WHERE label_id = ?`).get('SYS1') as {
+      const winner = retryDb.prepare(`SELECT s.source_file FROM ax_labels l JOIN ax_label_sources s ON s.id = l.source_id WHERE l.label_id = ?`).get('SYS1') as {
         source_file: string;
       };
       const survivor = winner.source_file === first ? second : first;
@@ -665,7 +737,7 @@ describe('index lifecycle: pruning, renames and collisions', () => {
 
       await buildIndex(retryDb, duplicateRoot, false);
 
-      const row = retryDb.prepare(`SELECT source_file FROM ax_labels WHERE label_id = ?`).get('SYS1') as {
+      const row = retryDb.prepare(`SELECT s.source_file FROM ax_labels l JOIN ax_label_sources s ON s.id = l.source_id WHERE l.label_id = ?`).get('SYS1') as {
         source_file: string;
       };
       expect(row?.source_file).toBe(survivor);
@@ -1044,7 +1116,7 @@ describe('Label files in the Visual Studio layout', () => {
   it('re-reads every label file when the index was built before label ids were namespaced', async () => {
     await buildIndex(labelDb, labelRoot, true);
     labelDb.prepare(`UPDATE ax_labels SET label_id = 'Greeting' WHERE label_id = 'MyLabels:Greeting'`).run();
-    labelDb.prepare(`INSERT INTO ax_labels (label_id, language, value, source_file) VALUES ('Old', 'en-US', 'x', '')`).run();
+    labelDb.prepare(`INSERT INTO ax_labels (label_id, language, value) VALUES ('Old', 'en-US', 'x')`).run();
     setMeta(labelDb, META_KEYS.schemaVersion, '2');
 
     await buildIndex(labelDb, labelRoot, false);
@@ -1061,7 +1133,7 @@ describe('Label files in the Visual Studio layout', () => {
     fs.writeFileSync(first, '@L1=From A\n@L2=Only A\n');
     fs.writeFileSync(second, '@L1=From B\n');
     await buildIndex(labelDb, labelRoot, true);
-    const owner = (labelDb.prepare(`SELECT source_file FROM ax_labels WHERE label_id = 'L1'`).get() as { source_file: string }).source_file;
+    const owner = (labelDb.prepare(`SELECT s.source_file FROM ax_labels l JOIN ax_label_sources s ON s.id = l.source_id WHERE l.label_id = 'L1'`).get() as { source_file: string }).source_file;
     const other = owner === first ? second : first;
     const later = new Date(Date.now() + 60_000);
     fs.writeFileSync(owner, owner === first ? '@L2=Only A\n' : '\n');
@@ -1069,7 +1141,7 @@ describe('Label files in the Visual Studio layout', () => {
 
     await buildIndex(labelDb, labelRoot, false);
 
-    const row = labelDb.prepare(`SELECT source_file FROM ax_labels WHERE label_id = 'L1'`).get() as { source_file: string } | undefined;
+    const row = labelDb.prepare(`SELECT s.source_file FROM ax_labels l JOIN ax_label_sources s ON s.id = l.source_id WHERE l.label_id = 'L1'`).get() as { source_file: string } | undefined;
     expect(row?.source_file).toBe(other);
   });
 });

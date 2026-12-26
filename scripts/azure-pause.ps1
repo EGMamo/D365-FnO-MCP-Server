@@ -35,9 +35,14 @@
     acquisition run azure-post-deploy.ps1 -Step SetupWorker,PrepareWorker (with -DataverseUrl and
     -WorkerApplicationId), then -Step ResumeScheduler if the scheduler was on.
 
+    An environment deployed without a worker VM (deployWorker = false) has no VM, disks or
+    scheduler to act on: the app and its plan are what is deleted, and a resume needs no worker
+    steps. scripts/azure-deploy.ps1 keeps the environment without a worker and on its plan size.
+
     It lists what it would delete and keep, then asks you to type the resource group name.
     -WhatIfOnly lists and stops without changing anything. It stops when the worker VM is running,
-    because an acquisition run may be in progress.
+    or a bundle refresh container (scripts/azure-refresh-bundle.ps1) is, because an acquisition
+    run may be in progress.
 
 .EXAMPLE
     ./scripts/azure-pause.ps1 -ResourceGroup D365fodevmcp -WhatIfOnly
@@ -152,14 +157,34 @@ $environmentName = & $value parameters environmentName
 # Older parameter files left workloadName at the template default.
 $workloadEntry = $deployment.parameters.PSObject.Properties['workloadName']
 $workloadName = if ($workloadEntry -and $workloadEntry.Value.value) { [string]$workloadEntry.Value.value } else { 'd365mcp' }
+$optional = {
+    param($key)
+    $entry = $deployment.outputs.PSObject.Properties[$key]
+    if ($entry -and $entry.Value.value) { [string]$entry.Value.value } else { '' }
+}
 $webApp = & $value outputs webAppName
-$workerVm = & $value outputs workerVmName
-$scheduler = & $value outputs schedulerName
+# Both are empty in an environment deployed without a worker VM (deployWorker = false).
+$workerVm = & $optional workerVmName
+$scheduler = & $optional schedulerName
+# A redeploy without a worker deletes nothing, so the VM and scheduler of an earlier deployment can
+# still exist, and the VM is deleted below by its tags. Find them by the names the template gives
+# them, so the running-worker check and the scheduler stop apply to them too.
+if (-not $workerVm) {
+    $retainedVm = "vm-worker-$workloadName-$environmentName"
+    Invoke-AzQuiet vm show -g $ResourceGroup -n $retainedVm --query name -o tsv | Out-Null
+    if ($LASTEXITCODE -eq 0) { $workerVm = $retainedVm; Write-Info "Found the worker VM of an earlier deployment: $workerVm." }
+}
+if (-not $scheduler) {
+    $retainedScheduler = "logic-worker-$workloadName-$environmentName"
+    Invoke-AzQuiet resource show -g $ResourceGroup -n $retainedScheduler --resource-type Microsoft.Logic/workflows --query name -o tsv | Out-Null
+    if ($LASTEXITCODE -eq 0) { $scheduler = $retainedScheduler; Write-Info "Found the scheduler of an earlier deployment: $scheduler." }
+}
 $registry = & $value outputs registryName
 $deployClientId = & $value outputs deployClientId
 
 Write-Host "Subscription: $($account.name) ($($account.id)), tenant $($account.tenantId)"
 Write-Host "Target:       $ResourceGroup, environment '$environmentName', workload '$workloadName' (deployment '$name')"
+if (-not $workerVm) { Write-Info 'This environment has no worker VM and no scheduler.' }
 
 # -- 2. Current state ----------------------------------------------------------------------------
 Write-Step 'Checking current state'
@@ -179,14 +204,33 @@ else {
     Write-Verbose "No running API image on $webApp (exit $LASTEXITCODE, linuxFxVersion '$fx'); a resume uses the template default."
 }
 
-$schedulerState = Invoke-AzQuiet resource show -g $ResourceGroup -n $scheduler --resource-type Microsoft.Logic/workflows --query properties.state -o tsv
-if ($LASTEXITCODE -ne 0) { $schedulerState = $null }
-Write-Verbose "Scheduler '$scheduler' state: '$schedulerState'."
+$schedulerState = $null
+if ($scheduler) {
+    $schedulerState = Invoke-AzQuiet resource show -g $ResourceGroup -n $scheduler --resource-type Microsoft.Logic/workflows --query properties.state -o tsv
+    if ($LASTEXITCODE -ne 0) { $schedulerState = $null }
+    Write-Verbose "Scheduler '$scheduler' state: '$schedulerState'."
+}
 
-$power = Invoke-AzQuiet vm get-instance-view -g $ResourceGroup -n $workerVm --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
-if ($LASTEXITCODE -eq 0 -and $power -and $power -ne 'PowerState/deallocated') {
-    $message = "$workerVm is $($power -replace 'PowerState/', ''), so an acquisition run may be in progress. Wait for it to finish and deallocate (or run az vm deallocate -g $ResourceGroup -n $workerVm when no run is active), then run this again."
-    if ($WhatIfOnly) { Write-Warning $message } else { throw $message }
+if ($workerVm) {
+    $power = Invoke-AzQuiet vm get-instance-view -g $ResourceGroup -n $workerVm --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
+    if ($LASTEXITCODE -eq 0 -and $power -and $power -ne 'PowerState/deallocated') {
+        $message = "$workerVm is $($power -replace 'PowerState/', ''), so an acquisition run may be in progress. Wait for it to finish and deallocate (or run az vm deallocate -g $ResourceGroup -n $workerVm when no run is active), then run this again."
+        if ($WhatIfOnly) { Write-Warning $message } else { throw $message }
+    }
+}
+
+# scripts/azure-refresh-bundle.ps1 runs the acquisition in a container group named aci-refresh-*.
+# The list call does not return the state, so each one is asked. A subscription that never ran a
+# refresh may not have the provider registered; the list then fails and there is nothing to check.
+$refreshGroups = @(Invoke-AzQuiet container list -g $ResourceGroup --query "[?starts_with(name, 'aci-refresh-')].name" -o tsv)
+if ($LASTEXITCODE -ne 0) { $refreshGroups = @() }
+foreach ($refreshGroup in @($refreshGroups | Where-Object { $_ })) {
+    $refreshState = Invoke-AzQuiet container show -g $ResourceGroup -n $refreshGroup --query instanceView.state -o tsv
+    Write-Verbose "Container group '$refreshGroup' is '$refreshState'."
+    if ($LASTEXITCODE -eq 0 -and $refreshState -in @('Running', 'Pending')) {
+        $message = "Container group $refreshGroup is $refreshState, so a bundle refresh is in progress. Wait for it to end (or run az container stop -g $ResourceGroup -n $refreshGroup), then run this again."
+        if ($WhatIfOnly) { Write-Warning $message } else { throw $message }
+    }
 }
 
 # -- 3. What is deleted and kept -----------------------------------------------------------------
@@ -233,7 +277,8 @@ if ($schedulerState -eq 'Enabled') { Write-Info "The scheduler '$scheduler' is t
 if ($WhatIfOnly) { Write-Info "`n-WhatIfOnly: nothing was changed."; return }
 if ($doomed.Count -eq 0 -and $githubTrust.Count -eq 0) { Write-Info "`nNothing to delete: $ResourceGroup is already paused."; return }
 
-Write-Warning 'Deleting these cannot be undone. The bundles, secrets, identities and images are kept; the worker VM disks are not, so the next acquisition run starts with a fresh worker, and the Deploy workflow cannot sign in until azure-github-trust.ps1 runs again.'
+$workerLoss = if ($workerVm) { ' the worker VM disks are not, so the next acquisition run starts with a fresh worker, and' } else { '' }
+Write-Warning "Deleting these cannot be undone. The bundles, secrets, identities and images are kept;$workerLoss the Deploy workflow cannot sign in until azure-github-trust.ps1 runs again."
 $typed = Read-Host "Type the resource group name ($ResourceGroup) to pause it"
 if ($typed -cne $ResourceGroup) { throw 'Stopped: the name did not match, nothing was changed.' }
 
@@ -291,6 +336,12 @@ Write-Host "  ./scripts/azure-deploy.ps1 -ResourceGroup $ResourceGroup -Environm
 Write-Host '  The API comes back with the same image and loads the kept bundle from storage.'
 Write-Host '  Before the next Deploy run, let the repository sign in again (after a move, from a clone of the new location):'
 Write-Host "  ./scripts/azure-github-trust.ps1 -ResourceGroup $ResourceGroup"
-Write-Host '  Before the next acquisition run:'
-$workerSteps = if ($schedulerState -eq 'Enabled') { 'SetupWorker,PrepareWorker,ResumeScheduler' } else { 'SetupWorker,PrepareWorker' }
-Write-Host "  ./scripts/azure-post-deploy.ps1 -ResourceGroup $ResourceGroup -Step $workerSteps -DataverseUrl <url> -WorkerApplicationId <app id>"
+if ($workerVm) {
+    Write-Host '  Before the next acquisition run:'
+    $workerSteps = if ($schedulerState -eq 'Enabled') { 'SetupWorker,PrepareWorker,ResumeScheduler' } else { 'SetupWorker,PrepareWorker' }
+    Write-Host "  ./scripts/azure-post-deploy.ps1 -ResourceGroup $ResourceGroup -Step $workerSteps -DataverseUrl <url> -WorkerApplicationId <app id>"
+}
+else {
+    Write-Host '  There is no worker VM to set up. To refresh the bundle after the resume:'
+    Write-Host "  ./scripts/azure-refresh-bundle.ps1 -ResourceGroup $ResourceGroup -SubscriptionId $($account.id)"
+}
