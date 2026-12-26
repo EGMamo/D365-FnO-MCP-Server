@@ -157,31 +157,38 @@ export function findEntitiesForTable(db: Database, table: string, options: Entit
   const joinedOf = groupBy(joined, (row) => row.object_id);
 
   const mappedTo = (id: number, source: string): FieldMapping[] => (mappings.get(id) ?? []).filter((row) => same(row.data_source, source));
-  // An entity whose file could not be read again keeps its old rows, without the flags: isObsolete is always recorded.
-  const flagsOf = (props: Record<string, string> | undefined): boolean => flagsRead && props?.isObsolete !== undefined;
-  const stale = entities.filter((row) => flagsRead && !flagsOf(properties.get(row.id)));
-  const staleIds = new Set(stale.map((row) => row.id));
+  // An object whose file could not be read again keeps its old rows, without this property, whatever the marker says.
+  const readOnlyOf = new Map(
+    [...properties].flatMap(([id, props]) => (props.readOnlyDataSources === undefined ? [] : [[id, new Set((JSON.parse(props.readOnlyDataSources) as string[]).map((ds) => ds.toLowerCase()))] as const]))
+  );
+  const stale = flagsRead ? [...entities, ...extensions.filter((ext) => directOf.has(ext.id))].filter((row) => !readOnlyOf.has(row.id)) : [];
   const sourceOf = (id: number, name: string, role: EntityTableSource['role']): EntityTableSource => ({
     name,
     role,
-    readOnly: flagsRead && !staleIds.has(id) ? (properties.get(id)?.readOnlyDataSources ?? '').split(',').some((ds) => ds !== '' && same(ds, name)) : null,
+    readOnly: readOnlyOf.get(id)?.has(name.toLowerCase()) ?? null,
     mappedFields: mappedTo(id, name).length,
   });
   const asked = (rows: readonly FieldMapping[]): EntityTableField[] =>
     rows.filter((row) => same(row.data_field, field)).map((row) => ({ name: row.name, dataSource: row.data_source, allowEdit: row.allow_edit !== 0 }));
 
-  /** What each extension of `entity` adds, given the data sources the entity itself has over the table. */
-  const extensionsOf = (entity: string, own: readonly EntityTableSource[]): EntityTableExtension[] =>
-    extensions
+  /**
+   * What each extension of `entity` adds, given the data sources the entity itself has over the table. An extension
+   * may map its fields through a data source that another one adds.
+   */
+  const extensionsOf = (entity: string, own: readonly EntityTableSource[]): EntityTableExtension[] => {
+    const all = extensions
       .filter((ext) => same(ext.name.split('.')[0], entity))
-      .flatMap((ext): EntityTableExtension[] => {
-        const dataSources = (directOf.get(ext.id) ?? []).map((ds) => sourceOf(ext.id, ds.name, 'joined'));
-        const names = [...new Set([...own, ...dataSources].map((ds) => ds.name.toLowerCase()))];
-        const mapped = names.flatMap((name) => mappedTo(ext.id, name));
-        const fields = asked(mapped);
-        if (field ? fields.length === 0 : dataSources.length === 0 && mapped.length === 0) return [];
-        return [{ extension: ext.name, dataSources, mappedFields: mapped.length, ...(field ? { fields } : {}) }];
-      });
+      .map((ext) => ({ ...ext, dataSources: (directOf.get(ext.id) ?? []).map((ds) => sourceOf(ext.id, ds.name, 'joined')) }));
+    const names = [...new Set([...own, ...all.flatMap((ext) => ext.dataSources)].map((ds) => ds.name.toLowerCase()))];
+    const added = all.map(({ id, name, dataSources }) => {
+      const mapped = names.flatMap((source) => mappedTo(id, source));
+      return { extension: name, dataSources, mappedFields: mapped.length, ...(field ? { fields: asked(mapped) } : {}) };
+    });
+    if (!field) return added.filter((ext) => ext.dataSources.length > 0 || ext.mappedFields > 0);
+    // The extension that owns the data source stays when only another one maps the field through it.
+    const used = new Set(added.flatMap((ext) => ext.fields ?? []).map((row) => row.dataSource.toLowerCase()));
+    return added.filter((ext) => ext.fields?.length || ext.dataSources.some((ds) => used.has(ds.name.toLowerCase())));
+  };
 
   const rowOf = (
     entity: { name: string; package: string },
@@ -197,7 +204,7 @@ export function findEntitiesForTable(db: Database, table: string, options: Entit
     package: entity.package,
     isPublic: props.isPublic === 'true',
     isReadOnly: props.isReadOnly === 'true',
-    ...(flagsOf(props) ? { isObsolete: props.isObsolete === 'true', dataManagementEnabled: props.dataManagementEnabled === 'true' } : {}),
+    ...(props.isObsolete !== undefined ? { isObsolete: props.isObsolete === 'true', dataManagementEnabled: props.dataManagementEnabled === 'true' } : {}),
     stagingTable: props.stagingTable ?? '',
     canWrite: writesTable(
       props.isReadOnly === 'true',
@@ -250,7 +257,7 @@ export function findEntitiesForTable(db: Database, table: string, options: Entit
   }
   // The layered index reads this marker from the standard index, which may be older than the custom one.
   if (relations.note) notes.push('Joined data sources can be missing: this index was built before they were read. Run the index command again.');
-  if (stale.length) notes.push(`${stale.map((row) => row.name).join(', ')}: the file could not be read again, so whether it writes the table is unknown.`);
+  if (stale.length) notes.push(`${stale.map((row) => row.name).join(', ')}: the file could not be read again, so whether its data sources are read-only is unknown.`);
   if (rows.length === 0) {
     const parents = target?.type === 'Table' ? tableLineage(db, target.name).slice(1) : [];
     const known = !field || !target || target.type !== 'Table' || hasField(db, [target.name, ...parents], field);

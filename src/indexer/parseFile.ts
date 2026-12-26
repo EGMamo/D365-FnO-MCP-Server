@@ -175,7 +175,7 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
         const ext = parser.parseAxDataEntityExtension(content);
         out.fields = ext.fields;
         out.dataSources = ext.dataSources;
-        out.properties = { ...ext.propertyModifications, readOnlyDataSources: ext.readOnlyDataSources.join(',') };
+        out.properties = { ...ext.propertyModifications, readOnlyDataSources: JSON.stringify(ext.readOnlyDataSources) };
         for (const ds of ext.dataSources) {
           if (ds.table) out.xrefs.push({ fromType: file.type, fromName: file.name, toType: 'Table', toName: ds.table, xrefKind: 'datasource' });
         }
@@ -342,7 +342,8 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
         isReadOnly: parsed.isReadOnly,
         isObsolete: parsed.isObsolete,
         dataManagementEnabled: parsed.dataManagementEnabled,
-        readOnlyDataSources: parsed.readOnlyDataSources.join(','),
+        // JSON, so an entity without any still has the property: a missing one means the row predates it.
+        readOnlyDataSources: JSON.stringify(parsed.readOnlyDataSources),
         entityCategory: parsed.entityCategory,
         label: parsed.label,
       };

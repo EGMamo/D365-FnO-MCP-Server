@@ -104,6 +104,11 @@ beforeAll(async () => {
   std('AxDataEntityView', 'NoteEntity', entity('NoteEntity', { name: 'NoteTable', table: 'NoteTable' }, []));
   std('AxDataEntityViewExtension', 'NoteEntity.App', extension('NoteEntity.App', [{ name: 'Customer', table: 'CustTable', joined: [{ name: 'CustomerParty', table: 'PartyTable', readOnly: true }] }], [['NoteCredit', 'Customer', 'CreditMax']]));
 
+  // One extension adds the data source, another maps a field through it.
+  std('AxTable', 'SplitTable', table('SplitTable', ['Amount']));
+  std('AxDataEntityViewExtension', 'NoteEntity.SplitSource', extension('NoteEntity.SplitSource', [{ name: 'SplitDs', table: 'SplitTable' }], []));
+  std('AxDataEntityViewExtension', 'NoteEntity.SplitFields', extension('NoteEntity.SplitFields', [], [['SplitAmount', 'SplitDs', 'Amount']]));
+
   const custom = (type: string, name: string, xml: string) => stage(customDir, 'Contoso', type, name, xml);
   custom('AxDataEntityView', 'ContosoCustomerEntity', entity('ContosoCustomerEntity', { name: 'CustTable', table: 'CustTable' }, [['Account', 'CustTable', 'AccountNum']]));
   custom('AxDataEntityViewExtension', 'CustomerV2Entity.Contoso', extension('CustomerV2Entity.Contoso', [], [['ContosoRating', 'CustTable', 'ContosoRating']]));
@@ -177,14 +182,27 @@ describe('findEntitiesForTable', () => {
     expect(findEntitiesForTable(db, 'CustTabel')).toEqual({ error: expect.stringContaining('Did you mean: CustTable') });
   });
 
+  it('finds a field that one extension maps through a data source of another', () => {
+    const field = ask('SplitTable', { field: 'Amount' });
+    expect(row(field, 'NoteEntity')).toMatchObject({
+      canWrite: true,
+      extensions: [
+        { extension: 'NoteEntity.SplitFields', dataSources: [], fields: [{ name: 'SplitAmount', dataSource: 'SplitDs' }] },
+        { extension: 'NoteEntity.SplitSource', dataSources: [{ name: 'SplitDs' }], fields: [] },
+      ],
+    });
+    expect(row(ask('SplitTable'), 'NoteEntity').extensions).toHaveLength(2);
+  });
+
   it('does not call an entity writable when its file could not be read again', () => {
     db.exec('BEGIN');
     try {
-      db.exec(`DELETE FROM ax_properties WHERE key IN ('isObsolete', 'readOnlyDataSources') AND object_id = (SELECT id FROM ax_objects WHERE name = 'OrderEntity')`);
+      db.exec(`DELETE FROM ax_properties WHERE key IN ('isObsolete', 'readOnlyDataSources') AND object_id IN (SELECT id FROM ax_objects WHERE name IN ('OrderEntity', 'NoteEntity.App'))`);
       const result = ask('CustTable');
       expect(row(result, 'OrderEntity').canWrite).toBeNull();
+      expect(row(result, 'NoteEntity').canWrite).toBeNull();
       expect(row(result, 'CustomerV2Entity').canWrite).toBe(true);
-      expect(result.notes).toEqual([expect.stringContaining('OrderEntity: the file could not be read again')]);
+      expect(result.notes).toEqual([expect.stringContaining('OrderEntity, NoteEntity.App: the file could not be read again')]);
     } finally {
       db.exec('ROLLBACK');
     }
@@ -283,6 +301,24 @@ describe('find_entities_for_table through the gateway', () => {
     } finally {
       layered.close();
     }
+  });
+
+  it('drops a hosted entity that a custom one of the same name replaces', async () => {
+    const replaced = (over: string) => upstreamOf(async (_name, args) => {
+      const answer = ask(String(args.table), args as EntitiesForTableOptions);
+      return { content: [{ type: 'text', text: JSON.stringify({ ...answer, entityCount: answer.entityCount + 1, entities: [...answer.entities, { ...answer.entities[0], entity: over }] }) }] };
+    });
+    // The custom index has this entity, over CustTable only.
+    const result = await call({ table: 'PartyTable' }, contextOf({ upstream: replaced('ContosoCustomerEntity') }));
+    expect(names(result)).not.toContain('ContosoCustomerEntity');
+    expect(result.entityCount).toBe(ask('PartyTable').entityCount);
+    expect((await call({ table: 'PartyTable' }, contextOf({ upstream: replaced('OtherEntity') }))).entityCount).toBe(result.entityCount + 1);
+  });
+
+  it('says so when the hosted list was too long to join completely', async () => {
+    const long = upstreamOf(async (_name, args) => ({ content: [{ type: 'text', text: JSON.stringify({ ...ask(String(args.table), args as EntitiesForTableOptions), entityCount: 201 }) }] }));
+    expect((await call({ table: 'CustTable' }, contextOf({ upstream: long }))).notes.join(' ')).toContain('entityCount can count an entity twice');
+    expect((await call({ table: 'CustTable' }, contextOf({ upstream: hosted }))).notes).toEqual([]);
   });
 
   it('says that a custom table has no entities when the hosted server does not know it', async () => {

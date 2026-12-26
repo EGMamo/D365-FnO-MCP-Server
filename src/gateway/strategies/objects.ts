@@ -594,8 +594,8 @@ const entitiesForTable: MergeFn = async (args, ctx, raw) => {
   const localResult = await ctx.local.call('find_entities_for_table', { ...args, limit: MAX_ENTITIES });
   const localAnswer = entitiesForTableSchema.safeParse(parsePayload(localResult).json);
   const local = localAnswer.success ? localAnswer.data : null;
-  // With custom rows to join, a hosted list cut at the caller's limit would hide the entity an extension belongs to.
-  const hosted = await askHosted('find_entities_for_table', local?.entities.length ? { ...raw, limit: MAX_ENTITIES } : raw, ctx);
+  // A hosted list cut at the caller's limit would hide the entity a custom extension belongs to.
+  const hosted = await askHosted('find_entities_for_table', { ...raw, limit: MAX_ENTITIES }, ctx);
   const hostedAnswer = hosted.kind === 'answer' ? entitiesForTableSchema.safeParse(hosted.payload) : null;
   if (!hostedAnswer?.success) {
     // A hosted server that does not know the table, or the tool, must not hide what the custom index knows: its
@@ -604,11 +604,12 @@ const entitiesForTable: MergeFn = async (args, ctx, raw) => {
     return withoutMerge(hosted, 'find_entities_for_table', args, ctx);
   }
   const answer = hostedAnswer.data;
-  if (!local?.entities.length) return jsonResult({ ...answer, entities: tag(answer.entities, 'hosted') }, hosted.kind === 'answer' ? hosted.extras : []);
-
-  const customOf = new Map(local.entities.map((row) => [row.entity.toLowerCase(), row]));
+  const customRows = local?.entities ?? [];
+  const customOf = new Map(customRows.map((row) => [row.entity.toLowerCase(), row]));
+  // A custom entity replaces the standard one of its name, also when it does not use the table or field any more.
+  const standard = answer.entities.filter((row) => customOf.has(row.entity.toLowerCase()) || dbUtils.getObjectHeader(ctx.localIndex.db, row.entity, 'DataEntity') === null);
   let shared = 0;
-  const rows = answer.entities.map((row) => {
+  const rows = standard.map((row) => {
     const custom = customOf.get(row.entity.toLowerCase());
     if (!custom) return { ...row, source: 'hosted' as const };
     shared += 1;
@@ -627,12 +628,21 @@ const entitiesForTable: MergeFn = async (args, ctx, raw) => {
   const all = [...rows, ...[...customOf.values()].map((row) => ({ ...row, source: 'local' as const }))].sort((a, b) =>
     compareEntitiesOverTable(a as unknown as EntityOverTable, b as unknown as EntityOverTable)
   );
+  const cut = customRows.length > 0 && (answer.entityCount > answer.entities.length || local!.entityCount > customRows.length);
   return jsonResult(
     {
       ...answer,
-      entityCount: answer.entityCount + local.entityCount - shared,
+      entityCount: answer.entityCount - (answer.entities.length - standard.length) + (local?.entityCount ?? 0) - shared,
       entities: limitKeepingLocal(all, limit),
-      notes: [...new Set([...(answer.entities.length ? answer.notes : []), ...local.notes])],
+      notes: [
+        ...new Set([
+          ...(standard.length || !customRows.length ? answer.notes : []),
+          ...(customRows.length ? local!.notes : []),
+          ...(cut
+            ? [`Only the first ${MAX_ENTITIES} standard and custom entities were joined: entityCount can count an entity twice, and an extension can be listed apart from its entity. Ask for one field to narrow the list.`]
+            : []),
+        ]),
+      ],
     },
     hosted.kind === 'answer' ? hosted.extras : []
   );
