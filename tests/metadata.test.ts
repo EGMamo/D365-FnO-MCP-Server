@@ -366,6 +366,45 @@ describe('get_table_schema output', () => {
       d.close();
     }
   });
+
+  it('lists the fields table extensions add, by extension, and nothing for a table without one', async () => {
+    const field = (name: string) => ({ name, type: 'String', edt: 'Name', labelId: '', mandatory: false, allowEdit: true });
+    const d = seedDb([
+      { type: 'Table', name: 'LoyaltyCard', package: 'LoyaltyBase', model: 'LoyaltyBase', fields: [field('CardId')] },
+      { type: 'TableExtension', name: 'LoyaltyCard.AddOn', package: 'LoyaltyAddOn', model: 'LoyaltyAddOn', fields: [field('Tier'), field('Points')] },
+      { type: 'TableExtension', name: 'LoyaltyCard.Reports', package: 'LoyaltyReports', model: 'LoyaltyReports', fields: [field('LastPrinted')] },
+      // Another table whose name starts the same way, and its extension.
+      { type: 'Table', name: 'LoyaltyCardGroup', fields: [field('GroupId')] },
+      { type: 'TableExtension', name: 'LoyaltyCardGroup.AddOn', fields: [field('NotMine')] },
+      { type: 'Table', name: 'Plain', fields: [field('A')] },
+    ]);
+    try {
+      const schema = async (args: Record<string, unknown>) =>
+        JSON.parse((await collectMetadataTools(d).get('get_table_schema')!({ xrefLimit: 100, maxItems: 1000, ...args })).content[0].text);
+      // Any casing of the table name finds them.
+      const table = await schema({ tableName: 'loyaltycard' });
+      expect(table.fields.map((f: { name: string }) => f.name)).toEqual(['CardId']);
+      expect(table.extensions.map((e: { name: string; package: string; model: string }) => [e.name, e.package, e.model])).toEqual([
+        ['LoyaltyCard.AddOn', 'LoyaltyAddOn', 'LoyaltyAddOn'],
+        ['LoyaltyCard.Reports', 'LoyaltyReports', 'LoyaltyReports'],
+      ]);
+      expect(table.extensions[0].fields.map((f: { name: string }) => f.name)).toEqual(['Tier', 'Points']);
+      expect(table.extensions[0].fields[0]).toMatchObject({ type: 'String', edt: 'Name' });
+      expect(table.extensions[0].fields[0]).not.toHaveProperty('id');
+      expect(table.extensions[0].fields[0]).not.toHaveProperty('object_id');
+      expect(table.truncated).toBeUndefined();
+
+      const clipped = await schema({ tableName: 'LoyaltyCard', maxItems: 1 });
+      expect(clipped.extensions).toHaveLength(1);
+      expect(clipped.extensions[0].fields).toHaveLength(1);
+      expect(clipped.extensions[0].truncated).toEqual({ fields: { returned: 1, total: 2 } });
+      expect(clipped.truncated.extensions).toEqual({ returned: 1, total: 2 });
+
+      expect(await schema({ tableName: 'Plain' })).not.toHaveProperty('extensions');
+    } finally {
+      d.close();
+    }
+  });
 });
 
 describe('enum and query response budgets', () => {

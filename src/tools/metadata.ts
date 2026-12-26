@@ -5,7 +5,7 @@ import * as dbUtils from '../indexer/db.js';
 import { getIndexStats } from '../indexer/buildIndex.js';
 import { loadObjectXml, sourceFileReadsAllowed } from '../indexer/sourceFiles.js';
 import { findUsageRefs, getUsageSnapshotStatus } from '../indexer/xrefUsage.js';
-import { capLists, capRecord, DEFAULT_MAX_ITEMS } from './bounds.js';
+import { capLists, capRecord, DEFAULT_MAX_ITEMS, type TruncationInfo } from './bounds.js';
 import { entitySemanticSections } from '../indexer/semantic.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import type { ArtifactDescription } from '../server/serverStatus.js';
@@ -135,7 +135,7 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   server.registerTool(
     'get_table_schema',
     {
-      description: 'Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). ' +
+      description: 'Table details: fields, methods, properties, incoming references and the fields table extensions add (extensions), read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). ' +
         'A field\'s default on a new record is not a field property: it is set in the table\'s initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.',
       inputSchema: z.object({ tableName: z.string(), xrefLimit: z.number().int().min(1).max(500).default(100), maxItems: z.number().int().min(1).max(10_000).default(1000).describe('Maximum items returned per list (fields, methods, controls, ...); a clipped list is reported under "truncated".') }),
       annotations: READ_ONLY_TOOL,
@@ -144,7 +144,8 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
       const obj = dbUtils.getObjectByName(db, tableName, 'Table');
       if (!obj) return { content: [{ type: 'text', text: dbUtils.notFoundMessage(db, 'Table', tableName, 'Table') }] };
       const xrefs = dbUtils.getXrefsTo(db, obj.name, 'Table', xrefLimit);
-      return { content: [{ type: 'text', text: jsonText(tableSchemaView(obj, xrefs, maxItems)) }] };
+      const extensions = dbUtils.getTableExtensions(db, obj.name);
+      return { content: [{ type: 'text', text: jsonText(tableSchemaView(obj, xrefs, maxItems, extensions)) }] };
     }
   );
 
@@ -541,7 +542,37 @@ function rawXmlDropped(db: Database, type: string): boolean {
   }
 }
 
-export function tableSchemaView(obj: dbUtils.ObjectDetails, xrefs: dbUtils.Xref[], maxItems: number): Record<string, unknown> {
+/** A field row of an extension as the table's own `fields` list shows it, minus the index's row ids. */
+const extensionField = (field: dbUtils.FieldRow) => ({
+  name: field.name,
+  type: field.type,
+  edt: field.edt,
+  label_id: field.label_id,
+  mandatory: field.mandatory,
+  allow_edit: field.allow_edit,
+  data_source: field.data_source,
+  data_field: field.data_field,
+});
+
+/**
+ * Table extensions as get_table_schema lists them: name, package, model and the fields each adds. The list and the
+ * fields of each extension are capped at `maxItems`; a cut field list is reported on its own extension.
+ */
+export function tableExtensionsView(
+  extensions: dbUtils.TableExtensionDetails[],
+  maxItems: number
+): { items: Record<string, unknown>[]; truncation?: TruncationInfo } {
+  const all = extensions.map((extension) => capLists({ ...extension, fields: extension.fields.map(extensionField) }, ['fields'], maxItems));
+  const items = all.slice(0, maxItems);
+  return all.length > items.length ? { items, truncation: { returned: items.length, total: all.length } } : { items };
+}
+
+export function tableSchemaView(
+  obj: dbUtils.ObjectDetails,
+  xrefs: dbUtils.Xref[],
+  maxItems: number,
+  extensions: dbUtils.TableExtensionDetails[] = []
+): Record<string, unknown> {
   const header: Record<string, unknown> = { ...obj };
   for (const key of ['id', 'raw_xml', 'file_mtime', 'file_size', 'extends_object', 'properties', 'fields', 'methods']) delete header[key];
   const withoutRowIds = (rows: object[]) =>
@@ -561,6 +592,12 @@ export function tableSchemaView(obj: dbUtils.ObjectDetails, xrefs: dbUtils.Xref[
   const truncated = { ...(capped.truncated ?? {}) };
   if (truncation) truncated.properties = truncation;
   const result: Record<string, unknown> = { ...capped, properties: kept };
+  // The fields table extensions add are part of the table a developer sees; a table without extensions has no such list.
+  if (extensions.length > 0) {
+    const shown = tableExtensionsView(extensions, maxItems);
+    result.extensions = shown.items;
+    if (shown.truncation) truncated.extensions = shown.truncation;
+  }
   if (Object.keys(truncated).length > 0) result.truncated = truncated;
   else delete result.truncated;
   return result;

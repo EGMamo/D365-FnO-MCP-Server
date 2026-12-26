@@ -248,6 +248,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gateway with a standard index on the machine: `check_xpp_best_practices` on a custom Chain of Command class (or on
   pasted source) now finds the standard class or table it wraps, so wrappers that leave out `next` are reported. It
   looked in the custom index alone and said the wrapped object "is not indexed".
+- `get_table_schema` lists the fields that table extensions add to the table, under `extensions` (name, package, model
+  and fields of each). A table extended by another model in the same index showed only its own fields; through the
+  gateway that was every custom table extended by a second custom model, while standard tables already had
+  `localExtensions`.
 - `search_code` with `regex: true` stops a pattern that takes more than 2 seconds and returns an error that says so.
   Before, a pattern with nested repeats (`(\s+\s*)+x`) could hold the whole server for minutes, for every client.
 - `find_message_source` matches a message against a label in one pass. A label with several placeholders in a row

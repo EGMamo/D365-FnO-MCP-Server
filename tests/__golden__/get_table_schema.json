@@ -144,7 +144,26 @@
           "indexes": "AccountIdx",
           "label": "@GoldLabels:CustTable",
           "saveDataPerCompany": "true"
-        }
+        },
+        "extensions": [
+          {
+            "name": "GoldCustTable.GoldenExt",
+            "package": "GoldenExt",
+            "model": "GoldenExt",
+            "fields": [
+              {
+                "name": "ExtLoyaltyTier",
+                "type": "String",
+                "edt": "",
+                "label_id": "@GoldLabels:CustName",
+                "mandatory": 0,
+                "allow_edit": 1,
+                "data_source": "",
+                "data_field": ""
+              }
+            ]
+          }
+        ]
       }
     ]
   },
