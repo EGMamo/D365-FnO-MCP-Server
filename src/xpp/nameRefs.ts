@@ -127,6 +127,8 @@ const DECLARATION = new RegExp(`(?<![\\w.:])(${IDENT})(?:\\[\\])?\\s+(${IDENT})\
 const NEW_CALL = new RegExp(`\\bnew\\s+(${IDENT})\\s*\\(`, 'g');
 const STATIC_REF = new RegExp(`(?<![\\w.])(${IDENT})\\s*::\\s*(${IDENT})(\\s*\\()?`, 'g');
 const MEMBER_REF = new RegExp(`(?<![\\w.:])(${IDENT})\\.(${IDENT})(?![\\w.])(\\s*\\()?`, 'g');
+/** What follows `buffer.MapName` in a map call, `buffer.MapName::method(...)`: the map method runs on the buffer. */
+const MAP_CALL = new RegExp(`\\s*::\\s*(${IDENT})(\\s*\\()?`, 'y');
 /** `Type name(`: a method signature's return type. A call has no second word before its `(`, and `return f(`,
  * `new X(` or `void run(` start with a keyword. */
 const SIGNATURE = new RegExp(`(?<![\\w.:])(${IDENT})(?:\\[\\])?\\s+(${IDENT})\\s*\\(`, 'g');
@@ -312,7 +314,19 @@ export function extractNameRefs(source: string): NameRef[] {
 
   for (const m of code.matchAll(MEMBER_REF)) {
     const [, variable, member, call] = m;
-    if (variable.toLowerCase() === 'this') {
+    const isThis = variable.toLowerCase() === 'this';
+    MAP_CALL.lastIndex = m.index + m[0].length;
+    const mapCall = call ? null : MAP_CALL.exec(code);
+    if (mapCall) {
+      // `member` is a map here, never a field. `System.Math::Round(` has the same shape, so only `this` and a
+      // declared variable count as a buffer.
+      const [, mapMethod, called] = mapCall;
+      if (called && (isThis || typeOf(variable.toLowerCase(), m.index))) {
+        add({ kind: 'method', owner: member, member: mapMethod, elementType: 'Map', line: lineAt(code, m.index), text: `${member}::${mapMethod}` });
+      }
+      continue;
+    }
+    if (isThis) {
       // `this` is the extended element in a CoC class, and an instance of the base class in a subclass. A member the
       // code declares itself (a method, a class variable) needs no index.
       const scope = classAt(m.index);

@@ -33,25 +33,35 @@ const OPTIONAL_SYSTEM_FIELDS = new Set(
 const typesFor = (elementType: string | undefined, fallback: readonly string[]): readonly string[] =>
   elementType === undefined ? fallback : elementType === 'Table' ? TABLE_TYPES : [elementType];
 
-/** Methods every table buffer has from xRecord / Common. Lower case. */
+/** Methods every table buffer has from xRecord / Common: the list in Microsoft's "System tables" reference and
+ * the rest of the Common class in the .NET API reference (setLink, the skipDataSource* family). The kernel is not
+ * in the AOT, so no index holds these. Lower case. */
 const RECORD_METHODS = new Set(
   (
-    'insert update delete write validatewrite validatefield validatedelete validatefieldvalue initvalue modifiedfield modifiedfieldvalue ' +
-    'doinsert doupdate dodelete clear data reread selectforupdate orig isformdatasource datasource skipdatamethods skipdatabaselog skipevents ' +
-    'skipaosvalidation settmp istmp settmpdata checkrecord caption getfieldvalue setfieldvalue renameprimarykey merge buf2con con2buf ' +
-    'concurrencymodel selectlocked selectwithrepeatableread readpast recordlevelsecurity setconnection getphysicaltablename ' +
-    'aosvalidateinsert aosvalidateupdate aosvalidatedelete aosvalidateread postload helpfield tablename toolTipRecord tooltipfield ' +
-    'validtimestatemode validtimestateupdatemode cancreatedonset hasfielddatachanged fieldchanged isfieldset companyinfo equal ' +
-    'skipttscheck skipdeleteactions skipdeletemethod skipbusinessevents skippostload skipnumbersequencecheck overwritesystemfields ' +
-    'company istempdb wascached disablecache dispose linkphysicaltableinstance defaultfield defaultrow getextension xml tostring ' +
-    'joinchild joinparent takeownership'
+    'insert update delete write validatewrite validatefield validatedelete validatefieldvalue validaterelations initvalue modifiedfield ' +
+    'modifiedfieldvalue doinsert doupdate dodelete doclear dovalidatedelete clear data reread selectforupdate orig isformdatasource ' +
+    'datasource skipdatamethods skipdatabaselog skipevents skipaosvalidation settmp istmp settmpdata settempdb checkrecord ' +
+    'checkinvalidfieldaccess checkrestricteddeleteactions caption context getfieldvalue setfieldvalue renameprimarykey merge buf2con ' +
+    'con2buf concurrencymodel selectlocked selectwithrepeatableread selectrefrecord readpast readcommittedlock recordlevelsecurity ' +
+    'setconnection setcrosspartition getphysicaltablename gettabletype getsqlstatement getinstancerelationtype ' +
+    'gettableininstancehierarchy getallowredefault getdefaultingdependencies getpresencefielddata aosvalidateinsert aosvalidateupdate ' +
+    'aosvalidatedelete aosvalidateread postload helpfield tablename toolTipRecord tooltipfield validtimestatemode ' +
+    'validtimestateupdatemode cancreatedonset cansubmittoworkflow hasfielddatachanged fieldchanged fieldstate fieldaccessright ' +
+    'fieldbufferaccessright tableaccessright tablebufferaccessright inputstatus interactivecontext isfieldset isfielddataretrieved ' +
+    'isnewrecord ispartofuowsavechanges companyinfo equal skipttscheck skipdeleteactions skipdeletemethod skipbusinessevents ' +
+    'skippostload skipnumbersequencecheck skipdatasourcevalidatefield skipdatasourcevalidatewrite skipdatasourcevalidatedelete ' +
+    'skipdatasourceinitvalue skipdatasourcedefaultrow overwritesystemfields company istempdb wascached disablecache dispose ' +
+    'linkphysicaltableinstance defaultfield defaultrow getextension xml tostring joinchild joinparent takeownership ' +
+    'takeownershipoftempdbtable useexistingtempdbtable setlink relatedtable hasrelatedtable relationpath setsqltracing setxdscontext ' +
+    'suppresswarnings querytimeout querytimedout dbopintransaction rowcount ttsbegin ttscommit ttsabort'
   )
     .toLowerCase()
     .split(/\s+/)
 );
 
-/** Methods every class has from Object. Lower case. */
-const OBJECT_METHODS = new Set(['new', 'tostring', 'equal', 'gethashcode', 'handle', 'objectonserver', 'finalize']);
+/** Methods every class has from the X++ Object class, and the .NET methods every object has (GetType, Equals).
+ * Lower case. */
+const OBJECT_METHODS = new Set(['new', 'tostring', 'equal', 'equals', 'gethashcode', 'gettype', 'handle', 'objectonserver', 'finalize']);
 
 /** A name to check: read from code (with its line and text) or passed in as parts. */
 export type NameRefInput = Omit<NameRef, 'line' | 'text'> & { line?: number; text?: string };
@@ -257,6 +267,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     if (ref.kind === 'staticMethod' && found.length > 0 && found.every((m) => m.isStatic === false)) {
       miss(ref, `${ref.member} is an instance method of ${owner.name}; call it on a variable, not with ::`, []);
     } else if (found.length > 0 || (ref.kind === 'method' && inherited.has(ref.member!.toLowerCase())) || declaredOnSelf(ref)) result.verified++;
+    else if (ref.kind === 'method' && hasExtensionMethod(db, owner, ref.member!)) result.verified++;
     else if (owner.type === 'Class' && extendsKernel(db, owner)) skip(ref, `${owner.name} extends a kernel class whose methods are not indexed`);
     else if (owner.type === 'DataEntity' && !all.some((m) => m.own)) skip(ref, `no methods of data entity ${owner.name} are indexed`);
     else if (!extensionsIndexed(db)) skip(ref, 'this index predates Chain of Command extension rows, so extension methods cannot be ruled out; re-index');
@@ -449,12 +460,46 @@ function loadMethodRows(db: Database, owner: Owner): MethodRow[] {
   return [...own, ...added];
 }
 
+/**
+ * Whether a static `_Extension` class gives the owner this method: the extension-method form that predates Chain of
+ * Command (`public static class X_Extension`, a public static method whose first parameter is the target), called on
+ * an instance of the target. The first parameter may also be a base type, or `Common` for anything with a table
+ * buffer. Read only for a name nothing else explains, so the unindexed scan of method names runs on that path alone.
+ */
+function hasExtensionMethod(db: Database, owner: Owner, method: string): boolean {
+  const rows = dbUtils
+    .prepareCached(db, `SELECT object_id, params FROM ax_methods WHERE name = ? COLLATE NOCASE AND is_static = 1 AND lower(coalesce(access_modifier, '')) <> 'private'`)
+    .all(method) as { object_id: number | bigint; params: string | null }[];
+  if (rows.length === 0) return false;
+  const targets = new Set(owner.names.map((name) => name.toLowerCase()));
+  if (FIELD_TYPES.has(owner.type)) targets.add('common');
+  const holder = dbUtils.prepareCached(db, `SELECT name FROM ax_objects WHERE id = ? AND type = 'Class'`);
+  return rows.some((row) => {
+    if (!targets.has(firstParameterType(row.params))) return false;
+    const found = holder.get(row.object_id) as { name: string } | undefined;
+    return found !== undefined && found.name.toLowerCase().endsWith('_extension');
+  });
+}
+
+/** The type of a stored method's first parameter, lower case; '' when it has none or the row cannot be read. */
+function firstParameterType(params: string | null): string {
+  try {
+    const first = (JSON.parse(params ?? '[]') as { type?: unknown }[])[0];
+    return typeof first?.type === 'string' ? first.type.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+}
+
 const methodRows = (db: Database, owner: Owner): MethodRow[] => (owner.methods ??= loadMethodRows(db, owner));
 const methodNames = (db: Database, owner: Owner): string[] => methodRows(db, owner).map((m) => m.name);
 const fieldNames = (db: Database, owner: Owner): string[] => (owner.fields ??= loadFieldNames(db, owner));
 
+/** The extension type (`Owner.Suffix`) that adds fields to an element type. */
+const FIELD_EXTENSION_TYPES: Record<string, string> = { Table: 'TableExtension', View: 'ViewExtension', DataEntity: 'DataEntityExtension' };
+
 function loadFieldNames(db: Database, owner: Owner): string[] {
-  const extensionType = owner.type === 'Table' ? 'TableExtension' : owner.type === 'DataEntity' ? 'DataEntityExtension' : null;
+  const extensionType = FIELD_EXTENSION_TYPES[owner.type] ?? null;
   // Extensions (`Owner.Suffix`) of the element and of every base table it inherits from.
   const added = extensionType ? owner.names.flatMap((name) => extensionIds(db, name, extensionType)) : [];
   return memberNames(db, 'ax_fields', [...owner.chain, ...added]);
@@ -468,11 +513,11 @@ function enumValueNames(db: Database, enumName: string): string[] {
   return memberNames(db, 'ax_enum_values', [...enums.map((row) => row.id), ...extensionIds(db, enumName, 'EnumExtension')]);
 }
 
-/** Members that extensions in this index add to `owner` without the owner itself being indexed: fields of table and
- * entity extensions (`Owner.Suffix`), methods of Chain of Command classes. */
+/** Members that extensions in this index add to `owner` without the owner itself being indexed: fields of
+ * table, view and entity extensions (`Owner.Suffix`), methods of Chain of Command classes. */
 function extensionMemberNames(db: Database, owner: string, kind: NameRef['kind'], types: readonly string[]): string[] {
   if (kind === 'field') {
-    return memberNames(db, 'ax_fields', ['TableExtension', 'DataEntityExtension'].flatMap((type) => extensionIds(db, owner, type)));
+    return memberNames(db, 'ax_fields', Object.values(FIELD_EXTENSION_TYPES).flatMap((type) => extensionIds(db, owner, type)));
   }
   if (kind !== 'method' && kind !== 'staticMethod') return [];
   const select = dbUtils.prepareCached(db, `SELECT name FROM ax_methods

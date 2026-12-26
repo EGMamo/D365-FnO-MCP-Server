@@ -247,6 +247,8 @@ describe('verifyNameRefs on inheritance and extensions', () => {
       { type: 'TableExtension', name: 'BaseTable.Ext', fields: [{ name: 'AddedOnBase' }] },
       { type: 'DataEntity', name: 'SomeEntity' },
       { type: 'Class', name: 'SomeEntity_Extension', methods: [{ name: 'added', accessModifier: 'public' }] },
+      { type: 'View', name: 'OpenView', fields: [{ name: 'Id' }] },
+      { type: 'ViewExtension', name: 'OpenView.Ext', fields: [{ name: 'AddedOnView' }] },
       { type: 'Form', name: 'BaseTable' },
       { type: 'Class', name: 'BaseTableForm_Extension', methods: [{ name: 'formOnly', accessModifier: 'public' }] },
     ]);
@@ -256,6 +258,18 @@ describe('verifyNameRefs on inheritance and extensions', () => {
     setMeta(seededDb, 'extensions_version', '1');
     return seededDb;
   };
+
+  it('finds a field a view extension adds, also when the view itself is in another index', () => {
+    const seededDb = seeded();
+    const result = verifyNameRefs(seededDb, [
+      { kind: 'field', owner: 'OpenView', member: 'AddedOnView' },
+      { kind: 'field', owner: 'OpenView', member: 'NotAdded' },
+    ]);
+    expect([result.verified, result.missing.map((m) => m.problem)]).toEqual([1, ['view OpenView has no field NotAdded']]);
+    seededDb.exec(`DELETE FROM ax_objects WHERE type = 'View'`);
+    expect(verifyNameRefs(seededDb, [{ kind: 'field', owner: 'OpenView', member: 'AddedOnView' }]).verified).toBe(1);
+    seededDb.close();
+  });
 
   it('finds a field a base table extension adds, and keeps a form extension off a same-named table', () => {
     const seededDb = seeded();
@@ -387,5 +401,94 @@ describe('next and this inside a class the code declares', () => {
     );
     expect(result.missing.map((m) => m.text)).toEqual(['this.NoSuchField', 'next bogusInsert']);
     expect(result.notChecked).toEqual([]);
+  });
+});
+
+describe('extension methods of a static _Extension class', () => {
+  // The older way to add a method: `public static class X_Extension` whose public static methods take the target as
+  // their first parameter, and are then called on a target instance.
+  const seeded = () => {
+    const seededDb = seedDb([
+      { type: 'Table', name: 'OrderLine', fields: [{ name: 'Qty' }] },
+      { type: 'Class', name: 'OrderRunnerBase', methods: [{ name: 'run', accessModifier: 'public' }] },
+      { type: 'Class', name: 'OrderRunner', properties: { extends: 'OrderRunnerBase' } },
+      {
+        type: 'Class',
+        name: 'OrderLineTools_Extension',
+        methods: [
+          { name: 'markChecked', isStatic: true, params: [{ name: '_line', type: 'OrderLine' }, { name: '_force', type: 'boolean' }] },
+          { name: 'hiddenHelper', isStatic: true, accessModifier: 'private', params: [{ name: '_line', type: 'OrderLine' }] },
+          { name: 'forRunners', isStatic: true, params: [{ name: '_runner', type: 'OrderRunnerBase' }] },
+          { name: 'notStatic', params: [{ name: '_line', type: 'OrderLine' }] },
+          { name: 'noTarget', isStatic: true },
+        ],
+      },
+      { type: 'Class', name: 'OrderLineTools', methods: [{ name: 'looksAlike', isStatic: true, params: [{ name: '_line', type: 'OrderLine' }] }] },
+    ]);
+    setMeta(seededDb, 'extensions_version', '1');
+    return seededDb;
+  };
+
+  it('accepts a call on the first parameter type or a type derived from it, and nothing else', () => {
+    const seededDb = seeded();
+    const check = (owner: string, member: string) => {
+      const result = verifyNameRefs(seededDb, [{ kind: 'method', owner, member }]);
+      return result.missing.length === 0 && result.verified === 1;
+    };
+    expect(check('OrderLine', 'markChecked')).toBe(true);
+    expect(check('OrderLine', 'MARKCHECKED')).toBe(true);
+    expect(check('OrderRunner', 'forRunners')).toBe(true);
+    // Private, an instance method, no first parameter, another target, and a class not named _Extension.
+    for (const member of ['hiddenHelper', 'notStatic', 'noTarget', 'forRunners', 'looksAlike']) expect([member, check('OrderLine', member)]).toEqual([member, false]);
+    expect(check('OrderRunner', 'markChecked')).toBe(false);
+    // Called on an instance only: `OrderLine::markChecked()` names no static method of the table.
+    expect(verifyNameRefs(seededDb, [{ kind: 'staticMethod', owner: 'OrderLine', member: 'markChecked' }]).missing).toHaveLength(1);
+    seededDb.close();
+  });
+});
+
+describe('map calls and kernel methods on this', () => {
+  const seeded = () => {
+    const seededDb = seedDb([
+      { type: 'Table', name: 'OrderLine', fields: [{ name: 'Qty' }] },
+      { type: 'Map', name: 'LineMap', fields: [{ name: 'Qty' }], methods: [{ name: 'calcAmount', accessModifier: 'public' }] },
+      { type: 'Class', name: 'OrderRunner', methods: [{ name: 'run', accessModifier: 'public' }] },
+    ]);
+    setMeta(seededDb, 'extensions_version', '1');
+    return seededDb;
+  };
+  const tableExtension = (body: string) => `[ExtensionOf(tableStr(OrderLine))]\nfinal class OrderLine_Draft_Extension\n{\n    public void insert()\n    {\n${body}\n        next insert();\n    }\n}`;
+
+  it('reads table.Map::method() as a call of the map method, not as a field of the table', () => {
+    const seededDb = seeded();
+    const source = tableExtension('        OrderLine other;\n        this.LineMap::calcAmount();\n        other.LineMap::calcAmount();\n        this.LineMap::noSuchCall();\n        other.NoSuchMap::run();');
+    expect(extractNameRefs(source).filter((r) => r.text.includes('::')).map((r) => [r.kind, r.owner, r.member, r.elementType, r.text])).toEqual([
+      ['method', 'LineMap', 'calcAmount', 'Map', 'LineMap::calcAmount'],
+      ['method', 'LineMap', 'noSuchCall', 'Map', 'LineMap::noSuchCall'],
+      ['method', 'NoSuchMap', 'run', 'Map', 'NoSuchMap::run'],
+    ]);
+    const result = verifyXppNames(seededDb, source);
+    expect(result.missing.map((m) => [m.text, m.problem])).toEqual([
+      ['LineMap::noSuchCall', 'map LineMap has no method noSuchCall'],
+      ['NoSuchMap::run', 'no map named NoSuchMap'],
+    ]);
+    seededDb.close();
+  });
+
+  it('accepts the record methods the kernel gives every table buffer, and the .NET methods of every object', () => {
+    const seededDb = seeded();
+    const record = verifyXppNames(
+      seededDb,
+      tableExtension(
+        '        this.setLink("Other");\n        this.skipDataSourceValidateField(fieldNum(OrderLine, Qty), true);\n        this.skipDataSourceValidateWrite(true);\n        if (this.isFieldDataRetrieved("Qty") && this.isNewRecord()) { }\n        this.relatedTable("Other");\n        this.notAKernelCall();'
+      )
+    );
+    expect(record.missing.map((m) => m.text)).toEqual(['this.notAKernelCall']);
+    const object = verifyXppNames(
+      seededDb,
+      '[ExtensionOf(classStr(OrderRunner))]\nfinal class OrderRunner_Draft_Extension\n{\n    public void run()\n    {\n        info(this.GetType().Name);\n        this.Equals(this);\n        next run();\n    }\n}'
+    );
+    expect(object.missing).toEqual([]);
+    seededDb.close();
   });
 });
