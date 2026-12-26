@@ -51,7 +51,9 @@ Assert-True 'no pinned version by default' ($acquireArgs -notcontains '-AppVersi
 
 $build = $parsed.build[0]
 Assert-Equal 'build runs node' '/usr/local/bin/node' $build.executable
-Assert-Equal 'heap is half the memory' '--max-old-space-size=8192' @($build.args)[0]
+Assert-Equal 'heap is a quarter of the memory' '--max-old-space-size=8192' @((New-ContainerAcquisitionConfig @base -MemoryGb 32 -TimeoutMinutes 180).build[0].args)[0]
+Assert-True 'the index is built in memory' (@($build.args)[-1] -eq '--in-memory')
+Assert-True 'only the indexed files are extracted' (@($acquire.args) -contains '-IndexedFilesOnly')
 Assert-True 'build runs prepare-bundle' (@($build.args) -contains 'prepare-bundle')
 Assert-Equal 'label languages reach the indexer' 'en-US,de' $build.env.D365_INDEX_LABEL_LANGUAGES
 
@@ -154,5 +156,87 @@ Assert-Equal 'no tag in an empty setting' '' (Get-ImageTagFromLinuxFxVersion '')
 Assert-Equal 'new log text' 'cd' (Get-NewLogText -Log 'abcd' -PrintedLength 2)
 Assert-Equal 'nothing new' '' (Get-NewLogText -Log 'abcd' -PrintedLength 4)
 Assert-Equal 'a shorter log prints nothing' '' (Get-NewLogText -Log 'ab' -PrintedLength 4)
+
+# -- Selective extraction in acquire-ude-sources.ps1 --------------------------------------------
+# The script runs as a whole, so its function is read from the parsed file and defined here.
+$sourcesScript = Join-Path $PSScriptRoot '..' 'scripts' 'worker' 'acquire-ude-sources.ps1'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $sourcesScript), [ref]$null, [ref]$null)
+$function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Expand-IndexedSdkFiles' }, $true)
+Assert-True 'acquire-ude-sources.ps1 defines Expand-IndexedSdkFiles' ($null -ne $function)
+. ([scriptblock]::Create($function.Extent.Text))
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function New-TestZip([string]$Path, [string[]]$Names) {
+    $zip = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in $Names) {
+            $writer = New-Object IO.StreamWriter ($zip.CreateEntry($name).Open())
+            try { $writer.Write("content of $name") } finally { $writer.Dispose() }
+        }
+    }
+    finally { $zip.Dispose() }
+}
+function Get-RelativeFiles([string]$Root) {
+    $full = (Resolve-Path -LiteralPath $Root).Path
+    return @(Get-ChildItem -LiteralPath $full -Recurse -File | ForEach-Object { $_.FullName.Substring($full.Length + 1).Replace('\', '/') } | Sort-Object)
+}
+
+$extractRoot = Join-Path ([IO.Path]::GetTempPath()) "refresh-helpers-$PID"
+New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
+try {
+    $sdkEntries = @(
+        'bin/xppc.exe', 'bin/Microsoft.Dynamics.AX.Metadata.dll',
+        'ApplicationSuite/Foundation/AxClass/SalesFormLetter.xml',
+        'ApplicationSuite/Foundation/AxTable/SalesTable.xml',
+        'ApplicationSuite/Foundation/AxLabelFile/LabelResources/en-US/SYS.en-US.label.txt',
+        'ApplicationSuite/Foundation/AxLabelFile/LabelResources/ar/Leave.ar.Label.txt',
+        'ApplicationSuite/Foundation/AxLabelFile/SYS_en-US.xml',
+        'ApplicationSuite/Foundation/AxClass/Delta/SalesFormLetter.xml',
+        'ApplicationSuite/Foundation/AxReport/SalesInvoice.xml',
+        'ApplicationSuite/bin/Dynamics.AX.ApplicationSuite.dll',
+        'ApplicationSuite/XppMetadata/Foundation/AxClass/SalesFormLetter.xml',
+        'ApplicationSuite/Descriptor/Foundation.xml',
+        'ApplicationSuite/Foundation/AxClass/Notes.txt'
+    )
+    $expected = @(
+        'ApplicationSuite/Foundation/AxClass/SalesFormLetter.xml',
+        'ApplicationSuite/Foundation/AxLabelFile/LabelResources/ar/Leave.ar.Label.txt',
+        'ApplicationSuite/Foundation/AxLabelFile/LabelResources/en-US/SYS.en-US.label.txt',
+        'ApplicationSuite/Foundation/AxLabelFile/SYS_en-US.xml',
+        'ApplicationSuite/Foundation/AxReport/SalesInvoice.xml',
+        'ApplicationSuite/Foundation/AxTable/SalesTable.xml',
+        'bin/xppc.exe'
+    )
+    $flatZip = Join-Path $extractRoot 'flat.zip'
+    New-TestZip $flatZip $sdkEntries
+    $flat = Join-Path $extractRoot 'flat'
+    Assert-Equal 'files extracted from a zip with the SDK at its root' $expected.Count (Expand-IndexedSdkFiles $flatZip $flat)
+    Assert-Equal 'only what the index reads, and the marker' ($expected -join '|') ((Get-RelativeFiles $flat) -join '|')
+    Assert-Equal 'file content is intact' 'content of ApplicationSuite/Foundation/AxTable/SalesTable.xml' (Get-Content -Raw (Join-Path $flat 'ApplicationSuite/Foundation/AxTable/SalesTable.xml'))
+
+    # A single wrapping folder, with the zip's entries written with backslashes.
+    $wrappedZip = Join-Path $extractRoot 'wrapped.zip'
+    New-TestZip $wrappedZip (@($sdkEntries | ForEach-Object { "PackagesLocalDirectory\$($_.Replace('/', '\'))" }) + 'readme.xml')
+    $wrapped = Join-Path $extractRoot 'wrapped'
+    Assert-Equal 'files extracted from a wrapped zip' $expected.Count (Expand-IndexedSdkFiles $wrappedZip $wrapped)
+    Assert-Equal 'the wrapping folder is kept, as a full extraction keeps it' (@($expected | ForEach-Object { "PackagesLocalDirectory/$_" } | Sort-Object) -join '|') ((Get-RelativeFiles $wrapped) -join '|')
+
+    $noSdkZip = Join-Path $extractRoot 'nosdk.zip'
+    New-TestZip $noSdkZip @('ApplicationSuite/Foundation/AxClass/A.xml')
+    $refused = $false
+    try { Expand-IndexedSdkFiles $noSdkZip (Join-Path $extractRoot 'nosdk') | Out-Null } catch { $refused = $_.Exception.Message -like '*no bin\xppc.exe*' }
+    Assert-True 'a zip without bin\xppc.exe is refused' $refused
+
+    $escapeZip = Join-Path $extractRoot 'escape.zip'
+    New-TestZip $escapeZip @('bin/xppc.exe', '../outside/AxClass/A.xml')
+    $escape = Join-Path $extractRoot 'escape' 'inner'
+    $refused = $false
+    try { Expand-IndexedSdkFiles $escapeZip $escape | Out-Null } catch { $refused = $_.Exception.Message -like '*outside its root*' }
+    Assert-True 'an entry that leaves the destination is refused' $refused
+    Assert-True 'and nothing is written outside it' (-not (Test-Path -LiteralPath (Join-Path $extractRoot 'escape' 'outside')))
+}
+finally {
+    Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Output 'azure-refresh-helpers: all checks passed.'

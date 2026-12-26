@@ -6,8 +6,9 @@ $script:ContainerAppRoot = '/app'
 $script:ContainerConfigRoot = '/worker/config'
 $script:ContainerDataRoot = '/worker/data'
 
-# The SDK zip (4 GB), the extracted SDK (19 GB) and the other assets (7 GB) of one version. The
-# container starts empty each run, so no room for a second version is needed.
+# Room for one version's downloads (the SDK zip, 4 GB, and the other assets, 8 GB), the files
+# extracted from it, the index and the copies the bundle step makes. The container starts empty
+# each run, so no room for a second version is needed.
 $script:ContainerRequiredFreeGb = 32
 
 # acquisition.json for a run in the worker container: the same pipeline azure-post-deploy.ps1
@@ -34,17 +35,21 @@ function New-ContainerAcquisitionConfig {
         '-DataverseEnvironmentUri', $DataverseUrl.TrimEnd('/'), '-SecretName', $SecretName,
         '-SecretHelper', "$script:ContainerConfigRoot/Get-WorkerSecret.ps1",
         '-CacheRoot', "$script:ContainerDataRoot/cache", '-SourcesFile', '${WORK_DIR}/sources.json',
-        '-RequiredFreeGb', "$script:ContainerRequiredFreeGb")
+        '-RequiredFreeGb', "$script:ContainerRequiredFreeGb",
+        # A container group's disk is slow at many small writes (about 75 a second, measured), so the
+        # run extracts only the files the index reads and builds the index in memory.
+        '-IndexedFilesOnly')
     if ($AppVersion) { $sourcesArgs += @('-AppVersion', $AppVersion) }
 
-    # Half of the container's memory for the indexer's heap, at least Node's default of about 4 GB.
-    $heapMb = [Math]::Max(4096, [int]($MemoryGb * 1024 / 2))
+    # A quarter of the container's memory for the indexer's heap, at least Node's default of about
+    # 4 GB: the index itself is held in memory outside that heap until it is written (--in-memory).
+    $heapMb = [Math]::Max(4096, [int]($MemoryGb * 1024 / 4))
     $build = [ordered]@{
         name       = 'prepare-bundle'
         executable = '/usr/local/bin/node'
         args       = @("--max-old-space-size=$heapMb", "$script:ContainerAppRoot/dist/src/index.js", 'prepare-bundle',
             '--sources', '${WORK_DIR}/sources.json', '--db-path', '${SOURCE_DB}',
-            '--bundle-options', '${BUNDLE_OPTIONS_FILE}')
+            '--bundle-options', '${BUNDLE_OPTIONS_FILE}', '--in-memory')
     }
     if ($LabelLanguages) { $build['env'] = [ordered]@{ D365_INDEX_LABEL_LANGUAGES = $LabelLanguages } }
 

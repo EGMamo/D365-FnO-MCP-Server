@@ -106,6 +106,7 @@ async function run(argv: string[]): Promise<CliResult> {
           dbPath: flagString(flags, 'db-path'),
           bundleOptions: flagString(flags, 'bundle-options'),
           releaseId: flagString(flags, 'release-id'),
+          inMemory: flagBool(flags, 'in-memory'),
         }),
       };
     }

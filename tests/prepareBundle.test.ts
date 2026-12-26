@@ -216,6 +216,50 @@ describe('prepare-bundle', () => {
     expect(prepared.bundle.manifest.compatibility.requiredCapabilities).toEqual([...DEFAULT_REQUIRED_CAPABILITIES]);
   });
 
+  it('builds the same index in memory and writes the database file once at the end', async () => {
+    writeSources(sourcesDocument());
+    expect(await prepareBundleCommand({ sources: sourcesFile, dbPath, bundleOptions: optionsFile })).toBe(0);
+    const onDisk = { options: readOptions(), summary: stdout.at(-1) };
+
+    const memoryDb = path.join(root, 'memory', 'd365_index.db');
+    const memoryOptions = path.join(root, 'memory', 'bundle-options.json');
+    expect(await prepareBundleCommand({ sources: sourcesFile, dbPath: memoryDb, bundleOptions: memoryOptions, inMemory: true })).toBe(0);
+    expect(stderr.join('\n')).toContain('(force, in memory)');
+
+    // One file, with no write-ahead log beside it: nothing was written there while indexing.
+    expect(fs.readdirSync(path.dirname(memoryDb)).sort()).toEqual(['bundle-options.json', 'd365_index.db']);
+    expect(readOptions(memoryOptions)).toEqual(onDisk.options);
+    expect(JSON.parse(stdout.at(-1) ?? '{}')).toEqual({ ...JSON.parse(onDisk.summary ?? '{}'), bundleOptionsFile: memoryOptions });
+
+    // Table by table, the rows are the ones the build on disk wrote.
+    const rows = (file: string): Record<string, number> => {
+      const db = openDbReadOnly(file);
+      try {
+        const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ax\\_%' ESCAPE '\\' ORDER BY name`).all() as { name: string }[];
+        return Object.fromEntries(tables.map(({ name }) => [name, Number((db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get() as { n: number }).n)]));
+      } finally {
+        db.close();
+      }
+    };
+    const counts = rows(memoryDb);
+    expect(counts).toEqual(rows(dbPath));
+    expect(counts.ax_objects).toBeGreaterThan(0);
+    expect(counts.ax_labels).toBeGreaterThan(0);
+
+    // The file is a complete index: the bundle producer accepts it.
+    const bundle = createArtifactBundle(memoryDb, path.join(root, 'memory-store'), readOptions(memoryOptions));
+    expect(validateArtifactBundle(bundle.directory, resolveAcquisitionPolicy()).manifest.d365.applicationVersion).toBe(APP_VERSION);
+  });
+
+  it('refuses to build in memory over an existing database, and leaves it alone', async () => {
+    writeSources(sourcesDocument());
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.writeFileSync(dbPath, 'not an index');
+    expect(await prepareBundleCommand({ sources: sourcesFile, dbPath, bundleOptions: optionsFile, inMemory: true })).toBe(1);
+    expect(fs.readFileSync(dbPath, 'utf8')).toBe('not an index');
+    expect(fs.existsSync(optionsFile)).toBe(false);
+  });
+
   it('fails before indexing when the SDK folder does not name the declared version', async () => {
     writeSources({ ...sourcesDocument(), applicationVersion: '10.0.2645.125' });
 

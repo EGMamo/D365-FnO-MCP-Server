@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection. The container is billed per second, runs as the worker identity (no key or secret is passed to it) and
   is deleted afterwards. `acr-build.yaml` builds the worker image with the server image. See
   [Lowest cost](infra/README.md#lowest-cost-no-worker-vm-basic-plan).
+- `prepare-bundle --in-memory` builds the index in memory and writes the database file once, front to back, and
+  `acquire-ude-sources.ps1 -IndexedFilesOnly` extracts only the files an index run reads from the SDK zip. Both are for
+  a disk that is slow at many small writes: on a container group's disk a full extraction took 21 minutes and the index
+  pass, which takes 90 seconds on a laptop SSD, over 35. The container refresh uses both.
 - Azure template: `deployWorker = false` leaves out the worker VM, its disks and its scheduler, and a Basic
   `apiPlanSku` (B1 to B3) leaves out the staging slot, for a dev environment at the lowest cost. An operator machine
   then publishes each bundle with `acquire`, and `acr-build.yaml` builds the image in the registry. See

@@ -173,9 +173,12 @@ never cross your own connection.
   deployed between runs: the container group is deleted after a successful run. After a failed run
   it is kept, stopped and not billed, so `az container logs` still shows what happened; the script
   prints the command that deletes it.
-- **Limits:** a container group has 50 GB of disk, enough for one version (the SDK zip, about 19 GB
-  extracted, the other assets, the index and the bundle). There is no cache between runs, so every
-  run downloads the SDK again, inside Azure. The run is stopped after `-TimeoutMinutes` (180).
+- **Limits:** a container group has 50 GB of disk, enough for one version, and that disk is slow at
+  many small writes (about 75 a second, measured). So the run extracts only the files the index
+  reads from the SDK zip (`-IndexedFilesOnly`) and builds the index in memory, writing the database
+  once at the end (`prepare-bundle --in-memory`); the default 16 GB of memory covers a full SDK with
+  five label languages. There is no cache between runs, so every run downloads the SDK again,
+  inside Azure. The run is stopped after `-TimeoutMinutes` (180).
 - **After the run:** the script restarts the web app, which answers `/health` 503 while it loads the
   new bundle, and waits until it answers 200. `-NoRestart` leaves the app on the bundle it has
   loaded, for example when a new image is about to be deployed anyway. The previous bundle stays the

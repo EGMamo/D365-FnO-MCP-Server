@@ -265,6 +265,8 @@ Commands:
       --db-path <path>      New SQLite index to build (must not exist yet)
       --bundle-options <path> CreateArtifactBundleOptions JSON to write (never overwritten)
       --release-id <id>     Release identity for the manifest (default ude-<applicationVersion>)
+      --in-memory           Build the index in memory and write the file once at the end: for a disk that is slow at
+                            small writes (a cloud container). Needs memory for the whole index
   index                     No longer supported: use index-standard for the standard SDK, gateway for custom models
   index-standard            Build the standard local index: Microsoft's SDK on this machine, never custom code.
                             Optional: for when the hosted server is not available. Use the file it writes as
