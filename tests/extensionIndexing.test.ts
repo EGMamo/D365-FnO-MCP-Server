@@ -165,7 +165,7 @@ describe('view and map method signatures', () => {
     const result = await handlers.get('get_method_signature')!({ className: 'AcctMap', methodName: 'initFromCust' });
     expect(JSON.parse(result.content[0].text)).toMatchObject({ name: 'initFromCust', params: [{ name: '_cust' }, { name: '_all' }] });
     const miss = await handlers.get('get_method_signature')!({ className: 'CustView', methodName: 'custNam' });
-    expect(miss.content[0].text).toBe('Method custNam not found in View CustView. Closest: custName.');
+    expect(miss.content[0].text).toBe('Method custNam not found in View CustView or its base types and extension classes. Closest: custName.');
   });
 
   it('re-reads unchanged classes, tables, maps and views once when the index predates the version', async () => {
