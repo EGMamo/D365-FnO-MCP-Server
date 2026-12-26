@@ -32,6 +32,20 @@
     stored. That app must be an application user in the environment with a security role. Without
     those values (or -AcquisitionConfig), -Step All stops after SetupWorker.
 
+    An environment deployed without a worker VM (deployWorker = false, azure-deploy.ps1 -Worker
+    None) has nothing to set up and no scheduler. -Step All then runs:
+      SeedApiKeys, SeedWorkerSecret   as above.
+      BuildImages       Build the server image and the worker image of this clone's commit in the
+                        registry (az acr run with acr-build.yaml; needs no Docker).
+      FirstAcquisition  Run scripts/azure-refresh-bundle.ps1: the worker image downloads the SDK,
+                        builds and promotes the bundle in a container that exists only for the
+                        run. Needs -DataverseUrl and -WorkerApplicationId; -LabelLanguages sets
+                        the label languages of the index.
+      GitHub, Deploy    as above. The workflow also builds the worker image from then on, and
+                        on a plan without a staging slot it replaces the image in production.
+    Without -DataverseUrl and -WorkerApplicationId it stops after SeedWorkerSecret. The steps
+    that need the VM or the scheduler stop with a message when you name them.
+
     Every VM step runs through Run Command as SYSTEM, so nothing needs RDP. The worker reads the
     client secret from its own Key Vault at run time; no secret is written to the VM or a file.
 
@@ -79,7 +93,7 @@ param(
     [string]$DeploymentName,
 
     [ValidateSet('All', 'PauseScheduler', 'SeedApiKeys', 'SeedWorkerSecret', 'SetupWorker', 'PrepareWorker',
-        'UploadConfig', 'FirstAcquisition', 'ResumeScheduler', 'GitHub', 'Deploy')]
+        'UploadConfig', 'BuildImages', 'FirstAcquisition', 'ResumeScheduler', 'GitHub', 'Deploy')]
     [string[]]$Step = @('All'),
 
     # Dataverse URL of the Power Platform environment linked to Finance and Operations, for
@@ -98,6 +112,11 @@ param(
     # Pins the Finance and Operations version instead of following the environment's version.
     [ValidatePattern('^\d+\.\d+\.\d+\.\d+$', ErrorMessage = '{0} is not a four-part version like 10.0.2095.13.')]
     [string]$AppVersion,
+
+    # Label languages of the index, for example en-US,de, for FirstAcquisition in an environment
+    # without a worker VM. Without it the indexer's default is used.
+    [ValidatePattern('^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*(,[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*)*$', ErrorMessage = '{0} is not a language like en-US, or a comma-separated list of them.')]
+    [string[]]$LabelLanguages,
 
     # Your own acquisition.json, for UploadConfig. PrepareWorker generates one otherwise.
     [string]$AcquisitionConfig,
@@ -167,6 +186,9 @@ $script:SmokeKey = $null
 $script:RunTimeoutHours = 6
 $script:BundlePromoted = $false
 $script:VmStarted = $false
+$script:BuiltTag = $null
+$script:Selected = @()
+. (Join-Path $PSScriptRoot 'azure-deploy-helpers.ps1')
 
 # -- Helpers ------------------------------------------------------------------------------------
 # Write-Host ignores the preference variables, so Info-level messages go through this helper.
@@ -411,8 +433,12 @@ function Resolve-Environment {
     $script:WorkerClientId = & $value workerManagedIdentityClientId
     $script:ApiVault = & $value apiKeyVaultName
     $script:WorkerVault = & $value workerKeyVaultName
-    $script:WorkerVm = & $value workerVmName
-    $script:Scheduler = & $value schedulerName
+    # Empty in an environment deployed without a worker VM (deployWorker = false).
+    $script:WorkerVm = & $optional workerVmName
+    $script:Scheduler = & $optional schedulerName
+    # Deployments from before this output always had the slot.
+    $slot = $outputs.PSObject.Properties['apiStagingSlot']
+    $script:StagingSlot = if ($slot) { [bool]$slot.Value.value } else { $true }
     $script:PrivateNetworking = $true
     $networking = $outputs.PSObject.Properties['privateNetworking']
     if ($networking) { $script:PrivateNetworking = [bool]$networking.Value.value }
@@ -421,7 +447,7 @@ function Resolve-Environment {
     $script:RunTimeoutHours = if ($timeout -and $timeout.Value.value) { [int]$timeout.Value.value } else { 6 }
 
     Write-Info "Subscription $($account.name) ($SubscriptionId), tenant $TenantId"
-    Write-Info "Resource group $ResourceGroup, deployment '$name': web app $WebApp, worker $WorkerVm"
+    Write-Info "Resource group $ResourceGroup, deployment '$name': web app $WebApp, worker $(if ($WorkerVm) { $WorkerVm } else { 'none (the bundle is built in a container)' })$(if (-not $StagingSlot) { ', no staging slot' })"
     Write-Verbose ("Registry $Registry, deploy identity $DeployClientId, artifacts $ArtifactAccountUrl/$ArtifactContainer, " +
         "worker identity $WorkerClientId, vaults $ApiVault and $WorkerVault, scheduler $Scheduler, run timeout $RunTimeoutHours h")
 }
@@ -690,7 +716,57 @@ Write-Output 'STEP-OK'
     Invoke-WorkerScript 'upload-config' $vmScript -Sensitive
 }
 
+# For an environment without a worker VM: builds both images of this clone's commit inside the
+# registry, so the machine needs no Docker. The worker image is what FirstAcquisition runs.
+function Step-BuildImages {
+    Write-Step 'Building the server and worker images in the registry'
+    $repoRoot = Split-Path -Parent $PSScriptRoot
+    $commit = ([string](& git -C $repoRoot rev-parse HEAD)).Trim()
+    if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw "Could not read the commit of $repoRoot; run this from a clone of the repository." }
+    if (& git -C $repoRoot status --porcelain) {
+        Write-Warning "$repoRoot has uncommitted changes. They are part of the images, which are tagged with commit $commit."
+    }
+    Write-Info "Building d365-fno-mcp-server:$commit and d365-fno-mcp-worker:$commit in $Registry (a few minutes)..."
+    # The build log is the only sign of progress, so it is shown as it comes.
+    Write-Verbose "az acr run -r $Registry -f acr-build.yaml --set tag=$commit $repoRoot"
+    & az acr run -r $Registry -f (Join-Path $repoRoot 'acr-build.yaml') --set "tag=$commit" $repoRoot @script:AzLogArgs | ForEach-Object { Write-Info $_ }
+    if ($LASTEXITCODE -ne 0) { throw "az acr run failed (exit $LASTEXITCODE); see the build log above." }
+    $script:BuiltTag = $commit
+    Write-Info "Both images are in $Registry under tag $commit."
+}
+
+# FirstAcquisition without a worker VM: scripts/azure-refresh-bundle.ps1 runs the worker image once
+# in Azure Container Instances, which downloads the SDK and builds, validates and promotes the bundle.
+function Invoke-ContainerAcquisition {
+    Write-Step 'Running the first acquisition in a container (no worker VM)'
+    $refresh = @{
+        ResourceGroup    = $ResourceGroup
+        SubscriptionId   = $SubscriptionId
+        DeploymentName   = $script:ResolvedDeploymentName
+        WorkerSecretName = $WorkerSecretName
+    }
+    # Without these the refresh uses the values an earlier run saved on the resource group.
+    if ($DataverseUrl) { $refresh.DataverseUrl = $DataverseUrl }
+    if ($WorkerApplicationId) { $refresh.WorkerApplicationId = $WorkerApplicationId }
+    if ($script:PowerPlatformTenantGiven) { $refresh.PowerPlatformTenantId = $PowerPlatformTenantId }
+    if ($AppVersion) { $refresh.AppVersion = $AppVersion }
+    if ($LabelLanguages) { $refresh.LabelLanguages = $LabelLanguages }
+    if ($script:BuiltTag) { $refresh.ImageTag = $script:BuiltTag }
+    # The refresh restarts the web app and waits for it. That is pointless when the Deploy step
+    # restarts it next, and cannot succeed while the app is not serving (no image yet).
+    $serving = $false
+    if ($WebAppHost) {
+        try { $serving = (Invoke-WebRequest -Uri "https://$WebAppHost/health" -TimeoutSec 30 -SkipHttpErrorCheck).StatusCode -eq 200 }
+        catch { Write-Verbose "The health check failed: $($_.Exception.Message)" }
+    }
+    if ($script:Selected -contains 'Deploy' -or -not $serving) { $refresh.NoRestart = $true }
+    Write-Verbose "azure-refresh-bundle.ps1 with $(@($refresh.Keys | Sort-Object) -join ', ')."
+    & (Join-Path $PSScriptRoot 'azure-refresh-bundle.ps1') @refresh
+    $script:BundlePromoted = $true
+}
+
 function Step-FirstAcquisition {
+    if (-not $WorkerVm) { Invoke-ContainerAcquisition; return }
     Write-Step 'Running the first acquisition'
     Start-WorkerVm
     $runId = 'manual-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmZ')
@@ -816,19 +892,26 @@ function Step-GitHub {
     if ($LASTEXITCODE -ne 0) { throw 'Could not set secret MCP_SMOKE_API_KEY.' }
     $smoke = $null
 
-    $vars = [ordered]@{ RESOURCE_GROUP = $ResourceGroup; WEBAPP_NAME = $WebApp; ACR_NAME = $Registry }
+    # Without a worker VM the workflow also builds the worker image azure-refresh-bundle.ps1 runs.
+    $vars = [ordered]@{
+        RESOURCE_GROUP = $ResourceGroup; WEBAPP_NAME = $WebApp; ACR_NAME = $Registry
+        WORKER_IMAGE = if ($WorkerVm) { 'false' } else { 'true' }
+    }
     foreach ($name in $vars.Keys) {
         Write-Verbose "gh variable set $name --env production --repo $Repository"
         & gh variable set $name --env production --repo $Repository --body $vars[$name]
         if ($LASTEXITCODE -ne 0) { throw "Could not set variable $name." }
     }
-    Write-Info "The production environment has 4 secrets and 3 variables."
+    Write-Info "The production environment has 4 secrets and $($vars.Count) variables."
 }
 
 function Step-Deploy {
     Write-Step 'Deploying the API'
     if (-not $script:BundlePromoted) {
         Confirm-Continue 'The API stays unhealthy until a first bundle is promoted. Has an acquisition run succeeded?'
+    }
+    if (-not $StagingSlot) {
+        Write-Info 'This environment has no staging slot, so the workflow replaces the image in production. Production is unavailable while it loads the bundle again (about 10 minutes on a B1 plan).'
     }
     $previous = & gh run list --repo $Repository --workflow deploy.yml --limit 1 --json databaseId --jq '.[0].databaseId'
     Write-Debug "Latest Deploy run before this one: '$previous'."
@@ -850,20 +933,8 @@ function Step-Deploy {
 }
 
 # -- Main ---------------------------------------------------------------------------------------
-$order = @('PauseScheduler', 'SeedApiKeys', 'SeedWorkerSecret', 'SetupWorker', 'PrepareWorker', 'UploadConfig',
-    'FirstAcquisition', 'ResumeScheduler', 'GitHub', 'Deploy')
 $canPrepare = [bool]($DataverseUrl -and $WorkerApplicationId)
-$selected = if ($Step -contains 'All') {
-    if ($canPrepare -or $AcquisitionConfig) {
-        $order | Where-Object { ($_ -ne 'PrepareWorker' -or $canPrepare) -and ($_ -ne 'UploadConfig' -or $AcquisitionConfig) }
-    }
-    else { $order[0..3] }
-} else { $order | Where-Object { $Step -contains $_ } }
-
-if ($selected -contains 'PrepareWorker' -and -not $canPrepare) {
-    throw 'PrepareWorker needs -DataverseUrl (the environment linked to F&O) and -WorkerApplicationId (the app whose secret SeedWorkerSecret stored).'
-}
-if ($selected -contains 'UploadConfig') {
+if ($Step -contains 'UploadConfig' -or ($Step -contains 'All' -and $AcquisitionConfig)) {
     if (-not $AcquisitionConfig -or -not (Test-Path -LiteralPath $AcquisitionConfig -PathType Leaf)) {
         throw 'UploadConfig needs -AcquisitionConfig <path to your acquisition.json>.'
     }
@@ -871,9 +942,17 @@ if ($selected -contains 'UploadConfig') {
 }
 
 Write-Verbose "Log level $($script:LogLevelName): az gets $($script:AzLogArgs -join ' ') except on calls that carry a secret or your -AcquisitionConfig."
+Resolve-Environment
+# Which steps apply depends on whether the environment has a worker VM, so they are chosen here.
+$selected = @(Get-PostDeploySteps -Requested $Step -WorkerDeployed ([bool]$WorkerVm) -CanPrepare $canPrepare `
+        -HasAcquisitionConfig ([bool]$AcquisitionConfig))
+$script:Selected = $selected
+if ($selected -contains 'PrepareWorker' -and -not $canPrepare) {
+    throw 'PrepareWorker needs -DataverseUrl (the environment linked to F&O) and -WorkerApplicationId (the app whose secret SeedWorkerSecret stored).'
+}
 Write-Verbose "Steps: $($selected -join ', ')"
 Write-Debug "canPrepare $canPrepare, AcquisitionConfig '$AcquisitionConfig', LogLevelRequested $($script:LogLevelRequested)"
-Resolve-Environment
+$script:PowerPlatformTenantGiven = [bool]$PowerPlatformTenantId
 if (-not $PowerPlatformTenantId) { $PowerPlatformTenantId = $TenantId }
 
 try {
@@ -882,7 +961,11 @@ try {
         & "Step-$name"
         Write-Verbose "$name finished in $($timer.Elapsed.ToString('hh\:mm\:ss'))."
     }
-    if ($Step -contains 'All' -and -not $canPrepare -and -not $AcquisitionConfig) {
+    if ($Step -contains 'All' -and -not $WorkerVm -and -not $canPrepare) {
+        Write-Info "`nStopped before the first acquisition. Finish with:"
+        Write-Info "  ./scripts/azure-post-deploy.ps1 -ResourceGroup $ResourceGroup -SubscriptionId $SubscriptionId -Repository $Repository -Step BuildImages,FirstAcquisition,GitHub,Deploy -DataverseUrl <url> -WorkerApplicationId <app id>"
+    }
+    elseif ($Step -contains 'All' -and -not $canPrepare -and -not $AcquisitionConfig) {
         Write-Info "`nStopped before the first acquisition. Prepare the worker and finish with:"
         Write-Info "  ./scripts/azure-post-deploy.ps1 -ResourceGroup $ResourceGroup -SubscriptionId $SubscriptionId -Repository $Repository -Step PrepareWorker,FirstAcquisition,ResumeScheduler,GitHub,Deploy -DataverseUrl <url> -WorkerApplicationId <app id>"
     }
