@@ -69,6 +69,7 @@
             "Table",
             "TableExtension",
             "View",
+            "ViewExtension",
             "Map",
             "Service",
             "ServiceGroup",
@@ -197,7 +198,7 @@
   },
   {
     "name": "get_method_signature",
-    "description": "Signature of a class, table, view or map method: return type, parameters, static/abstract, access; a miss lists the closest. Body or form methods: get_method_source.",
+    "description": "Signature of a class, table, view or map method: return type, parameters, static/abstract, access; an inherited or extension method names where it is declared (declaredIn); a miss lists the closest. Body or form methods: get_method_source.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -328,6 +329,7 @@
             "Table",
             "TableExtension",
             "View",
+            "ViewExtension",
             "Map",
             "Service",
             "ServiceGroup",
@@ -600,6 +602,7 @@
             "Table",
             "TableExtension",
             "View",
+            "ViewExtension",
             "Map",
             "Service",
             "ServiceGroup",
@@ -671,6 +674,7 @@
             "Table",
             "TableExtension",
             "View",
+            "ViewExtension",
             "Map",
             "Service",
             "ServiceGroup",
@@ -1344,6 +1348,13 @@
                   "MenuItemAction",
                   "MenuItemOutput"
                 ]
+              },
+              "self": {
+                "description": "For this.member(): the class the call is written in.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
               }
             },
             "required": [

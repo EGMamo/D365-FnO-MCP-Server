@@ -422,3 +422,70 @@ describe('enum and query response budgets', () => {
     }
   });
 });
+
+describe('get_method_signature on methods the element does not declare itself', () => {
+  let index: Database;
+  let metadata: ReturnType<typeof collectMetadataTools>;
+  const signature = async (className: string, methodName: string) => (await metadata.get('get_method_signature')!({ className, methodName })).content[0].text;
+
+  beforeAll(() => {
+    index = seedDb([
+      { type: 'Class', name: 'PostingBase', methods: [{ name: 'run', returnType: 'boolean', params: [{ name: '_force', type: 'boolean' }] }, { name: 'own', returnType: 'int' }, { name: 'baseOnly', accessModifier: 'private' }, { name: 'forSubclasses', accessModifier: 'protected' }] },
+      { type: 'Class', name: 'PostingMid', properties: { extends: 'PostingBase' } },
+      { type: 'Class', name: 'PostingLeaf', properties: { extends: 'PostingMid' }, methods: [{ name: 'own', returnType: 'str' }] },
+      { type: 'Class', name: 'PostingMid_Extension', methods: [{ name: 'added', returnType: 'void' }, { name: 'secret', accessModifier: 'private' }] },
+      { type: 'Class', name: 'BatchJob', properties: { extends: 'RunBaseBatch' } },
+      { type: 'Table', name: 'PostingTable', methods: [{ name: 'find', isStatic: true }] },
+    ]);
+    index.exec(`INSERT INTO ax_xref (from_type, from_name, to_type, to_name, xref_kind) VALUES ('Class', 'PostingMid_Extension', 'Class', 'PostingMid', 'extension_of')`);
+    metadata = collectMetadataTools(index);
+  });
+  afterAll(() => index.close());
+
+  it('finds a method a base class declares and says where', async () => {
+    expect(JSON.parse(await signature('PostingLeaf', 'RUN'))).toMatchObject({
+      name: 'run',
+      return_type: 'boolean',
+      params: [{ name: '_force', type: 'boolean' }],
+      declaredIn: 'PostingBase',
+      via: 'base type',
+    });
+    // The element's own method wins over the one it overrides, and is returned as before.
+    const own = JSON.parse(await signature('PostingLeaf', 'own'));
+    expect(own).toMatchObject({ name: 'own', return_type: 'str' });
+    expect(own).not.toHaveProperty('declaredIn');
+  });
+
+  it('leaves a private method of a base class out, since a subclass cannot call it', async () => {
+    expect(await signature('PostingLeaf', 'baseOnly')).toMatch(/^Method baseOnly not found in Class PostingLeaf or its base types and extension classes\./);
+    expect(JSON.parse(await signature('PostingLeaf', 'forSubclasses'))).toMatchObject({ name: 'forSubclasses', declaredIn: 'PostingBase' });
+    // Asked on the class that declares it, it is still returned.
+    expect(JSON.parse(await signature('PostingBase', 'baseOnly'))).toMatchObject({ name: 'baseOnly' });
+  });
+
+  it('finds a method a Chain of Command class adds to a base type, but not a private one', async () => {
+    expect(JSON.parse(await signature('PostingLeaf', 'added'))).toMatchObject({ name: 'added', declaredIn: 'PostingMid_Extension', via: 'extension class' });
+    expect(await signature('PostingLeaf', 'secret')).toMatch(/^Method secret not found in Class PostingLeaf or its base types and extension classes\./);
+  });
+
+  it('says when a base type is outside the index, and when the method is a kernel one', async () => {
+    expect(await signature('BatchJob', 'pack')).toContain('BatchJob inherits from RunBaseBatch, which is not in this index, so an inherited method cannot be ruled out; ask for RunBaseBatch.pack.');
+    expect(await signature('PostingTable', 'insert')).toContain('insert is a kernel method every table buffer has; it has no indexed signature.');
+    expect(await signature('PostingLeaf', 'nothing')).not.toMatch(/not in this index|kernel method/);
+  });
+});
+
+describe('get_data_entity_details flags', () => {
+  it('reports the obsolete, read-only and data management flags when the index has them', async () => {
+    const index = seedDb([
+      { type: 'DataEntity', name: 'OldEntity', properties: { isPublic: 'true', isReadOnly: 'false', isObsolete: 'true', dataManagementEnabled: 'true' } },
+      { type: 'DataEntity', name: 'UnflaggedEntity', properties: { isPublic: 'true' } },
+    ]);
+    const details = async (entityName: string) =>
+      JSON.parse((await collectMetadataTools(index).get('get_data_entity_details')!({ entityName, maxItems: 1000 })).content[0].text);
+    expect(await details('OldEntity')).toMatchObject({ isPublic: true, isReadOnly: false, isObsolete: true, dataManagementEnabled: true });
+    // An index built before the flags were read says nothing rather than "not obsolete".
+    expect(await details('UnflaggedEntity')).not.toHaveProperty('isObsolete');
+    index.close();
+  });
+});

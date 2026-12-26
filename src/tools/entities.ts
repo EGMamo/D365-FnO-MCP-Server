@@ -171,6 +171,9 @@ async function checkEntityODataReadiness(
   }
 
   if (details?.isReadOnly) info.push('IsReadOnly is Yes: OData supports GET only; create, update and delete fail.');
+  if (entity.properties.isObsolete === 'true') {
+    warnings.push('IsObsolete is Yes: the entity is marked obsolete; for new work use the entity that replaces it (find_entities_for_table lists the entities over its table).');
+  }
   if (details?.dataManagementEnabled && !details.stagingTable) {
     warnings.push('DataManagementEnabled is Yes but DataManagementStagingTable is empty.');
   }

@@ -78,6 +78,7 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
       'SecurityRoleExtension',
       'SecurityDutyExtension',
       'TableExtension',
+      'ViewExtension',
       'FormExtension',
       'EdtExtension',
       'EnumExtension',
@@ -89,7 +90,7 @@ export const CAPABILITY_COVERAGE: Readonly<Record<ArtifactCapabilityName, Capabi
       'MenuItemOutputExtension',
     ],
     note:
-      'Extensions record the object they extend. Parsed: table (fields, indexes), form (added controls with parent, ' +
+      'Extensions record the object they extend. Parsed: table (fields, indexes), view (fields), form (added controls with parent, ' +
       'data sources, property changes), data entity (fields, data sources, relations), EDT (property changes), enum ' +
       '(values), query (AxQuerySimpleExtension data sources, fields), role and duty. [ExtensionOf] classes and ' +
       'handlers come from class source. Menu extensions: entries. Menu item extensions: name and link only.',

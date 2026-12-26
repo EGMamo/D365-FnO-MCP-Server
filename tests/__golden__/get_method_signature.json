@@ -23,7 +23,23 @@
       "methodName": "parmAccountNum"
     },
     "content": [
-      "Method parmAccountNum not found in Class GoldCustPosting. Omit methodName in get_method_source to list its methods."
+      {
+        "id": "<volatile>",
+        "object_id": "<volatile>",
+        "name": "parmAccountNum",
+        "access_modifier": "public",
+        "return_type": "GoldCustAccount",
+        "params": [
+          {
+            "name": "_accountNum",
+            "type": "GoldCustAccount"
+          }
+        ],
+        "is_static": 0,
+        "is_abstract": 0,
+        "declaredIn": "GoldCustPostingBase",
+        "via": "base type"
+      }
     ]
   },
   {
@@ -32,7 +48,7 @@
       "methodName": "missing"
     },
     "content": [
-      "Method missing not found in Class GoldCustPosting. Omit methodName in get_method_source to list its methods."
+      "Method missing not found in Class GoldCustPosting or its base types and extension classes. Omit methodName in get_method_source to list its methods."
     ]
   },
   {
@@ -41,7 +57,7 @@
       "methodName": "pots"
     },
     "content": [
-      "Method pots not found in Class GoldCustPosting. Closest: post."
+      "Method pots not found in Class GoldCustPosting or its base types and extension classes. Closest: post."
     ]
   },
   {

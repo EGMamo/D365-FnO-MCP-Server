@@ -451,6 +451,8 @@ describe('custom code checked against the standard objects it extends', () => {
       ])],
       // A standard class with the name of a custom form.
       ['AxClass', 'ContosoWorkspace', klass('ContosoWorkspace', 'class ContosoWorkspace\n{\n}', [['run', 'public void run()\n{\n    while (true)\n    {\n    }\n}']])],
+      // A standard class with the name of a custom table.
+      ['AxClass', 'ContosoLedger', klass('ContosoLedger', 'class ContosoLedger\n{\n}', [['standardOnly', 'public void standardOnly()\n{\n}']])],
     ]);
     standardFile = path.join(root, 'coc-standard.db');
     const db = openDb(standardFile);
@@ -461,6 +463,8 @@ describe('custom code checked against the standard objects it extends', () => {
     stage(customDir, 'ContosoExt', [
       ['AxClass', 'SamplePosting_Contoso_Extension', wrapper('SamplePosting', 'classStr', 'SamplePosting_Contoso_Extension')],
       ['AxClass', 'ContosoMissing_Contoso_Extension', wrapper('ContosoMissing', 'classStr', 'ContosoMissing_Contoso_Extension')],
+      ['AxClass', 'ContosoPosting', klass('ContosoPosting', 'class ContosoPosting extends SamplePosting\n{\n}', [['run', 'public void run()\n{\n}']])],
+      ['AxTable', 'ContosoLedger', `<?xml version="1.0" encoding="utf-8"?><AxTable xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>ContosoLedger</Name><SourceCode><Declaration><![CDATA[public class ContosoLedger extends common\n{\n}]]></Declaration><Methods><Method><Name>total</Name><Source><![CDATA[public real total()\n{\n    return 0;\n}]]></Source></Method></Methods></SourceCode><Fields /></AxTable>`],
       ['AxForm', 'ContosoWorkspace', `<?xml version="1.0" encoding="utf-8"?><AxForm xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>ContosoWorkspace</Name><SourceCode><Methods xmlns=""><Method><Name>init</Name><Source><![CDATA[public void init()\n{\n    super();\n}]]></Source></Method></Methods></SourceCode></AxForm>`],
     ]);
     localIndex = await openLocalIndex({ customDir, dbPath: path.join(root, 'coc-custom.db'), ttlMs: 0, debounceMs: 0 });
@@ -525,6 +529,24 @@ describe('custom code checked against the standard objects it extends', () => {
   it('keeps to the custom index without a standard index', async () => {
     const report = await check({ objectName: 'SamplePosting_Contoso_Extension' }, contextOf(false));
     expect(report.notes.join(' ')).toContain(`Class SamplePosting is not indexed, so ${NEXT_NOTE}`);
+  });
+
+  it('finds the signature of a method a custom class inherits from a standard class', async () => {
+    const args = { className: 'ContosoPosting', methodName: 'validate' };
+    const found = await executeToolCall('get_method_signature', args, contextOf(true));
+    expect(JSON.parse(textOf(found))).toMatchObject({ name: 'validate', return_type: 'boolean', declaredIn: 'SamplePosting', via: 'base type' });
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    // Without a standard index the custom index answers alone and names the class to ask about.
+    const alone = await executeToolCall('get_method_signature', args, contextOf(false));
+    expect(textOf(alone)).toContain('ContosoPosting inherits from SamplePosting, which is not in this index');
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it('answers for a custom table from the custom index, not for a standard class of the same name', async () => {
+    const found = await executeToolCall('get_method_signature', { className: 'ContosoLedger', methodName: 'total' }, contextOf(true));
+    expect(JSON.parse(textOf(found))).toMatchObject({ name: 'total', return_type: 'real' });
+    const missing = await executeToolCall('get_method_signature', { className: 'ContosoLedger', methodName: 'standardOnly' }, contextOf(true));
+    expect(textOf(missing)).toMatch(/^Method standardOnly not found in Table ContosoLedger/);
   });
 
   it('never answers about a standard object that shares the name of the custom one', async () => {

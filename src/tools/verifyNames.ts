@@ -3,6 +3,7 @@
  * catch an invented class, method, field or enum value before it presents the code. A name is reported missing only
  * when the index has the owner and the owner (its base types and Chain of Command extensions included) does not
  * declare the member; kernel types and anything the reader could not tie to a type are listed as not checked.
+ * `next method()` and `this.member` in a Chain of Command class are checked against the element the class extends.
  */
 import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
@@ -32,25 +33,35 @@ const OPTIONAL_SYSTEM_FIELDS = new Set(
 const typesFor = (elementType: string | undefined, fallback: readonly string[]): readonly string[] =>
   elementType === undefined ? fallback : elementType === 'Table' ? TABLE_TYPES : [elementType];
 
-/** Methods every table buffer has from xRecord / Common. Lower case. */
+/** Methods every table buffer has from xRecord / Common: the list in Microsoft's "System tables" reference and
+ * the rest of the Common class in the .NET API reference (setLink, the skipDataSource* family). The kernel is not
+ * in the AOT, so no index holds these. Lower case. */
 const RECORD_METHODS = new Set(
   (
-    'insert update delete write validatewrite validatefield validatedelete validatefieldvalue initvalue modifiedfield modifiedfieldvalue ' +
-    'doinsert doupdate dodelete clear data reread selectforupdate orig isformdatasource datasource skipdatamethods skipdatabaselog skipevents ' +
-    'skipaosvalidation settmp istmp settmpdata checkrecord caption getfieldvalue setfieldvalue renameprimarykey merge buf2con con2buf ' +
-    'concurrencymodel selectlocked selectwithrepeatableread readpast recordlevelsecurity setconnection getphysicaltablename ' +
-    'aosvalidateinsert aosvalidateupdate aosvalidatedelete aosvalidateread postload helpfield tablename toolTipRecord tooltipfield ' +
-    'validtimestatemode validtimestateupdatemode cancreatedonset hasfielddatachanged fieldchanged isfieldset companyinfo equal ' +
-    'skipttscheck skipdeleteactions skipdeletemethod skipbusinessevents skippostload skipnumbersequencecheck overwritesystemfields ' +
-    'company istempdb wascached disablecache dispose linkphysicaltableinstance defaultfield defaultrow getextension xml tostring ' +
-    'joinchild joinparent takeownership'
+    'insert update delete write validatewrite validatefield validatedelete validatefieldvalue validaterelations initvalue modifiedfield ' +
+    'modifiedfieldvalue doinsert doupdate dodelete doclear dovalidatedelete clear data reread selectforupdate orig isformdatasource ' +
+    'datasource skipdatamethods skipdatabaselog skipevents skipaosvalidation settmp istmp settmpdata settempdb checkrecord ' +
+    'checkinvalidfieldaccess checkrestricteddeleteactions caption context getfieldvalue setfieldvalue renameprimarykey merge buf2con ' +
+    'con2buf concurrencymodel selectlocked selectwithrepeatableread selectrefrecord readpast readcommittedlock recordlevelsecurity ' +
+    'setconnection setcrosspartition getphysicaltablename gettabletype getsqlstatement getinstancerelationtype ' +
+    'gettableininstancehierarchy getallowredefault getdefaultingdependencies getpresencefielddata aosvalidateinsert aosvalidateupdate ' +
+    'aosvalidatedelete aosvalidateread postload helpfield tablename toolTipRecord tooltipfield validtimestatemode ' +
+    'validtimestateupdatemode cancreatedonset cansubmittoworkflow hasfielddatachanged fieldchanged fieldstate fieldaccessright ' +
+    'fieldbufferaccessright tableaccessright tablebufferaccessright inputstatus interactivecontext isfieldset isfielddataretrieved ' +
+    'isnewrecord ispartofuowsavechanges companyinfo equal skipttscheck skipdeleteactions skipdeletemethod skipbusinessevents ' +
+    'skippostload skipnumbersequencecheck skipdatasourcevalidatefield skipdatasourcevalidatewrite skipdatasourcevalidatedelete ' +
+    'skipdatasourceinitvalue skipdatasourcedefaultrow overwritesystemfields company istempdb wascached disablecache dispose ' +
+    'linkphysicaltableinstance defaultfield defaultrow getextension xml tostring joinchild joinparent takeownership ' +
+    'takeownershipoftempdbtable useexistingtempdbtable setlink relatedtable hasrelatedtable relationpath setsqltracing setxdscontext ' +
+    'suppresswarnings querytimeout querytimedout dbopintransaction rowcount ttsbegin ttscommit ttsabort'
   )
     .toLowerCase()
     .split(/\s+/)
 );
 
-/** Methods every class has from Object. Lower case. */
-const OBJECT_METHODS = new Set(['new', 'tostring', 'equal', 'gethashcode', 'handle', 'objectonserver', 'finalize']);
+/** Methods every class has from the X++ Object class, and the .NET methods every object has (GetType, Equals).
+ * Lower case. */
+const OBJECT_METHODS = new Set(['new', 'tostring', 'equal', 'equals', 'gethashcode', 'gettype', 'handle', 'objectonserver', 'finalize']);
 
 /** A name to check: read from code (with its line and text) or passed in as parts. */
 export type NameRefInput = Omit<NameRef, 'line' | 'text'> & { line?: number; text?: string };
@@ -177,8 +188,15 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     if (!names) extensionMembers.set(key, (names = extensionMemberNames(db, owner, kind, types)));
     return names;
   };
-  // Owners the code declares a variable of: a missing one is reported once, under that declaration.
-  const declaredTypes = new Set(refs.filter((ref) => ref.kind === 'type').map((ref) => ref.owner.toLowerCase()));
+  /** Whether the class around a `this.member()` call is in the index and has the method itself, private or not. */
+  const declaredOnSelf = (ref: NameRefInput): boolean => {
+    if (!ref.self || !ref.member) return false;
+    const self = ownerOf(ref.self, ['Class']);
+    return self !== null && has(methodNames(db, self), ref.member);
+  };
+  // Owners the code declares a variable of, or names in an intrinsic (the `classStr(X)` of an ExtensionOf): a missing
+  // one is reported once, under that declaration or intrinsic, not again for every member read from it.
+  const declaredTypes = new Set(refs.filter((ref) => ref.kind === 'type' || ref.kind === 'element').map((ref) => ref.owner.toLowerCase()));
 
   for (const ref of refs) {
     if (ref.declaredHere) {
@@ -213,8 +231,12 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     if (!owner) {
       if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else if (ownerOf(ref.owner, ['Edt', 'Enum'])) skip(ref, `${ref.owner} is an EDT or enum`);
+      else if (declaredOnSelf(ref)) result.verified++;
       // A member an extension in this index adds (a custom index holds the extension but not the standard owner).
       else if (has(extensionMembersOf(ref.owner, ref.kind, memberTypes), ref.member!)) result.verified++;
+      // Or a static extension class adds: its first parameter names the owner, wherever the owner itself is indexed.
+      // An owner this index lacks may be a table, so a method added to every table buffer (`Common`) counts too.
+      else if (ref.kind === 'method' && hasExtensionMethod(db, ref.elementType === 'Class' ? [ref.owner] : [ref.owner, 'Common'], ref.member!)) result.verified++;
       // A variable of an unknown type was already reported once, under its declaration.
       else if ((ref.kind === 'method' || ref.kind === 'field') && declaredTypes.has(ref.owner.toLowerCase())) skip(ref, `type ${ref.owner} is not in the index`);
       else if (ref.mayBeClr) skip(ref, CLR_REASON);
@@ -247,7 +269,8 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
     const inherited = owner.type === 'Class' ? OBJECT_METHODS : RECORD_METHODS;
     if (ref.kind === 'staticMethod' && found.length > 0 && found.every((m) => m.isStatic === false)) {
       miss(ref, `${ref.member} is an instance method of ${owner.name}; call it on a variable, not with ::`, []);
-    } else if (found.length > 0 || (ref.kind === 'method' && inherited.has(ref.member!.toLowerCase()))) result.verified++;
+    } else if (found.length > 0 || (ref.kind === 'method' && inherited.has(ref.member!.toLowerCase())) || declaredOnSelf(ref)) result.verified++;
+    else if (ref.kind === 'method' && hasExtensionMethod(db, FIELD_TYPES.has(owner.type) ? [...owner.names, 'Common'] : owner.names, ref.member!)) result.verified++;
     else if (owner.type === 'Class' && extendsKernel(db, owner)) skip(ref, `${owner.name} extends a kernel class whose methods are not indexed`);
     else if (owner.type === 'DataEntity' && !all.some((m) => m.own)) skip(ref, `no methods of data entity ${owner.name} are indexed`);
     else if (!extensionsIndexed(db)) skip(ref, 'this index predates Chain of Command extension rows, so extension methods cannot be ruled out; re-index');
@@ -304,13 +327,57 @@ function chainOf(db: Database, name: string, type: string): Pick<Owner, 'chain' 
 // The lookups below read one table per statement and join here: over the gateway's layered index every table is a
 // UNION ALL view, and SQLite cannot push a join key into one, so a joined statement reads both tables whole.
 
-/** Ids of the Chain of Command classes that extend the element `name` of `type`. */
-function cocClassIds(db: Database, name: string, type: string): (number | bigint)[] {
+/** The Chain of Command classes that extend the element `name` of `type`. */
+function cocClasses(db: Database, name: string, type: string): { id: number | bigint; name: string }[] {
   const targets = dbUtils
     .prepareCached(db, `SELECT DISTINCT from_name FROM ax_xref WHERE xref_kind = 'extension_of' AND to_name = ? COLLATE NOCASE AND to_type IN (?, ?)`)
     .all(name, type, cocTargetType(type)) as { from_name: string }[];
   const select = dbUtils.prepareCached(db, `SELECT id FROM ax_objects WHERE type = 'Class' AND name = ?`);
-  return targets.flatMap((row) => (select.all(row.from_name) as { id: number | bigint }[]).map((o) => o.id));
+  return targets.flatMap((row) => (select.all(row.from_name) as { id: number | bigint }[]).map((o) => ({ id: o.id, name: row.from_name })));
+}
+
+const cocClassIds = (db: Database, name: string, type: string) => cocClasses(db, name, type).map((row) => row.id);
+
+/** Where a method that an element does not declare itself comes from. */
+export interface InheritedMethod {
+  /** The base type or Chain of Command class that declares it. */
+  declaredIn: string;
+  declaredInType: string;
+  via: 'base' | 'extension';
+}
+
+/**
+ * Looks for `method` above and beside the element `name` of `type`: the non-private methods of its base types
+ * (`extends`), nearest first, then those of the Chain of Command classes that extend it or a base type. `unindexedBase` is the
+ * base type the chain stops at when the index does not have it (a kernel class, or a standard one a custom index
+ * lacks); `kernel` says the method is one every class or table buffer has without a declaration in the AOT.
+ */
+export function findInheritedMethod(
+  db: Database,
+  name: string,
+  type: string,
+  method: string
+): { found: InheritedMethod | null; unindexedBase: string | null; kernel: boolean } {
+  const lower = method.toLowerCase();
+  const { chain, names } = chainOf(db, name, type);
+  const select = dbUtils.prepareCached(db, `SELECT name, access_modifier FROM ax_methods WHERE object_id = ?`);
+  type Row = { name: string; access_modifier: string | null };
+  const declares = (id: number | bigint) =>
+    (select.all(id) as Row[]).some((row) => row.name.toLowerCase() === lower && (row.access_modifier ?? '').toLowerCase() !== 'private');
+  const top = chain.at(-1);
+  const base = top === undefined ? null : extendsOf(db, top);
+  const unindexedBase = base && !dbUtils.getObjectHeader(db, base, type) ? base : null;
+  const kernel = (type === 'Class' ? OBJECT_METHODS : RECORD_METHODS).has(lower);
+  for (let i = 1; i < chain.length; i++) {
+    // A private method of a base type is not inherited: the subclass cannot call it.
+    if (declares(chain[i])) return { found: { declaredIn: names[i], declaredInType: type, via: 'base' }, unindexedBase, kernel };
+  }
+  for (const owner of names) {
+    for (const extension of cocClasses(db, owner, type)) {
+      if (declares(extension.id)) return { found: { declaredIn: extension.name, declaredInType: 'Class', via: 'extension' }, unindexedBase, kernel };
+    }
+  }
+  return { found: null, unindexedBase, kernel };
 }
 
 /** Ids of the extension elements of `name` (`Name.Suffix`) of one type, e.g. TableExtension. */
@@ -397,12 +464,47 @@ function loadMethodRows(db: Database, owner: Owner): MethodRow[] {
   return [...own, ...added];
 }
 
+/**
+ * Whether a static `_Extension` class gives one of the target types this method: the extension-method form that
+ * predates Chain of Command (`public static class X_Extension`, a public static method whose first parameter is the
+ * target), called on an instance of the target. `targets` are the owner, its base types, and `Common` for anything
+ * with a table buffer. A Chain of Command class is left out: it is not static, and its static methods are called
+ * with `::`. Read only for a name nothing else explains, so the unindexed scan of method names runs on that path alone.
+ */
+function hasExtensionMethod(db: Database, targets: readonly string[], method: string): boolean {
+  const rows = dbUtils
+    .prepareCached(db, `SELECT object_id, params FROM ax_methods WHERE name = ? COLLATE NOCASE AND is_static = 1 AND lower(coalesce(access_modifier, '')) <> 'private'`)
+    .all(method) as { object_id: number | bigint; params: string | null }[];
+  if (rows.length === 0) return false;
+  const wanted = new Set(targets.map((name) => name.toLowerCase()));
+  const holder = dbUtils.prepareCached(db, `SELECT name FROM ax_objects WHERE id = ? AND type = 'Class'`);
+  const wraps = dbUtils.prepareCached(db, `SELECT 1 FROM ax_xref WHERE from_type = 'Class' AND from_name = ? COLLATE NOCASE AND xref_kind = 'extension_of' LIMIT 1`);
+  return rows.some((row) => {
+    if (!wanted.has(firstParameterType(row.params))) return false;
+    const found = holder.get(row.object_id) as { name: string } | undefined;
+    return found !== undefined && found.name.toLowerCase().endsWith('_extension') && wraps.get(found.name) === undefined;
+  });
+}
+
+/** The type of a stored method's first parameter, lower case; '' when it has none or the row cannot be read. */
+function firstParameterType(params: string | null): string {
+  try {
+    const first = (JSON.parse(params ?? '[]') as { type?: unknown }[])[0];
+    return typeof first?.type === 'string' ? first.type.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+}
+
 const methodRows = (db: Database, owner: Owner): MethodRow[] => (owner.methods ??= loadMethodRows(db, owner));
 const methodNames = (db: Database, owner: Owner): string[] => methodRows(db, owner).map((m) => m.name);
 const fieldNames = (db: Database, owner: Owner): string[] => (owner.fields ??= loadFieldNames(db, owner));
 
+/** The extension type (`Owner.Suffix`) that adds fields to an element type. */
+const FIELD_EXTENSION_TYPES: Record<string, string> = { Table: 'TableExtension', View: 'ViewExtension', DataEntity: 'DataEntityExtension' };
+
 function loadFieldNames(db: Database, owner: Owner): string[] {
-  const extensionType = owner.type === 'Table' ? 'TableExtension' : owner.type === 'DataEntity' ? 'DataEntityExtension' : null;
+  const extensionType = FIELD_EXTENSION_TYPES[owner.type] ?? null;
   // Extensions (`Owner.Suffix`) of the element and of every base table it inherits from.
   const added = extensionType ? owner.names.flatMap((name) => extensionIds(db, name, extensionType)) : [];
   return memberNames(db, 'ax_fields', [...owner.chain, ...added]);
@@ -416,11 +518,11 @@ function enumValueNames(db: Database, enumName: string): string[] {
   return memberNames(db, 'ax_enum_values', [...enums.map((row) => row.id), ...extensionIds(db, enumName, 'EnumExtension')]);
 }
 
-/** Members that extensions in this index add to `owner` without the owner itself being indexed: fields of table and
- * entity extensions (`Owner.Suffix`), methods of Chain of Command classes. */
+/** Members that extensions in this index add to `owner` without the owner itself being indexed: fields of
+ * table, view and entity extensions (`Owner.Suffix`), methods of Chain of Command classes. */
 function extensionMemberNames(db: Database, owner: string, kind: NameRef['kind'], types: readonly string[]): string[] {
   if (kind === 'field') {
-    return memberNames(db, 'ax_fields', ['TableExtension', 'DataEntityExtension'].flatMap((type) => extensionIds(db, owner, type)));
+    return memberNames(db, 'ax_fields', Object.values(FIELD_EXTENSION_TYPES).flatMap((type) => extensionIds(db, owner, type)));
   }
   if (kind !== 'method' && kind !== 'staticMethod') return [];
   const select = dbUtils.prepareCached(db, `SELECT name FROM ax_methods

@@ -247,6 +247,8 @@ describe('verifyNameRefs on inheritance and extensions', () => {
       { type: 'TableExtension', name: 'BaseTable.Ext', fields: [{ name: 'AddedOnBase' }] },
       { type: 'DataEntity', name: 'SomeEntity' },
       { type: 'Class', name: 'SomeEntity_Extension', methods: [{ name: 'added', accessModifier: 'public' }] },
+      { type: 'View', name: 'OpenView', fields: [{ name: 'Id' }] },
+      { type: 'ViewExtension', name: 'OpenView.Ext', fields: [{ name: 'AddedOnView' }] },
       { type: 'Form', name: 'BaseTable' },
       { type: 'Class', name: 'BaseTableForm_Extension', methods: [{ name: 'formOnly', accessModifier: 'public' }] },
     ]);
@@ -256,6 +258,18 @@ describe('verifyNameRefs on inheritance and extensions', () => {
     setMeta(seededDb, 'extensions_version', '1');
     return seededDb;
   };
+
+  it('finds a field a view extension adds, also when the view itself is in another index', () => {
+    const seededDb = seeded();
+    const result = verifyNameRefs(seededDb, [
+      { kind: 'field', owner: 'OpenView', member: 'AddedOnView' },
+      { kind: 'field', owner: 'OpenView', member: 'NotAdded' },
+    ]);
+    expect([result.verified, result.missing.map((m) => m.problem)]).toEqual([1, ['view OpenView has no field NotAdded']]);
+    seededDb.exec(`DELETE FROM ax_objects WHERE type = 'View'`);
+    expect(verifyNameRefs(seededDb, [{ kind: 'field', owner: 'OpenView', member: 'AddedOnView' }]).verified).toBe(1);
+    seededDb.close();
+  });
 
   it('finds a field a base table extension adds, and keeps a form extension off a same-named table', () => {
     const seededDb = seeded();
@@ -296,6 +310,233 @@ describe('verifyNameRefs on inheritance and extensions', () => {
     ]);
     expect(result.missing.map((m) => m.text).sort()).toEqual(['SomeEntity.notThere()', 'SomeEntity::mentionsStatic()']);
     expect(result.verified).toBe(2);
+    seededDb.close();
+  });
+});
+
+describe('next and this inside a class the code declares', () => {
+  const extension = (body: string, header = '[ExtensionOf(classStr(GoldCustPosting))]\nfinal class GoldCustPosting_Draft_Extension') =>
+    `${header}\n{\n${body}\n}`;
+  const texts = (source: string) => extractNameRefs(source).map((r) => `${r.kind}:${r.text}:${r.owner}`);
+
+  it('ties next and this.method() to the element a Chain of Command class extends', () => {
+    const refs = extractNameRefs(
+      extension('    public void post()\n    {\n        this.localHelper();\n        this.parmAccountNum();\n        next post();\n    }\n\n    private void localHelper()\n    {\n    }')
+    );
+    expect(refs.filter((r) => r.kind === 'method')).toEqual([
+      { kind: 'method', owner: 'GoldCustPosting', member: 'parmAccountNum', elementType: 'Class', self: 'GoldCustPosting_Draft_Extension', line: 7, text: 'this.parmAccountNum' },
+      { kind: 'method', owner: 'GoldCustPosting', member: 'post', elementType: 'Class', line: 8, text: 'next post' },
+    ]);
+  });
+
+  it('reads the target through other attributes and modifiers, and fields only for a table-like target', () => {
+    const table = extension(
+      '    public void insert()\n    {\n        int counter;\n        this.Name = "x";\n        this.counter = 1;\n        next insert();\n    }',
+      '[SomeAttribute, ExtensionOf(tableStr(GoldCustTable)), Other]\n[Wrappable(true)]\npublic final class GoldCustTable_Draft_Extension'
+    );
+    expect(texts(table)).toEqual(expect.arrayContaining(['field:this.Name:GoldCustTable', 'method:next insert:GoldCustTable']));
+    expect(texts(table)).not.toContain('field:this.counter:GoldCustTable');
+    // A class has member variables the index does not hold: this.name without a call is not read.
+    expect(texts(extension('    void run()\n    {\n        this.state = 1;\n    }'))).not.toContain('field:this.state:GoldCustPosting');
+  });
+
+  it('ties this.method() in a subclass to its base class, and reads nothing without a class header', () => {
+    const subclass = 'class GoldDraftPosting extends GoldCustPosting\n{\n    void run()\n    {\n        this.post();\n        this.own();\n    }\n\n    void own()\n    {\n    }\n}';
+    expect(extractNameRefs(subclass).filter((r) => r.kind === 'method')).toEqual([
+      { kind: 'method', owner: 'GoldCustPosting', member: 'post', elementType: 'Class', self: 'GoldDraftPosting', line: 5, text: 'this.post' },
+    ]);
+    expect(extractNameRefs('void run()\n{\n    this.anything();\n    next run();\n}')).toEqual([]);
+    // Forms and their parts are not checked, and an attribute on an earlier class is not carried over.
+    const form = '[ExtensionOf(formStr(GoldCustTable))]\nfinal class GoldCustTableForm_Extension\n{\n    void init()\n    {\n        next init();\n        this.design();\n    }\n}';
+    expect(extractNameRefs(form).filter((r) => r.kind === 'method')).toEqual([]);
+    const two = `${extension('    void post()\n    {\n        next post();\n    }')}\n\nclass GoldPlain\n{\n    void run()\n    {\n        this.missing();\n    }\n}`;
+    expect(extractNameRefs(two).filter((r) => r.kind === 'method').map((r) => r.text)).toEqual(['next post']);
+  });
+
+  it('reports a wrapped or called method the extended class does not have, and confirms inherited ones', () => {
+    const result = verifyXppNames(
+      db,
+      extension('    public void post()\n    {\n        this.parmAccountNum();\n        this.noSuchThing();\n        next bogusMethod();\n        next post();\n    }')
+    );
+    expect(result.missing.map((m) => [m.text, m.problem])).toEqual([
+      ['this.noSuchThing', 'class GoldCustPosting has no method noSuchThing'],
+      ['next bogusMethod', 'class GoldCustPosting has no method bogusMethod'],
+    ]);
+    // classStr(GoldCustPosting), this.parmAccountNum (declared on the base class) and next post.
+    expect(result.verified).toBe(3);
+  });
+
+  it('never lets the class around a this call vouch for a next call of the same name', () => {
+    // helperOnly is private in the indexed extension class and GoldCustPosting has no such method: `this.helperOnly()`
+    // is fine there, `next helperOnly()` wraps nothing, whichever comes first.
+    const header = '[ExtensionOf(classStr(GoldCustPosting))]\nfinal class GoldCustPosting_GoldenExt_Extension';
+    for (const body of ['        this.helperOnly();\n        next helperOnly();', '        next helperOnly();\n        this.helperOnly();']) {
+      const result = verifyXppNames(db, extension(`    public void post()\n    {\n${body}\n    }`, header));
+      expect(result.missing.map((m) => [m.text, m.problem])).toEqual([['next helperOnly', 'class GoldCustPosting has no method helperOnly']]);
+    }
+  });
+
+  it('keeps the methods and variables of one class out of the next class in the same code', () => {
+    const first = extension('    int counter;\n\n    public void localThing()\n    {\n    }');
+    const second = extension(
+      '    public void insert()\n    {\n        this.localThing();\n        this.counter = 1;\n        this.own();\n        next insert();\n    }\n\n    void own()\n    {\n    }',
+      '[ExtensionOf(tableStr(GoldCustTable))]\nfinal class GoldCustTable_Draft_Extension'
+    );
+    expect(texts(`${first}\n\n${second}`).filter((t) => t.includes('this.'))).toEqual(['method:this.localThing:GoldCustTable', 'field:this.counter:GoldCustTable']);
+  });
+
+  it('accepts a private method of the class itself when the index already has that class', () => {
+    // helperOnly is private in the indexed extension class, so it is callable only from inside that class.
+    const call = '    public void post()\n    {\n        this.helperOnly();\n        next post();\n    }';
+    const own = verifyXppNames(db, extension(call, '[ExtensionOf(classStr(GoldCustPosting))]\nfinal class GoldCustPosting_GoldenExt_Extension'));
+    expect(own.missing).toEqual([]);
+    const other = verifyXppNames(db, extension(call));
+    expect(other.missing.map((m) => m.text)).toEqual(['this.helperOnly']);
+    // As parts: the class the call is written in travels as `self`.
+    const parts = { kind: 'method' as const, owner: 'GoldCustPosting', member: 'helperOnly', elementType: 'Class' };
+    expect(verifyNameRefs(db, [{ ...parts, self: 'GoldCustPosting_GoldenExt_Extension' }]).verified).toBe(1);
+    expect(verifyNameRefs(db, [parts]).missing).toHaveLength(1);
+  });
+
+  it('reports an extended element the index lacks once, not again for each call on it', () => {
+    const result = verifyXppNames(
+      db,
+      extension('    public void post()\n    {\n        this.prepare();\n        next post();\n    }', '[ExtensionOf(classStr(GoldNoSuchClass))]\nfinal class GoldNoSuchClass_Draft_Extension')
+    );
+    expect(result.missing.map((m) => [m.text, m.problem])).toEqual([['classStr(GoldNoSuchClass)', 'no class named GoldNoSuchClass']]);
+    expect(result.notChecked.map((n) => [n.text, n.reason])).toEqual([
+      ['this.prepare', 'type GoldNoSuchClass is not in the index'],
+      ['next post', 'type GoldNoSuchClass is not in the index'],
+    ]);
+  });
+
+  it('checks fields and kernel methods of an extended table', () => {
+    const result = verifyXppNames(
+      db,
+      extension(
+        '    public void insert()\n    {\n        this.Name = "x";\n        this.NoSuchField = 1;\n        this.RecId;\n        next insert();\n        next bogusInsert();\n    }',
+        '[ExtensionOf(tableStr(GoldCustTable))]\nfinal class GoldCustTable_Draft_Extension'
+      )
+    );
+    expect(result.missing.map((m) => m.text)).toEqual(['this.NoSuchField', 'next bogusInsert']);
+    expect(result.notChecked).toEqual([]);
+  });
+});
+
+describe('extension methods of a static _Extension class', () => {
+  // The older way to add a method: `public static class X_Extension` whose public static methods take the target as
+  // their first parameter, and are then called on a target instance.
+  const seeded = () => {
+    const seededDb = seedDb([
+      { type: 'Table', name: 'OrderLine', fields: [{ name: 'Qty' }] },
+      { type: 'Class', name: 'OrderRunnerBase', methods: [{ name: 'run', accessModifier: 'public' }] },
+      { type: 'Class', name: 'OrderRunner', properties: { extends: 'OrderRunnerBase' } },
+      {
+        type: 'Class',
+        name: 'OrderLineTools_Extension',
+        methods: [
+          { name: 'markChecked', isStatic: true, params: [{ name: '_line', type: 'OrderLine' }, { name: '_force', type: 'boolean' }] },
+          { name: 'hiddenHelper', isStatic: true, accessModifier: 'private', params: [{ name: '_line', type: 'OrderLine' }] },
+          { name: 'forRunners', isStatic: true, params: [{ name: '_runner', type: 'OrderRunnerBase' }] },
+          { name: 'notStatic', params: [{ name: '_line', type: 'OrderLine' }] },
+          { name: 'noTarget', isStatic: true },
+          { name: 'forAnyBuffer', isStatic: true, params: [{ name: '_record', type: 'Common' }] },
+        ],
+      },
+      { type: 'Class', name: 'OrderLineTools', methods: [{ name: 'looksAlike', isStatic: true, params: [{ name: '_line', type: 'OrderLine' }] }] },
+    ]);
+    setMeta(seededDb, 'extensions_version', '1');
+    return seededDb;
+  };
+
+  it('accepts a call on the first parameter type or a type derived from it, and nothing else', () => {
+    const seededDb = seeded();
+    const check = (owner: string, member: string) => {
+      const result = verifyNameRefs(seededDb, [{ kind: 'method', owner, member }]);
+      return result.missing.length === 0 && result.verified === 1;
+    };
+    expect(check('OrderLine', 'markChecked')).toBe(true);
+    expect(check('OrderLine', 'MARKCHECKED')).toBe(true);
+    expect(check('OrderRunner', 'forRunners')).toBe(true);
+    // `Common` is every table buffer, and no class.
+    expect([check('OrderLine', 'forAnyBuffer'), check('OrderRunner', 'forAnyBuffer')]).toEqual([true, false]);
+    // Private, an instance method, no first parameter, another target, and a class not named _Extension.
+    for (const member of ['hiddenHelper', 'notStatic', 'noTarget', 'forRunners', 'looksAlike']) expect([member, check('OrderLine', member)]).toEqual([member, false]);
+    expect(check('OrderRunner', 'markChecked')).toBe(false);
+    // Called on an instance only: `OrderLine::markChecked()` names no static method of the table.
+    expect(verifyNameRefs(seededDb, [{ kind: 'staticMethod', owner: 'OrderLine', member: 'markChecked' }]).missing).toHaveLength(1);
+    seededDb.close();
+  });
+
+  it('leaves out a Chain of Command class, whose static methods are not methods of their first parameter', () => {
+    const seededDb = seeded();
+    // The same class as a Chain of Command class of OrderRunner: a static helper that takes an OrderLine adds nothing
+    // to OrderLine.
+    seededDb
+      .prepare(`INSERT INTO ax_xref (from_type, from_name, to_type, to_name, xref_kind) VALUES ('Class', 'OrderLineTools_Extension', 'Class', 'OrderRunner', 'extension_of')`)
+      .run();
+    const result = verifyNameRefs(seededDb, [{ kind: 'method', owner: 'OrderLine', member: 'markChecked' }]);
+    expect(result.missing.map((m) => m.problem)).toEqual(['table OrderLine has no method markChecked']);
+    seededDb.close();
+  });
+
+  it('finds the method in an index that has the extension class and not the type it extends', () => {
+    const seededDb = seeded();
+    seededDb.exec(`DELETE FROM ax_objects WHERE name IN ('OrderLine', 'OrderRunnerBase', 'OrderRunner')`);
+    const result = verifyNameRefs(seededDb, [
+      { kind: 'method', owner: 'OrderLine', member: 'markChecked' },
+      { kind: 'method', owner: 'OrderLine', member: 'hiddenHelper' },
+      // The owner may be a table, so a method for every table buffer counts, unless the reference says it is a class.
+      { kind: 'method', owner: 'OrderLine', member: 'forAnyBuffer' },
+      { kind: 'method', owner: 'OrderRunner', member: 'forAnyBuffer', elementType: 'Class' },
+    ]);
+    expect([result.verified, result.missing.map((m) => m.problem)]).toEqual([2, ['no class or table named OrderLine', 'no class named OrderRunner']]);
+    seededDb.close();
+  });
+});
+
+describe('map calls and kernel methods on this', () => {
+  const seeded = () => {
+    const seededDb = seedDb([
+      { type: 'Table', name: 'OrderLine', fields: [{ name: 'Qty' }] },
+      { type: 'Map', name: 'LineMap', fields: [{ name: 'Qty' }], methods: [{ name: 'calcAmount', accessModifier: 'public' }] },
+      { type: 'Class', name: 'OrderRunner', methods: [{ name: 'run', accessModifier: 'public' }] },
+    ]);
+    setMeta(seededDb, 'extensions_version', '1');
+    return seededDb;
+  };
+  const tableExtension = (body: string) => `[ExtensionOf(tableStr(OrderLine))]\nfinal class OrderLine_Draft_Extension\n{\n    public void insert()\n    {\n${body}\n        next insert();\n    }\n}`;
+
+  it('reads table.Map::method() as a call of the map method, not as a field of the table', () => {
+    const seededDb = seeded();
+    const source = tableExtension('        OrderLine other;\n        this.LineMap::calcAmount();\n        other.LineMap::calcAmount();\n        this.LineMap::noSuchCall();\n        other.NoSuchMap::run();');
+    expect(extractNameRefs(source).filter((r) => r.text.includes('::')).map((r) => [r.kind, r.owner, r.member, r.elementType, r.text])).toEqual([
+      ['method', 'LineMap', 'calcAmount', 'Map', 'LineMap::calcAmount'],
+      ['method', 'LineMap', 'noSuchCall', 'Map', 'LineMap::noSuchCall'],
+      ['method', 'NoSuchMap', 'run', 'Map', 'NoSuchMap::run'],
+    ]);
+    const result = verifyXppNames(seededDb, source);
+    expect(result.missing.map((m) => [m.text, m.problem])).toEqual([
+      ['LineMap::noSuchCall', 'map LineMap has no method noSuchCall'],
+      ['NoSuchMap::run', 'no map named NoSuchMap'],
+    ]);
+    seededDb.close();
+  });
+
+  it('accepts the record methods the kernel gives every table buffer, and the .NET methods of every object', () => {
+    const seededDb = seeded();
+    const record = verifyXppNames(
+      seededDb,
+      tableExtension(
+        '        this.setLink("Other");\n        this.skipDataSourceValidateField(fieldNum(OrderLine, Qty), true);\n        this.skipDataSourceValidateWrite(true);\n        if (this.isFieldDataRetrieved("Qty") && this.isNewRecord()) { }\n        this.relatedTable("Other");\n        this.notAKernelCall();'
+      )
+    );
+    expect(record.missing.map((m) => m.text)).toEqual(['this.notAKernelCall']);
+    const object = verifyXppNames(
+      seededDb,
+      '[ExtensionOf(classStr(OrderRunner))]\nfinal class OrderRunner_Draft_Extension\n{\n    public void run()\n    {\n        info(this.GetType().Name);\n        this.Equals(this);\n        next run();\n    }\n}'
+    );
+    expect(object.missing).toEqual([]);
     seededDb.close();
   });
 });

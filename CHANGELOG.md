@@ -13,6 +13,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `apiPlanSku` (B1 to B3) leaves out the staging slot, for a dev environment at the lowest cost. An operator machine
   then publishes each bundle with `acquire`, and `acr-build.yaml` builds the image in the registry. See
   [Lowest cost](infra/README.md#lowest-cost-no-worker-vm-basic-plan).
+- `verify_xpp_names` checks `next method()` and `this.member` in a Chain of Command class against the class, table, view,
+  map or data entity the class extends, and `this.method()` in a subclass against its base class. An invented wrapped
+  method or `this` call used to pass unread. Methods and variables the class declares itself are left alone, and so are
+  the private methods of the class when the index already has it. Extensions of forms are not checked.
+- `verify_xpp_names` no longer reports four kinds of correct code as missing names; all four showed up when the new
+  checks ran over the extension classes Microsoft ships. A map call `buffer.MapName::method()` is read as a method of
+  the map, not as a field of the table. A method that a static `_Extension` class adds (a public static method whose
+  first parameter is the target, the form that predates Chain of Command) counts as a method of that target, of the
+  types derived from it, and of every table buffer when the parameter is `Common`. The kernel methods of a table buffer
+  follow Microsoft's reference (`setLink`, `isFieldDataRetrieved`, `skipDataSourceValidateField` and others were
+  missing), and `GetType` and `Equals` count for every class.
+- Map fields are indexed. Microsoft's files write each one as `AxMapBaseField`, which the parser did not read, so no
+  shipped map had a field and every `map.Field` was reported as missing. The next index run re-reads the maps, without
+  a rebuild.
+- View extensions (`AxViewExtension`) are indexed as `ViewExtension` with the fields they add, and `verify_xpp_names`
+  counts those fields as fields of the view.
+- `get_method_signature` finds a method that a base type declares (private ones are not inherited and are left out),
+  or that a Chain of Command class adds, and says where (`declaredIn`). It used to answer "not found" for every inherited method. On the gateway a custom class is read
+  together with the standard index, so a method inherited from a standard class is found. A miss says when the base type
+  is outside the index or the method is a kernel one such as `insert`.
+- `get_data_entity_details` returns `isObsolete`, `isReadOnly` and `dataManagementEnabled`, and
+  `check_entity_odata_readiness` warns about an obsolete entity.
 - `find_entities_for_table`: which data entities load or read a table. It tells an entity that
   writes the table from one that only reads it, gives the public and staging names, puts obsolete entities last and
   includes custom entities and entity extensions. With `field` it lists only the entities that map that table field, and

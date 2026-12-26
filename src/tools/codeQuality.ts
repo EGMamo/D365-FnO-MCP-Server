@@ -684,6 +684,7 @@ export function registerCodeQualityTools(server: McpServer, db: Database): void 
                 owner: z.string().min(1).max(200).regex(NAME_PATTERN, 'owner must be one identifier'),
                 member: z.string().min(1).max(200).regex(NAME_PATTERN, 'member must be one identifier').optional(),
                 elementType: z.enum(ELEMENT_TYPES).optional(),
+                self: z.string().min(1).max(200).regex(NAME_PATTERN, 'self must be one identifier').optional().describe('For this.member(): the class the call is written in.'),
               })
               .refine((ref) => MEMBERLESS_KINDS.has(ref.kind) === (ref.member === undefined), {
                 message: 'member is required for method, staticMethod, field and enumValue, and not allowed otherwise',
