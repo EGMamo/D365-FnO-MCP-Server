@@ -875,26 +875,34 @@ const LABEL_ROWS = 400;
  * Label rows in `language` that the full-text query matches, shortest first. Each index behind the connection is
  * searched on its own, in its own tables (the gateway's layered connection attaches two): the full-text tables are not
  * layered, and joining one to the layered label view reads every label of both indexes on each call. A label of a
- * later index (the custom one) replaces the label with the same id of an earlier one, as the layered view does.
+ * later index (the custom one) hides the label with the same id and language of an earlier one, as the layered view
+ * does, also when the later text does not match.
  */
 function labelsByFullText(db: Database, match: string, language: string): { label_id: string; value: string }[] {
-  const byId = new Map<string, { label_id: string; value: string }>();
-  for (const { name } of prepareCached(db, `PRAGMA database_list`).all() as { name: string }[]) {
-    const schema = `"${name.replace(/"/g, '""')}"`;
+  const quoted = (name: string) => `"${name.replace(/"/g, '""')}"`;
+  const has = (schema: string, table: string) => prepareCached(db, `SELECT 1 FROM ${schema}.sqlite_master WHERE name = ?`).get(table) !== undefined;
+  const schemas = (prepareCached(db, `PRAGMA database_list`).all() as { name: string }[]).map(({ name }) => quoted(name)).filter((schema) => has(schema, 'ax_labels'));
+  const found: { label_id: string; value: string }[] = [];
+  schemas.forEach((schema, position) => {
     try {
-      if (!prepareCached(db, `SELECT 1 FROM ${schema}.sqlite_master WHERE name = 'ax_labels_fts'`).get()) continue;
+      if (!has(schema, 'ax_labels_fts')) return;
+      // A label that a later index also holds is hidden, whatever its text there: the later row is the label.
+      const hidden = schemas
+        .slice(position + 1)
+        .map((later) => ` AND NOT EXISTS (SELECT 1 FROM ${later}.ax_labels o WHERE o.label_id = l.label_id COLLATE NOCASE AND o.language = l.language COLLATE NOCASE)`)
+        .join('');
       const rows = prepareCached(
         db,
         `SELECT l.label_id, l.value FROM ${schema}.ax_labels_fts f JOIN ${schema}.ax_labels l ON l.id = f.rowid
-         WHERE f.ax_labels_fts MATCH ? AND l.language = ? COLLATE NOCASE AND length(l.value) <= 80
+         WHERE f.ax_labels_fts MATCH ? AND l.language = ? COLLATE NOCASE AND length(l.value) <= 80${hidden}
          ORDER BY length(l.value) LIMIT ${LABEL_ROWS}`
       ).all(match, language) as { label_id: string; value: string }[];
-      for (const row of rows) byId.set(row.label_id.toLowerCase(), row);
+      found.push(...rows);
     } catch {
       // An index whose full-text table cannot be searched adds nothing; the LIKE scan below still reads its labels.
     }
-  }
-  return [...byId.values()].sort((a, b) => a.value.length - b.value.length).slice(0, LABEL_ROWS);
+  });
+  return found.sort((a, b) => a.value.length - b.value.length).slice(0, LABEL_ROWS);
 }
 
 /** Labels in `language` whose text matches the term, best first. FTS prefix search, falling back to LIKE. */

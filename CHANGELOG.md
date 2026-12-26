@@ -248,6 +248,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gateway with a standard index on the machine: `check_xpp_best_practices` on a custom Chain of Command class (or on
   pasted source) now finds the standard class or table it wraps, so wrappers that leave out `next` are reported. It
   looked in the custom index alone and said the wrapped object "is not indexed".
+- `check_xpp_best_practices` reads a whole class pasted as X++ text as its declaration and its methods, so the checks
+  that go by method (`next` in a wrapper, documentation, the declaration rules) apply and findings name the method.
+  Before, the text was one block named `(source)` and those checks were skipped.
 - `get_table_schema` lists the fields that table extensions add to the table, under `extensions` (name, package, model
   and fields of each). A table extended by another model in the same index showed only its own fields; through the
   gateway that was every custom table extended by a second custom model, while standard tables already had

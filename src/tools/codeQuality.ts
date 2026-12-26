@@ -9,7 +9,7 @@ import {
 } from '../xpp/bestPractices.js';
 import { FIELD_ACCESS_ATTRIBUTION, findFieldAccess, type FieldAccess } from '../xpp/fieldAccess.js';
 import {
-  extractFormMethodSources, extractMethodSources, maskXpp, type XppMethodOwner, type XppMethodSource, type XppOwnedMethodSource,
+  extractFormMethodSources, extractMethodSources, maskXpp, splitClassSource, type XppMethodOwner, type XppMethodSource, type XppOwnedMethodSource,
 } from '../xpp/scanner.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { selectWheres, whereNotIndexedFindings, type TableIndexInfo } from '../xpp/whereNotIndexed.js';
@@ -143,7 +143,8 @@ export async function checkBestPractices(db: Database, args: BestPracticeArgs): 
   if (args.source !== undefined) {
     if (args.source.length > MAX_INLINE_SOURCE) return fail(`source exceeds ${MAX_INLINE_SOURCE} characters; check an indexed object instead.`);
     const isXml = args.source.trimStart().startsWith('<');
-    methods = isXml ? extractMethodSources(args.source) : [{ name: '(source)', source: args.source }];
+    // A whole class pasted as text is checked like an indexed one: its declaration, then each method by name.
+    methods = isXml ? extractMethodSources(args.source) : (splitClassSource(args.source) ?? [{ name: '(source)', source: args.source }]);
     if (isXml && methods.length === 0) return fail('No X++ methods (<Method><Source>) or declaration found in the XML.');
     target = { source: isXml ? 'inline AOT XML' : 'inline X++' };
   } else if (args.objectName) {

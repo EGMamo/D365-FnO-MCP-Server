@@ -6,7 +6,7 @@ import type { Database } from '../src/indexer/db.js';
 import { openDb } from '../src/indexer/db.js';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { checkXppMethods, extensionTarget } from '../src/xpp/bestPractices.js';
-import { extractMethodSources, findLoops, findSelects, maskXpp } from '../src/xpp/scanner.js';
+import { extractMethodSources, findLoops, findSelects, maskXpp, splitClassSource } from '../src/xpp/scanner.js';
 import { findFieldAccess } from '../src/xpp/fieldAccess.js';
 import { registerCodeQualityTools } from '../src/tools/codeQuality.js';
 import { fakeToolServer, type ToolResult } from './helpers/toolHarness.js';
@@ -252,5 +252,48 @@ describe('code quality tools', () => {
     expect(where.filter((w: string) => w.startsWith('MyJob.run:Write'))).toHaveLength(2);
     const writesOnly = await call('find_field_access', { table: 'MyTable', field: 'Qty', access: 'Write' });
     expect(writesOnly.json.summary.reads).toBe(0);
+  });
+});
+
+describe('splitClassSource', () => {
+  const pasted = [
+    '/// A wrapper. class Fake { }',
+    "[ExtensionOf(classStr(SamplePosting)), SysObsolete('use { other }', false)]",
+    'final class SamplePosting_Draft_Extension',
+    '{',
+    '    private int counter;',
+    "    str text = 'a;b{';",
+    '',
+    '    [Hookable(false)]',
+    '    public void post(int _lines = 1)',
+    '    {',
+    '        if (_lines) { info("}"); }',
+    '    }',
+    '',
+    '    public static str describe(List _items)',
+    '    {',
+    '        return strFmt("%1", _items.elements());',
+    '    }',
+    '}',
+  ].join('\n');
+
+  it('cuts a pasted class into its declaration and methods', () => {
+    const parts = splitClassSource(pasted)!;
+    expect(parts.map((part) => part.name)).toEqual(['classDeclaration', 'post', 'describe']);
+    expect(parts[0].source).toContain('[ExtensionOf(classStr(SamplePosting))');
+    expect(parts[0].source).toContain('private int counter;');
+    expect(parts[0].source).toContain("str text = 'a;b{';");
+    expect(parts[0].source).not.toContain('public void post');
+    expect(parts[1].source.trimStart().startsWith('[Hookable(false)]')).toBe(true);
+    expect(parts[1].source.trimEnd().endsWith('}')).toBe(true);
+    expect(parts[1].source).not.toContain('describe');
+    expect(parts[2].source).toContain('return strFmt');
+  });
+
+  it('leaves anything that is not one class with methods alone', () => {
+    expect(splitClassSource('public void post()\n{\n    info("x");\n}')).toBeNull();
+    expect(splitClassSource('class Empty\n{\n    int a;\n}')).toBeNull();
+    expect(splitClassSource('class Broken\n{\n    void run()\n    {\n')).toBeNull();
+    expect(splitClassSource('info("class Text { }");')).toBeNull();
   });
 });

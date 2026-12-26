@@ -512,7 +512,9 @@ describe('custom code checked against the standard objects it extends', () => {
   it('checks pasted source against the standard class too', async () => {
     const source = '[ExtensionOf(classStr(SamplePosting))]\nfinal class SamplePosting_Draft_Extension\n{\n    public void post()\n    {\n        info("x");\n    }\n}';
     const report = await check({ source }, contextOf(true));
+    expect(report.target.extensionOf).toEqual({ type: 'Class', name: 'SamplePosting' });
     expect(report.notes.join(' ')).not.toContain(NEXT_NOTE);
+    expect(report.findings.filter((finding) => finding.rule === 'CallsNext').map((finding) => finding.method)).toEqual(['post']);
   });
 
   it('still says so when no index holds the wrapped class', async () => {
@@ -555,10 +557,11 @@ describe('resolve_business_term over the layered index', () => {
   beforeAll(async () => {
     const standardDir = fs.mkdtempSync(path.join(root, 'term-standard-'));
     stage(standardDir, 'ApplicationSuite', [
-      ['AxTable', 'SampleVoucherTable', labelled('SampleVoucherTable', '@SampleLabels:Voucher', ['VoucherId'])],
+      ['AxTable', 'SampleVoucherTable', labelled('SampleVoucherTable', '@SampleLabels:Card', ['VoucherId'])],
+      ['AxTable', 'SampleCouponTable', labelled('SampleCouponTable', '@SampleLabels:Coupon', ['CouponId'])],
       ['AxDataEntityView', 'SampleVoucherEntity', entity('SampleVoucherEntity', 'SampleVoucher', 'SampleVoucherTable')],
     ]);
-    labels(standardDir, 'ApplicationSuite', 'SampleLabels', ['Voucher=Loyalty voucher', 'Other=Something else']);
+    labels(standardDir, 'ApplicationSuite', 'SampleLabels', ['Card=Loyalty voucher', 'Voucher=Loyalty ticket', 'Coupon=Loyalty coupon', 'Other=Something else']);
     const standardFile = path.join(root, 'term-standard.db');
     const db = openDb(standardFile);
     await buildIndex(db, standardDir, true);
@@ -571,6 +574,8 @@ describe('resolve_business_term over the layered index', () => {
       ['AxDataEntityView', 'ContosoVoucherEntity', entity('ContosoVoucherEntity', 'ContosoVoucher', 'SampleVoucherTable')],
     ]);
     labels(customDir, 'ContosoExt', 'ContosoLabels', ['Scheme=Loyalty scheme']);
+    // The custom models carry their own text for two standard labels; neither new text has the word.
+    labels(customDir, 'ContosoExt', 'SampleLabels', ['Voucher=Reward token', 'Coupon=Reward slip']);
     localIndex = await openLocalIndex({ customDir, dbPath: path.join(root, 'term-custom.db'), ttlMs: 0, debounceMs: 0 });
     await localIndex.ensureFresh();
     layered = openLayeredIndex(standardFile, localIndex.attachUri);
@@ -613,6 +618,12 @@ describe('resolve_business_term over the layered index', () => {
     expect(custom).toMatchObject({ rootTable: 'SampleVoucherTable', matchedBy: [{ source: 'backing-table' }] });
     // The public name of the custom entity is found too.
     expect((await resolve('ContosoVoucher')).entities.map((found) => found.name)).toContain('ContosoVoucherEntity');
+  });
+
+  it('leaves out a standard label whose text the custom models replaced, as the layered view does', async () => {
+    // "Loyalty coupon" is "Reward slip" on this machine, so the term no longer names the coupon table.
+    expect((await resolve('loyalty')).tables.map((table) => table.name)).not.toContain('SampleCouponTable');
+    expect((await resolve('reward slip')).tables.map((table) => [table.name, table.label])).toEqual([['SampleCouponTable', 'Reward slip']]);
   });
 
   it('never joins two layered views: each statement reads one of them, or the tables of one index', () => {
