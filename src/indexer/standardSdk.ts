@@ -72,7 +72,7 @@ function subfolders(dir: string): string[] {
 function codeFolders(packageDir: string): string[] {
   return subfolders(packageDir).filter((model) => {
     try {
-      return subfolders(path.join(packageDir, model)).some((name) => /^Ax/.test(name));
+      return subfolders(path.join(packageDir, model)).some((name) => /^Ax/i.test(name));
     } catch {
       // An unreadable folder is not indexed either.
       return false;

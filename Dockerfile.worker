@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1
+#
+# Acquisition worker as a container: the hosted server's image plus PowerShell 7 and the acquire
+# scripts. It runs one `acquire` (download the X++ SDK for the environment's version, index it,
+# bundle, validate, publish to the artifact store) and stops. scripts/azure-refresh-bundle.ps1
+# starts it in Azure Container Instances, next to the storage account, for an environment without
+# a worker VM, so no operator machine uploads the bundle.
+#
+# Built from the server image of the same commit, so the index is written by the code that serves it
+# (the default is the tag a plain local `docker build -t d365-fno-mcp-server .` gives):
+#   docker build -f Dockerfile.worker --build-arg SERVER_IMAGE=<registry>/d365-fno-mcp-server:<tag> .
+# acr-build.yaml builds both images in the registry.
+
+ARG SERVER_IMAGE=d365-fno-mcp-server:latest
+FROM ${SERVER_IMAGE}
+
+# The release's own hash of powershell-<version>-linux-x64.tar.gz (hashes.sha256 of the release).
+ARG PWSH_VERSION=7.7.1
+ARG PWSH_SHA256=a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb
+
+# The run writes its cache and work files to a mounted volume, which belongs to root.
+USER root
+ADD --checksum=sha256:${PWSH_SHA256} \
+    https://github.com/PowerShell/PowerShell/releases/download/v${PWSH_VERSION}/powershell-${PWSH_VERSION}-linux-x64.tar.gz \
+    /tmp/powershell.tar.gz
+# PowerShell needs the system certificate store for HTTPS and ICU for culture data. The ICU package
+# carries its version in its name (libicu76 on Debian 13), so take the one this base image offers.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+       "$(apt-cache --names-only search '^libicu[0-9]+$' | cut -d' ' -f1 | sort -V | tail -n 1)" \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /opt/microsoft/powershell \
+    && tar -xzf /tmp/powershell.tar.gz -C /opt/microsoft/powershell \
+    && chmod +x /opt/microsoft/powershell/pwsh \
+    && ln -s /opt/microsoft/powershell/pwsh /usr/local/bin/pwsh \
+    && rm /tmp/powershell.tar.gz \
+    && pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+COPY scripts/acquire-ude-assets.ps1 ./scripts/acquire-ude-assets.ps1
+COPY scripts/worker ./scripts/worker
+
+ENV POWERSHELL_TELEMETRY_OPTOUT=1 \
+    POWERSHELL_UPDATECHECK=Off \
+    D365_ACQUISITION_CONFIG=/worker/config/acquisition.json
+# Not a server: nothing listens, so the server image's health check does not apply.
+HEALTHCHECK NONE
+ENTRYPOINT ["/bin/sh", "/app/scripts/worker/container-acquire.sh"]
+CMD []

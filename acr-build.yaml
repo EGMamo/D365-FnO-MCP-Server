@@ -1,6 +1,8 @@
-# Builds and pushes the server image inside Azure Container Registry, for machines without Docker:
+# Builds and pushes the server image and the worker image inside Azure Container Registry, for machines
+# without Docker:
 #   az acr run -r <registry> -f acr-build.yaml --set tag=$(git rev-parse HEAD) .
 # The Dockerfile mounts build secrets, which needs BuildKit; `az acr build` runs without it.
+# The worker image is the server image plus PowerShell; scripts/azure-refresh-bundle.ps1 runs it.
 version: v1.1.0
 steps:
   - build: -t $Registry/d365-fno-mcp-server:{{.Values.tag}} -f Dockerfile .
@@ -8,3 +10,10 @@ steps:
       - DOCKER_BUILDKIT=1
   - push:
       - $Registry/d365-fno-mcp-server:{{.Values.tag}}
+  - build: >-
+      -t $Registry/d365-fno-mcp-worker:{{.Values.tag}} -f Dockerfile.worker
+      --build-arg SERVER_IMAGE=$Registry/d365-fno-mcp-server:{{.Values.tag}} .
+    env:
+      - DOCKER_BUILDKIT=1
+  - push:
+      - $Registry/d365-fno-mcp-worker:{{.Values.tag}}

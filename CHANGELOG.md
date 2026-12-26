@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `scripts/azure-refresh-bundle.ps1` refreshes the hosted bundle of an environment without a worker VM inside Azure:
+  it runs the new worker image (`Dockerfile.worker`, the server image plus PowerShell 7 and the acquire scripts) once
+  in Azure Container Instances, where it downloads the SDK, indexes it and publishes the bundle, then restarts the web
+  app. The operator machine only starts the run and reads its log, so neither the SDK nor the bundle crosses its own
+  connection. The container is billed per second, runs as the worker identity (no key or secret is passed to it) and
+  is deleted afterwards. Measured on SDK 10.0.2919.42 with five label languages: 21 minutes and about $0.10 a run,
+  where the same refresh from an operator machine on a home line took 3 hours. `acr-build.yaml` builds the worker
+  image with the server image. See
+  [Lowest cost](infra/README.md#lowest-cost-no-worker-vm-basic-plan).
+- `prepare-bundle --in-memory` builds the index in memory and writes the database file once, front to back, and
+  `acquire-ude-sources.ps1 -IndexedFilesOnly` extracts only the files an index run reads from the SDK zip. Both are for
+  a disk that is slow at many small writes: on a container group's disk a full extraction took 21 minutes and the index
+  pass, which takes 90 seconds on a laptop SSD, 43; with both, extraction takes 3 minutes and the index pass 7. The
+  container refresh uses both.
 - Azure template: `deployWorker = false` leaves out the worker VM, its disks and its scheduler, and a Basic
   `apiPlanSku` (B1 to B3) leaves out the staging slot, for a dev environment at the lowest cost. An operator machine
   then publishes each bundle with `acquire`, and `acr-build.yaml` builds the image in the registry. See
@@ -280,6 +294,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An index built on Linux left out every object whose type folder the standard SDK spells in another letter case:
+  `axsecurityprivilege`, `axsecurityduty`, `axsecurityrole`, `axMap`, `AxEDT`, and label files under `AxlabelFile`. On
+  SDK 10.0.2919.42 that is 16,756 of 194,512 objects, among them two thirds of the security privileges, with no error.
+  Windows and macOS ignore letter case in file names by themselves, so an index built there was complete. The folder
+  walk now ignores letter case on every platform, and a file ending in `.XML` is read as well.
 - `index-standard` keeps the application version of the last run when it runs again over the same SDK folder without
   `--app-version`. It cleared the version in the file beside the index and in the recorded provenance.
 - Gateway with a standard index on the machine: `check_xpp_best_practices` on a custom Chain of Command class (or on

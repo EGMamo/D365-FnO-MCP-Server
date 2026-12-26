@@ -132,7 +132,7 @@ hand (`az deployment group create -g <group> -p <file>`); `azure-deploy.ps1`,
 
 | Parameter | What it leaves out | What you do instead |
 | --- | --- | --- |
-| `deployWorker = false` | The worker VM, its two disks (billed while deallocated), its public IP and the scheduler. `workerAdminPassword` is not needed. | An operator machine runs `acquire` when the environment gets a new Finance and Operations version (below). Nothing refreshes the index on a schedule, and the worker alerts are not deployed. |
+| `deployWorker = false` | The worker VM, its two disks (billed while deallocated), its public IP and the scheduler. `workerAdminPassword` is not needed. | `scripts/azure-refresh-bundle.ps1` runs the same acquisition in a container that exists only for the run, when the environment gets a new Finance and Operations version (below). Nothing refreshes the index on a schedule, and the worker alerts are not deployed. |
 | `apiPlanSku = 'B1'` (or `B2`, `B3`) | The staging slot: Basic plans have none. | A new image restarts production, which answers `/health` 503 while it loads the bundle again. The Deploy workflow needs the slot, so build and set the image by hand (below). |
 
 List prices in Sweden Central in December 2026, per month: B1 $13, B2 $26, B3 $52 against $65 for
@@ -141,27 +141,72 @@ around the clock is the plan, the Basic registry ($5), storage by GB and the ava
 The worker identity, its vault and its storage roles are still created, so a later redeploy with
 `deployWorker = true` adds the VM.
 
-**Publishing a bundle from an operator machine.** `acquire` runs the same steps as on the worker:
-download for the environment's version, index, bundle, validate, upload and promote. It needs
-PowerShell 7, Node.js 24, a build of this repository and an Azure CLI sign-in that holds Storage
-Blob Data Contributor on the storage account and Key Vault Secrets User on the worker vault. Write
-an `acquisition.json` like the one `azure-post-deploy.ps1` writes (`New-AcquisitionConfig`), with
-local paths, `pwsh` as the executable of the acquire step, `-SecretHelper` pointing at a script
-that prints the secret (`az keyvault secret show --vault-name <worker vault> --name $Name --query
-value -o tsv`), and `destination` without `managedIdentityClientId`, so the Azure CLI sign-in is
-used. Put the label languages of the hosted index in the build step's `env`
-(`D365_INDEX_LABEL_LANGUAGES`). The cache needs 40 GB free. Then:
+**Refreshing the bundle inside Azure.** `scripts/azure-refresh-bundle.ps1` starts the worker image
+(`Dockerfile.worker`: the server image plus PowerShell 7 and the acquire scripts) once in Azure
+Container Instances, in the environment's region. The container runs the same steps as the worker
+VM: download for the environment's version, index, bundle, validate, upload and promote. Then it
+stops. Your machine only starts it and prints its log, so the SDK and the bundle (several GB each)
+never cross your own connection.
 
-```bash
-node dist/src/index.js acquire --config <path>/acquisition.json --run-id <id>
+```powershell
+# First run: the settings azure-post-deploy.ps1 -Step PrepareWorker would have asked for.
+./scripts/azure-refresh-bundle.ps1 -ResourceGroup <group> -DataverseUrl https://<org>.crm.dynamics.com `
+  -WorkerApplicationId <app id> -LabelLanguages en-US,de
+# Later runs: the settings are read from the resource group's tags.
+./scripts/azure-refresh-bundle.ps1 -ResourceGroup <group>
 ```
 
-Restart the web app afterwards so it loads the new bundle. Only Microsoft's standard code belongs in
-a hosted bundle: the acquire step downloads it from Dataverse and never reads a folder of your own
-models.
+- **Needs:** PowerShell 7 and an Azure CLI sign-in that can create a container group in the resource
+  group, and once, on the first run, register `Microsoft.ContainerInstance` in the subscription and
+  give the worker identity `AcrPull` on the registry (Owner or User Access Administrator). The
+  client secret of the worker's app registration must be in the worker vault as
+  `power-platform-client-secret`, as for the worker VM. `-SubscriptionId` names the subscription;
+  the Azure CLI's default subscription is never changed.
+- **Image:** the worker image must be in the registry under the tag the web app runs, or the tag
+  you pass as `-ImageTag`. `acr-build.yaml` builds it together with the server image (below), so the
+  bundle is written by the code that serves it.
+- **Identity and secrets:** the container runs as the worker identity the template creates. It reads
+  the client secret from the worker vault and writes to the artifact containers with that identity.
+  No key, password or secret is passed to the container, stored in its definition or printed.
+- **Time and cost:** a run on SDK 10.0.2919.42 with five label languages took 21 minutes from start
+  to a promoted 3.7 GiB bundle (measured in Sweden Central, December 2026): download 5 min,
+  extraction 3 min, index 7 min, bundle 3 min, validation and publishing 2 min. It is billed per
+  second while it runs, at the list price of 4 vCPU and 16 GB (about $0.27 an hour there; `-Cpu`
+  and `-MemoryGb` change the size): that run used 1.41 vCPU hours and 5.63 GB hours, about $0.10.
+  Nothing stays deployed between runs: the container group is deleted after a successful run. After
+  a failed run it is kept, stopped and not billed, so `az container logs` still shows what
+  happened; the script prints the command that deletes it.
+- **Limits:** a container group has 50 GB of disk, enough for one version, and that disk is slow at
+  many small writes (about 75 a second, measured). So the run extracts only the files the index
+  reads from the SDK zip (`-IndexedFilesOnly`) and builds the index in memory, writing the database
+  once at the end (`prepare-bundle --in-memory`); the default 16 GB of memory covers a full SDK with
+  five label languages (the run above never had less than 22 GB of disk free). Without those two
+  switches the same run was stopped after 97 minutes, before it had published. There is no cache
+  between runs, so every run downloads the SDK again, inside Azure. The run is stopped after
+  `-TimeoutMinutes` (180).
+- **After the run:** the script restarts the web app, which answers `/health` 503 while it loads the
+  new bundle, and waits until it answers 200. `-NoRestart` leaves the app on the bundle it has
+  loaded, for example when a new image is about to be deployed anyway. The previous bundle stays the
+  rollback target (`artifact rollback`).
 
-**Building and setting the image without the Deploy workflow.** `acr-build.yaml` builds the image in
-the registry itself, so the machine needs no Docker:
+Only Microsoft's standard code belongs in a hosted bundle: the acquire step downloads it from
+Dataverse and never reads a folder of your own models.
+
+**Publishing a bundle from an operator machine instead.** `acquire` also runs on your own machine,
+which then downloads the SDK and uploads the bundle over its own connection: plan for hours on a
+home line, against minutes of transfer inside Azure. It needs PowerShell 7, Node.js 24, a build of
+this repository and an Azure CLI sign-in that holds Storage Blob Data Contributor on the storage
+account and Key Vault Secrets User on the worker vault. Write an `acquisition.json` like the one
+`azure-post-deploy.ps1` writes (`New-AcquisitionConfig`), with local paths, `pwsh` as the executable
+of the acquire step, `-SecretHelper` pointing at a script that prints the secret
+(`az keyvault secret show --vault-name <worker vault> --name $Name --query value -o tsv`), and
+`destination` without `managedIdentityClientId`, so the Azure CLI sign-in is used. Put the label
+languages of the hosted index in the build step's `env` (`D365_INDEX_LABEL_LANGUAGES`). The cache
+needs 40 GB free. Then run `node dist/src/index.js acquire --config <path>/acquisition.json --run-id
+<id>` and restart the web app so it loads the new bundle.
+
+**Building and setting the image without the Deploy workflow.** `acr-build.yaml` builds the server
+image and the worker image in the registry itself, so the machine needs no Docker:
 
 ```bash
 az acr run -r <registry> -f acr-build.yaml --set tag=$(git rev-parse HEAD) .

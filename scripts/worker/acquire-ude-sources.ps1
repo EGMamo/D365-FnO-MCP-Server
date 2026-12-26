@@ -59,6 +59,18 @@ param(
     [ValidateRange(1, 10)]
     [int]$KeepVersions = 2,
 
+    # Free space the cache must have before a version is downloaded. The default leaves room for the
+    # next version on the worker's disk; a container that starts empty each run can pass less (the
+    # 4 GB SDK zip, 19 GB extracted and the 7 GB of other assets).
+    [ValidateRange(1, 4096)]
+    [int]$RequiredFreeGb = 40,
+
+    # Extracts only the files an index run reads from the SDK zip: the element XML in
+    # <Package>\<Model>\Ax<Type> and the label files, about a third of the bytes. For a disk that is
+    # slow at many small writes, such as a container group's. The cached SDK then has no binaries, so
+    # it serves prepare-bundle and nothing else; delete the version folder to get a full one.
+    [switch]$IndexedFilesOnly,
+
     [switch]$Preflight,
 
     # How much the script prints: Error, Warning, Info (default), Verbose or Debug. -Verbose and -Debug also work.
@@ -91,8 +103,6 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $assetScript = Join-Path (Split-Path $PSScriptRoot -Parent) 'acquire-ude-assets.ps1'
 $assetNames = @('systemmetadata', 'finopsvsix22', 'crossreference')
 $environmentUri = $DataverseEnvironmentUri.TrimEnd('/') + '/'
-# 4 GB SDK zip + 16 GB extracted + the other assets, with room for the next version.
-$requiredFreeGb = 40
 Write-Verbose "Log level $script:LogLevelName. Cache $CacheRoot (keeps $KeepVersions versions); asset script $assetScript."
 
 # Progress goes to stdout, which the worker's run log and Run Command capture. -LogLevel Warning
@@ -146,7 +156,14 @@ function Write-Utf8Json([string]$Path, $Value) {
 }
 
 function Get-FreeGb([string]$Path) {
-    $drive = [IO.Path]::GetPathRoot((New-Object IO.DirectoryInfo $Path).FullName)
+    $directory = (New-Object IO.DirectoryInfo $Path).FullName
+    # Windows asks the drive. Elsewhere the root is '/' whatever volume is mounted at the path, so
+    # ask the nearest existing folder, which answers for the file system it is on.
+    if ([IO.Path]::DirectorySeparatorChar -eq '\') { $drive = [IO.Path]::GetPathRoot($directory) }
+    else {
+        $drive = $directory
+        while (-not (Test-Path -LiteralPath $drive -PathType Container)) { $drive = Split-Path -Path $drive -Parent }
+    }
     return [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
 }
 
@@ -176,6 +193,41 @@ function Resolve-SdkRoot([string]$Extracted) {
         return $children[0].FullName
     }
     throw "The X++ SDK zip has no bin\xppc.exe; it does not look like a PackagesLocalDirectory."
+}
+
+# Extracts the files an index run reads, and bin\xppc.exe, which marks the SDK root and a complete
+# cache. Returns the number of files written.
+function Expand-IndexedSdkFiles([string]$ZipPath, [string]$Destination) {
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    $root = (New-Object IO.DirectoryInfo $Destination).FullName.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $made = New-Object 'System.Collections.Generic.HashSet[string]'
+    $count = 0
+    $zip = [IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        # The SDK root is where bin\xppc.exe is: the zip root, or a single wrapping folder.
+        $marker = $null
+        foreach ($entry in $zip.Entries) {
+            if ($entry.FullName.Replace('\', '/') -match '^([^/]+/)?bin/xppc\.exe$') { $marker = $entry; break }
+        }
+        if (-not $marker) { throw "The X++ SDK zip has no bin\xppc.exe; it does not look like a PackagesLocalDirectory." }
+        $prefix = $marker.FullName.Replace('\', '/') -replace 'bin/xppc\.exe$', ''
+        # <Package>/<Model>/Ax<Type>/<Name>.xml and <Package>/<Model>/AxLabelFile/LabelResources/<language>/<file>.label.txt
+        $indexed = '^[^/]+/[^/]+/(Ax[^/]+/[^/]+\.xml|AxLabelFile/LabelResources/[^/]+/[^/]+\.label\.txt)$'
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\', '/')
+            if (-not $name.StartsWith($prefix, [StringComparison]::Ordinal)) { continue }
+            if ($entry -ne $marker -and $name.Substring($prefix.Length) -notmatch $indexed) { continue }
+            $target = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $name))
+            # An entry name with .. must not leave the destination.
+            if (-not $target.StartsWith($root, [StringComparison]::Ordinal)) { throw "The X++ SDK zip has an entry outside its root: $name" }
+            $directory = [IO.Path]::GetDirectoryName($target)
+            if ($made.Add($directory)) { [IO.Directory]::CreateDirectory($directory) | Out-Null }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+            $count++
+        }
+    }
+    finally { $zip.Dispose() }
+    return $count
 }
 
 # -- Secret and token -------------------------------------------------------------------------
@@ -313,7 +365,7 @@ else {
     Write-Verbose "Running $assetScript for $($assetNames -join ', ') into $downloadDirectory."
     $stepTimer = [Diagnostics.Stopwatch]::StartNew()
     & $assetScript @assetArguments -OutputDirectory $downloadDirectory | Out-Null
-    Write-Verbose ('acquire-ude-assets.ps1 took {0:N1} min.' -f $stepTimer.Elapsed.TotalMinutes)
+    Write-Info ('The downloads took {0:N1} min.' -f $stepTimer.Elapsed.TotalMinutes)
     $proof = Get-ProofAssets (Join-Path $downloadDirectory 'ude-assets-proof.json')
     Write-Debug "Proof captured at $($proof.CapturedAt) with $($proof.Assets.Count) assets."
 
@@ -322,8 +374,13 @@ else {
     if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
     Write-Info "Extracting $($sdk.FileName)..."
     $stepTimer = [Diagnostics.Stopwatch]::StartNew()
-    [IO.Compression.ZipFile]::ExtractToDirectory([string]$sdk.Path, $staging)
+    if ($IndexedFilesOnly) {
+        $extracted = Expand-IndexedSdkFiles ([string]$sdk.Path) $staging
+        Write-Info "Extracted the $extracted files an index run reads."
+    }
+    else { [IO.Compression.ZipFile]::ExtractToDirectory([string]$sdk.Path, $staging) }
     $sdkRoot = Resolve-SdkRoot $staging
+    Write-Info ('Extraction took {0:N1} min.' -f $stepTimer.Elapsed.TotalMinutes)
     Write-Verbose ('Extracted {0} in {1:N1} min; SDK root {2}.' -f $sdk.Path, $stepTimer.Elapsed.TotalMinutes, $sdkRoot)
     if (Test-Path -LiteralPath $packagesDirectory) { Remove-Item -LiteralPath $packagesDirectory -Recurse -Force }
     Move-Item -LiteralPath $sdkRoot -Destination $packagesDirectory

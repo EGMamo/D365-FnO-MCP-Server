@@ -15,3 +15,6 @@ tests/__surface__/** text eol=lf
 evals/** text eol=lf
 # Real Microsoft metadata used as a conformance corpus: keep the bytes exactly as published (BOMs, line endings).
 tests/fixtures/real/** -text
+# Runs with /bin/sh in the worker image, which reads a CR as part of the command. A Windows
+# checkout would otherwise send it to the registry build with CRLF.
+scripts/worker/*.sh text eol=lf

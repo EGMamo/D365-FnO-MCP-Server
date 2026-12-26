@@ -216,6 +216,82 @@ describe('prepare-bundle', () => {
     expect(prepared.bundle.manifest.compatibility.requiredCapabilities).toEqual([...DEFAULT_REQUIRED_CAPABILITIES]);
   });
 
+  it('builds the same index in memory and writes the database file once at the end', async () => {
+    writeSources(sourcesDocument());
+    expect(await prepareBundleCommand({ sources: sourcesFile, dbPath, bundleOptions: optionsFile })).toBe(0);
+    const onDisk = { options: readOptions(), summary: stdout.at(-1) };
+
+    const memoryDb = path.join(root, 'memory', 'd365_index.db');
+    const memoryOptions = path.join(root, 'memory', 'bundle-options.json');
+    expect(await prepareBundleCommand({ sources: sourcesFile, dbPath: memoryDb, bundleOptions: memoryOptions, inMemory: true })).toBe(0);
+    expect(stderr.join('\n')).toContain('(force, in memory)');
+
+    // One file, with no write-ahead log beside it: nothing was written there while indexing.
+    expect(fs.readdirSync(path.dirname(memoryDb)).sort()).toEqual(['bundle-options.json', 'd365_index.db']);
+    expect(readOptions(memoryOptions)).toEqual(onDisk.options);
+    expect(JSON.parse(stdout.at(-1) ?? '{}')).toEqual({ ...JSON.parse(onDisk.summary ?? '{}'), bundleOptionsFile: memoryOptions });
+
+    // Table by table, the rows are the ones the build on disk wrote.
+    const rows = (file: string): Record<string, number> => {
+      const db = openDbReadOnly(file);
+      try {
+        const all = db.prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'ax\\_%' ESCAPE '\\' ORDER BY name`).all() as { name: string; sql: string }[];
+        // A search table keeps its segments in tables of its own (<name>_data, <name>_idx, ...). How many rows those
+        // hold depends on the order the files were written in, not on what was indexed.
+        const search = all.filter(({ sql }) => /^CREATE VIRTUAL TABLE/i.test(sql)).map(({ name }) => name);
+        const tables = all.filter(({ name }) => !search.some((virtual) => name.startsWith(`${virtual}_`)));
+        return Object.fromEntries(tables.map(({ name }) => [name, Number((db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get() as { n: number }).n)]));
+      } finally {
+        db.close();
+      }
+    };
+    const counts = rows(memoryDb);
+    expect(counts).toEqual(rows(dbPath));
+    expect(counts.ax_objects).toBeGreaterThan(0);
+    expect(counts.ax_labels).toBeGreaterThan(0);
+    expect(counts.ax_fts).toBe(counts.ax_objects);
+    expect(counts).not.toHaveProperty('ax_fts_data');
+
+    // The file is a complete index: the bundle producer accepts it.
+    // What the bundle step strips from its copy is already gone from the file, so that step has nothing to rewrite.
+    const column = (file: string, sql: string): unknown[] => {
+      const db = openDbReadOnly(file);
+      try {
+        return db.prepare(sql).all().map((row) => Object.values(row)[0]);
+      } finally {
+        db.close();
+      }
+    };
+    const paths = column(memoryDb, 'SELECT file_path FROM ax_objects ORDER BY file_path');
+    expect(paths).toContain(path.join('TestPackage', 'TestModel', 'AxTable', 'SampleTable.xml'));
+    expect(column(memoryDb, 'SELECT DISTINCT source_file FROM ax_labels')).toEqual(['']);
+    expect(column(dbPath, 'SELECT file_path FROM ax_objects ORDER BY file_path')[0]).toContain(packagesDir);
+
+    // The file is a complete index, and the bundle made from it serves the rows a build on disk gives.
+    const bundle = createArtifactBundle(memoryDb, path.join(root, 'memory-store'), readOptions(memoryOptions));
+    expect(validateArtifactBundle(bundle.directory, resolveAcquisitionPolicy()).manifest.d365.applicationVersion).toBe(APP_VERSION);
+    const diskBundle = createArtifactBundle(dbPath, path.join(root, 'disk-store'), onDisk.options);
+    const served = (directory: string, sql: string) => column(path.join(directory, ARTIFACT_DATABASE_FILE), sql);
+    for (const sql of [
+      'SELECT file_path FROM ax_objects ORDER BY file_path',
+      `SELECT type || ':' || name FROM ax_objects ORDER BY 1`,
+      `SELECT label_id || '=' || value || '@' || source_file FROM ax_labels ORDER BY 1`,
+      `SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name`,
+    ]) {
+      expect(served(bundle.directory, sql), sql).toEqual(served(diskBundle.directory, sql));
+    }
+    expect(served(bundle.directory, 'SELECT file_path FROM ax_objects ORDER BY file_path')).toEqual(paths);
+  });
+
+  it('refuses to build in memory over an existing database, and leaves it alone', async () => {
+    writeSources(sourcesDocument());
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.writeFileSync(dbPath, 'not an index');
+    expect(await prepareBundleCommand({ sources: sourcesFile, dbPath, bundleOptions: optionsFile, inMemory: true })).toBe(1);
+    expect(fs.readFileSync(dbPath, 'utf8')).toBe('not an index');
+    expect(fs.existsSync(optionsFile)).toBe(false);
+  });
+
   it('fails before indexing when the SDK folder does not name the declared version', async () => {
     writeSources({ ...sourcesDocument(), applicationVersion: '10.0.2645.125' });
 

@@ -68,7 +68,7 @@ jobs:
           # The extension's end-to-end test runs the built Node gateway.
           out extension "$(has '^(vs-extension/|src/|scripts/(bundle-vs-node-gateway|pack-client)\.mjs$|package(-lock)?\.json$|tsconfig[^/]*\.json$)')"
           out infra "$(has '^infra/')"
-          out docker "$(has '^(Dockerfile|\.dockerignore|package(-lock)?\.json|tsconfig(\.build)?\.json)$|^(src|d365-fno-assistant-knowledge|scripts/ci)/')"
+          out docker "$(has '^(Dockerfile(\.worker)?|\.dockerignore|package(-lock)?\.json|tsconfig(\.build)?\.json|scripts/acquire-ude-assets\.ps1)$|^(src|d365-fno-assistant-knowledge|scripts/ci|scripts/worker)/')"
           out deps "$(has '^package(-lock)?\.json$')"
 
   build:
@@ -112,6 +112,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tests/azure-deploy-helpers.test.ps1
+      - name: Test Azure refresh helpers
+        shell: pwsh
+        run: ./tests/azure-refresh-helpers.test.ps1
       - name: Save the npm cache
         if: github.event_name == 'push' && steps.npm-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -256,6 +259,23 @@ jobs:
             | grep -q '"serverInfo"'
           # The optional SQL Server driver must not be in the image.
           if docker exec mcp test -d node_modules/mssql; then echo "mssql should be omitted" && exit 1; fi
+      - name: Build the worker image
+        run: |
+          set -euo pipefail
+          docker build -f Dockerfile.worker --build-arg SERVER_IMAGE=d365-fno-mcp-server:ci -t d365-fno-mcp-worker:ci .
+          docker run --rm --entrypoint pwsh d365-fno-mcp-worker:ci -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          # Both acquisition scripts are in the image and parse, and culture-aware .NET calls work.
+          docker run --rm --entrypoint pwsh d365-fno-mcp-worker:ci -NoProfile -Command '
+            $ErrorActionPreference = "Stop"
+            foreach ($file in "/app/scripts/acquire-ude-assets.ps1", "/app/scripts/worker/acquire-ude-sources.ps1") {
+              $errors = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$errors)
+              if ($errors) { throw "$file does not parse: $($errors[0].Message)" }
+            }
+            if ([System.Globalization.CultureInfo]::GetCultureInfo("de-DE").NumberFormat.NumberDecimalSeparator -ne ",") { throw "ICU is missing" }'
+          # Without a run id the entry script refuses to start.
+          code=0; docker run --rm d365-fno-mcp-worker:ci || code=$?
+          test "$code" = "2"
       - name: Scan the image for vulnerabilities
         uses: anchore/scan-action@v7
         with:

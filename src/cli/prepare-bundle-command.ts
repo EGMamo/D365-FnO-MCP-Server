@@ -15,12 +15,15 @@ import { detectAppVersionFromPackagesDir } from '../indexer/appVersion.js';
 import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../indexer/capabilityCoverage.js';
 import { getMeta, INDEX_SCHEMA_VERSION, META_KEYS, openDb } from '../indexer/db.js';
 import { runIndexPass } from './index-command.js';
+import { stripBuildOnlyData } from '../indexer/indexSnapshot.js';
 
 export interface PrepareBundleOptions {
   sources?: string;
   dbPath?: string;
   bundleOptions?: string;
   releaseId?: string;
+  /** Build the index in memory and write the database file once at the end (see `IndexPassOptions.inMemory`). */
+  inMemory?: boolean;
 }
 
 const manifest = ArtifactManifestSchema.shape;
@@ -217,8 +220,15 @@ export async function prepareBundleCommand(options: PrepareBundleOptions): Promi
       throw new Error(versionMismatch(`packagesLocalDirectory "${packagesDir}" names`, detected, declared));
     }
 
-    console.error(`Indexing ${packagesDir} -> ${dbPath} (force)`);
-    const { stats, summary } = await runIndexPass(packagesDir, dbPath, true);
+    const inMemory = options.inMemory === true;
+    console.error(`Indexing ${packagesDir} -> ${dbPath} (force${inMemory ? ', in memory' : ''})`);
+    const indexStarted = Date.now();
+    const { stats, summary } = await runIndexPass(packagesDir, dbPath, true, undefined, {
+      inMemory,
+      // The bundle step strips this from its copy of the file; done here, it costs no disk writes there.
+      beforeWrite: (db) => stripBuildOnlyData(db, packagesDir),
+    });
+    console.error(`Indexed ${summary.totalObjects} objects in ${Math.round((Date.now() - indexStarted) / 1000)} s.`);
     if (stats.errors > 0) {
       console.error(
         `Warning: ${stats.errors} files could not be indexed (${JSON.stringify(stats.errorsByType)}); ` +

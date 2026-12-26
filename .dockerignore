@@ -9,6 +9,9 @@ tests
 docs
 infra
 scripts
+# Dockerfile.worker copies the acquire scripts; everything else under scripts/ stays out.
+!scripts/acquire-ude-assets.ps1
+!scripts/worker
 coverage
 publish
 *.db
