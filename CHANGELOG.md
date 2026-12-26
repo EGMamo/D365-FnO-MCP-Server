@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Azure template: `deployWorker = false` leaves out the worker VM, its disks and its scheduler, and a Basic
+  `apiPlanSku` (B1 to B3) leaves out the staging slot, for a dev environment at the lowest cost. An operator machine
+  then publishes each bundle with `acquire`, and `acr-build.yaml` builds the image in the registry. See
+  [Lowest cost](infra/README.md#lowest-cost-no-worker-vm-basic-plan).
 - `find_entities_for_table`: which data entities load or read a table. It tells an entity that
   writes the table from one that only reads it, gives the public and staging names, puts obsolete entities last and
   includes custom entities and entity extensions. With `field` it lists only the entities that map that table field, and

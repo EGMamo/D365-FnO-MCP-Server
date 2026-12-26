@@ -123,6 +123,51 @@ protection reserves vault names for 90 days) before deploying. It lists them and
 resource group name, even with `-Yes`; storage bundles, registry images and the worker disks are
 lost, so run `azure-post-deploy.ps1`, the Deploy workflow and a first acquisition again afterwards.
 
+## Lowest cost: no worker VM, Basic plan
+
+For a dev environment where cost matters more than automation, two parameters remove the two largest
+fixed costs of `minimal`. Use them with `costProfile = 'minimal'` in a parameter file and deploy by
+hand (`az deployment group create -g <group> -p <file>`); `azure-deploy.ps1`,
+`azure-post-deploy.ps1` and the Deploy workflow assume the worker and the staging slot.
+
+| Parameter | What it leaves out | What you do instead |
+| --- | --- | --- |
+| `deployWorker = false` | The worker VM, its two disks (billed while deallocated), its public IP and the scheduler. `workerAdminPassword` is not needed. | An operator machine runs `acquire` when the environment gets a new Finance and Operations version (below). Nothing refreshes the index on a schedule, and the worker alerts are not deployed. |
+| `apiPlanSku = 'B1'` (or `B2`, `B3`) | The staging slot: Basic plans have none. | A new image restarts production, which answers `/health` 503 while it loads the bundle again. The Deploy workflow needs the slot, so build and set the image by hand (below). |
+
+List prices in Sweden Central in December 2026, per month: B1 $13, B2 $26, B3 $52 against $65 for
+P0v3; the worker's disks $29 (256 GB and 127 GB Standard SSD) plus its run hours. What stays billed
+around the clock is the plan, the Basic registry ($5), storage by GB and the availability test.
+The worker identity, its vault and its storage roles are still created, so a later redeploy with
+`deployWorker = true` adds the VM.
+
+**Publishing a bundle from an operator machine.** `acquire` runs the same steps as on the worker:
+download for the environment's version, index, bundle, validate, upload and promote. It needs
+PowerShell 7, Node.js 24, a build of this repository and an Azure CLI sign-in that holds Storage
+Blob Data Contributor on the storage account and Key Vault Secrets User on the worker vault. Write
+an `acquisition.json` like the one `azure-post-deploy.ps1` writes (`New-AcquisitionConfig`), with
+local paths, `pwsh` as the executable of the acquire step, `-SecretHelper` pointing at a script
+that prints the secret (`az keyvault secret show --vault-name <worker vault> --name $Name --query
+value -o tsv`), and `destination` without `managedIdentityClientId`, so the Azure CLI sign-in is
+used. Put the label languages of the hosted index in the build step's `env`
+(`D365_INDEX_LABEL_LANGUAGES`). The cache needs 40 GB free. Then:
+
+```bash
+node dist/src/index.js acquire --config <path>/acquisition.json --run-id <id>
+```
+
+Restart the web app afterwards so it loads the new bundle. Only Microsoft's standard code belongs in
+a hosted bundle: the acquire step downloads it from Dataverse and never reads a folder of your own
+models.
+
+**Building and setting the image without the Deploy workflow.** `acr-build.yaml` builds the image in
+the registry itself, so the machine needs no Docker:
+
+```bash
+az acr run -r <registry> -f acr-build.yaml --set tag=$(git rev-parse HEAD) .
+az deployment group create -g <group> -p <file>   # with apiImage = 'd365-fno-mcp-server:<tag>'
+```
+
 ## Pausing an environment
 
 `scripts/azure-pause.ps1 -ResourceGroup <group>` cuts an idle environment to a few dollars a month

@@ -28,7 +28,7 @@ param deployApi bool = true
 param costProfile string = 'standard'
 
 // ── API ────────────────────────────────────────────────────────────────────
-@description('App Service plan SKU. Must support slots and hold a full local SQLite copy. Empty uses the cost profile: P1v3 (standard) or P0v3 (cheapest).')
+@description('App Service plan SKU. Must hold a full local SQLite copy. Empty uses the cost profile: P1v3 (standard) or P0v3 (cheapest). A Basic SKU (B1, B2, B3) costs less but has no deployment slots: no staging slot is created, the Deploy workflow cannot run, and a new image restarts production (see infra/README.md).')
 param apiPlanSku string = ''
 
 @minValue(1)
@@ -64,6 +64,8 @@ param runReportRetentionDays int = 90
 param sourceRetentionDays int = 0
 
 // ── Worker ─────────────────────────────────────────────────────────────────
+@description('Deploy the acquisition worker VM, its disks and its scheduler. Set false for the lowest cost: an operator machine then builds and publishes each bundle (see infra/README.md), and nothing refreshes the index on a schedule. The worker identity, its vault and its storage roles are still created, so a later redeploy with true adds the VM.')
+param deployWorker bool = true
 param workerVmSize string = 'Standard_D8s_v5'
 @description('Worker data disk size in GB, at least 128. 0 uses the cost profile: 256 (minimal) or 512. Azure cannot shrink a disk; see infra/README.md before lowering it on an existing environment.')
 @minValue(0)
@@ -73,8 +75,8 @@ param workerDataDiskSizeGb int = 0
 param workerDiskType string = ''
 param workerAdminUsername string = 'workeradmin'
 @secure()
-@description('Local administrator password for the worker VM. Supply it at deployment time from a secure source; never commit it.')
-param workerAdminPassword string
+@description('Local administrator password for the worker VM. Supply it at deployment time from a secure source; never commit it. Not used when deployWorker is false.')
+param workerAdminPassword string = ''
 param workerRoot string = 'F:\\worker'
 @description('UTC hours at which acquisition runs start.')
 param workerScheduleHoursUtc array = [2]
@@ -125,6 +127,8 @@ var effectiveWorkerDataDiskSizeGb = workerDataDiskSizeGb > 0 ? max(workerDataDis
 var effectiveWorkerScheduleWeekDays = empty(workerScheduleWeekDays) && minimal ? ['Sunday'] : workerScheduleWeekDays
 var effectiveWorkerPriority = empty(workerPriority) ? (minimal ? 'Spot' : 'Regular') : workerPriority
 var effectiveApiPlanSku = empty(apiPlanSku) ? (cheapest ? 'P0v3' : 'P1v3') : apiPlanSku
+// Free, Shared and Basic plans have no deployment slots.
+var apiStagingSlot = !contains(['F', 'D', 'B'], toUpper(take(effectiveApiPlanSku, 1)))
 var effectiveWorkerDiskType = empty(workerDiskType) ? (cheapest ? 'StandardSSD_LRS' : 'Premium_LRS') : workerDiskType
 // Premium ACR exists only for its private endpoint. The cheapest profile uses Basic and pulls over
 // the registry's public endpoint with the API identity (anonymous pull and the admin user stay off).
@@ -256,6 +260,7 @@ module api 'modules/apiApp.bicep' = if (deployApi) {
     tags: allTags
     namePrefix: namePrefix
     planSku: effectiveApiPlanSku
+    stagingSlot: apiStagingSlot
     instanceCount: apiInstanceCount
     apiIdentityId: identities.outputs.apiIdentityId
     apiClientId: identities.outputs.apiClientId
@@ -274,7 +279,7 @@ module api 'modules/apiApp.bicep' = if (deployApi) {
   }
 }
 
-module worker 'modules/worker.bicep' = {
+module worker 'modules/worker.bicep' = if (deployWorker) {
   name: 'worker'
   params: {
     location: location
@@ -311,10 +316,10 @@ module alerts 'modules/alerts.bicep' = if (deployApi) {
     siteId: api!.outputs.siteId
     siteHostName: api!.outputs.defaultHostName
     planId: api!.outputs.planId
-    schedulerId: worker.outputs.schedulerId
+    schedulerId: deployWorker ? worker!.outputs.schedulerId : ''
     freshnessWindow: freshnessWindow
     // Log alerts look back at most 2 days, so a schedule that skips days cannot have one.
-    freshnessAlert: empty(effectiveWorkerScheduleWeekDays) || length(effectiveWorkerScheduleWeekDays) == 7
+    freshnessAlert: deployWorker && (empty(effectiveWorkerScheduleWeekDays) || length(effectiveWorkerScheduleWeekDays) == 7)
     authFailureThreshold: authFailureThreshold
     availabilityTestCheap: cheapest
   }
@@ -334,11 +339,13 @@ output keyRegistryContainerName string = storage.outputs.keyRegistryContainerNam
 output workerManagedIdentityClientId string = identities.outputs.workerClientId
 output apiKeyVaultName string = apiVault.outputs.name
 output workerKeyVaultName string = workerVault.outputs.name
-output workerVmName string = worker.outputs.vmName
-output schedulerName string = worker.outputs.schedulerName
+output workerVmName string = deployWorker ? worker!.outputs.vmName : ''
+output schedulerName string = deployWorker ? worker!.outputs.schedulerName : ''
 output workerRunTimeoutHours int = workerRunTimeoutHours
 output costProfile string = costProfile
 output apiPlanSku string = effectiveApiPlanSku
 output workerDiskType string = effectiveWorkerDiskType
 output privateNetworking bool = privateNetworking
 output workerPriority string = effectiveWorkerPriority
+output workerDeployed bool = deployWorker
+output apiStagingSlot bool = deployApi && apiStagingSlot

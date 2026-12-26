@@ -39,4 +39,30 @@ describe('minimal infrastructure profile', () => {
     expect(docs).toContain('-WorkerPriority Regular');
     expect(docs).toMatch(/Spot capacity[\s\S]*Regular[\s\S]*costs more/i);
   });
+
+  it('can leave out the worker VM, with its alerts and outputs', () => {
+    const main = read('infra/main.bicep');
+    const alerts = read('infra/modules/alerts.bicep');
+
+    expect(main).toMatch(/param deployWorker bool = true/);
+    expect(main).toMatch(/module worker 'modules\/worker\.bicep' = if \(deployWorker\)/);
+    expect(main).toMatch(/schedulerId: deployWorker \? worker!\.outputs\.schedulerId : ''/);
+    expect(main).toMatch(/output workerVmName string = deployWorker \? worker!\.outputs\.vmName : ''/);
+    // No VM, so no password to ask for.
+    expect(main).toMatch(/param workerAdminPassword string = ''/);
+    expect(alerts).toMatch(/resource workerFailed .* = if \(!empty\(schedulerId\)\)/);
+    expect(alerts).toMatch(/resource stale .* = if \(freshnessAlert && !empty\(schedulerId\)\)/);
+  });
+
+  it('creates no staging slot on a plan without slots', () => {
+    const main = read('infra/main.bicep');
+    const api = read('infra/modules/apiApp.bicep');
+
+    expect(main).toMatch(/var apiStagingSlot = !contains\(\['F', 'D', 'B'\], toUpper\(take\(effectiveApiPlanSku, 1\)\)\)/);
+    expect(main).toMatch(/stagingSlot: apiStagingSlot/);
+    for (const resource of ['staging', 'stagingFtp', 'stagingScm', 'stagingDiagnostics']) {
+      expect(api).toMatch(new RegExp(`resource ${resource} .* = if \\(stagingSlot\\)`));
+    }
+    expect(api).toMatch(/output stagingHostName string = stagingSlot \? staging!\.properties\.defaultHostName : ''/);
+  });
 });
