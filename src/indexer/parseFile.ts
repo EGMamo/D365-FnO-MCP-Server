@@ -154,6 +154,14 @@ export function parseObjectFile(file: ObjectFileRef, content: string): ParsedObj
       }
       break;
     }
+    case 'ViewExtension': {
+      out.fields = parser.parseAxViewExtension(content).fields;
+      const baseView = file.name.split('.')[0];
+      if (baseView && baseView !== file.name) {
+        out.xrefs.push({ fromType: 'ViewExtension', fromName: file.name, toType: 'View', toName: baseView, xrefKind: 'extends' });
+      }
+      break;
+    }
     case 'FormExtension':
     case 'EdtExtension':
     case 'EnumExtension':

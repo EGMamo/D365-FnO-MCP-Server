@@ -326,6 +326,19 @@ describe('parseAxTableExtension / parseAxView / parseAxMap', () => {
     expect(r.mappings).toEqual(['CustTable']);
   });
 
+  it('reads map fields the way Microsoft writes them, as AxMapBaseField with the kind in i:type', () => {
+    const xml = `<AxMap xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>CustVendMap</Name>
+      <FieldGroups><AxTableFieldGroup><Name>Auto</Name><Fields><AxTableFieldGroupField><DataField>AccountNum</DataField></AxTableFieldGroupField></Fields></AxTableFieldGroup></FieldGroups>
+      <Fields>
+        <AxMapBaseField xmlns="" i:type="AxMapFieldString"><Name>AccountNum</Name><ExtendedDataType>CustVendAC</ExtendedDataType><StringSize>20</StringSize></AxMapBaseField>
+        <AxMapBaseField xmlns="" i:type="AxMapFieldReal"><Name>LineAmount</Name></AxMapBaseField>
+      </Fields></AxMap>`;
+    expect(parser.parseAxMap(xml).fields.map((f) => [f.name, f.type, f.edt])).toEqual([
+      ['AccountNum', 'String', 'CustVendAC'],
+      ['LineAmount', 'Real', ''],
+    ]);
+  });
+
   it('keeps the parameters after a default that compares or quotes a comma', () => {
     const view = parser.parseAxView(`<AxView><Name>V</Name><SourceCode><Methods><Method><Name>m</Name><Source><![CDATA[
 public void m(boolean _a = conLen(conNull()) > 0, boolean _b = x < 1, str _c = 'a,b', int _limit = 10)

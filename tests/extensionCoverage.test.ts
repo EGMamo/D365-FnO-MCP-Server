@@ -16,6 +16,7 @@ const NS = 'xmlns:i="http://www.w3.org/2001/XMLSchema-instance"';
 const FILES: [string, string, string][] = [
   ['AxFormExtension', 'CustTable.Contoso', `<?xml version="1.0" encoding="utf-8"?><AxFormExtension ${NS} xmlns="Microsoft.Dynamics.AX.Metadata.V6"><Name>CustTable.Contoso</Name><ControlModifications /><Controls><AxFormExtensionControl xmlns=""><Name>FormExtensionControl1</Name><FormControl xmlns="" i:type="AxFormTabPageControl"><Name>ContosoTab</Name><Type>TabPage</Type><Controls><AxFormControl xmlns="" i:type="AxFormCheckBoxControl"><Name>ContosoFlag</Name><Type>CheckBox</Type><DataField>ContosoFlag</DataField><DataSource>ContosoSetup</DataSource></AxFormControl></Controls></FormControl><Parent>TabHeader</Parent></AxFormExtensionControl></Controls><DataSourceModifications /><DataSources><AxFormDataSource xmlns=""><Name>ContosoSetup</Name><Table>ContosoSetup</Table></AxFormDataSource></DataSources><PropertyModifications><AxPropertyModification><Name>Caption</Name><Value>@Contoso:Customers</Value></AxPropertyModification></PropertyModifications></AxFormExtension>`],
   ['AxDataEntityViewExtension', 'CustCustomerV3Entity.Contoso', `<?xml version="1.0" encoding="utf-8"?><AxDataEntityViewExtension ${NS}><Name>CustCustomerV3Entity.Contoso</Name><DataSources /><Fields><AxDataEntityViewField xmlns="" i:type="AxDataEntityViewMappedField"><Name>ContosoLoyaltyTier</Name><DataField>ContosoLoyaltyTier</DataField><DataSource>CustTable</DataSource></AxDataEntityViewField></Fields><PropertyModifications /></AxDataEntityViewExtension>`],
+  ['AxViewExtension', 'CustOpenView.Contoso', `<?xml version="1.0" encoding="utf-8"?><AxViewExtension ${NS}><Name>CustOpenView.Contoso</Name><DataSources /><FieldGroupExtensions /><FieldGroups /><FieldModifications /><Fields><AxViewField xmlns="" i:type="AxViewFieldBound"><Name>ContosoRegion</Name><DataField>ContosoRegion</DataField><DataSource>CustTable</DataSource></AxViewField></Fields><Mappings /><PropertyModifications /><Ranges /></AxViewExtension>`],
   ['AxEdtExtension', 'AccountNum.Contoso', `<?xml version="1.0" encoding="utf-8"?><AxEdtExtension ${NS}><Name>AccountNum.Contoso</Name><ArrayElements /><PropertyModifications><AxPropertyModification><Name>StringSize</Name><Value>40</Value></AxPropertyModification></PropertyModifications></AxEdtExtension>`],
   ['AxQuerySimpleExtension', 'VendOpenInvoices.Contoso', `<?xml version="1.0" encoding="utf-8"?><AxQuerySimpleExtension ${NS}><Name>VendOpenInvoices.Contoso</Name><DataSources /><Fields><AxQueryExtensionQueryDataSourceField><Parent>VendTransOpen</Parent><QueryDataSourceField><Name>ContosoDueFlag</Name><Field>ContosoDueFlag</Field></QueryDataSourceField></AxQueryExtensionQueryDataSourceField></Fields><PropertyModifications /><Ranges /></AxQuerySimpleExtension>`],
   ['AxSecurityPolicy', 'ContosoCustGroupPolicy', `<?xml version="1.0" encoding="utf-8"?><AxSecurityPolicy ${NS}><Name>ContosoCustGroupPolicy</Name><ConstrainedTable>Yes</ConstrainedTable><ContextString>ContosoXds</ContextString><ContextType>RoleProperty</ContextType><Operation>AllOperations</Operation><PrimaryTable>CustGroup</PrimaryTable><Query>ContosoCustGroupQuery</Query><ConstrainedTables><AxSecurityPolicyConstrainedEntity xmlns="" i:type="AxSecurityPolicyConstrainedExpression"><Constrained>Yes</Constrained><Name>CustTable</Name><ConstrainedTables /><Value>(CustTable.CustGroup == CustGroup.CustGroup)</Value></AxSecurityPolicyConstrainedEntity></ConstrainedTables></AxSecurityPolicy>`],
@@ -49,8 +50,15 @@ describe('B1 extension coverage', () => {
   it('records the extended object of every extension', () => {
     expect(objectRow('CustTable.Contoso', 'FormExtension').extends_object).toBe('CustTable');
     expect(objectRow('AccountNum.Contoso', 'EdtExtension').extends_object).toBe('AccountNum');
+    expect(objectRow('CustOpenView.Contoso', 'ViewExtension').extends_object).toBe('CustOpenView');
     expect(objectRow('VendOpenInvoices.Contoso', 'QueryExtension').extends_object).toBe('VendOpenInvoices');
     expect(objectRow('ContosoCustGroupPolicy', 'SecurityPolicy').extends_object).toBeNull();
+  });
+
+  it('indexes the fields a view extension adds, and ties it to its view', () => {
+    const extension = getObjectByName(db, 'CustOpenView.Contoso', 'ViewExtension')!;
+    expect(extension.fields.map((f) => [f.name, f.type])).toEqual([['ContosoRegion', 'FieldBound']]);
+    expect(getXrefsFrom(db, 'CustOpenView.Contoso', 'ViewExtension').map((x) => [x.to_type, x.to_name, x.xref_kind])).toContainEqual(['View', 'CustOpenView', 'extends']);
   });
 
   it('indexes the controls a form extension adds, under their base parent, plus its data sources and property changes', () => {

@@ -233,11 +233,8 @@ function collectViewDataSources(root: XmlNode): AxDataSource[] {
   return dataSources;
 }
 
-/** Parses an `AxView`: its mapped/computed fields and the tables its query reads. */
-export function parseAxView(xml: string, _name?: string, _pkg?: string) {
-  const parsed = parser.parse(xml) as XmlNode;
-  const root = node(parsed['AxView']);
-  const fieldsNode = node(root['Fields']);
+/** The fields under a view's or a view extension's `Fields`. */
+function viewFields(fieldsNode: XmlNode): AxField[] {
   const fields: AxField[] = [];
   for (const key of Object.keys(fieldsNode)) {
     if (!key.startsWith('AxViewField')) continue;
@@ -252,20 +249,36 @@ export function parseAxView(xml: string, _name?: string, _pkg?: string) {
       });
     }
   }
+  return fields;
+}
+
+/** Parses an `AxViewExtension`: the fields it adds to `View.Suffix`'s base view. */
+export function parseAxViewExtension(xml: string) {
+  const root = node((parser.parse(xml) as XmlNode)['AxViewExtension']);
+  return { fields: viewFields(node(root['Fields'])) };
+}
+
+/** Parses an `AxView`: its mapped/computed fields and the tables its query reads. */
+export function parseAxView(xml: string, _name?: string, _pkg?: string) {
+  const parsed = parser.parse(xml) as XmlNode;
+  const root = node(parsed['AxView']);
+  const fieldsNode = node(root['Fields']);
+  const fields = viewFields(fieldsNode);
   const dataSources = collectViewDataSources(root);
   return { fields, methods: parseSourceMethods(root), dataSources, captionSources: viewCaptionSources(fieldsNode, dataSources), label: text(root['Label']) };
 }
 
-/** Parses an `AxMap`: its fields (a map holds no data; tables map onto it). */
+/** Parses an `AxMap`: its fields (a map holds no data; tables map onto it). Microsoft's files write each field as
+ * `AxMapBaseField` with the kind in `i:type`; `AxMapField` and a kind-named element are read too. */
 export function parseAxMap(xml: string, _name?: string, _pkg?: string) {
   const parsed = parser.parse(xml) as XmlNode;
   const root = node(parsed['AxMap']);
   const fieldsNode = node(root['Fields']);
   const fields: AxField[] = [];
   for (const key of Object.keys(fieldsNode)) {
-    if (!key.startsWith('AxMapField')) continue;
+    if (key !== 'AxMapBaseField' && !key.startsWith('AxMapField')) continue;
     for (const f of nodes(fieldsNode[key])) {
-      const raw = key === 'AxMapField' ? text(typeAttr(f)) : key;
+      const raw = key === 'AxMapField' || key === 'AxMapBaseField' ? text(typeAttr(f)) : key;
       fields.push({
         name: text(f['Name']),
         type: canonicalFieldType(raw.replace(/^AxMapField/, 'AxTableField')),

@@ -214,6 +214,9 @@ export async function buildIndex(
   // And one that predates read-only data sources re-reads every data entity and entity extension, once.
   const builtEntities = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.entitiesVersion) ?? 0);
   const rereadEntities = builtEntities < dbUtils.ENTITIES_VERSION;
+  // And one from before map fields were read from Microsoft's files re-reads every map, once.
+  const builtMaps = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.mapsVersion) ?? 0);
+  const rereadMaps = builtMaps < dbUtils.MAPS_VERSION;
   // And one without method source rows re-reads every element with code, once (src/indexer/methodSource.ts).
   const methodSourceReady =
     dbUtils.getMeta(db, dbUtils.META_KEYS.methodSourceVersion) === String(methodSource.METHOD_SOURCE_VERSION);
@@ -266,7 +269,7 @@ export async function buildIndex(
     // A re-read for a new version that failed keeps the old rows; clear the row's mtime so the next run reads it again,
     // although the version is recorded at the end of this one.
     const reread =
-      (rereadMethods && SIGNATURE_TYPES.has(file.type)) || (rereadMenus && MENU_TYPES.has(file.type)) || (rereadLayout && LAYOUT_TYPES.has(file.type)) || (rereadEnums && file.type === 'Enum') || (rereadEntities && ENTITY_TYPES.has(file.type));
+      (rereadMethods && SIGNATURE_TYPES.has(file.type)) || (rereadMenus && MENU_TYPES.has(file.type)) || (rereadLayout && LAYOUT_TYPES.has(file.type)) || (rereadEnums && file.type === 'Enum') || (rereadEntities && ENTITY_TYPES.has(file.type)) || (rereadMaps && file.type === 'Map');
     if (reread && existing) {
       db.prepare(`UPDATE ax_objects SET file_mtime = -1 WHERE id = ?`).run(existing.id);
     }
@@ -435,6 +438,7 @@ export async function buildIndex(
             (rereadLayout && LAYOUT_TYPES.has(file.type)) ||
             (rereadEnums && file.type === 'Enum') ||
             (rereadEntities && ENTITY_TYPES.has(file.type)) ||
+            (rereadMaps && file.type === 'Map') ||
             (rereadMethodSource && methodSource.isSourceType(file.type));
           if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime && sameSize(existing.file_size, file.size)) {
             stats.skipped++;
@@ -546,13 +550,14 @@ export async function buildIndex(
   }
 
   stats.durationMs = Date.now() - startTime;
-  // A partial scan left objects this run did not re-read: keep the signature, menu, layout, enum and entity re-reads pending for the next run.
+  // A partial scan left objects this run did not re-read: keep the signature, menu, layout, enum, entity and map re-reads pending for the next run.
   recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs, {
     methods: !rereadMethods || scanCoversIndex,
     menus: !rereadMenus || scanCoversIndex,
     layout: !rereadLayout || scanCoversIndex,
     enums: !rereadEnums || scanCoversIndex,
     entities: !rereadEntities || scanCoversIndex,
+    maps: !rereadMaps || scanCoversIndex,
   });
   dbUtils.recordIndexCounts(db);
   logger.info('Indexing complete', { ...stats });
@@ -583,7 +588,7 @@ export function packagesDirHash(packagesDir: string): string {
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
 
-function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, done: { methods: boolean; menus: boolean; layout: boolean; enums: boolean; entities: boolean }): void {
+function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, done: { methods: boolean; menus: boolean; layout: boolean; enums: boolean; entities: boolean; maps: boolean }): void {
   const resolved = path.resolve(packagesDir);
   const hash = packagesDirHash(resolved);
   db.exec('BEGIN');
@@ -609,6 +614,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     if (done.layout) dbUtils.setMeta(db, dbUtils.META_KEYS.layoutVersion, String(dbUtils.LAYOUT_VERSION));
     if (done.enums) dbUtils.setMeta(db, dbUtils.META_KEYS.enumsVersion, String(dbUtils.ENUMS_VERSION));
     if (done.entities) dbUtils.setMeta(db, dbUtils.META_KEYS.entitiesVersion, String(dbUtils.ENTITIES_VERSION));
+    if (done.maps) dbUtils.setMeta(db, dbUtils.META_KEYS.mapsVersion, String(dbUtils.MAPS_VERSION));
     if (done.methods) dbUtils.setMeta(db, dbUtils.META_KEYS.methodsVersion, String(dbUtils.METHODS_VERSION));
     db.exec('COMMIT');
   } catch (err) {

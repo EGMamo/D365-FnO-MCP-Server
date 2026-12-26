@@ -234,6 +234,24 @@ describe('menu entries in the index', () => {
     }
   });
 
+  it('re-read maps of an index from before their fields were read', async () => {
+    const dir = path.join(root, 'maps');
+    const map = '<AxMap xmlns:i="http://www.w3.org/2001/XMLSchema-instance"><Name>LineMap</Name><Fields><AxMapBaseField xmlns="" i:type="AxMapFieldReal"><Name>LineAmount</Name></AxMapBaseField></Fields></AxMap>';
+    stage(dir, 'App', [['AxMap', 'LineMap', map]]);
+    const db = openDb(':memory:');
+    try {
+      await buildIndex(db, dir, true);
+      const fields = () => getObjectByName(db, 'LineMap', 'Map')?.fields.map((f) => f.name);
+      expect(fields()).toEqual(['LineAmount']);
+      db.exec(`DELETE FROM ax_fields; DELETE FROM ax_meta WHERE key = 'maps_version'`);
+      expect(fields()).toEqual([]);
+      await buildIndex(db, dir, false);
+      expect(fields()).toEqual(['LineAmount']);
+    } finally {
+      db.close();
+    }
+  });
+
   it('stay pending after a scan that does not cover the index', async () => {
     const db = openDb(':memory:');
     const part = path.join(root, 'part');

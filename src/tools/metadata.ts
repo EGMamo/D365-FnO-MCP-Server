@@ -22,6 +22,7 @@ const INDEXED_OBJECT_TYPES = [
   'Table',
   'TableExtension',
   'View',
+  'ViewExtension',
   'Map',
   'Service',
   'ServiceGroup',
