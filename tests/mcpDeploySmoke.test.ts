@@ -232,6 +232,13 @@ describe('status baseline', () => {
     expect(fake.requests).toEqual([expect.objectContaining({ method: 'GET', key: KEY })]);
   });
 
+  it('also reports when the server process started, and leaves out a start time that is not a date', async () => {
+    fake.status = { ...fake.status, server: { startedAt: '2026-12-26T16:45:00.000Z' } };
+    expect(await smoke.statusBaseline(options(['--status-baseline']))).toMatchObject({ bundleId: BUNDLE, startedAt: '2026-12-26T16:45:00.000Z' });
+    fake.status = { ...fake.status, server: { startedAt: 'soon' } };
+    expect((await smoke.statusBaseline(options(['--status-baseline']))).startedAt).toBeUndefined();
+  });
+
   it('refuses a status without a complete azure-blob artifact', async () => {
     fake.status = { status: 'ok', artifact: null };
     await expect(smoke.statusBaseline(options(['--status-baseline']))).rejects.toThrow(/no complete azure-blob artifact/);
