@@ -290,6 +290,36 @@ describe('splitClassSource', () => {
     expect(parts[2].source).toContain('return strFmt');
   });
 
+  it('reads keywords in any casing and keeps macro directives in the declaration', () => {
+    const packable = [
+      'final CLASS SamplePacker',
+      '{',
+      '    int counter;',
+      '',
+      '    #define.CurrentVersion(1)',
+      '    #localmacro.CurrentList',
+      '        counter',
+      '    #endmacro',
+      '    #SampleMacros',
+      '',
+      '    public container pack()',
+      '    {',
+      '        return [#CurrentVersion, #CurrentList];',
+      '    }',
+      '}',
+    ].join('\n');
+    const parts = splitClassSource(packable)!;
+    expect(parts.map((part) => part.name)).toEqual(['classDeclaration', 'pack']);
+    for (const kept of ['int counter;', '#define.CurrentVersion(1)', '#localmacro.CurrentList', '#endmacro', '#SampleMacros']) expect(parts[0].source).toContain(kept);
+    expect(parts[1].source.trimStart().startsWith('public container pack()')).toBe(true);
+  });
+
+  it('leaves a class followed by more code as one block, so nothing goes unchecked', () => {
+    const two = 'class First\n{\n    void a()\n    {\n    }\n}\n\nclass Second\n{\n    void b()\n    {\n        breakpoint;\n    }\n}';
+    expect(splitClassSource(two)).toBeNull();
+    expect(splitClassSource('class First\n{\n    void a()\n    {\n    }\n}\n// only a comment follows\n')).not.toBeNull();
+  });
+
   it('leaves anything that is not one class with methods alone', () => {
     expect(splitClassSource('public void post()\n{\n    info("x");\n}')).toBeNull();
     expect(splitClassSource('class Empty\n{\n    int a;\n}')).toBeNull();
