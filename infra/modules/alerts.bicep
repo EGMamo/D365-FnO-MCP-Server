@@ -11,6 +11,7 @@ param appInsightsId string
 param siteId string
 param siteHostName string
 param planId string
+@description('Resource ID of the worker scheduler. Empty when no worker is deployed: the worker alerts are then left out.')
 param schedulerId string
 
 @description('Raise an alert when no acquisition run has succeeded within this window. Log alert windows only accept fixed sizes.')
@@ -299,7 +300,7 @@ resource storageDenied 'Microsoft.Insights/scheduledQueryRules@2023-03-15-previe
 }
 
 // ── Worker ─────────────────────────────────────────────────────────────────
-resource workerFailed 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+resource workerFailed 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!empty(schedulerId)) {
   name: 'alert-worker-run-failed-${namePrefix}'
   location: 'global'
   tags: tags
@@ -328,7 +329,7 @@ resource workerFailed 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   }
 }
 
-resource stale 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = if (freshnessAlert) {
+resource stale 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = if (freshnessAlert && !empty(schedulerId)) {
   name: 'alert-worker-freshness-${namePrefix}'
   location: location
   tags: tags
