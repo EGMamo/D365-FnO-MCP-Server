@@ -505,6 +505,14 @@ export const LAYOUT_VERSION = 1;
  */
 export const ENUMS_VERSION = 1;
 
+/**
+ * Version of the data entity extraction, recorded as `entities_version` in `ax_meta`. Kept apart from
+ * INDEX_SCHEMA_VERSION like RELATIONS_VERSION. An index run re-reads every entity and entity extension while the
+ * recorded value is lower.
+ *   1  read-only data sources, the obsolete and data management flags, and the data sources that extensions add.
+ */
+export const ENTITIES_VERSION = 1;
+
 /** Keys the indexer records in `ax_meta` so consumers can tell what an index holds. */
 export const META_KEYS = {
   builtAt: 'built_at',
@@ -542,6 +550,8 @@ export const META_KEYS = {
   layoutVersion: 'layout_version',
   /** ENUMS_VERSION of the run that last read the enums; absent on older indexes. */
   enumsVersion: 'enums_version',
+  /** ENTITIES_VERSION of the run that last read the data entities; absent on older indexes. */
+  entitiesVersion: 'entities_version',
   /**
    * Object and label counts for get_index_stats (IndexCounts as JSON). Written at the end of an index run and when a
    * snapshot is normalized; removed by every write to objects or labels, so a missing key means "count live".

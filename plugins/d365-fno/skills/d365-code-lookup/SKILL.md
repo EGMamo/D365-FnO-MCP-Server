@@ -28,6 +28,7 @@ enable the d365-fno server in the tools picker.
 | A label from words of its text | `search_labels_fts` |
 | Where a message the user saw is raised | `find_message_source` with the message as shown, values included |
 | Joins between entities | `get_entity_relationships` |
+| Which entity loads or reads a table, or one of its fields | `find_entities_for_table` |
 | Which roles and duties grant access to an object | `get_security_object`, `find_security_path` |
 | Where a form, report, menu item or field is in the client | `find_in_client` with its name (a field as `Table.Field`) or the text on screen |
 | Raw XML, only for what the typed tools lack | `get_element_xml` |

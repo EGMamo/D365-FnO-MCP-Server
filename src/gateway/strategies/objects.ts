@@ -2,6 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
 import { capLists, type TruncationInfo } from '../../tools/bounds.js';
+import { compareEntitiesOverTable, type EntityOverTable } from '../../indexer/entityTables.js';
 import { CODE_TYPES, fieldAccessReport } from '../../tools/codeQuality.js';
 import {
   dedupeAcrossSides,
@@ -555,8 +556,76 @@ const inClient: MergeFn = async (args, ctx, raw) => {
   );
 };
 
+const entitiesForTableArgs = z.object({ limit: z.number().int().min(1).default(25) });
+
+const entitySourceSchema = z.looseObject({ name: z.string(), role: z.enum(['root', 'joined']), readOnly: z.boolean().nullable(), mappedFields: z.number() });
+
+/** A find_entities_for_table answer, narrowed to what the merge reads; everything else in a row is passed through. */
+const entitiesForTableSchema = z.looseObject({
+  entityCount: z.number(),
+  entities: z.array(
+    z.looseObject({
+      entity: z.string(),
+      isPublic: z.boolean().optional(),
+      isReadOnly: z.boolean().optional(),
+      isObsolete: z.boolean().optional(),
+      canWrite: z.boolean().nullable(),
+      dataSources: z.array(entitySourceSchema),
+      extensions: z.array(z.looseObject({ extension: z.string(), dataSources: z.array(entitySourceSchema), mappedFields: z.number() })).optional(),
+    })
+  ),
+  notes: z.array(z.string()),
+});
+
+/**
+ * find_entities_for_table without a standard index on this machine: the hosted entities and the custom ones over the
+ * same table. What a custom extension adds to a standard entity joins that entity's hosted row.
+ */
+const entitiesForTable: MergeFn = async (args, ctx, raw) => {
+  const { limit } = entitiesForTableArgs.parse(args);
+  const [hosted, localResult] = await Promise.all([askHosted('find_entities_for_table', raw, ctx), ctx.local.call('find_entities_for_table', args)]);
+  const localAnswer = entitiesForTableSchema.safeParse(parsePayload(localResult).json);
+  const local = localAnswer.success ? localAnswer.data : null;
+  const hostedAnswer = hosted.kind === 'answer' ? entitiesForTableSchema.safeParse(hosted.payload) : null;
+  if (!hostedAnswer?.success) {
+    // A hosted server that does not know the table, or the tool, must not hide the custom entities.
+    if (hosted.kind === 'miss' && local?.entities.length) return withWarnings(localResult, legWarnings(hosted));
+    return withoutMerge(hosted, 'find_entities_for_table', args, ctx);
+  }
+  const answer = hostedAnswer.data;
+  if (!local?.entities.length) return jsonResult({ ...answer, entities: tag(answer.entities, 'hosted') }, hosted.kind === 'answer' ? hosted.extras : []);
+
+  const customOf = new Map(local.entities.map((row) => [row.entity.toLowerCase(), row]));
+  let shared = 0;
+  const rows = answer.entities.map((row) => {
+    const custom = customOf.get(row.entity.toLowerCase());
+    if (!custom) return { ...row, source: 'hosted' as const };
+    shared += 1;
+    customOf.delete(row.entity.toLowerCase());
+    // An entity the custom index holds itself replaces the standard one; otherwise only extensions of it are custom.
+    if (custom.isPublic !== undefined) return { ...custom, source: 'local' as const };
+    const added = custom.extensions ?? [];
+    // Fields may be all the extension adds; without the field asked for, only its data sources change what is written.
+    const writes = row.isReadOnly !== true && added.some((ext) => ext.dataSources.some((ds) => ds.readOnly === false));
+    return { ...row, canWrite: writes || row.canWrite, extensions: [...(row.extensions ?? []), ...tag(added, 'local')], source: 'hosted' as const };
+  });
+  const all = [...rows, ...[...customOf.values()].map((row) => ({ ...row, source: 'local' as const }))].sort((a, b) =>
+    compareEntitiesOverTable(a as unknown as EntityOverTable, b as unknown as EntityOverTable)
+  );
+  return jsonResult(
+    {
+      ...answer,
+      entityCount: answer.entityCount + local.entityCount - shared,
+      entities: limitKeepingLocal(all, limit),
+      notes: [...new Set([...(answer.entities.length ? answer.notes : []), ...local.notes])],
+    },
+    hosted.kind === 'answer' ? hosted.extras : []
+  );
+};
+
 export const objectStrategies: Record<string, MergeFn> = {
   find_in_client: inClient,
+  find_entities_for_table: entitiesForTable,
   get_table_schema: tableSchema,
   get_class_hierarchy: classHierarchy,
   find_field_access: fieldAccess,

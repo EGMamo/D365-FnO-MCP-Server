@@ -4,7 +4,7 @@ import * as dbUtils from './db.js';
 import * as trigram from './trigram.js';
 import * as methodSource from './methodSource.js';
 import * as objectRank from './objectRank.js';
-import { parseLabelFile, LABEL_REF_TYPES, LAYOUT_TYPES, MENU_TYPES, SIGNATURE_TYPES, type ParsedObject } from './parseFile.js';
+import { ENTITY_TYPES, parseLabelFile, LABEL_REF_TYPES, LAYOUT_TYPES, MENU_TYPES, SIGNATURE_TYPES, type ParsedObject } from './parseFile.js';
 import { createParsePool, type ParseJob, type ParseOutcome } from './parsePool.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { getUsageSnapshotStatus } from './xrefUsage.js';
@@ -211,6 +211,9 @@ export async function buildIndex(
   // And one from before the extensible flag was read right re-reads every enum, once.
   const builtEnums = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.enumsVersion) ?? 0);
   const rereadEnums = builtEnums < dbUtils.ENUMS_VERSION;
+  // And one that predates read-only data sources re-reads every data entity and entity extension, once.
+  const builtEntities = Number(dbUtils.getMeta(db, dbUtils.META_KEYS.entitiesVersion) ?? 0);
+  const rereadEntities = builtEntities < dbUtils.ENTITIES_VERSION;
   // And one without method source rows re-reads every element with code, once (src/indexer/methodSource.ts).
   const methodSourceReady =
     dbUtils.getMeta(db, dbUtils.META_KEYS.methodSourceVersion) === String(methodSource.METHOD_SOURCE_VERSION);
@@ -263,7 +266,7 @@ export async function buildIndex(
     // A re-read for a new version that failed keeps the old rows; clear the row's mtime so the next run reads it again,
     // although the version is recorded at the end of this one.
     const reread =
-      (rereadMethods && SIGNATURE_TYPES.has(file.type)) || (rereadMenus && MENU_TYPES.has(file.type)) || (rereadLayout && LAYOUT_TYPES.has(file.type)) || (rereadEnums && file.type === 'Enum');
+      (rereadMethods && SIGNATURE_TYPES.has(file.type)) || (rereadMenus && MENU_TYPES.has(file.type)) || (rereadLayout && LAYOUT_TYPES.has(file.type)) || (rereadEnums && file.type === 'Enum') || (rereadEntities && ENTITY_TYPES.has(file.type));
     if (reread && existing) {
       db.prepare(`UPDATE ax_objects SET file_mtime = -1 WHERE id = ?`).run(existing.id);
     }
@@ -431,6 +434,7 @@ export async function buildIndex(
             (rereadMenus && MENU_TYPES.has(file.type)) ||
             (rereadLayout && LAYOUT_TYPES.has(file.type)) ||
             (rereadEnums && file.type === 'Enum') ||
+            (rereadEntities && ENTITY_TYPES.has(file.type)) ||
             (rereadMethodSource && methodSource.isSourceType(file.type));
           if (!force && !reread && !overwrites && existing && samePath && existing.file_mtime === file.mtime && sameSize(existing.file_size, file.size)) {
             stats.skipped++;
@@ -542,12 +546,13 @@ export async function buildIndex(
   }
 
   stats.durationMs = Date.now() - startTime;
-  // A partial scan left objects this run did not re-read: keep the signature, menu, layout and enum re-reads pending for the next run.
+  // A partial scan left objects this run did not re-read: keep the signature, menu, layout, enum and entity re-reads pending for the next run.
   recordBuildMeta(db, packagesDir, storeRawXml, stats.durationMs, {
     methods: !rereadMethods || scanCoversIndex,
     menus: !rereadMenus || scanCoversIndex,
     layout: !rereadLayout || scanCoversIndex,
     enums: !rereadEnums || scanCoversIndex,
+    entities: !rereadEntities || scanCoversIndex,
   });
   dbUtils.recordIndexCounts(db);
   logger.info('Indexing complete', { ...stats });
@@ -578,7 +583,7 @@ export function packagesDirHash(packagesDir: string): string {
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
 
-function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, done: { methods: boolean; menus: boolean; layout: boolean; enums: boolean }): void {
+function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean, durationMs: number, done: { methods: boolean; menus: boolean; layout: boolean; enums: boolean; entities: boolean }): void {
   const resolved = path.resolve(packagesDir);
   const hash = packagesDirHash(resolved);
   db.exec('BEGIN');
@@ -603,6 +608,7 @@ function recordBuildMeta(db: Database, packagesDir: string, storeRawXml: boolean
     if (done.menus) dbUtils.setMeta(db, dbUtils.META_KEYS.menusVersion, String(dbUtils.MENUS_VERSION));
     if (done.layout) dbUtils.setMeta(db, dbUtils.META_KEYS.layoutVersion, String(dbUtils.LAYOUT_VERSION));
     if (done.enums) dbUtils.setMeta(db, dbUtils.META_KEYS.enumsVersion, String(dbUtils.ENUMS_VERSION));
+    if (done.entities) dbUtils.setMeta(db, dbUtils.META_KEYS.entitiesVersion, String(dbUtils.ENTITIES_VERSION));
     if (done.methods) dbUtils.setMeta(db, dbUtils.META_KEYS.methodsVersion, String(dbUtils.METHODS_VERSION));
     db.exec('COMMIT');
   } catch (err) {

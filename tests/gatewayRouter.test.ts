@@ -34,6 +34,7 @@ const strategies = vi.hoisted(() => ({
   analyze_impact: vi.fn(),
   find_usages: vi.fn(),
   find_in_client: vi.fn(),
+  find_entities_for_table: vi.fn(),
   search_code: vi.fn(),
 }));
 
@@ -65,6 +66,7 @@ vi.mock('../src/gateway/strategies/xrefs.js', () => ({
     analyze_impact: strategies.analyze_impact,
     find_usages: strategies.find_usages,
     find_in_client: strategies.find_in_client,
+    find_entities_for_table: strategies.find_entities_for_table,
   },
 }));
 
@@ -189,6 +191,7 @@ describe('route table', () => {
         'find_message_source',
         'find_references',
         'find_usages',
+        'find_entities_for_table',
         'find_in_client',
         'get_class_hierarchy',
         'get_table_schema',
@@ -507,6 +510,7 @@ describe('merge tools', () => {
     analyze_impact: { name: 'CustTable', type: 'Table' },
     find_usages: { name: 'CustTable' },
     find_in_client: { query: 'CustTable' },
+    find_entities_for_table: { table: 'CustTable' },
     search_code: { query: 'CustTable::find(' },
   };
 

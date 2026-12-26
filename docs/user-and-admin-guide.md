@@ -52,6 +52,7 @@ project writes are supported; check the
 | Find CoC classes and event handlers | `find_extensions` (read from class source; no XRef needed) |
 | Inspect labels and access | `resolve_label`, `search_labels`, `get_security_object`, `find_security_path` |
 | Find a form, report, menu item or field in the client | `find_in_client` (its AOT name, a field as `Table.Field`, or the text on screen) |
+| Find the data entity that loads a table or a table field | `find_entities_for_table` (`table`, and `field` for one field) |
 | Trace an error or infolog message to code | `find_message_source` (paste the text with its values) |
 | Generate X++ or XML previews | `create_coc_extension`, `create_table_extension`, `create_data_entity`, `create_security_privilege`, `generate_xpp_class` |
 | Read development guidance | `d365kb://{slug}` resources, or the `d365_pattern_assistant` prompt |

@@ -82,7 +82,7 @@ function propertiesOf(db: Database, objectId: number | bigint): Record<string, s
 }
 
 /** The label text of a label reference, in `language` or else en-US; the reference itself when it is literal text. */
-function labelText(db: Database, ref: string, language: string): string {
+export function labelText(db: Database, ref: string, language: string): string {
   if (!ref) return '';
   if (!ref.startsWith('@')) return ref;
   const clean = ref.slice(1);
@@ -342,7 +342,7 @@ function splitConstraints(
 }
 
 /** Table names up the `Extends` chain of `table`, itself first. */
-function tableLineage(db: Database, table: string): string[] {
+export function tableLineage(db: Database, table: string): string[] {
   const chain: string[] = [];
   let current: string | null = table;
   while (current && !chain.some((t) => t.toLowerCase() === current!.toLowerCase()) && chain.length < 10) {

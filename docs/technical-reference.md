@@ -232,7 +232,7 @@ All tools are registered with MCP annotations (`readOnlyHint`, `destructiveHint`
 | --- | --- | --- |
 | Metadata | `search_symbols`, `list_objects`, `list_packages`, `list_models`, `get_table_schema`, `get_class_hierarchy`, `get_method_signature`, `get_enum_values`, `get_edt_details`, `get_form_datasources`, `get_query_datasources`, `get_data_entity_details`, `get_element_xml`, `find_references`, `find_extensions`, `analyze_impact`, `find_usages`, `get_usage_snapshot_status`, `get_index_stats`, `get_index_staleness` | `tools/metadata.ts`, `tools/impact.ts` |
 | Labels | `resolve_label`, `resolve_label_by_language`, `search_labels`, `search_labels_fts`, `find_message_source` | `tools/labels.ts` |
-| Semantic layer | `get_entity_relationships`, `resolve_business_term`, `get_query_patterns` | `tools/semantic.ts`, `tools/queryPatterns.ts` |
+| Semantic layer | `get_entity_relationships`, `find_entities_for_table`, `resolve_business_term`, `get_query_patterns` | `tools/semantic.ts`, `tools/queryPatterns.ts` |
 | Navigation | `find_in_client` | `tools/navigation.ts` |
 | Security | `get_security_object`, `find_security_path`, `analyze_sod_conflicts`, `diff_roles`, `convert_security_customizations` | `tools/security.ts` |
 | Data entities / agent exposure | `check_entity_odata_readiness`, `create_data_entity`, `create_security_privilege`, `create_readonly_role_for_entities`, `create_odata_action` | `tools/entities.ts` |
