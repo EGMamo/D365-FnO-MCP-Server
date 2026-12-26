@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Azure template: `deployWorker = false` leaves out the worker VM, its disks and its scheduler, and a Basic
+  `apiPlanSku` (B1 to B3) leaves out the staging slot, for a dev environment at the lowest cost. An operator machine
+  then publishes each bundle with `acquire`, and `acr-build.yaml` builds the image in the registry. See
+  [Lowest cost](infra/README.md#lowest-cost-no-worker-vm-basic-plan).
 - `verify_xpp_names` checks `next method()` and `this.member` in a Chain of Command class against the class, table, view,
   map or data entity the class extends, and `this.method()` in a subclass against its base class. An invented wrapped
   method or `this` call used to pass unread. Methods and variables the class declares itself are left alone, and so are

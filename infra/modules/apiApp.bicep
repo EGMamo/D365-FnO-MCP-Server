@@ -1,4 +1,4 @@
-// Read-only MCP API on App Service for Linux with a staging slot.
+// Read-only MCP API on App Service for Linux, with a staging slot where the plan has slots.
 //
 // With D365_ARTIFACT_SOURCE=azure-blob each instance listens immediately but
 // unready: /live answers 200 while /health (readiness) answers 503 until the
@@ -13,6 +13,9 @@ param namePrefix string
 
 @description('App Service plan SKU. Premium v3 gives the local disk and memory a full SQLite copy needs, and slots. P0v3 (4 GB) is the smallest; the staging slot shares its memory during a deployment.')
 param planSku string
+
+@description('Create the staging slot. False on plans without slots (Basic).')
+param stagingSlot bool = true
 
 @description('Instances. Stay at 1 until MCP session routing across replicas is proven.')
 @minValue(1)
@@ -151,7 +154,7 @@ resource site 'Microsoft.Web/sites@2023-12-01' = {
 
 // The deployment workflow sets the new image here, waits for the slot to
 // materialize and validate its bundle, smoke-tests it and then swaps.
-resource staging 'Microsoft.Web/sites/slots@2023-12-01' = {
+resource staging 'Microsoft.Web/sites/slots@2023-12-01' = if (stagingSlot) {
   parent: site
   name: 'staging'
   location: location
@@ -176,13 +179,13 @@ resource siteScm 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12
   properties: { allow: false }
 }
 
-resource stagingFtp 'Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies@2023-12-01' = {
+resource stagingFtp 'Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies@2023-12-01' = if (stagingSlot) {
   parent: staging
   name: 'ftp'
   properties: { allow: false }
 }
 
-resource stagingScm 'Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies@2023-12-01' = {
+resource stagingScm 'Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies@2023-12-01' = if (stagingSlot) {
   parent: staging
   name: 'scm'
   properties: { allow: false }
@@ -218,7 +221,7 @@ resource siteDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-previ
   }
 }
 
-resource stagingDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+resource stagingDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (stagingSlot) {
   scope: staging
   name: 'to-log-analytics'
   properties: {
@@ -232,4 +235,4 @@ output planId string = plan.id
 output siteId string = site.id
 output siteName string = site.name
 output defaultHostName string = site.properties.defaultHostName
-output stagingHostName string = staging.properties.defaultHostName
+output stagingHostName string = stagingSlot ? staging!.properties.defaultHostName : ''
