@@ -234,6 +234,23 @@ describe('index-standard command', () => {
     expect(fs.existsSync(`${dbPath}.building`)).toBe(false);
   }, 60_000);
 
+  it('keeps the application version of the last run over the same folder', async () => {
+    const dbPath = path.join(tmp(), 'standard.db');
+    const sdk = makeSdk(tmp());
+    const versions = () => ({ index: readIndex(dbPath).appVersion, source: readStandardIndexSource(dbPath)?.applicationVersion });
+    expect(await indexStandardCommand({ packagesDir: sdk, dbPath, appVersion: '10.0.2790.105' }, {})).toBe(0);
+    // In place, then as a new file.
+    for (const options of [{}, { force: true }]) {
+      expect(await indexStandardCommand({ packagesDir: sdk, dbPath, ...options }, {})).toBe(0);
+      expect(versions()).toEqual({ index: '10.0.2790.105', source: '10.0.2790.105' });
+    }
+    expect(await indexStandardCommand({ packagesDir: sdk, dbPath, appVersion: '10.0.2800.1' }, {})).toBe(0);
+    expect(versions()).toEqual({ index: '10.0.2800.1', source: '10.0.2800.1' });
+    // Another folder may hold another version.
+    expect(await indexStandardCommand({ packagesDir: makeSdk(tmp()), dbPath }, {})).toBe(0);
+    expect(versions()).toEqual({ index: null, source: null });
+  }, 60_000);
+
   it('rebuilds from scratch when raw XML is switched on', async () => {
     const sdk = makeSdk(tmp());
     const dbPath = path.join(tmp(), 'standard_index.db');

@@ -105,6 +105,8 @@ interface ExistingIndex {
   kind: string | null;
   packagesHash: string | null;
   storeRawXml: string | null;
+  appVersion: string | null;
+  appVersionSource: string | null;
 }
 
 async function readExisting(dbPath: string): Promise<ExistingIndex | null> {
@@ -121,9 +123,11 @@ async function readExisting(dbPath: string): Promise<ExistingIndex | null> {
       kind: getMeta(db, META_KEYS.indexKind),
       packagesHash: getMeta(db, META_KEYS.packagesDirHash),
       storeRawXml: getMeta(db, META_KEYS.storeRawXml),
+      appVersion: getMeta(db, META_KEYS.appVersion),
+      appVersionSource: getMeta(db, META_KEYS.appVersionSource),
     };
   } catch {
-    return { kind: null, packagesHash: null, storeRawXml: null };
+    return { kind: null, packagesHash: null, storeRawXml: null, appVersion: null, appVersionSource: null };
   } finally {
     db.close();
   }
@@ -198,7 +202,7 @@ interface BuildPlan {
 
 /** Builds or updates the index; the caller holds the index's lock. */
 async function buildStandardIndex(plan: BuildPlan): Promise<void> {
-  const { dbPath, location, inventory, options, storeRawXml, labelLanguages, applicationVersion } = plan;
+  const { dbPath, location, inventory, options, storeRawXml, labelLanguages } = plan;
   const { packagesDirHash, buildIndex, getIndexStats } = await import('../indexer/buildIndex.js');
   const existing = await readExisting(dbPath);
   if (existing && existing.kind !== 'standard') {
@@ -206,11 +210,15 @@ async function buildStandardIndex(plan: BuildPlan): Promise<void> {
   }
   // Updated in place only when it read the same folder the same way; a moved SDK or another XML setting starts a
   // new file, because unchanged files would keep their old rows and the old tree's rows would never be pruned.
+  const sameFolder = existing !== null && existing.packagesHash === packagesDirHash(location.root);
   const inPlace =
-    existing !== null &&
+    sameFolder &&
     !options.force &&
-    existing.packagesHash === packagesDirHash(location.root) &&
     existing.storeRawXml === (storeRawXml ? '1' : '0');
+  // A version given once with --app-version holds for later runs over the same folder.
+  const kept = plan.applicationVersion === null && sameFolder ? existing.appVersion : null;
+  const applicationVersion = plan.applicationVersion ?? kept;
+  if (kept) console.error(`Application version ${kept}, as the last run recorded it. Pass --app-version if the SDK in this folder has changed.`);
   const target = inPlace ? dbPath : `${dbPath}.building`;
   // Only this run holds the lock, so a staging file here is a leftover of a run that stopped.
   if (!inPlace) removeDbFiles(target);
@@ -229,7 +237,7 @@ async function buildStandardIndex(plan: BuildPlan): Promise<void> {
     setMeta(db, META_KEYS.standardProvenance, JSON.stringify(provenance(inventory, location, applicationVersion, labelLanguages, storeRawXml)));
     if (applicationVersion && getMeta(db, META_KEYS.appVersion) !== applicationVersion) {
       setMeta(db, META_KEYS.appVersion, applicationVersion);
-      setMeta(db, META_KEYS.appVersionSource, options.appVersion ? 'configured' : location.config ? 'xppconfig' : 'packages-dir');
+      setMeta(db, META_KEYS.appVersionSource, kept ? existing?.appVersionSource ?? 'configured' : options.appVersion ? 'configured' : location.config ? 'xppconfig' : 'packages-dir');
     }
     summary = getIndexStats(db);
   } finally {
