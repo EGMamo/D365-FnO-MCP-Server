@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `serve` keeps answering while a long-running tool call is in progress. Node's SQLite driver is synchronous, so one
+  call that read for seconds held the thread that answers every session: on the hosted one-core server (App Service
+  B1, standard application 10.0.2919.42) cheap calls that take 0.1 s alone waited a median of 9 to 11 s, and up to 19 s,
+  while one `analyze_sod_conflicts` or `find_message_source` call ran. The eight tools that took over a second
+  there (`analyze_sod_conflicts`, `diff_roles`, `find_field_access`, `find_in_client`, `find_message_source`,
+  `get_entity_relationships`, `search_code`, `search_labels`) now run on one worker thread with its own read-only
+  connection (`src/server/heavyLane.ts`); every other tool stays on the main thread, and the operating system shares
+  the core between the two. On one local core the
+  same test went from 1.7 s to 0.01 s at the 95th percentile, with the heavy call itself no slower.
+  Heavy calls wait for each other in arrival order. A heavy call still waiting or running after 90% of
+  `MCP_REQUEST_TIMEOUT_MS`, or cancelled by its client, is answered with an error and stopped with its worker, where
+  the main thread could only answer 504 and keep reading (the worker ends when its current SQLite statement returns;
+  `node:sqlite` has no interrupt). The worker starts with the first heavy call, is ended after
+  `D365_HEAVY_TOOL_WORKER_IDLE_SECONDS` (600) without one, and its JavaScript heap is capped at
+  `D365_HEAVY_TOOL_WORKER_HEAP_MB` (256), so a call that needs more fails alone. A worker that cannot start hands its
+  tools back to the main thread. `D365_HEAVY_TOOL_WORKER=0` restores the old behaviour. The gateway is unchanged.
+- `npm run bench:stall` (`scripts/bench/stall.mjs`) measures this on a running server: it times a list of calls to
+  find the heavy ones, then reports how long cheap calls take alone and while a heavy call runs.
 - `scripts/azure-refresh-bundle.ps1` refreshes the hosted bundle of an environment without a worker VM inside Azure:
   it runs the new worker image (`Dockerfile.worker`, the server image plus PowerShell 7 and the acquire scripts) once
   in Azure Container Instances, where it downloads the SDK, indexes it and publishes the bundle, then restarts the web
