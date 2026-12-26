@@ -29,6 +29,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tools back to the main thread. `D365_HEAVY_TOOL_WORKER=0` restores the old behaviour. The gateway is unchanged.
 - `npm run bench:stall` (`scripts/bench/stall.mjs`) measures this on a running server: it times a list of calls to
   find the heavy ones, then reports how long cheap calls take alone and while a heavy call runs.
+- The deploy scripts and the Deploy workflow work for the lowest-cost Azure setup (no worker VM, a Basic plan without
+  a staging slot), which until now had to be deployed and released by hand:
+  - `azure-deploy.ps1 -Worker None -ApiPlanSku B1` deploys it and asks for no VM password. A redeploy keeps the cost
+    profile, the plan size and the absence of a worker VM that the environment was last deployed with, so running
+    the script again no longer adds the VM or moves the plan to Premium.
+  - `azure-post-deploy.ps1` sees that there is no worker VM: `-Step All` builds both images in the registry (the new
+    `BuildImages` step), runs the first acquisition in a container (`azure-refresh-bundle.ps1`) and skips the VM and
+    scheduler steps, which stop with a message when named. `-Step GitHub` sets a `WORKER_IMAGE` variable.
+  - `azure-pause.ps1` no longer fails on the missing VM and scheduler, and stops while a refresh container runs.
+  - The Deploy workflow finds no `staging` slot and replaces the image in production itself: it waits for the
+    restarted container (told from the old one by its start time in `/status`), smoke-tests it and puts the previous
+    image back if it never gets ready or fails the test. With `WORKER_IMAGE` set it also builds the worker image, so
+    the next bundle refresh finds it under the tag the web app runs.
+  - On a first deployment, when production serves nothing yet, the Deploy workflow no longer fails for want of an
+    approved bundle: its gates then check only that the new release answers from an Azure Blob bundle.
+
 - `scripts/azure-refresh-bundle.ps1` refreshes the hosted bundle of an environment without a worker VM inside Azure:
   it runs the new worker image (`Dockerfile.worker`, the server image plus PowerShell 7 and the acquire scripts) once
   in Azure Container Instances, where it downloads the SDK, indexes it and publishes the bundle, then restarts the web
@@ -263,6 +279,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the working index size as a metric.
 
 ### Changed
+
+- The index is smaller: a label row names its label file by a number instead of repeating the file's full path, in the
+  row and again in an index on it. Measured on the standard application (SDK 10.0.2790.105, five label languages, 1.8
+  million labels): 2.58 GB before, 1.96 GB after, with every label kept. An index written by an earlier version is
+  moved the first time it is opened for writing (`index`, `index-standard`, `prepare-bundle`, the gateway's own custom
+  index) and its file is compacted once; that took 25 seconds on this index and needs free disk space for a second
+  copy while it runs. Hosted bundles already left the paths out, so their size does not change, and a server of the
+  earlier version still reads an index of this one.
 
 - The build and type check run on TypeScript 7 (`tsc`, installed as `@typescript/native`). The `typescript` package
   stays on the TypeScript 6 API (`@typescript/typescript6`) for typescript-eslint, `scripts/pack-client.mjs` and the

@@ -10,7 +10,7 @@
 // The smoke run: initialize, notifications/initialized, get_index_stats (artifact from Azure Blob, four-part version,
 // bundle and revision, matching the expectations given), get_table_schema for CustTable, and always DELETE /mcp to end
 // the session. --status-baseline instead prints the bundle a running server serves (GET /status) as one JSON line, so
-// the workflow can pin the release it is about to replace. The key is read only from MCP_SMOKE_API_KEY and is never
+// the workflow can pin the release it is about to replace, with the time that server process started. The key is read only from MCP_SMOKE_API_KEY and is never
 // printed; output is the outcome of each check and the bundle metadata.
 
 import { pathToFileURL } from 'node:url';
@@ -242,7 +242,10 @@ export async function statusBaseline(options, fetchImpl = fetch) {
     typeof artifact.applicationVersion !== 'string' || !APPLICATION_VERSION.test(artifact.applicationVersion)) {
     throw new SmokeError('GET /status reports no complete azure-blob artifact to use as the baseline.');
   }
-  return { bundleId: artifact.bundleId, pointerRevision: artifact.pointerRevision, applicationVersion: artifact.applicationVersion };
+  // When this server process started: a deployment without a staging slot tells the new container from the old by it.
+  const startedAt = typeof status.server?.startedAt === 'string' && !Number.isNaN(Date.parse(status.server.startedAt))
+    ? status.server.startedAt : undefined;
+  return { bundleId: artifact.bundleId, pointerRevision: artifact.pointerRevision, applicationVersion: artifact.applicationVersion, startedAt };
 }
 
 /** Runs the smoke session. Resolves with the approved bundle metadata, rejects with a SmokeError naming the failed check. */

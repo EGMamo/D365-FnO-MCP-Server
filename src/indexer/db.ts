@@ -12,6 +12,7 @@ import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
 import { createMethodSourceSchema, type MethodSourceRow } from './methodSource.js';
 import { createObjectRankSchema } from './objectRank.js';
 import { SqliteDatabase } from './sqlite.js';
+import { logger } from '../utils/logger.js';
 
 export type Database = SqliteDatabase;
 
@@ -123,6 +124,54 @@ export interface Xref {
   xref_kind?: string;
 }
 
+/**
+ * Moves an index written by an older version to numbered label files, once.
+ *
+ * Label rows used to carry the full path of their file, in the row and again in an index on it: about 0.3 GB of
+ * an index of the standard application in five languages (0.6 GB measured). They now carry the file's id in
+ * ax_label_sources. Returns whether label rows were rewritten, which leaves their old pages free inside the file.
+ */
+function compactLabelSources(db: Database, sourcesHaveIds: boolean): boolean {
+  const labelCols = new Set(
+    (prepareCached(db, `PRAGMA table_info(ax_labels)`).all() as { name: string }[]).map((c) => c.name)
+  );
+  const labelsHavePaths = labelCols.has('source_file');
+  if (sourcesHaveIds && !labelsHavePaths && labelCols.has('source_id')) return false;
+  const rewritesRows = labelsHavePaths && prepareCached(db, `SELECT 1 FROM ax_labels WHERE source_file <> '' LIMIT 1`).get() !== undefined;
+  if (rewritesRows) logger.info('Moving label rows to numbered label files, once; a large index takes about a minute');
+  transaction(db, () => {
+    if (!sourcesHaveIds) {
+      // A TEXT primary key has no id that survives a VACUUM, so the table is written again with one.
+      db.exec(`
+        CREATE TABLE ax_label_sources_numbered (
+          id INTEGER PRIMARY KEY,
+          source_file TEXT NOT NULL UNIQUE,
+          file_mtime INTEGER NOT NULL DEFAULT 0,
+          label_count INTEGER NOT NULL DEFAULT 0,
+          file_size INTEGER
+        );
+        INSERT INTO ax_label_sources_numbered (source_file, file_mtime, label_count, file_size)
+          SELECT source_file, file_mtime, label_count, file_size FROM ax_label_sources ORDER BY source_file;
+        DROP TABLE ax_label_sources;
+        ALTER TABLE ax_label_sources_numbered RENAME TO ax_label_sources;
+      `);
+    }
+    if (!labelCols.has('source_id')) db.exec(`ALTER TABLE ax_labels ADD COLUMN source_id INTEGER NOT NULL DEFAULT 0`);
+    if (labelsHavePaths) {
+      // A path no source row names gets one that the next index run reads again (mtime 0).
+      db.exec(`
+        INSERT OR IGNORE INTO ax_label_sources (source_file)
+          SELECT DISTINCT source_file FROM ax_labels WHERE source_file <> '';
+        UPDATE ax_labels SET source_id = (SELECT s.id FROM ax_label_sources s WHERE s.source_file = ax_labels.source_file)
+          WHERE source_file <> '';
+        DROP INDEX IF EXISTS idx_ax_labels_source_file;
+        ALTER TABLE ax_labels DROP COLUMN source_file;
+      `);
+    }
+  })();
+  return rewritesRows;
+}
+
 export function openDb(dbPath: string): Database {
   const db = new SqliteDatabase(dbPath);
   try {
@@ -176,14 +225,17 @@ export function openDb(dbPath: string): Database {
       label_id TEXT NOT NULL,
       language TEXT NOT NULL DEFAULT 'en-US',
       value TEXT NOT NULL,
-      source_file TEXT NOT NULL DEFAULT '',
+      -- The id of the label file in ax_label_sources that owns the row; 0 when no file is recorded.
+      source_id INTEGER NOT NULL DEFAULT 0,
       UNIQUE(label_id, language)
     );
 
     CREATE TABLE IF NOT EXISTS ax_label_sources (
-      source_file TEXT PRIMARY KEY,
+      id INTEGER PRIMARY KEY,
+      source_file TEXT NOT NULL UNIQUE,
       file_mtime INTEGER NOT NULL DEFAULT 0,
-      label_count INTEGER NOT NULL DEFAULT 0
+      label_count INTEGER NOT NULL DEFAULT 0,
+      file_size INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS ax_xref (
@@ -345,13 +397,6 @@ export function openDb(dbPath: string): Database {
   if (!fieldCols.has('data_source')) db.exec(`ALTER TABLE ax_fields ADD COLUMN data_source TEXT DEFAULT ''`);
   if (!fieldCols.has('data_field')) db.exec(`ALTER TABLE ax_fields ADD COLUMN data_field TEXT DEFAULT ''`);
 
-  const labelCols = new Set(
-    (prepareCached(db, `PRAGMA table_info(ax_labels)`).all() as { name: string }[]).map((c) => c.name)
-  );
-  if (!labelCols.has('source_file')) {
-    db.exec(`ALTER TABLE ax_labels ADD COLUMN source_file TEXT NOT NULL DEFAULT ''`);
-  }
-
   const labelSourceCols = new Set(
     (prepareCached(db, `PRAGMA table_info(ax_label_sources)`).all() as { name: string }[]).map((c) => c.name)
   );
@@ -361,6 +406,17 @@ export function openDb(dbPath: string): Database {
   // File sizes, tracked with the mtime so a change that keeps the mtime is still noticed. NULL on rows written
   // before sizes were tracked: such a row is compared by mtime alone until it is written again.
   if (!labelSourceCols.has('file_size')) db.exec(`ALTER TABLE ax_label_sources ADD COLUMN file_size INTEGER`);
+  if (compactLabelSources(db, labelSourceCols.has('id')) && dbPath !== ':memory:') {
+    // The rewritten rows left about a quarter of the file free; only a VACUUM gives that back to the disk. It
+    // needs room for a second copy and no other connection in its way; without either the space is reused later.
+    try {
+      db.exec('VACUUM');
+    } catch (err) {
+      logger.warn('Could not shrink the index file after moving its label rows; the free space is reused by later index runs', {
+        error: String(err),
+      });
+    }
+  }
   const objectCols = new Set((prepareCached(db, `PRAGMA table_info(ax_objects)`).all() as { name: string }[]).map((c) => c.name));
   if (!objectCols.has('file_size')) db.exec(`ALTER TABLE ax_objects ADD COLUMN file_size INTEGER`);
   // The object an extension extends (B1); NULL for other objects. Filled once from the names of existing rows.
@@ -394,7 +450,7 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_xref_to ON ax_xref(to_type, to_name);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_from_nocase ON ax_xref(from_type, from_name COLLATE NOCASE, xref_kind);
     CREATE INDEX IF NOT EXISTS idx_ax_xref_to_nocase ON ax_xref(to_type, to_name COLLATE NOCASE, xref_kind);
-    CREATE INDEX IF NOT EXISTS idx_ax_labels_source_file ON ax_labels(source_file);
+    CREATE INDEX IF NOT EXISTS idx_ax_labels_source_id ON ax_labels(source_id);
     CREATE INDEX IF NOT EXISTS idx_ax_security_grants_object_id ON ax_security_grants(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_security_grants_target ON ax_security_grants(target_type, target_name);
     -- Label lookups by reference for resolve_business_term; partial, so they skip unlabelled rows.
@@ -818,11 +874,13 @@ export function prune(db: Database, seenObjectFiles: Set<string>, seenLabelFiles
       );
     })();
 
-    // Labels with an empty source_file predate source tracking; leave them alone.
+    // Labels with no source (id 0) predate source tracking; leave them alone.
     const labels = transaction(db, () => {
       const deleted = prepareCached(db, 
           `DELETE FROM ax_labels
-           WHERE source_file <> '' AND source_file NOT IN (SELECT path FROM temp.prune_seen_labels)`
+           WHERE source_id <> 0 AND source_id NOT IN (
+             SELECT id FROM ax_label_sources WHERE source_file IN (SELECT path FROM temp.prune_seen_labels)
+           )`
         )
         .run();
       prepareCached(db, 
@@ -1086,22 +1144,40 @@ export function createIndexWriter(db: Database) {
     }
   };
 
-  const deleteLabelsBySource = prepareCached(db, `DELETE FROM ax_labels WHERE source_file = ?`);
+  // Label rows name their file by its id in ax_label_sources. A file gets its row (and so its id) with its
+  // first labels; until the run records the file's mtime, the row's mtime of 0 makes the next run read it again.
+  const selectLabelSourceId = prepareCached(db, `SELECT id FROM ax_label_sources WHERE source_file = ?`);
+  const insertLabelSource = prepareCached(db, `INSERT INTO ax_label_sources (source_file) VALUES (?) RETURNING id`);
+  const knownLabelSourceId = (sourceFile: string): number | bigint => {
+    if (!sourceFile) return 0;
+    return (selectLabelSourceId.get(sourceFile) as { id: number | bigint } | undefined)?.id ?? 0;
+  };
+  const labelSourceId = (sourceFile: string): number | bigint => {
+    if (!sourceFile) return 0;
+    return knownLabelSourceId(sourceFile) || (insertLabelSource.get(sourceFile) as { id: number | bigint }).id;
+  };
+  const deleteLabelsBySourceId = prepareCached(db, `DELETE FROM ax_labels WHERE source_id = ?`);
+  const deleteLabelsBySource = (sourceFile: string) => {
+    const id = knownLabelSourceId(sourceFile);
+    if (id) deleteLabelsBySourceId.run(id);
+  };
   const insertLabel = prepareCached(db, `
-    INSERT INTO ax_labels (label_id, language, value, source_file)
+    INSERT INTO ax_labels (label_id, language, value, source_id)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(label_id, language) DO UPDATE SET
       value = excluded.value,
-      source_file = excluded.source_file
+      source_id = excluded.source_id
   `);
   const insertLabels = (labels: LabelInput[], sourceFile: string) => {
-    if (sourceFile) deleteLabelsBySource.run(sourceFile);
+    deleteLabelsBySource(sourceFile);
+    const sourceId = labelSourceId(sourceFile);
     for (const item of labels) {
-      insertLabel.run(item.labelId, item.language || 'en-US', item.value, item.sourceFile || sourceFile);
+      const own = item.sourceFile && item.sourceFile !== sourceFile ? labelSourceId(item.sourceFile) : sourceId;
+      insertLabel.run(item.labelId, item.language || 'en-US', item.value, own);
     }
   };
   const insertMissingLabel = prepareCached(db, `
-    INSERT INTO ax_labels (label_id, language, value, source_file)
+    INSERT INTO ax_labels (label_id, language, value, source_id)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(label_id, language) DO NOTHING
   `);
@@ -1113,7 +1189,7 @@ export function createIndexWriter(db: Database) {
       label_count = excluded.label_count,
       file_size = excluded.file_size
   `);
-  const countLabelsBySource = prepareCached(db, `SELECT COUNT(*) as count FROM ax_labels WHERE source_file = ?`);
+  const countLabelsBySource = prepareCached(db, `SELECT COUNT(*) as count FROM ax_labels WHERE source_id = ?`);
 
   const deleteXrefsByFrom = prepareCached(db, `DELETE FROM ax_xref WHERE from_type = ? AND from_name = ?`);
   const insertXref = prepareCached(db, `
@@ -1204,7 +1280,7 @@ export function createIndexWriter(db: Database) {
     },
     upsertLabels(labels: LabelInput[], sourceFile: string): void {
       if (!labels || labels.length === 0) {
-        if (sourceFile) deleteLabelsBySource.run(sourceFile);
+        deleteLabelsBySource(sourceFile);
         return;
       }
       insertLabels(labels, sourceFile);
@@ -1212,13 +1288,15 @@ export function createIndexWriter(db: Database) {
     /** Inserts only labels no source currently provides; returns how many were added. */
     fillMissingLabels(labels: LabelInput[], sourceFile: string): number {
       let added = 0;
+      const sourceId = labelSourceId(sourceFile);
       for (const item of labels) {
-        added += Number(insertMissingLabel.run(item.labelId, item.language || 'en-US', item.value, sourceFile).changes);
+        added += Number(insertMissingLabel.run(item.labelId, item.language || 'en-US', item.value, sourceId).changes);
       }
       return added;
     },
     countLabelsFromSource(sourceFile: string): number {
-      return (countLabelsBySource.get(sourceFile) as { count: number }).count;
+      const id = knownLabelSourceId(sourceFile);
+      return id ? (countLabelsBySource.get(id) as { count: number }).count : 0;
     },
     updateLabelSourceMtime(sourceFile: string, fileMtime: number, labelCount: number = 0, fileSize: number | null = null): void {
       upsertLabelSourceMtime.run(sourceFile, fileMtime, labelCount, fileSize);
