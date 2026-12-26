@@ -20,10 +20,11 @@ FROM node:26.15-slim AS build
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
-# The optional mssql driver is only needed by index-xref, which never runs here.
+# Optional dependencies stay in this stage: the TypeScript 7 compiler ships its binary as one
+# (@typescript/typescript-<platform>). The runtime stage below still leaves them out.
 RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
     --mount=type=secret,id=cafile,target=/etc/npm-cafile.crt \
-    npm ci --omit=optional
+    npm ci
 COPY src ./src
 RUN npm run build
 # Embedding model for the knowledge filter (hash-pinned download), plus its topic vector cache.
