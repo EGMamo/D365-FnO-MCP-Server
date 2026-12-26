@@ -40,8 +40,13 @@ The repository is private, so the client must be signed in to GitHub with access
 `copilot plugin marketplace add <path to the clone>` works too and loads the plugin live from that folder.
 
 VS Code: add the repository to `chat.plugins.marketplaces` (`"EGMamo/D365-FnO-MCP-Server"`) and install `d365-fno`
-from the marketplace, or register a clone's `plugins/d365-fno` folder in `chat.pluginLocations`. The GitHub Copilot
-app installs from the same marketplace.
+from the marketplace, or register a clone's `plugins/d365-fno` folder in `chat.pluginLocations`. Put
+`chat.pluginLocations` in your user settings: in a folder's `.vscode/settings.json` it had no effect when tested (see
+[What was tested](#what-was-tested)). The GitHub Copilot app installs from the same marketplace.
+
+VS Code asks before every call of a tool from an MCP server, also for these read-only tools, and one question can
+take 10 to 35 calls. With **Allow Once** every answer waits for you call by call; the arrow beside it holds the
+longer-lasting choices.
 
 Remove the `d365-fno` entry from `.vscode/mcp.json` or `~/.copilot/mcp-config.json` if you had registered the
 gateway by hand, so the tools are not listed twice.
@@ -105,6 +110,23 @@ request again, so the chat keeps working. It repeats a request only when that is
 it (unknown session, connection refused), or the connection dropped and the request only reads (a tool the gateway
 marks read-only, a list or a read). Any other failed request is answered with an error, and the next one reconnects.
 
+## When the d365-fno server does not start
+
+The client starts `d365-fno-mcp` by name, so it must be on the `PATH` the client itself has, which is not always
+your terminal's. On macOS an app opened from the Dock or Finder gets only `/usr/bin:/bin:/usr/sbin:/sbin`; a Node
+installed by a version manager (nvm, fnm, volta) is not on it. The chat then answers that the d365-fno server is
+unavailable, and VS Code's agent host log (`agenthost.log`) says
+`failed to spawn MCP server process: d365-fno-mcp: No such file or directory`. The gateway task above still works
+there, because a terminal reads your shell profile. Either:
+
+- open VS Code from a terminal (`code <folder>`) with no VS Code window already open, so it inherits the terminal's
+  `PATH` (not tried in the test below); or
+- register a copy of the plugin folder in `chat.pluginLocations` whose `mcp.json` names both files in full:
+  `"command": "/full/path/to/node", "args": ["/full/path/to/d365-fno-mcp", "connect"]` (`which node` and
+  `which d365-fno-mcp` print them). This is the variant that was tested.
+
+On Windows the npm folder is on the user `PATH` for every app, so this does not come up.
+
 ## Names in each client
 
 Copilot CLI shows the plugin's agent as `d365-fno:xpp-developer` (`copilot --agent d365-fno:xpp-developer`) and the
@@ -130,5 +152,23 @@ The rule format was found by testing, because the CLI does not follow the docume
 `com.github.copilot/rules`, ignores `applyTo`, and with `globs` set adds the rule only after the agent reads a
 matching file. `alwaysApply: true` without `globs` puts it in every session from the start.
 
-Not tested yet: VS Code, the GitHub Copilot app, and Windows (where `d365-fno-mcp` is an npm `.cmd` shim that the
-client has to start).
+In Copilot chat in VS Code 1.151 (macOS, Node 24 from nvm, Copilot harness, model `mai-code-2-flash`), with the
+plugin registered through `chat.pluginLocations`, the developer package installed globally and a local-mode gateway
+over the real 10.0.2790.105 standard index plus a small made-up custom model:
+
+- the `folderOpen` task started the gateway once automatic tasks were allowed;
+- the rule, the skills and the agent loaded: the chat invoked `d365-code-lookup` or `d365-xpp-code` on its own,
+  `code chat -m xpp-developer` ran the plugin's agent, and every answer ended with the tools line;
+- the tools are named `d365-fno-<tool>` and are deferred: the model finds them with VS Code's tool search first;
+- three questions were answered correctly from the index: what a custom class does and which table a standard
+  field relates to (17 calls), a Chain of Command extension that `verify_xpp_names` confirmed (7 of 7 names, 34
+  calls), and where a field is set in the client (`find_in_client`, 9 calls);
+- with `chat.pluginLocations` only in the folder's `.vscode/settings.json`, nothing of the plugin loaded;
+- opened from the Dock, VS Code could not start `d365-fno-mcp` (see
+  [When the d365-fno server does not start](#when-the-d365-fno-server-does-not-start)); the test went on with full
+  paths in `mcp.json`;
+- every `get_table_schema` answer for `CustTable` and `SalesTable` (40 to 145 KB) was over the size VS Code hands to
+  the model: it was saved to a temporary file instead, which the model can only read with its file or terminal tools.
+
+Not tested yet: the GitHub Copilot app, installing from the marketplace in VS Code, and Windows in VS Code chat
+(where `d365-fno-mcp` is an npm `.cmd` shim that the client has to start; Copilot CLI on Windows was tested).
