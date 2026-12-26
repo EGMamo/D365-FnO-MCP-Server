@@ -254,6 +254,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `index-standard` keeps the application version of the last run when it runs again over the same SDK folder without
+  `--app-version`. It cleared the version in the file beside the index and in the recorded provenance.
 - Gateway with a standard index on the machine: `check_xpp_best_practices` on a custom Chain of Command class (or on
   pasted source) now finds the standard class or table it wraps, so wrappers that leave out `next` are reported. It
   looked in the custom index alone and said the wrapped object "is not indexed".
