@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `scripts/azure-refresh-bundle.ps1` refreshes the hosted bundle of an environment without a worker VM inside Azure:
+  it runs the new worker image (`Dockerfile.worker`, the server image plus PowerShell 7 and the acquire scripts) once
+  in Azure Container Instances, where it downloads the SDK, indexes it and publishes the bundle, then restarts the web
+  app. The operator machine only starts the run and reads its log, so neither the SDK nor the bundle crosses its own
+  connection. The container is billed per second, runs as the worker identity (no key or secret is passed to it) and
+  is deleted afterwards. `acr-build.yaml` builds the worker image with the server image. See
+  [Lowest cost](infra/README.md#lowest-cost-no-worker-vm-basic-plan).
 - Azure template: `deployWorker = false` leaves out the worker VM, its disks and its scheduler, and a Basic
   `apiPlanSku` (B1 to B3) leaves out the staging slot, for a dev environment at the lowest cost. An operator machine
   then publishes each bundle with `acquire`, and `acr-build.yaml` builds the image in the registry. See

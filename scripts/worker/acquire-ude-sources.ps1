@@ -59,6 +59,12 @@ param(
     [ValidateRange(1, 10)]
     [int]$KeepVersions = 2,
 
+    # Free space the cache must have before a version is downloaded. The default leaves room for the
+    # next version on the worker's disk; a container that starts empty each run can pass less (the
+    # 4 GB SDK zip, 19 GB extracted and the 7 GB of other assets).
+    [ValidateRange(1, 4096)]
+    [int]$RequiredFreeGb = 40,
+
     [switch]$Preflight,
 
     # How much the script prints: Error, Warning, Info (default), Verbose or Debug. -Verbose and -Debug also work.
@@ -91,8 +97,6 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $assetScript = Join-Path (Split-Path $PSScriptRoot -Parent) 'acquire-ude-assets.ps1'
 $assetNames = @('systemmetadata', 'finopsvsix22', 'crossreference')
 $environmentUri = $DataverseEnvironmentUri.TrimEnd('/') + '/'
-# 4 GB SDK zip + 16 GB extracted + the other assets, with room for the next version.
-$requiredFreeGb = 40
 Write-Verbose "Log level $script:LogLevelName. Cache $CacheRoot (keeps $KeepVersions versions); asset script $assetScript."
 
 # Progress goes to stdout, which the worker's run log and Run Command capture. -LogLevel Warning
@@ -146,7 +150,14 @@ function Write-Utf8Json([string]$Path, $Value) {
 }
 
 function Get-FreeGb([string]$Path) {
-    $drive = [IO.Path]::GetPathRoot((New-Object IO.DirectoryInfo $Path).FullName)
+    $directory = (New-Object IO.DirectoryInfo $Path).FullName
+    # Windows asks the drive. Elsewhere the root is '/' whatever volume is mounted at the path, so
+    # ask the nearest existing folder, which answers for the file system it is on.
+    if ([IO.Path]::DirectorySeparatorChar -eq '\') { $drive = [IO.Path]::GetPathRoot($directory) }
+    else {
+        $drive = $directory
+        while (-not (Test-Path -LiteralPath $drive -PathType Container)) { $drive = Split-Path -Path $drive -Parent }
+    }
     return [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
 }
 
