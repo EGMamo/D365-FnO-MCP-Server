@@ -16,8 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there (`analyze_sod_conflicts`, `diff_roles`, `find_field_access`, `find_in_client`, `find_message_source`,
   `get_entity_relationships`, `search_code`, `search_labels`) now run on one worker thread with its own read-only
   connection (`src/server/heavyLane.ts`); every other tool stays on the main thread, and the operating system shares
-  the core between the two. On one local core the
-  same test went from 1.7 s to 0.01 s at the 95th percentile, with the heavy call itself no slower.
+  the core between the two. On the same hosted
+  server with this change, cheap calls took a median of 0.12 s, 0.2 to 0.5 s at the 95th percentile and at most 1.0 s
+  while those heavy calls ran, and the plan's memory stayed at 78 to 80%. The heavy calls themselves took as long as
+  before or somewhat longer, since they now share the core with the calls they used to block.
   Heavy calls wait for each other in arrival order. A heavy call still waiting or running after 90% of
   `MCP_REQUEST_TIMEOUT_MS`, or cancelled by its client, is answered with an error and stopped with its worker, where
   the main thread could only answer 504 and keep reading (the worker ends when its current SQLite statement returns;

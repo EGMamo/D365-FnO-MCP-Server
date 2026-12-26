@@ -230,6 +230,10 @@ their external dependencies.
   request timeout only replies 504. Real cancellation needs read queries moved to worker threads,
   each with its own read-only connection, that can be terminated on timeout. That is an
   architecture change to be built and load-tested with port binding available; it is not started.
+  Built 2026-12-26 for the tools that read for seconds (`HEAVY_TOOLS` in `src/server/heavyLane.ts`): one worker
+  thread with its own read-only connection, ended at the deadline. Measured there: `worker.terminate()` does not
+  interrupt a running statement either, so the thread ends when the statement returns (0.4 to 1.1 s in the test),
+  but the caller is answered on time and the main thread never waits.
 
 - Worst-case synchronous scan cost, measured (synthetic, disk-backed, this machine, warm cache):
   a no-hit `LIKE '%q%'` over 3,000,000 label rows blocks the event loop for about 1.2 s; a no-hit
@@ -263,13 +267,12 @@ it does not establish full-SDK, disk-backed, concurrent, or end-to-end tool late
 | Deployment | Run Linux/Windows Node 24 CI, container smoke tests, infrastructure checks, and staged hosted startup/rollback under the actual deployment identity. |
 | Live integrations | Run the opt-in read-only DynamicsXrefDB contract against an authorized development database; validate generated X++ through the Finance Operations compiler. |
 | Semantic guidance | Install the configured embedding model and run the three skipped semantic tests plus a representative relevance evaluation. Header validation alone is insufficient. |
-| Performance | A1 harness is in place (`npm run bench`, CI `bench` job) with a real-shaped corpus, an SDK-scale run (`--scale sdk`), hit-path probes and a concurrency probe. Calibrated against the real 10.0.2790.105 SDK: with `--profile` the corpus is within 25% on all five figures. Real full SDK: 518 s build, 16.2 GiB working index, 7.7 GiB bundle, 79% of it label rows. Remaining: move heavy tools off the main thread (one heavy call raises other sessions' p95 4.7 to 6.9x today). |
+| Performance | A1 harness is in place (`npm run bench`, CI `bench` job) with a real-shaped corpus, an SDK-scale run (`--scale sdk`), hit-path probes and a concurrency probe. Calibrated against the real 10.0.2790.105 SDK: with `--profile` the corpus is within 25% on all five figures. Real full SDK: 518 s build, 16.2 GiB working index, 7.7 GiB bundle, 79% of it label rows. Heavy tools run on a worker thread in `serve` since 2026-12-26 (`src/server/heavyLane.ts`): on the hosted one-core B1 server, cheap calls behind one heavy call went from a 9 to 11 s median (19 s worst) to 0.12 s (1.0 s worst); `npm run bench:stall` repeats the measurement. Remaining: heavy calls still wait for each other, and a dropped connection does not cancel a call. |
 | Resource limits | Implement and verify A4/A5/A6/A7 incremental FTS, indexer throughput, query cancellation/workers, and bounded tool responses. |
 | Metadata and source coverage | Complete B1/B2 extension/view/map/security-policy coverage and method-source indexing, including deployment bundle/capability evidence. |
 | Features and intelligence | Complete the remaining generators, impact analysis/index diff, tool schemas/descriptions, explainable ranking, grounded hotspot fixes, privilege recommendations, and gated semantic object search in Tracks B/C. |
 
-Next implementation priority: the cleanup in section 4 of [architecture.md](architecture.md), then moving heavy
-tools off the main thread (the Performance row above). Full-SDK performance targets and
+Next implementation priority: the cleanup in section 4 of [architecture.md](architecture.md). Full-SDK performance targets and
 feature coverage must be proven before declaring their roadmap phases complete.
 
 ## Reproduce the local gates
