@@ -87,15 +87,16 @@ function groupBy<T>(rows: readonly T[], key: (row: T) => number): Map<number, T[
   return groups;
 }
 
-/** Entities that write the table first, retired ones last; then root before joined, the most mapped fields, public ones. */
+/** Entities that write the table first, retired ones last; then root before joined, data management and public ones, the most mapped fields. */
 export function compareEntitiesOverTable(a: EntityOverTable, b: EntityOverTable): number {
   const mapped = (row: EntityOverTable): number => [...row.dataSources, ...(row.extensions ?? [])].reduce((sum, part) => sum + part.mappedFields, 0);
   const rank = (row: EntityOverTable): number[] => [
     Number(row.isObsolete === true),
     row.canWrite === true ? 0 : row.canWrite === null ? 1 : 2,
     Number(!row.dataSources.some((ds) => ds.role === 'root')),
-    -mapped(row),
+    Number(row.dataManagementEnabled !== true),
     Number(row.isPublic !== true),
+    -mapped(row),
     row.entity.length,
   ];
   const [left, right] = [rank(a), rank(b)];
