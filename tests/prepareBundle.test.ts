@@ -156,16 +156,16 @@ describe('prepare-bundle', () => {
     });
     const bundled = openDbReadOnly(path.join(bundle.directory, ARTIFACT_DATABASE_FILE));
     const paths = bundled.prepare('SELECT file_path FROM ax_objects').all() as { file_path: string }[];
-    const labels = bundled.prepare('SELECT label_id, source_file FROM ax_labels').all() as { source_file: string }[];
+    const labels = bundled.prepare('SELECT label_id, source_id FROM ax_labels').all() as { source_id: number }[];
     const labelSources = bundled.prepare('SELECT source_file FROM ax_label_sources').all() as { source_file: string }[];
     const usageStatus = getUsageSnapshotStatus(bundled);
-    const labelPathIndex = bundled.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'idx_ax_labels_source_file'`).get();
+    const labelPathIndex = bundled.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'idx_ax_labels_source_id'`).get();
     const journalMode = bundled.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
     bundled.close();
     expect(paths.every((row) => row.file_path.startsWith(`TestPackage${path.sep}`))).toBe(true);
-    // Label rows drop their build-only file path; the per-file sources keep a relative one.
+    // Label rows drop the build-only id of their file; the per-file sources keep a relative one.
     expect(labels).toHaveLength(2);
-    expect(labels.every((row) => row.source_file === '')).toBe(true);
+    expect(labels.every((row) => row.source_id === 0)).toBe(true);
     expect(usageStatus).toMatchObject({ status: 'not-imported' });
     expect(labelPathIndex).toBeUndefined();
     expect(labelSources.length).toBeGreaterThan(0);
@@ -264,7 +264,7 @@ describe('prepare-bundle', () => {
     };
     const paths = column(memoryDb, 'SELECT file_path FROM ax_objects ORDER BY file_path');
     expect(paths).toContain(path.join('TestPackage', 'TestModel', 'AxTable', 'SampleTable.xml'));
-    expect(column(memoryDb, 'SELECT DISTINCT source_file FROM ax_labels')).toEqual(['']);
+    expect(column(memoryDb, 'SELECT DISTINCT source_id FROM ax_labels')).toEqual([0]);
     expect(column(dbPath, 'SELECT file_path FROM ax_objects ORDER BY file_path')[0]).toContain(packagesDir);
 
     // The file is a complete index, and the bundle made from it serves the rows a build on disk gives.
@@ -275,7 +275,7 @@ describe('prepare-bundle', () => {
     for (const sql of [
       'SELECT file_path FROM ax_objects ORDER BY file_path',
       `SELECT type || ':' || name FROM ax_objects ORDER BY 1`,
-      `SELECT label_id || '=' || value || '@' || source_file FROM ax_labels ORDER BY 1`,
+      `SELECT label_id || '=' || value || '@' || source_id FROM ax_labels ORDER BY 1`,
       `SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name`,
     ]) {
       expect(served(bundle.directory, sql), sql).toEqual(served(diskBundle.directory, sql));

@@ -122,6 +122,8 @@ their external dependencies.
   object files (1.9 GB) and 60,074 label files in 76 languages (3.15 GB, 26.5 million label rows, 119 B a row). Full
   build 518 s at 3.5 GiB peak memory, no-op 75 s, working index 16.2 GiB, bundle 7.7 GiB (285 s). Labels are 79% of
   the working index: about 275 B a row in `ax_labels` plus about 180 B in its `source_file` index.
+  Since then a label row names its file by a number in `ax_label_sources` instead of carrying the path: on the
+  five-language standard index that took the working index from 2.58 GB to 1.96 GB (measured 2026-12-26).
 
   The first calibration was off by 2x on index and bundle size. Two causes: the SDK side counted SSRS reports (1,058
   files, 28% of the object XML, indexed by name only), and the corpus sized labels from those bytes in rows half the

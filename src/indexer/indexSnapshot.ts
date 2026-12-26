@@ -65,10 +65,9 @@ export function stripBuildOnlyData(db: SqliteDatabase, relativePathsRoot?: strin
   if (traces) {
     db.exec('DELETE FROM ax_trace_sql; DELETE FROM ax_trace_methods; DELETE FROM ax_trace_sessions; DELETE FROM ax_trace_imports');
   }
-  // Label rows carry their file path only so an index run can replace one file's labels. A
-  // snapshot is served read-only, and on a full SDK the repeated paths and their index would
-  // take gigabytes of the bundle.
-  db.exec(`DROP INDEX IF EXISTS idx_ax_labels_source_file; UPDATE ax_labels SET source_file = '' WHERE source_file <> ''`);
+  // Label rows name their file only so an index run can replace one file's labels. A snapshot is
+  // served read-only, so it drops the index on that id; on a full SDK it has tens of millions of entries.
+  db.exec(`DROP INDEX IF EXISTS idx_ax_labels_source_id; UPDATE ax_labels SET source_id = 0 WHERE source_id <> 0`);
   if (relativePathsRoot) rewritePathsRelative(db, relativePathsRoot);
 }
 
