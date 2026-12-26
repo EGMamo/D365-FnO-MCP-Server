@@ -433,6 +433,8 @@ function localTypeOf(ref: ObjectRef, ctx: RouteContext): string | null {
 const READS_STANDARD: ReadonlyMap<string, { typeKey: string } | { firstType: string }> = new Map<string, { typeKey: string } | { firstType: string }>([
   ['check_xpp_best_practices', { typeKey: 'objectType' }],
   ['get_method_signature', { firstType: 'Class' }],
+  // A custom class or table inherits most of its methods from standard ones, which only the layered index can follow.
+  ['get_method_source', { typeKey: 'objectType' }],
 ]);
 
 /** A call about custom code that stays on this machine: over both layers when the tool reads standard objects and there is a standard index. */

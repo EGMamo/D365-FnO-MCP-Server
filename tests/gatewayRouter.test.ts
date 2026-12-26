@@ -1084,6 +1084,26 @@ void run()
     expect(wrongCase.isError).toBe(true);
   });
 
+  it('reads a method a custom class inherits from a standard one over the layered index', async () => {
+    const classXml = (name: string, method: string) =>
+      `<AxClass><Name>${name}</Name><SourceCode><Declaration><![CDATA[class ${name}\n{\n}]]></Declaration><Methods>` +
+      `<Method><Name>${method}</Name><Source><![CDATA[public void ${method}()\n{\n    info("${name}");\n}]]></Source></Method></Methods></SourceCode></AxClass>`;
+    const child = { type: 'Class', name: 'ContosoChildJob', raw_xml: classXml('ContosoChildJob', 'init'), methods: [{ name: 'init' }], properties: { extends: 'StandardBaseJob' } };
+    const base = { type: 'Class', name: 'StandardBaseJob', raw_xml: classXml('StandardBaseJob', 'run'), methods: [{ name: 'run' }] };
+    const made = setup();
+    const customOnly = { ...made.ctx.localIndex, db: seedDb([child]) };
+    const both = captureLocalTools(seedDb([child, base]), customOnly, workspace);
+    const ctx = { ...made.ctx, localIndex: customOnly, local: captureLocalTools(customOnly.db, customOnly, workspace), layered: both };
+    const out = JSON.parse(textOf(await executeToolCall('get_method_source', { objectName: 'ContosoChildJob', methodName: 'run' }, ctx)));
+    expect(out.object.name).toBe('StandardBaseJob');
+    expect(out.note).toBe('ContosoChildJob does not declare run; it inherits it from StandardBaseJob.');
+    expect(made.upstream.callTool).not.toHaveBeenCalled();
+    // Without the standard index the base is unknown, and the miss says so instead of denying the method.
+    const alone = textOf(await executeToolCall('get_method_source', { objectName: 'ContosoChildJob', methodName: 'run' }, { ...ctx, layered: null }));
+    expect(alone).toContain('inherits from StandardBaseJob, which is not in this index');
+    expect(alone).toContain('ask for StandardBaseJob.run');
+  });
+
   it('leaves methods unchecked on an index without Chain of Command rows', async () => {
     const { ctx, upstream } = setup({ layered: setup().ctx.local });
     const out = JSON.parse(textOf(await executeToolCall('verify_xpp_names', { source: 'void run() { ContosoCustHelper h; h.runAll(); }' }, ctx)));

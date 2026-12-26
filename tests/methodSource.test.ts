@@ -68,7 +68,21 @@ describe('get_method_source', () => {
     // A private method of the base is not inherited.
     const hidden = await getMethodSource(chain, { objectName: 'ChildJob', methodName: 'secret' });
     expect(hidden.isError).toBe(true);
-    expect(hidden.content[0].text).toContain('was not found in Class ChildJob or its base types');
+    expect(hidden.content[0].text).toContain('was not found in Class ChildJob or the base types in this index');
+  });
+
+  it('does not claim to have read base types it did not read', async () => {
+    const mixed = seedDb([
+      { type: 'View', name: 'CalcView', raw_xml: xml({ total: 'public int total()\n{\n    return 1;\n}' }).replace('<Name>Calc</Name>', '<Name>CalcView</Name>') },
+      { type: 'Class', name: 'Orphan', raw_xml: xml({ run: 'public void run()\n{\n}' }).replace('<Name>Calc</Name>', '<Name>Orphan</Name>'), methods: [{ name: 'run' }], properties: { extends: 'NotIndexedBase' } },
+    ]);
+    const view = (await getMethodSource(mixed, { objectName: 'CalcView', methodName: 'nope' })).content[0].text;
+    expect(view).toContain('Method nope was not found in View CalcView.');
+    const orphan = (await getMethodSource(mixed, { objectName: 'Orphan', methodName: 'post' })).content[0].text;
+    expect(orphan).toContain('was not found in Class Orphan or the base types in this index.');
+    expect(orphan).toContain('Orphan inherits from NotIndexedBase, which is not in this index, so an inherited method cannot be ruled out; ask for NotIndexedBase.post.');
+    const kernel = (await getMethodSource(mixed, { objectName: 'Orphan', methodName: 'toString' })).content[0].text;
+    expect(kernel).toContain('toString is a kernel method every class has; it has no X++ source.');
   });
 
   it('names only the closest methods when a long method list misses', async () => {

@@ -131,10 +131,15 @@ const tableSchema: MergeFn = async (args, ctx, raw) => {
   const { tableName, include, xrefLimit, maxItems } = tableSchemaArgs.parse(args);
   const withReferences = include.includes('references');
   const db = ctx.localIndex.db;
-  if (TABLE_LIKE_TYPES.some((type) => dbUtils.getObjectHeader(db, tableName, type))) return ctx.local.call('get_table_schema', args);
+  if (dbUtils.getObjectHeader(db, tableName, 'Table')) return ctx.local.call('get_table_schema', args);
 
   const hosted = await askHosted('get_table_schema', raw, ctx);
   const answer = hosted.kind === 'answer' ? hosted.payload : undefined;
+  // A custom view or map answers only when no standard table, view or map has the name: names are unique per type,
+  // and a standard table of that name is what the caller means.
+  if (!answer && TABLE_LIKE_TYPES.some((type) => dbUtils.getObjectHeader(db, tableName, type))) {
+    return withWarnings(await ctx.local.call('get_table_schema', args), legWarnings(hosted));
+  }
   const table = typeof answer?.name === 'string' ? answer.name : tableName;
   // The hosted answer may be a view or a map of that name; only a table has table extensions.
   const type = TABLE_LIKE_TYPES.find((candidate) => candidate === answer?.type) ?? 'Table';

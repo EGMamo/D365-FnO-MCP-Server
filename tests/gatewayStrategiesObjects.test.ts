@@ -326,6 +326,19 @@ describe('get_table_schema', () => {
     expect(payloadOf(result).localExtensions).toBeUndefined();
   });
 
+  it('answers a custom view when no standard object has the name, and the standard table when one does', async () => {
+    const local = localDb([
+      { type: 'View', name: 'ContosoCustView', fields: [standardField('ContosoTotal')] },
+      { type: 'View', name: 'CustTable', fields: [standardField('Shadow')] },
+    ]);
+    const upstream = hostedServer(hostedDb());
+    const view = payloadOf(await run('get_table_schema', { tableName: 'ContosoCustView' }, contextFor(local, upstream)));
+    expect(view).toMatchObject({ type: 'View', name: 'ContosoCustView' });
+    const table = payloadOf(await run('get_table_schema', { tableName: 'CustTable' }, contextFor(local, hostedServer(hostedDb()))));
+    expect(table).toMatchObject({ type: 'Table', name: 'CustTable', package: 'ApplicationSuite' });
+    expect(table.fields.map((field: { name: string }) => field.name)).not.toContain('Shadow');
+  });
+
   it('returns the hosted not-found text when neither side knows the table', async () => {
     const upstream = hostedServer(hostedDb());
     const result = await run('get_table_schema', { tableName: 'NoSuchTable' }, contextFor(localDb(), upstream));

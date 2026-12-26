@@ -467,23 +467,29 @@ export async function getMethodSource(db: Database, args: MethodSourceArgs): Pro
       ]);
     }
     // Not declared here: a base type or an extension class may declare it, and its source is what the caller is after.
-    if (!args.inheritedFrom && INHERITING_TYPES.has(obj.type)) {
-      const inherited = findInheritedMethod(db, obj.name, obj.type, methodName).found;
-      if (inherited) {
-        const how = inherited.via === 'base' ? `it inherits it from ${inherited.declaredIn}` : `the extension class ${inherited.declaredIn} adds it`;
-        return getMethodSource(db, {
-          objectName: inherited.declaredIn,
-          objectType: inherited.declaredInType,
-          methodName,
-          maxChars: args.maxChars,
-          inheritedFrom: `${obj.name} does not declare ${methodName}; ${how}.`,
-        });
-      }
+    const searchesBases = !args.inheritedFrom && INHERITING_TYPES.has(obj.type);
+    const inherited = searchesBases ? findInheritedMethod(db, obj.name, obj.type, methodName) : null;
+    if (inherited?.found) {
+      const { declaredIn, declaredInType, via } = inherited.found;
+      const how = via === 'base' ? `it inherits it from ${declaredIn}` : `the extension class ${declaredIn} adds it`;
+      return getMethodSource(db, {
+        objectName: declaredIn,
+        objectType: declaredInType,
+        methodName,
+        maxChars: args.maxChars,
+        inheritedFrom: `${obj.name} does not declare ${methodName}; ${how}.`,
+      });
     }
     const names = all.map((m) => m.name);
     const closest = closestMemberNames(names, methodName);
+    // Only a class or a table has its base types read, and only as far as this index holds them.
+    const searched = inherited ? `${obj.type} ${obj.name} or the base types in this index` : `${obj.type} ${obj.name}`;
     return fail([
-      `${obj.note ? `${obj.note} ` : ''}Method ${methodName} was not found in ${obj.type} ${obj.name} or its base types.`,
+      `${obj.note ? `${obj.note} ` : ''}Method ${methodName} was not found in ${searched}.`,
+      ...(inherited?.unindexedBase
+        ? [`${obj.name} inherits from ${inherited.unindexedBase}, which is not in this index, so an inherited method cannot be ruled out; ask for ${inherited.unindexedBase}.${methodName}.`]
+        : []),
+      ...(inherited?.kernel ? [`${methodName} is a kernel method every ${obj.type === 'Class' ? 'class' : 'table buffer'} has; it has no X++ source.`] : []),
       names.length === 0
         ? 'No method source is present in this element.'
         : names.length <= SHORT_METHOD_LIST
