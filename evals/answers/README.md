@@ -9,6 +9,12 @@ tools denied), once per guidance setting:
 
 - `none`: no instruction files, so only the server's own instructions and tool descriptions steer the client.
 - `repo`: the files `install-guidance` writes (instructions block, `xpp-developer` agent, skills).
+- `noserver` (only when asked for with `--guidance`): no d365-fno server and no instruction files, so the client answers
+  from what the model knows. It is the baseline for comparing answers, cost and time with and without this project.
+  The two tool-call checks do not apply to it; the server is still needed, to check the names in the answers.
+
+The report ends with totals per setting: runs passed, names the index lacks, and the cost, time and output tokens the
+client reported (Claude Code reports them; Copilot CLI does not).
 
 A run passes when the client:
 
