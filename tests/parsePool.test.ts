@@ -31,8 +31,9 @@ const golden = path.join(testDir, 'fixtures', 'golden');
 
 /** Every row of every index table, in id order: what a bundle is built from. */
 function dump(db: Database): Record<string, unknown[]> {
-  const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ax\\_%' ESCAPE '\\' AND name NOT LIKE '%fts%' AND name NOT LIKE '%tri%' AND name <> 'ax_meta' ORDER BY name`).all() as { name: string }[]).map((t) => t.name);
-  return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
+  const tables = db.prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name LIKE 'ax\\_%' ESCAPE '\\' AND name NOT LIKE '%fts%' AND name NOT LIKE '%tri%' AND name <> 'ax_meta' ORDER BY name`).all() as { name: string; sql: string }[];
+  // A table without a rowid (the usage references) is read in its primary key order.
+  return Object.fromEntries(tables.map(({ name, sql }) => [name, db.prepare(`SELECT * FROM ${name}${/WITHOUT ROWID/i.test(sql) ? '' : ' ORDER BY rowid'}`).all()]));
 }
 
 let root: string;

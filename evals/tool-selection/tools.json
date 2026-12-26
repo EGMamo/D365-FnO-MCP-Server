@@ -398,7 +398,7 @@
   },
   {
     "name": "find_usages",
-    "description": "Compiler call sites of an object or one method, from the imported DynamicsXrefDB snapshot: who calls, reads or writes it. An empty result may mean no snapshot: check get_usage_snapshot_status. For declared metadata links use find_references; for transitive dependents analyze_impact; for reads vs writes of one field find_field_access.",
+    "description": "Compiler call sites of an object, or of one method, field or enum value of it, from the imported DynamicsXrefDB snapshot: who calls or references it, with the line. Pass method, field or enumValue to narrow (one of them); without one, references to the object and all its members are listed, cut at limit. An empty result may mean no snapshot: check get_usage_snapshot_status. For declared metadata links use find_references; for transitive dependents analyze_impact; for reads vs writes of one field find_field_access.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -418,6 +418,14 @@
           ]
         },
         "method": {
+          "type": "string"
+        },
+        "field": {
+          "description": "A field of the table, view, data entity or class: only references to it.",
+          "type": "string"
+        },
+        "enumValue": {
+          "description": "A value of the enum: only references to it.",
           "type": "string"
         },
         "limit": {

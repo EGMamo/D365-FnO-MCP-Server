@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from './db.js';
 import {
-  normalizeUsageRow, publishUsageSnapshot, stageUsageBatch, stageUsageSnapshot,
+  discardUsageStaging, normalizeUsageRow, publishUsageSnapshot, stageUsageBatch, stageUsageSnapshot,
   usageSnapshotVersion, type UsageRef,
 } from './xrefUsage.js';
 import type { XrefSqlClient } from './xrefSql.js';
+import { logger } from '../utils/logger.js';
+
+const PROGRESS_EVERY_ROWS = 1_000_000;
 
 export interface XrefImportOptions {
   allowEmpty?: boolean;
@@ -24,8 +27,6 @@ export async function importXrefSnapshotInto(
   options: XrefImportOptions = {}
 ): Promise<number> {
   options.signal?.throwIfAborted();
-  // The staging table is private to the connection; a long-lived connection may hold one from an earlier run.
-  db.exec('DROP TABLE IF EXISTS temp.ax_usage_staging');
   try {
     const expectedVersion = usageSnapshotVersion(db);
     stageUsageSnapshot(db);
@@ -48,6 +49,10 @@ export async function importXrefSnapshotInto(
       }
       stageUsageBatch(db, refs);
       kept += refs.length;
+      // A whole application is tens of millions of rows and many minutes: say how far the read is.
+      if (Math.floor(received / PROGRESS_EVERY_ROWS) > Math.floor((received - rows.length) / PROGRESS_EVERY_ROWS)) {
+        logger.info('Reading compiler cross-references', { received, expected: client.source.expectedRows });
+      }
     }
     if (received !== client.source.expectedRows) {
       throw new Error(`Xref row count mismatch: expected ${client.source.expectedRows}, received ${received}. Existing snapshot retained.`);
@@ -56,10 +61,11 @@ export async function importXrefSnapshotInto(
       throw new Error('Source contains no cross-references. Use --allow-empty only to intentionally replace the previous snapshot with an empty one.');
     }
     options.signal?.throwIfAborted();
+    if (received >= PROGRESS_EVERY_ROWS) logger.info('Writing the compiler cross-references into the index', { references: kept });
     publishUsageSnapshot(db, expectedVersion, randomUUID(), kept, client.source);
     return kept;
   } finally {
-    db.exec('DROP TABLE IF EXISTS temp.ax_usage_staging');
+    discardUsageStaging(db);
   }
 }
 

@@ -126,7 +126,7 @@ are additive: an older index keeps working and is upgraded by the next increment
 | Security | `ax_security_grants` | Index build |
 | Full-text search | `ax_fts`, `ax_labels_fts` (FTS5 virtual tables kept current by triggers) | Index build |
 | Metadata | `ax_meta` (schema version, build time, application version and its source, …) | Index build |
-| Compiler usages | `ax_usage_refs`, `ax_usage_snapshot` | `index-xref` |
+| Compiler usages | `ax_usage_names` (each object or member once), `ax_usage_edges` (one row of five integers per reference, clustered by target), `ax_usage_kinds`, `ax_usage_snapshot`; the view `ax_usage_refs` reads them as one row per reference. An index that still holds the flat `ax_usage_refs` table of an earlier version is read as it is until the next import replaces it | `index-xref` |
 | OData metadata | `ax_odata_imports`, `ax_odata_entity_types`, `ax_odata_navigation` | `index-odata-metadata` |
 
 ### How an index pass works

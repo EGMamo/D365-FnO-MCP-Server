@@ -10,7 +10,7 @@ import { registerMetadataTools, type MetadataToolOptions } from '../src/tools/me
 import { READ_ONLY_TOOL } from '../src/tools/annotations.js';
 import { snapshotIndex } from '../src/indexer/indexSnapshot.js';
 import { collectMetadataTools, seedDb, type ToolResult } from './helpers/toolHarness.js';
-import { seedLegacyUsageRefs } from './helpers/usageRefs.js';
+import { convertToFlatUsageLayout, seedLegacyUsageRefs } from './helpers/usageRefs.js';
 
 let db: Database;
 let tools: Map<string, (args: Record<string, unknown>) => Promise<ToolResult>>;
@@ -232,8 +232,9 @@ describe.each(['local', 'snapshot', 'legacy-snapshot'])('case-insensitive metada
         try {
           legacy.exec(`DROP INDEX idx_ax_objects_name_nocase;
             DROP INDEX idx_ax_xref_from_nocase;
-            DROP INDEX idx_ax_xref_to_nocase;
-            DROP INDEX idx_ax_usage_target_nocase;`);
+            DROP INDEX idx_ax_xref_to_nocase;`);
+          // And they hold usages in the flat table that preceded the compact storage.
+          convertToFlatUsageLayout(legacy, false);
         } finally { legacy.close(); }
       }
       index = openDbReadOnly(snapshot);

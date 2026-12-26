@@ -3,7 +3,7 @@ import { NO_XREF_HINT, withoutMissHint } from '../../tools/missHints.js';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
 import type { Database } from '../../indexer/db.js';
-import { findUsageRefs } from '../../indexer/xrefUsage.js';
+import { findUsageRefs, usageMember } from '../../indexer/xrefUsage.js';
 import { findExtensions } from '../../indexer/extensionPoints.js';
 import { findLabelUsages, findMessageSource } from '../../indexer/messageSource.js';
 import { analyzeImpact } from '../../tools/impact.js';
@@ -32,6 +32,8 @@ const usagesArgs = z.object({
   name: z.string(),
   type: z.string().optional(),
   method: z.string().optional(),
+  field: z.string().optional(),
+  enumValue: z.string().optional(),
   limit: z.number().int().min(1).max(500).default(100),
 });
 
@@ -125,6 +127,8 @@ const USAGE_KEY = [
   'targetType',
   'targetName',
   'targetMethod',
+  'sourceMember',
+  'targetMember',
   'referenceKind',
   'sourceLine',
   'sourceColumn',
@@ -137,8 +141,8 @@ const USAGE_KEY = [
  * is listed once (the local row wins) and the list is cut to `limit`.
  */
 const findUsages: MergeFn = async (args, ctx, raw) => {
-  const { name, type, method, limit } = usagesArgs.parse(args);
-  const local = tag(findUsageRefs(ctx.localIndex.db, name, type, method, limit), 'local');
+  const { name, type, method, field, enumValue, limit } = usagesArgs.parse(args);
+  const local = tag(findUsageRefs(ctx.localIndex.db, name, type, method, limit, usageMember(field, enumValue)), 'local');
   const hosted = await askHosted('find_usages', raw, ctx);
   const { rows, extras } = hostedList(hosted);
 
