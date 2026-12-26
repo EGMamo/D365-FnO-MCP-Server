@@ -732,3 +732,32 @@ describe("Tariq's priority business terms (C3)", () => {
     expect(matchGlossary(input)[0]?.entry.term).toBe(term);
   });
 });
+
+describe('resolve_business_term with a label that many other objects carry', () => {
+  it('still finds the table and the field behind thousands of rows of other types', () => {
+    const db = openDb(':memory:');
+    try {
+      db.exec('BEGIN');
+      db.prepare(`INSERT INTO ax_labels (label_id, language, value) VALUES ('@Bulk:Shared', 'en-US', 'Widget batch')`).run();
+      const object = db.prepare(`INSERT INTO ax_objects (id, type, name, package, file_path) VALUES (?, ?, ?, 'Bulk', '')`);
+      const label = db.prepare(`INSERT INTO ax_properties (object_id, key, value) VALUES (?, 'label', '@Bulk:Shared')`);
+      const column = db.prepare(`INSERT INTO ax_fields (object_id, name, label_id, edt) VALUES (?, ?, '@Bulk:Shared', '')`);
+      // More rows of other types than any fixed row cap of the lookup, stored before the ones that count.
+      for (let id = 1; id <= 21000; id++) {
+        object.run(id, 'Form', `BulkForm${id}`);
+        label.run(id);
+        column.run(id, `BulkControl${id}`);
+      }
+      object.run(30000, 'Table', 'BulkWidgetTable');
+      label.run(30000);
+      column.run(30000, 'WidgetBatchId');
+      db.exec('COMMIT');
+
+      const result = resolveBusinessTerm(db, 'widget batch');
+      expect(result.tables.map((table) => table.name)).toContain('BulkWidgetTable');
+      expect(result.fields.map((found) => `${found.object}.${found.field}`)).toContain('BulkWidgetTable.WidgetBatchId');
+    } finally {
+      db.close();
+    }
+  });
+});

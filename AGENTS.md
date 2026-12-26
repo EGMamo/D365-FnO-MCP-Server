@@ -123,6 +123,10 @@ Read path rules:
   of the connection's own `main` schema, with the old query as the fallback. Do not bump `INDEX_SCHEMA_VERSION` or
   add artifact-contract members for additive data. A new table a forward tool reads goes into `LAYERS`
   (`src/gateway/layeredIndex.ts`) with `optional: true`, as a `CHILD` when it has an `object_id`.
+- Do not join two `ax_*` tables in a statement a forward tool runs: over the gateway's layered index each name is a
+  view of two indexes, and SQLite then reads both whole on every call. Read one table per statement and fetch the rows
+  of the second by id (`rowsByIds` in `src/indexer/semantic.ts`). Full-text tables are not layered: search each index
+  behind the connection apart (`labelIdsWithText` in `src/indexer/db.ts`).
 - Read X++ method source through `src/indexer/methodSource.ts` (`storedPlainMethods`, `storedOwnedMethods`,
   `methodsWithSource`), not by parsing `raw_xml`: a hosted bundle may leave the XML out.
 - Never build a duty, role or object name into the code: resolve against the index (see the SoD presets in

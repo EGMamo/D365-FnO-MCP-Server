@@ -134,7 +134,7 @@
   },
   {
     "name": "get_table_schema",
-    "description": "Table details: fields, methods, properties and incoming references, read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.",
+    "description": "Table details: fields, methods, properties, incoming references and the fields table extensions add (extensions), read from the index (use it instead of reading AxTable XML; the XML itself is left out, use get_element_xml for it). A field's default on a new record is not a field property: it is set in the table's initValue method, so read that with get_method_source and its wrappers with find_extensions (member initValue). For the values of an enum field use get_enum_values.",
     "inputSchema": {
       "type": "object",
       "properties": {

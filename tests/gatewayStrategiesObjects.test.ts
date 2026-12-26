@@ -303,6 +303,19 @@ describe('get_table_schema', () => {
     expect(table.fields).toHaveLength(10);
   });
 
+  it('shows the fields another custom model adds to a custom table', async () => {
+    const upstream = hostedServer(hostedDb());
+    const local = localDb([
+      { type: 'TableExtension', name: 'ContosoCustTable.Fabrikam', package: 'FabrikamExt', model: 'FabrikamModel', fields: [standardField('FabrikamScore')] },
+    ]);
+    const table = payloadOf(await run('get_table_schema', { tableName: 'ContosoCustTable' }, contextFor(local, upstream)));
+    expect(upstream.callTool).not.toHaveBeenCalled();
+    expect(table.fields.map((field: { name: string }) => field.name)).toEqual(['ContosoAccount']);
+    expect(table.extensions).toHaveLength(1);
+    expect(table.extensions[0]).toMatchObject({ name: 'ContosoCustTable.Fabrikam', package: 'FabrikamExt', model: 'FabrikamModel' });
+    expect(table.extensions[0].fields.map((field: { name: string }) => field.name)).toEqual(['FabrikamScore']);
+  });
+
   it('answers a table of the local index locally and sends nothing upstream', async () => {
     const upstream = hostedServer(hostedDb());
     const ctx = contextFor(localDb(), upstream);

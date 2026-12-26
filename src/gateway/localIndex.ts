@@ -78,6 +78,10 @@ export async function openLocalIndex(opts: LocalIndexOptions): Promise<LocalInde
   // read it too; the name is random so two gateways in one process never share one.
   const attachUri = inMemory ? `file:d365-custom-${randomBytes(8).toString('hex')}?mode=memory&cache=shared` : readOnlyFileUri(dbPath);
   const db: Database = openDb(inMemory ? attachUri : dbPath);
+  // The layered view of ax_labels (layeredIndex.ts) hides a standard label when the custom index has one with the same
+  // id and language in any casing. Without an index in that collation each standard label read through the view
+  // walks every custom label: seconds once a query reads many labels. Only this index needs it, so it is made here.
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_ax_labels_id_nocase ON ax_labels(label_id COLLATE NOCASE, language COLLATE NOCASE)`);
   // get_element_xml / get_method_source fall back to the files when no raw XML is stored.
   setSourceFileReads(true, customDir);
 

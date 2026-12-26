@@ -197,6 +197,71 @@ export function findLoops(code: string): XppBlock[] {
 }
 
 const XML_METHOD_HEAD_RE = /^<Method>\s*<Name>([^<]+)<\/Name>/;
+const CLASS_HEAD_RE = /\b(?:class|interface)\s+[A-Za-z_]\w*/i;
+
+/**
+ * Splits X++ pasted as one whole class (attributes, `class Name { fields; methods }`) into the declaration and its
+ * methods, the pieces an AOT element stores, so the per-method checks see each method under its own name. The
+ * declaration keeps the attributes, the class line and the member variables. Null when the text is not one class
+ * with its methods inside its braces (a single method, statements, a declaration alone, or a class followed by more
+ * code, which would otherwise go unchecked).
+ */
+export function splitClassSource(source: string): XppMethodSource[] | null {
+  const { code } = maskXpp(source);
+  // Only the first class of the text is looked at, and its brace is found by position: one pass, whatever the input.
+  const head = CLASS_HEAD_RE.exec(code);
+  if (!head) return null;
+  const open = code.indexOf('{', head.index);
+  const semicolon = code.indexOf(';', head.index);
+  if (open < 0 || (semicolon >= 0 && semicolon < open)) return null;
+  const close = matchBrace(code, open);
+  if (code[close - 1] !== '}') return null;
+  // More code after the class (a second class, statements) would go unchecked, so the text stays one block.
+  if (/\S/.test(code.slice(close))) return null;
+  const methods: XppMethodSource[] = [];
+  let fields = '';
+  let start = open + 1;
+  for (let i = start; i < close - 1; i++) {
+    const ch = code[i];
+    if (ch === '#' && !/\S/.test(code.slice(start, i))) {
+      // A macro directive between members (#define.CurrentVersion(1), #localmacro ... #endmacro, #MacroLib) belongs
+      // to the declaration; it is neither a member variable nor the start of a method.
+      const block = /^#localmacro\b/i.test(code.slice(i, i + 12)) ? code.toLowerCase().indexOf('#endmacro', i) : -1;
+      const lineEnd = code.indexOf('\n', block >= 0 ? block : i);
+      const end = Math.min(lineEnd < 0 ? close - 1 : lineEnd, close - 1);
+      fields += source.slice(start, end);
+      start = end;
+      i = end - 1;
+    } else if (ch === ';') {
+      // A member variable (or a stray semicolon after a method).
+      fields += source.slice(start, i + 1);
+      start = i + 1;
+    } else if (ch === '(') {
+      // A parameter list or an attribute argument list.
+      i = matchBrace(code, i, '(', ')') - 1;
+    } else if (ch === '{') {
+      const end = matchBrace(code, i);
+      // The method name is the identifier before its parameter list; attributes before the signature are skipped.
+      let header = code.slice(start, i);
+      for (let at = header.search(/\S/); at >= 0 && header[at] === '['; at = header.search(/\S/)) {
+        const end = matchBrace(header, at, '[', ']');
+        header = ' '.repeat(end) + header.slice(end);
+      }
+      const name = /([A-Za-z_]\w*)\s*\(/.exec(header);
+      if (!name) return null;
+      methods.push({ name: name[1], source: source.slice(start, end).replace(/^\s*\n/, '') });
+      start = end;
+      i = end - 1;
+    }
+  }
+  if (methods.length === 0) return null;
+  // Whatever follows the last member, inside the class and after it, is comments and blank lines: they stay with the
+  // declaration, so a comment check (a TODO left at the end) still sees them.
+  fields += source.slice(start, close - 1);
+  const declaration = `${source.slice(0, open + 1)}${fields.trimEnd()}\n}${source.slice(close).trimEnd()}`;
+  return [{ name: 'classDeclaration', source: declaration }, ...methods];
+}
+
 const XML_SOURCE_RE = /<Source>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/Source>/;
 const XML_DECL_RE = /<Declaration>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/Declaration>/;
 

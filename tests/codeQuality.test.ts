@@ -6,7 +6,7 @@ import type { Database } from '../src/indexer/db.js';
 import { openDb } from '../src/indexer/db.js';
 import { buildIndex } from '../src/indexer/buildIndex.js';
 import { checkXppMethods, extensionTarget } from '../src/xpp/bestPractices.js';
-import { extractMethodSources, findLoops, findSelects, maskXpp } from '../src/xpp/scanner.js';
+import { extractMethodSources, findLoops, findSelects, maskXpp, splitClassSource } from '../src/xpp/scanner.js';
 import { findFieldAccess } from '../src/xpp/fieldAccess.js';
 import { registerCodeQualityTools } from '../src/tools/codeQuality.js';
 import { fakeToolServer, type ToolResult } from './helpers/toolHarness.js';
@@ -252,5 +252,88 @@ describe('code quality tools', () => {
     expect(where.filter((w: string) => w.startsWith('MyJob.run:Write'))).toHaveLength(2);
     const writesOnly = await call('find_field_access', { table: 'MyTable', field: 'Qty', access: 'Write' });
     expect(writesOnly.json.summary.reads).toBe(0);
+  });
+});
+
+describe('splitClassSource', () => {
+  const pasted = [
+    '/// A wrapper. class Fake { }',
+    "[ExtensionOf(classStr(SamplePosting)), SysObsolete('use { other }', false)]",
+    'final class SamplePosting_Draft_Extension',
+    '{',
+    '    private int counter;',
+    "    str text = 'a;b{';",
+    '',
+    '    [Hookable(false)]',
+    '    public void post(int _lines = 1)',
+    '    {',
+    '        if (_lines) { info("}"); }',
+    '    }',
+    '',
+    '    public static str describe(List _items)',
+    '    {',
+    '        return strFmt("%1", _items.elements());',
+    '    }',
+    '}',
+  ].join('\n');
+
+  it('cuts a pasted class into its declaration and methods', () => {
+    const parts = splitClassSource(pasted)!;
+    expect(parts.map((part) => part.name)).toEqual(['classDeclaration', 'post', 'describe']);
+    expect(parts[0].source).toContain('[ExtensionOf(classStr(SamplePosting))');
+    expect(parts[0].source).toContain('private int counter;');
+    expect(parts[0].source).toContain("str text = 'a;b{';");
+    expect(parts[0].source).not.toContain('public void post');
+    expect(parts[1].source.trimStart().startsWith('[Hookable(false)]')).toBe(true);
+    expect(parts[1].source.trimEnd().endsWith('}')).toBe(true);
+    expect(parts[1].source).not.toContain('describe');
+    expect(parts[2].source).toContain('return strFmt');
+  });
+
+  it('reads keywords in any casing and keeps macro directives in the declaration', () => {
+    const packable = [
+      'final CLASS SamplePacker',
+      '{',
+      '    int counter;',
+      '',
+      '    #define.CurrentVersion(1)',
+      '    #localmacro.CurrentList',
+      '        counter',
+      '    #endmacro',
+      '    #SampleMacros',
+      '',
+      '    public container pack()',
+      '    {',
+      '        return [#CurrentVersion, #CurrentList];',
+      '    }',
+      '}',
+    ].join('\n');
+    const parts = splitClassSource(packable)!;
+    expect(parts.map((part) => part.name)).toEqual(['classDeclaration', 'pack']);
+    for (const kept of ['int counter;', '#define.CurrentVersion(1)', '#localmacro.CurrentList', '#endmacro', '#SampleMacros']) expect(parts[0].source).toContain(kept);
+    expect(parts[1].source.trimStart().startsWith('public container pack()')).toBe(true);
+  });
+
+  it('leaves a class followed by more code as one block, so nothing goes unchecked', () => {
+    const two = 'class First\n{\n    void a()\n    {\n    }\n}\n\nclass Second\n{\n    void b()\n    {\n        breakpoint;\n    }\n}';
+    expect(splitClassSource(two)).toBeNull();
+    expect(splitClassSource('class First\n{\n    void a()\n    {\n    }\n}\n// only a comment follows\n')).not.toBeNull();
+  });
+
+  it('keeps the comments after the last member and after the class', () => {
+    const source = 'class Sample\n{\n    void run()\n    {\n    }\n\n    // TODO inside the class\n}\n// FIXME after the class\n';
+    const parts = splitClassSource(source)!;
+    expect(parts.map((part) => part.name)).toEqual(['classDeclaration', 'run']);
+    expect(parts[0].source).toContain('// TODO inside the class');
+    expect(parts[0].source).toContain('// FIXME after the class');
+    const found = checkXppMethods(parts).filter((finding) => finding.rule === 'TODOComments');
+    expect(found).toHaveLength(2);
+  });
+
+  it('leaves anything that is not one class with methods alone', () => {
+    expect(splitClassSource('public void post()\n{\n    info("x");\n}')).toBeNull();
+    expect(splitClassSource('class Empty\n{\n    int a;\n}')).toBeNull();
+    expect(splitClassSource('class Broken\n{\n    void run()\n    {\n')).toBeNull();
+    expect(splitClassSource('info("class Text { }");')).toBeNull();
   });
 });

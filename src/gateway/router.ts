@@ -413,9 +413,30 @@ async function runLocal(name: string, args: Record<string, unknown>, ctx: RouteC
   return ctx.local.call(name, checked.parsed);
 }
 
-/** Whether the local index holds the object (same casing rules as the tools themselves). */
-function ownsLocally(ref: ObjectRef, ctx: RouteContext): boolean {
-  return ref.types.some((type) => getObjectHeader(ctx.localIndex.db, ref.name, type) !== null);
+/** The type under which the local index holds the object (same casing rules as the tools themselves); null when it does not. */
+function localTypeOf(ref: ObjectRef, ctx: RouteContext): string | null {
+  return ref.types.find((type) => getObjectHeader(ctx.localIndex.db, ref.name, type) !== null) ?? null;
+}
+
+/**
+ * Owner-routed tools whose answer about custom code also reads standard objects: check_xpp_best_practices looks up
+ * the class or table a Chain of Command class wraps (for the next() checks) and the tables its selects filter. With a
+ * standard index on this machine they run over both layers, so those lookups find standard objects too; the custom
+ * element is asked for under the type the custom index holds it under, so a standard object of the same name never
+ * answers in its place. `typeKey` is the argument that carries the type.
+ */
+const READS_STANDARD: ReadonlyMap<string, { typeKey: string }> = new Map([['check_xpp_best_practices', { typeKey: 'objectType' }]]);
+
+/** A call about custom code that stays on this machine: over both layers when the tool reads standard objects and there is a standard index. */
+function callHere(name: string, parsed: Record<string, unknown>, ctx: RouteContext, localType: string | null): Promise<CallToolResult> {
+  const reads = READS_STANDARD.get(name);
+  if (!reads || !ctx.layered?.has(name)) return ctx.local.call(name, parsed);
+  if (localType === null) return ctx.layered.call(name, parsed);
+  // Asked for under a type the custom index does not hold it under: over both layers a standard object of that type
+  // and name would answer, so the custom index answers alone, as it does without a standard index.
+  const asked = parsed[reads.typeKey];
+  if (asked !== undefined && asked !== localType) return ctx.local.call(name, parsed);
+  return ctx.layered.call(name, { ...parsed, [reads.typeKey]: localType });
 }
 
 async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteContext, payload: PayloadVerdict): Promise<CallToolResult> {
@@ -426,7 +447,8 @@ async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteC
   await ctx.localIndex.ensureFresh();
 
   const ref = lookup(checked.parsed);
-  if (ref === null || ownsLocally(ref, ctx)) return ctx.local.call(name, checked.parsed);
+  const localType = ref === null ? null : localTypeOf(ref, ctx);
+  if (ref === null || localType !== null) return callHere(name, checked.parsed, ctx, localType);
   // The standard index on this machine answers for the hosted server when there is none, or when it cannot be asked.
   const standard = ctx.standard ?? null;
   const fromStandard = async (warnings: string[] = []) => withWarnings(await standard!.callTool(name, checked.parsed), warnings);

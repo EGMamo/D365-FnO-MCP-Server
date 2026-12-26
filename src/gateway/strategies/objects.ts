@@ -1,7 +1,8 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import * as dbUtils from '../../indexer/db.js';
-import { capLists, type TruncationInfo } from '../../tools/bounds.js';
+import type { TruncationInfo } from '../../tools/bounds.js';
+import { tableExtensionsView } from '../../tools/metadata.js';
 import { compareEntitiesOverTable, writesTable, type EntityOverTable } from '../../indexer/entityTables.js';
 import { CODE_TYPES, fieldAccessReport } from '../../tools/codeQuality.js';
 import {
@@ -119,21 +120,10 @@ function clippedRows(truncated: Record<string, TruncationInfo>, key: string): nu
   return info ? Math.max(0, info.total - info.returned) : 0;
 }
 
-/** A field row of an extension as the table's own `fields` list shows it, minus the local rowids. */
-const extensionField = (field: dbUtils.FieldRow) => ({
-  name: field.name,
-  type: field.type,
-  edt: field.edt,
-  label_id: field.label_id,
-  mandatory: field.mandatory,
-  allow_edit: field.allow_edit,
-  data_source: field.data_source,
-  data_field: field.data_field,
-});
-
 /**
- * get_table_schema: a table of the local index is answered locally and never sent upstream. A standard
- * table comes from the hosted server, with the fields custom table extensions add (`localExtensions`) and the
+ * get_table_schema: a table of the local index is answered locally and never sent upstream, with the fields that
+ * the table extensions of other custom models add under `extensions`. A standard table comes from the hosted server
+ * (its `extensions` are the standard ones), with the fields custom table extensions add (`localExtensions`) and the
  * custom objects that reference it merged into `xrefs`.
  */
 const tableSchema: MergeFn = async (args, ctx, raw) => {
@@ -162,14 +152,9 @@ const tableSchema: MergeFn = async (args, ctx, raw) => {
   delete truncated.xrefs;
   if (total > xrefs.length) truncated.xrefs = { returned: xrefs.length, total };
 
-  const localExtensions = tag(
-    extensions.map((extension) => capLists({ ...extension, fields: extension.fields.map(extensionField) }, ['fields'], maxItems)),
-    'local'
-  );
-  const shownExtensions = localExtensions.slice(0, maxItems);
-  if (localExtensions.length > shownExtensions.length) {
-    truncated.localExtensions = { returned: shownExtensions.length, total: localExtensions.length };
-  }
+  const shown = tableExtensionsView(extensions, maxItems);
+  const shownExtensions = tag(shown.items, 'local');
+  if (shown.truncation) truncated.localExtensions = shown.truncation;
 
   // An older hosted server still sends the table's stored XML; it is never part of the schema answer.
   const result: Record<string, unknown> = { ...base, xrefs, localExtensions: shownExtensions };
