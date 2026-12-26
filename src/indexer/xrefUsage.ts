@@ -187,6 +187,16 @@ export function parseUsagePath(path: string): UsagePathName {
   return { type, name, memberKind: kind ? memberKind(kind, compilerPath) : 'Method', member: members.join('.') };
 }
 
+/** Whether a path is in the metadata provider's grammar: no leading slash and a singular root (`Table/...`). */
+function isMetadataPath(path: string): boolean {
+  if (/^[\\/]/.test(path)) return false;
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  if (parts.length < 2) return false;
+  const root = parts[0].toLowerCase();
+  // `Classes/Caller/Methods/run` without its slash is still a compiler path.
+  return !(Object.hasOwn(PATH_TYPES, root) && root.endsWith('s'));
+}
+
 /**
  * The lower-cased object name a compiler path names, by the same parse the import normalizes rows with, so a SQL-side
  * filter on Names paths keeps exactly the rows whose normalized source or target is that object.
@@ -215,7 +225,13 @@ export function normalizeUsageRow(
   const targetPath = value(row, ['targetpath', 'target_name', 'targetname', 'referencedname', 'referencename']);
   const sourceId = value(row, ['sourceid', 'source_id']);
   const targetId = value(row, ['targetid', 'target_id', 'refid', 'referenceid']);
-  const source = parseUsagePath(sourcePath || names.get(sourceId) || '');
+  const sourceText = sourcePath || names.get(sourceId) || '';
+  // A metadata node that points at something (a form control, a field group entry, an entity's mapped field) is
+  // reported as its object: "form CustTable uses this field" is the answer, and the node paths are two thirds of
+  // all names for a tenth of the references.
+  const metadataSource = isMetadataPath(sourceText);
+  const parsedSource = parseUsagePath(sourceText);
+  const source = metadataSource ? { type: parsedSource.type, name: parsedSource.name } as UsagePathName : parsedSource;
   const target = parseUsagePath(targetPath || names.get(targetId) || '');
   const sourceName = source.name || value(row, ['sourcetable', 'sourceclass', 'sourcemethod', 'fromname']);
   const targetName = target.name || value(row, ['reftable', 'refclass', 'refmethod', 'toname']);
@@ -240,8 +256,9 @@ export function normalizeUsageRow(
   if (!sourceMethod && source.member) { ref.sourceMember = source.member; ref.sourceMemberKind = source.memberKind; }
   if (!targetMethod && target.member) { ref.targetMember = target.member; ref.targetMemberKind = target.memberKind; }
   // The ids identify a name only when the path came from the row itself (the joined modern schema).
+  // A metadata source stands for its object, which many paths share, so it is keyed by its text instead.
   if (sourcePath && targetPath) {
-    ref.sourceNameId = nameId(sourceId);
+    if (!metadataSource) ref.sourceNameId = nameId(sourceId);
     ref.targetNameId = nameId(targetId);
   }
   return ref;
@@ -283,8 +300,9 @@ const COMPACT_VIEW = `
  * per reference that is several GB; here each name is stored once and a reference is five small integers, clustered
  * by target so "who uses X" is one range read without a second index.
  */
-const NAMES_INDEX = `CREATE INDEX IF NOT EXISTS idx_ax_usage_names_lookup
-    ON ax_usage_names(name COLLATE NOCASE, type, member COLLATE NOCASE);`;
+/** Lookups go from a target's name to its references, so only names that are a target are indexed (about a third). */
+const NAMES_INDEX = `CREATE INDEX IF NOT EXISTS idx_ax_usage_names_target
+    ON ax_usage_names(name COLLATE NOCASE, type, member COLLATE NOCASE) WHERE is_target = 1;`;
 
 const COMPACT_TABLES = `
   CREATE TABLE IF NOT EXISTS ax_usage_names (
@@ -292,7 +310,8 @@ const COMPACT_TABLES = `
     type TEXT NOT NULL,
     name TEXT NOT NULL,
     member_kind TEXT,
-    member TEXT
+    member TEXT,
+    is_target INTEGER NOT NULL DEFAULT 0
   );
   ${NAMES_INDEX}
   CREATE TABLE IF NOT EXISTS ax_usage_kinds (
@@ -331,6 +350,8 @@ interface Staging {
   names: Map<number | string, number>;
   /** `kind` and source table to the staged kind id. */
   kinds: Map<string, number>;
+  /** Staged name ids already marked as a target. */
+  targets: Set<number>;
 }
 
 const stagings = new WeakMap<Database, Staging>();
@@ -347,11 +368,12 @@ export function discardUsageStaging(db: Database): void {
 export function stageUsageSnapshot(db: Database): void {
   discardUsageStaging(db);
   db.exec(`
-    CREATE TEMP TABLE ax_usage_staging_names (id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL, member_kind TEXT, member TEXT);
+    CREATE TEMP TABLE ax_usage_staging_names (id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL, member_kind TEXT, member TEXT,
+      is_target INTEGER NOT NULL DEFAULT 0);
     CREATE TEMP TABLE ax_usage_staging_kinds (id INTEGER PRIMARY KEY, name TEXT NOT NULL, source_table TEXT NOT NULL);
     CREATE TEMP TABLE ax_usage_staging_edges (target_id INTEGER, source_id INTEGER, kind_id INTEGER, line INTEGER, col INTEGER,
       occurrence_count INTEGER, raw_json TEXT);`);
-  stagings.set(db, { names: new Map(), kinds: new Map() });
+  stagings.set(db, { names: new Map(), kinds: new Map(), targets: new Set() });
 }
 
 export function stageUsageBatch(db: Database, refs: UsageRef[]): void {
@@ -359,6 +381,7 @@ export function stageUsageBatch(db: Database, refs: UsageRef[]): void {
   if (!staging) throw new Error('stageUsageSnapshot must be called before stageUsageBatch.');
   const insertName = prepareCached(db, 'INSERT INTO temp.ax_usage_staging_names (id, type, name, member_kind, member) VALUES (?, ?, ?, ?, ?)');
   const insertKind = prepareCached(db, 'INSERT INTO temp.ax_usage_staging_kinds (id, name, source_table) VALUES (?, ?, ?)');
+  const markTarget = prepareCached(db, 'UPDATE temp.ax_usage_staging_names SET is_target = 1 WHERE id = ?');
   const insertEdge = prepareCached(db, `INSERT INTO temp.ax_usage_staging_edges
     (target_id, source_id, kind_id, line, col, occurrence_count, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?)`);
 
@@ -380,6 +403,10 @@ export function stageUsageBatch(db: Database, refs: UsageRef[]): void {
     for (const ref of refs) {
       const source = nameOf(ref.sourceNameId, ref.sourceType, ref.sourceName, ref.sourceMethod, ref.sourceMember, ref.sourceMemberKind);
       const target = nameOf(ref.targetNameId, ref.targetType ?? '', ref.targetName, ref.targetMethod, ref.targetMember, ref.targetMemberKind);
+      if (!staging.targets.has(target)) {
+        staging.targets.add(target);
+        markTarget.run(target);
+      }
       const kindKey = `${ref.referenceKind}\u0000${ref.sourceTable}`;
       let kind = staging.kinds.get(kindKey);
       if (kind === undefined) {
@@ -429,7 +456,7 @@ export function inboundUsageCountSql(db: Database, nameExpr: string, typeExpr: s
     return `(SELECT COUNT(*) FROM ax_usage_refs u WHERE u.target_name = ${nameExpr} COLLATE NOCASE AND u.target_type = ${typeExpr})`;
   }
   return `(SELECT COUNT(*) FROM ax_usage_names n JOIN ax_usage_edges e ON e.target_id = n.id
-    WHERE n.name = ${nameExpr} COLLATE NOCASE AND n.type = ${typeExpr})`;
+    WHERE n.name = ${nameExpr} COLLATE NOCASE AND n.type = ${typeExpr} AND n.is_target = 1)`;
 }
 
 /** Names of the objects that reference `targetName` (any type, any member), for narrowing a text scan. */
@@ -439,7 +466,7 @@ export function usageSourceNames(db: Database, targetName: string): string[] {
   const sql = layout === 'flat'
     ? 'SELECT DISTINCT source_name AS name FROM ax_usage_refs WHERE target_name = ? COLLATE NOCASE'
     : `SELECT DISTINCT s.name AS name FROM ax_usage_names t JOIN ax_usage_edges e ON e.target_id = t.id
-       JOIN ax_usage_names s ON s.id = e.source_id WHERE t.name = ? COLLATE NOCASE`;
+       JOIN ax_usage_names s ON s.id = e.source_id WHERE t.name = ? COLLATE NOCASE AND t.is_target = 1`;
   return (prepareCached(db, sql).all(targetName) as { name: string }[]).map((row) => row.name);
 }
 
@@ -481,10 +508,10 @@ export function publishUsageSnapshot(
     // sorted by the grouping. Filling the name index row by row instead is millions of scattered page writes.
     db.exec(`${COMPACT_TABLES}${COMPACT_VIEW};
       DELETE FROM ax_usage_edges; DELETE FROM ax_usage_names; DELETE FROM ax_usage_kinds;
-      DROP INDEX IF EXISTS idx_ax_usage_names_lookup;
+      DROP INDEX IF EXISTS idx_ax_usage_names_target;
       INSERT INTO ax_usage_kinds (id, name, source_table) SELECT id, name, source_table FROM temp.ax_usage_staging_kinds;
-      INSERT INTO ax_usage_names (id, type, name, member_kind, member)
-        SELECT id, type, name, member_kind, member FROM temp.ax_usage_staging_names ORDER BY id;
+      INSERT INTO ax_usage_names (id, type, name, member_kind, member, is_target)
+        SELECT id, type, name, member_kind, member, is_target FROM temp.ax_usage_staging_names ORDER BY id;
       ${NAMES_INDEX}
       -- Grouping sorts the references into the table's own order. Identical source rows (same ends, kind, line and
       -- column) become one row whose occurrence count says how many there were.
@@ -581,7 +608,7 @@ export function findUsageRefs(
       JOIN ax_usage_edges e ON e.target_id = t.id
       JOIN ax_usage_names s ON s.id = e.source_id
       JOIN ax_usage_kinds k ON k.id = e.kind_id
-      WHERE t.name = ? COLLATE NOCASE`;
+      WHERE t.name = ? COLLATE NOCASE AND t.is_target = 1`;
     if (targetType) { sql += ' AND t.type = ?'; params.push(targetType); }
     const wanted = targetMethod ? { kind: 'Method', name: targetMethod } : member;
     if (wanted) { sql += ' AND t.member = ? COLLATE NOCASE AND t.member_kind = ?'; params.push(wanted.name, wanted.kind); }

@@ -143,6 +143,25 @@ describe('the two path grammars of dbo.Names', () => {
     expect(field?.targetMethod).toBeUndefined();
   });
 
+  it('reports a metadata node that points at something as its object, keyed by text', () => {
+    const ref = normalizeUsageRow({
+      SourceId: 7, TargetId: 9, Kind: 2, Line: 0, Column: 0,
+      SourcePath: 'Form/CustTable/FormDesign/FormDesign/FormStringControl/Grid_AccountNum?DataField',
+      TargetPath: 'Table/CustTable/TableFieldString/AccountNum',
+    }, 'References');
+    expect(ref).toMatchObject({
+      sourceType: 'Form', sourceName: 'CustTable', targetType: 'Table', targetName: 'CustTable',
+      targetMember: 'AccountNum', targetMemberKind: 'Field', targetNameId: 9,
+    });
+    expect(ref?.sourceMember).toBeUndefined();
+    expect(ref?.sourceNameId).toBeUndefined();
+  });
+
+  it('keeps the method of a compiler path written without its leading slash', () => {
+    const ref = normalizeUsageRow({ SourcePath: 'Classes/Caller/Methods/run', TargetPath: 'Classes/Target/Methods/go', Kind: 1 }, 'References');
+    expect(ref).toMatchObject({ sourceType: 'Class', sourceName: 'Caller', sourceMethod: 'run', targetMethod: 'go' });
+  });
+
   it('takes no name ids from a row whose paths came from a separate map', () => {
     const ref = normalizeUsageRow({ SourceId: 1, TargetId: 2, Kind: 1 }, 'References',
       new Map([['1', '/Classes/A/Methods/run'], ['2', '/Classes/B/Methods/go']]));
@@ -180,6 +199,9 @@ describe('compact usage storage', () => {
       // Caller.run, Other, and five targets: seven names for twelve ends.
       expect((db.prepare('SELECT COUNT(*) AS n FROM ax_usage_names').get() as { n: number }).n).toBe(7);
       expect(findUsageRefs(db, 'custtable')).toHaveLength(5);
+      // Only names something points at are indexed and found: Caller is a source here, never a target.
+      expect(findUsageRefs(db, 'Caller')).toEqual([]);
+      expect((db.prepare('SELECT COUNT(*) AS n FROM ax_usage_names WHERE is_target = 1').get() as { n: number }).n).toBe(5);
       expect(findUsageRefs(db, 'CustTable', 'Table', 'FIND')).toMatchObject([{ targetMethod: 'find', referenceKind: 'MethodCall', sourceLine: 10, sourceColumn: 4 }]);
       expect(findUsageRefs(db, 'CustTable', undefined, undefined, 100, { kind: 'Field', name: 'accountnum' }).map((r) => r.sourceName))
         .toEqual(['Caller', 'Other']);
