@@ -119,6 +119,10 @@ Read path rules:
   default, read back by the knowledge filter without a parse). Every server tool is capped by
   `D365_MAX_RESULT_BYTES`.
 - New performance settings go in `src/runtimeTuning.ts` (zod), not `config.ts`, so the indexer and gateway read them.
+- `serve` answers the tools named in `HEAVY_TOOLS` (`src/server/heavyLane.ts`) from one worker thread, which
+  registers the same index tools through `registerIndexTools` (`src/server/indexTools.ts`). An index tool must
+  therefore not read its request context or keep per-caller state, and its settings must be plain data. Add a tool
+  to `HEAVY_TOOLS` when it takes over a second on a full index (`npm run bench:stall` measures a running server).
 - Optional data (trigram tables, counts, method source, object ranks) is gated by an `ax_meta` marker plus a check
   of the connection's own `main` schema, with the old query as the fallback. Do not bump `INDEX_SCHEMA_VERSION` or
   add artifact-contract members for additive data. A new table a forward tool reads goes into `LAYERS`
