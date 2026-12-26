@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
-import { GUIDANCES, NO_SERVER, totals, extractXpp, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, skillsUsed, wrappersWithDefaults } from '../scripts/eval/answers-lib.mjs';
+import { GUIDANCES, NO_SERVER, SDK_FOLDER, sdkFolderNote, usesServer, totals, extractXpp, parseClaudeStreamJson, parseCopilotJsonl, renderMarkdown, scoreRun, skillsUsed, wrappersWithDefaults } from '../scripts/eval/answers-lib.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import { MIN_CASES_TO_SPLIT } from '../scripts/eval/climb-lib.mjs';
 
@@ -83,6 +83,8 @@ describe('eval:answers scoring', () => {
       { guidance: 'repo', runs: 1, passed: 1, namesMissing: 0, costUsd: null, seconds: null, outputTokens: null },
     ]);
     expect(GUIDANCES).toContain(NO_SERVER);
+    expect(GUIDANCES.filter((g: string) => !usesServer(g))).toEqual([NO_SERVER, SDK_FOLDER]);
+    expect(sdkFolderNote('/sdk')).toContain(' is in /sdk. ');
   });
 });
 

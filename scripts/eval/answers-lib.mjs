@@ -6,7 +6,15 @@ export const SERVER_NAME = 'd365-fno';
 
 /** The guidance setting of a run whose client has no d365-fno server and no guidance files. */
 export const NO_SERVER = 'noserver';
-export const GUIDANCES = ['none', 'repo', NO_SERVER];
+/** As NO_SERVER, but the client may read and search a folder that holds the standard application's source. */
+export const SDK_FOLDER = 'sdkfolder';
+export const GUIDANCES = ['none', 'repo', NO_SERVER, SDK_FOLDER];
+/** Whether a run with this guidance setting gets the d365-fno server. */
+export const usesServer = (guidance) => guidance !== NO_SERVER && guidance !== SDK_FOLDER;
+
+/** The one instruction file of an SDK_FOLDER run: what a developer would tell the client about the folder. */
+export const sdkFolderNote = (dir) =>
+  `The source of the standard Dynamics 365 Finance and Operations application (X++ classes, tables, forms and the rest, as XML metadata files) is in ${dir}. Search and read it to answer.\n`;
 
 /**
  * One `copilot -p --output-format json` run: JSON Lines with `{type, data}` events. Tool calls are

@@ -12,6 +12,9 @@ tools denied), once per guidance setting:
 - `noserver` (only when asked for with `--guidance`): no d365-fno server and no instruction files, so the client answers
   from what the model knows. It is the baseline for comparing answers, cost and time with and without this project.
   The two tool-call checks do not apply to it; the server is still needed, to check the names in the answers.
+- `sdkfolder` (only when asked for, with `--sdk-dir <folder>`, Claude Code only): as `noserver`, but the client may
+  search and read the folder with the standard application's source, and a one-line `CLAUDE.md` says what the folder
+  is. It measures what a developer gets by opening the source next to the question instead of using this project.
 
 The report ends with totals per setting: runs passed, names the index lacks, and the cost, time and output tokens the
 client reported (Claude Code reports them; Copilot CLI does not).
