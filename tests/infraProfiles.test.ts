@@ -88,7 +88,9 @@ describe('minimal infrastructure profile', () => {
     expect(inPlace).toMatch(/sites\/\$\{\{ vars\.WEBAPP_NAME \}\}\/config\/web/);
     expect(inPlace).not.toMatch(/--slot|\/slots\//);
     // The old container can still answer, so the smoke test waits for a new start time, and a failure restores the image.
-    expect(inPlace).toMatch(/\[ "\$NOW" != "\$BEFORE" \]/);
+    // Also when production was not ready at the start: only a container started after the image change counts.
+    expect(inPlace).toMatch(/\[ "\$NOW" != "\$BEFORE" \] && \[\[ "\$NOW" > "\$CHANGED" \]\]/);
+    expect(inPlace).toMatch(/CHANGED="\$\(date -u \+%Y-%m-%dT%H:%M:%S\.000Z\)"\n\s+set_image "DOCKER\|\$IMAGE"/);
     expect(inPlace).toMatch(/set_image "\$PREVIOUS"/);
     // Under `bash -e` an unguarded failing command would end the step before the restore.
     expect(inPlace).not.toMatch(/curl -fsS[^\n|]*\/health"; echo/);

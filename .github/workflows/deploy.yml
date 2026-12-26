@@ -398,8 +398,8 @@ jobs:
           exit 1
 
       # No staging slot (a Basic plan): the image is replaced in production, which restarts. The old
-      # container can still answer for a moment, so the new one is recognised by its start time in
-      # /status. /health answers 503 while it downloads and validates the bundle (about 10 minutes
+      # container can still answer for a moment, or get ready only now if it was still loading, so
+      # the new one is recognised by a start time in /status that is later than the image change. /health answers 503 while it downloads and validates the bundle (about 10 minutes
       # on B1). Once ready it must pass the smoke test. If it never gets ready, stops answering
       # /live, or fails the test, production gets its previous image back, which then loads the
       # bundle again too.
@@ -440,7 +440,9 @@ jobs:
             fi
           fi
           PREVIOUS="$(az webapp config show --resource-group "${{ vars.RESOURCE_GROUP }}" --name "${{ vars.WEBAPP_NAME }}" --query linuxFxVersion -o tsv)"
-          echo "Production runs $PREVIOUS (started ${BEFORE:-never}); setting DOCKER|$IMAGE."
+          echo "Production runs $PREVIOUS (started ${BEFORE:-unknown, it is not ready}); setting DOCKER|$IMAGE."
+          # The same format as startedAt (ISO 8601, UTC), so the two compare as text.
+          CHANGED="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
           set_image "DOCKER|$IMAGE"
 
           RESTARTED=0
@@ -449,7 +451,8 @@ jobs:
           for ATTEMPT in $(seq 1 240); do
             if curl -fsS --max-time 15 "$URL/health" >/dev/null 2>&1; then
               NOW="$(started_at || true)"
-              if [ -z "$BEFORE" ] || { [ -n "$NOW" ] && [ "$NOW" != "$BEFORE" ]; }; then
+              # A container that started after the image change, whatever production was doing before.
+              if [ -n "$NOW" ] && [ "$NOW" != "$BEFORE" ] && [[ "$NOW" > "$CHANGED" ]]; then
                 # Only for the log. A container that stops being ready here must reach the restore below,
                 # which the smoke test decides, so a failure of this request is not one of the step.
                 curl -fsS --max-time 15 "$URL/health" || true; echo
@@ -462,7 +465,7 @@ jobs:
               # Still the old container after 5 minutes: the image setting did not restart the app
               # (the same tag deployed again), so restart it once.
               if [ "$RESTARTED" = "0" ] && [ "$ATTEMPT" -ge 30 ]; then
-                echo "Production still runs the container started $BEFORE; restarting it."
+                echo "Production still runs the container started ${NOW:-before the image change}; restarting it."
                 az webapp restart --resource-group "${{ vars.RESOURCE_GROUP }}" --name "${{ vars.WEBAPP_NAME }}"
                 RESTARTED=1
               fi

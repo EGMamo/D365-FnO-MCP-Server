@@ -380,7 +380,7 @@ healthy (otherwise it leaves `staging` running and warns), and the next deployme
 slot and replaces the image in production itself. Production restarts and answers `/health` 503
 while it loads the bundle again, about 10 minutes on B1: a plan without slots cannot avoid that. The
 old container can still answer for a moment after the change, so the workflow waits for a container
-with a new start time (`server.startedAt` in `/status`) before it runs the smoke test, and restarts
+that started after the change (`server.startedAt` in `/status`) before it runs the smoke test, and restarts
 the app once if the same tag was deployed again and nothing restarted. If production does not get
 ready within 40 minutes, stops answering `/live` for about 6 minutes or fails the smoke test, the
 workflow sets the previous image again, which then loads the bundle too, and fails.
