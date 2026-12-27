@@ -113,7 +113,8 @@ needs a SQL Server the worker does not have, so hosted bundles carry no XRef usa
 intentional deployment boundary: the worker does not provision a SQL Server or restore the backup.
 The hosted `get_usage_snapshot_status` tool therefore reports `not-imported`; an empty
 `find_usages` result does not prove that an object is unused. Local operators can still restore the
-backup to a SQL Server and run `index-xref` against it when they build their own index.
+backup to a SQL Server and run `index-xref` against it when they build their own index. The README's
+section "The standard application's references" has the commands and the measured size and time.
 
 `PrepareWorker -LogLevel <level>` (or `-Verbose`, `-Debug`) adds `-LogLevel <level>` to the acquire
 step's `args` and an `env` with the matching `MCP_LOG_LEVEL` (`ERROR`, `WARN`, `INFO`, or `DEBUG` for

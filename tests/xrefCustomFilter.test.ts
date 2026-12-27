@@ -330,12 +330,12 @@ describe('the gateway import through the SQL filter', () => {
     ]);
   }
 
-  it('imports both directions, extensions and case variants, one row per physical reference', async () => {
+  it('imports both directions, extensions and case variants, identical physical references as one counted row', async () => {
     const index = customIndex();
     try {
       expect(await importCustomXrefs(index, SQL_LOGIN)).toBe(5);
-      expect(findUsageRefs(index, 'CustTable').map((ref) => `${ref.sourceName}:${ref.sourceLine}`).sort())
-        .toEqual(['ConPriceJob:10', 'ConPriceJob:10', 'CustTable.ConExtension:50']);
+      expect(findUsageRefs(index, 'CustTable').map((ref) => `${ref.sourceName}:${ref.sourceLine}:${ref.occurrenceCount ?? 1}`).sort())
+        .toEqual(['ConPriceJob:10:2', 'CustTable.ConExtension:50:1']);
       expect(findUsageRefs(index, 'ConPriceJob').map((ref) => ref.sourceName)).toEqual(['SalesLineType']);
       expect(findUsageRefs(index, 'conhelper').map((ref) => ref.sourceName)).toEqual(['ConPriceJob']);
       expect(findUsageRefs(index, 'SalesTable')).toEqual([]);
@@ -369,7 +369,7 @@ describe('the gateway import through the SQL filter', () => {
       await importCustomXrefs(index, SQL_LOGIN);
       db.hang = /\[References\] r LEFT JOIN/;
       await expect(importCustomXrefs(index, SQL_LOGIN, { requestTimeoutMs: 30 })).rejects.toMatchObject({ code: 'ETIMEOUT' });
-      expect(findUsageRefs(index, 'CustTable')).toHaveLength(3);
+      expect(findUsageRefs(index, 'CustTable')).toHaveLength(2);
       expect(db.rollback).toHaveBeenCalledTimes(2);
       expect(db.close).toHaveBeenCalledTimes(2);
     } finally {
@@ -384,7 +384,7 @@ describe('the gateway import through the SQL filter', () => {
       db.hang = /\[References\] r LEFT JOIN/;
       await expect(importCustomXrefs(index, SQL_LOGIN, { deadlineMs: 40 })).rejects.toThrow(/did not finish within 40 ms/);
       expect(db.requests.find((request) => db.hang!.test(request.text ?? '') && request.cancelled)).toBeDefined();
-      expect(findUsageRefs(index, 'CustTable')).toHaveLength(3);
+      expect(findUsageRefs(index, 'CustTable')).toHaveLength(2);
       expect(db.close).toHaveBeenCalledTimes(2);
     } finally {
       index.close();
@@ -402,7 +402,7 @@ describe('the gateway import through the SQL filter', () => {
       await expect(running).rejects.toThrow();
       expect(shutdown.signal.aborted).toBe(true);
       expect(db.requests.find((request) => db.hang!.test(request.text ?? '') && request.cancelled)).toBeDefined();
-      expect(findUsageRefs(index, 'CustTable')).toHaveLength(3);
+      expect(findUsageRefs(index, 'CustTable')).toHaveLength(2);
       expect(db.rollback).toHaveBeenCalledTimes(2);
     } finally {
       index.close();
@@ -417,7 +417,7 @@ describe('the gateway import through the SQL filter', () => {
       db.requests = [];
       await expect(importCustomXrefs(index, SQL_LOGIN)).rejects.toThrow(/Unsupported xref schema for the custom filter/);
       expect(db.requests.some((request) => request.text?.includes('COUNT_BIG'))).toBe(false);
-      expect(findUsageRefs(index, 'CustTable')).toHaveLength(3);
+      expect(findUsageRefs(index, 'CustTable')).toHaveLength(2);
     } finally {
       index.close();
     }
@@ -429,7 +429,7 @@ describe('the gateway import through the SQL filter', () => {
       await importCustomXrefs(index, SQL_LOGIN);
       db.references.push({ SourceId: 1, TargetId: 999, Kind: 1, Line: 60 }); // target missing from Names
       await expect(importCustomXrefs(index, SQL_LOGIN)).rejects.toThrow(/Unresolved compiler reference/);
-      expect(findUsageRefs(index, 'CustTable')).toHaveLength(3);
+      expect(findUsageRefs(index, 'CustTable')).toHaveLength(2);
     } finally {
       index.close();
     }

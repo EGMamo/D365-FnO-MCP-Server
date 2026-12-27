@@ -837,8 +837,10 @@ SQL identifiers come from allowlisted tables and inspected columns. The driver i
 this command, so indexing and serving do not require SQL Server. Refresh the snapshot after relevant
 compiler cross-reference updates.
 
-The `find_usages` MCP tool searches these compiler-derived rows by target object and optional method.
-Its results may include source/target methods, decoded compiler reference kinds such as
+The `find_usages` MCP tool searches these compiler-derived rows by target object and, optionally, one
+method, field or enum value of it (`method`, `field`, `enumValue`).
+Its results may include source/target methods, other members with their kind (`targetMember` with
+`targetMemberKind` `Field`, `EnumValue` and so on), decoded compiler reference kinds such as
 `MethodCall`, `TypeReference`, and `MethodOverride`, line/column, and the source table. Numeric kinds
 not present in the compiler `CrossReferenceKind` enum are retained as `Unknown(<value>)` instead of
 being silently mislabeled.
@@ -846,6 +848,31 @@ Check `get_usage_snapshot_status` before interpreting an empty result: no import
 recorded provenance, and an intentionally empty successful snapshot are distinct states. The import
 timestamp does not prove that the compiler database itself is current. `find_references` remains the
 separate structural/declared relationship query and should not be interpreted as a compiler call graph.
+
+### The standard application's references
+
+The cross-reference backup Microsoft ships with a unified developer environment
+(`DYNAMICSXREFDB.bak`, the `crossreference` asset of the Dev Tools service) holds the references of
+the whole standard application. Restore it to any SQL Server 2019 or later, LocalDB included, and
+point `index-xref` at it with `--db-path` set to the standard index:
+
+```text
+sqlcmd -S "(localdb)\MSSQLLocalDB" -E -Q "RESTORE DATABASE DYNAMICSXREFDB FROM DISK='C:\xref\DYNAMICSXREFDB.bak' WITH MOVE 'DYNAMICSXREFDB' TO 'C:\xref\DYNAMICSXREFDB.mdf', MOVE 'DYNAMICSXREFDB_log' TO 'C:\xref\DYNAMICSXREFDB_log.ldf'"
+d365-fno-mcp-server index-xref --db-path %USERPROFILE%\.d365\standard_index.db --allow-source-locks --connection-string "Server=(localdb)\MSSQLLocalDB;Database=DYNAMICSXREFDB;Trusted_Connection=yes"
+```
+
+`--allow-source-locks` is safe here: nothing compiles into a restored copy. The database names two
+kinds of objects, and both are read: the compiler's (`/Classes/SalesFormLetter/Methods/run`, a method
+calling a method or naming a table, field, enum value, type or label, with line and column) and the
+metadata provider's (`Table/CustTable/TableFieldString/AccountNum`: a form data source, an entity
+field, a field group, a relation or a menu item pointing at another element, without a line).
+
+Each name is stored once and each reference as five small integers, so the references of a whole
+application fit beside the index. Measured on the SDK of 10.0.2919.42 (a 7.9 GB backup, 4 cores, 16 GB
+of memory): the restore takes under 5 minutes, the import reads 30,060,769 references in 11 minutes and adds 1.05 GB
+to the index, and `find_usages` answers in 2 to 90 ms (`CustTable.find` has 4,812 call sites). Give the import a
+larger heap for a whole application: `NODE_OPTIONS=--max-old-space-size=6144`. Microsoft's own test models are part
+of the backup, so their classes show up among the callers.
 
 ## Performance traces (Trace Parser)
 

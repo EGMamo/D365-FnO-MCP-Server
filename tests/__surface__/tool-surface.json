@@ -214,6 +214,8 @@
     },
     "find_usages": {
       "input": [
+        "enumValue",
+        "field",
         "limit",
         "method",
         "name*",

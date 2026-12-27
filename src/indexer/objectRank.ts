@@ -1,4 +1,5 @@
 import { getMeta, META_KEYS, prepareCached, setMeta, type Database } from './db.js';
+import { inboundUsageCountSql } from './xrefUsage.js';
 
 /**
  * Explainable object ranking (C2), advisory only.
@@ -34,14 +35,9 @@ export function createObjectRankSchema(db: Database): void {
   `);
 }
 
-const usageTableExists = (db: Database): boolean =>
-  prepareCached(db, `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ax_usage_refs'`).get() !== undefined;
-
 /** Recounts every object's inbound references and usages and records the marker. One transaction. */
 export function refreshObjectRank(db: Database): void {
-  const usages = usageTableExists(db)
-    ? `(SELECT COUNT(*) FROM ax_usage_refs u WHERE u.target_name = o.name COLLATE NOCASE AND u.target_type = o.type)`
-    : '0';
+  const usages = inboundUsageCountSql(db, 'o.name', 'o.type');
   const own = !db.isTransaction;
   if (own) db.exec('BEGIN');
   try {

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import * as dbUtils from '../indexer/db.js';
 import { getIndexStats } from '../indexer/buildIndex.js';
 import { loadObjectXml, sourceFileReadsAllowed } from '../indexer/sourceFiles.js';
-import { findUsageRefs, getUsageSnapshotStatus } from '../indexer/xrefUsage.js';
+import { findUsageRefs, getUsageSnapshotStatus, usageMember } from '../indexer/xrefUsage.js';
 import { capLists, capRecord, DEFAULT_MAX_ITEMS, type TruncationInfo } from './bounds.js';
 import { entitySemanticSections } from '../indexer/semantic.js';
 import { READ_ONLY_TOOL } from './annotations.js';
@@ -283,17 +283,22 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
   server.registerTool(
     'find_usages',
     {
-      description: 'Compiler call sites of an object or one method, from the imported DynamicsXrefDB snapshot: who calls, reads or writes it. An empty result may mean no snapshot: check get_usage_snapshot_status. For declared metadata links use find_references; for transitive dependents analyze_impact; for reads vs writes of one field find_field_access.',
+      description: 'Compiler call sites of an object, or of one method, field or enum value of it, from the imported DynamicsXrefDB snapshot: who calls or references it, with the line. Pass method, field or enumValue to narrow (one of them); without one, references to the object and all its members are listed, cut at limit. An empty result may mean no snapshot: check get_usage_snapshot_status. For declared metadata links use find_references; for transitive dependents analyze_impact; for reads vs writes of one field find_field_access.',
       inputSchema: z.object({
         name: z.string(),
         type: z.enum(['Table', 'Class', 'Enum', 'Form', 'Query', 'DataEntity', 'Edt']).optional(),
         method: z.string().optional(),
+        field: z.string().optional().describe('A field of the table, view, data entity or class: only references to it.'),
+        enumValue: z.string().optional().describe('A value of the enum: only references to it.'),
         limit: z.number().int().min(1).max(500).default(100),
       }),
       annotations: READ_ONLY_TOOL,
     },
-    async ({ name, type, method, limit }) => {
-      const usages = findUsageRefs(db, name, type, method, limit);
+    async ({ name, type, method, field, enumValue, limit }) => {
+      if ([method, field, enumValue].filter((value) => value !== undefined).length > 1) {
+        return { content: [{ type: 'text' as const, text: 'Pass only one of method, field and enumValue.' }], isError: true };
+      }
+      const usages = findUsageRefs(db, name, type, method, limit, usageMember(field, enumValue));
       const content = [{ type: 'text' as const, text: jsonText(usages) }];
       if (Array.isArray(usages) && usages.length === 0) {
         const status = getUsageSnapshotStatus(db) as { status?: string };

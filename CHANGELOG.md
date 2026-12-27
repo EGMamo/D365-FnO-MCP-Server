@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `find_usages` takes `field` or `enumValue` beside `method`, so the references to one table field
+  (`name: "CustTable", field: "CreditMax"`) or one enum value (`name: "NoYes", enumValue: "Yes"`) can be asked for.
+  Rows name the member on both sides (`sourceMember`, `targetMember` with their kinds). Only one of the three may be
+  passed.
+- The README describes how to give the standard index the references of Microsoft's own code: restore the
+  `DYNAMICSXREFDB.bak` that ships with each SDK version into a SQL Server (LocalDB is enough) and run `index-xref`
+  against it. Measured on the SDK of 10.0.2919.42: 30,060,769 references imported in 11 minutes, 1.05 GB added to
+  the index, answers in 2 to 90 ms. A gateway with a standard index on the same machine then answers `find_usages`
+  for standard code without a hosted server.
 - `serve` keeps answering while a long-running tool call is in progress. Node's SQLite driver is synchronous, so one
   call that read for seconds held the thread that answers every session: on the hosted one-core server (App Service
   B1, standard application 10.0.2919.42) cheap calls that take 0.1 s alone waited a median of 9 to 11 s, and up to 19 s,
@@ -279,6 +288,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the working index size as a metric.
 
 ### Changed
+
+- Compiler cross-references are stored compactly: each name once (`ax_usage_names`) and each reference as a row of
+  small integers (`ax_usage_edges`), with `ax_usage_refs` kept as a view of the old columns. The old table repeated
+  both names as text on every row and could not hold a whole application's references in a usable size. A usage table
+  from an earlier version is still read until the next `index-xref` import replaces it. Fully identical rows of the
+  source database (same source, target, kind, line and column) are stored once with their count in `occurrenceCount`.
+- `index-xref` reads the names of the metadata provider (`Table/CustTable/TableFieldString/AccountNum`) as well as the
+  compiler's (`/Tables/CustTable/Fields/AccountNum`). Such names used to be stored whole with an empty type, so a
+  form data source, an entity field or a field group pointing at a table field was not found under the table. A
+  reference from metadata is reported as coming from its object (the form, the entity), without a member.
+- `index-xref` logs its progress every million rows; an import of a whole application takes minutes.
 
 - `get_method_source` reads several methods in one call: `methods: ["SalesTable.insert", "SalesLine.initFromSalesTable"]`
   returns one entry per method under `results`, sharing `maxChars`; a method that is not found is reported in its own

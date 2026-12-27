@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getIndexStats } from './buildIndex.js';
 import { getMeta, META_KEYS, openDb, recordIndexCounts, setMeta } from './db.js';
 import { METHOD_SOURCE_VERSION, SOURCE_TYPES } from './methodSource.js';
+import { countUsageRows } from './xrefUsage.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { SqliteDatabase } from './sqlite.js';
 
@@ -158,7 +159,7 @@ export function snapshotIndex(dbPath: string, destination: string, options: Snap
     const stats = getIndexStats(source, { live: true });
     objects = stats.totalObjects;
     labels = stats.totalLabels;
-    usageRows = Number((source.prepare('SELECT COUNT(*) AS n FROM ax_usage_refs').get() as { n: number | bigint }).n);
+    usageRows = countUsageRows(source);
     xrefImportedAt = stats.usageSnapshot.status === 'imported' ? stats.usageSnapshot.importedAt : null;
     source.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     source.exec(`VACUUM INTO '${escapeSqlString(scratch)}'`);

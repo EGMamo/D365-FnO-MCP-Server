@@ -7,6 +7,7 @@ import { xrefStrategies } from '../src/gateway/strategies/xrefs.js';
 import type { GatewayWorkspaceConfig, LocalIndex, RouteContext, UpstreamPort } from '../src/gateway/types.js';
 import { analyzeImpact } from '../src/tools/impact.js';
 import { seedDb, type SeedObject } from './helpers/toolHarness.js';
+import { seedLegacyUsageRefs } from './helpers/usageRefs.js';
 
 const workspace: GatewayWorkspaceConfig = {
   workspaceDir: '',
@@ -63,12 +64,11 @@ interface UsageSeed {
 
 /** Rows as a local XRef snapshot import would leave them. */
 function addUsages(db: Database, usages: UsageSeed[]) {
-  const insert = db.prepare(`INSERT INTO ax_usage_refs
-    (source_type, source_name, source_method, target_type, target_name, target_method, reference_kind, source_line, source_column, occurrence_count, source_table, raw_json)
-    VALUES (?, ?, ?, ?, ?, ?, 'MethodCall', ?, 1, NULL, 'References', '{}')`);
-  for (const u of usages) {
-    insert.run(u.sourceType, u.sourceName, u.sourceMethod ?? null, u.targetType, u.targetName, u.targetMethod ?? null, u.line);
-  }
+  seedLegacyUsageRefs(db, usages.map((u) => ({
+    sourceType: u.sourceType, sourceName: u.sourceName, sourceMethod: u.sourceMethod, targetType: u.targetType,
+    targetName: u.targetName, targetMethod: u.targetMethod, referenceKind: 'MethodCall', sourceLine: u.line,
+    sourceColumn: 1, sourceTable: 'References', raw: {},
+  })));
 }
 
 /** kind, class_name, method, target_type, target_name, target_element, target_member, event */

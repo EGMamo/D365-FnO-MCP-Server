@@ -17,6 +17,7 @@ import { parseAxTableKeys } from '../indexer/parser.js';
 import { fail, ok, type ToolResult } from './generators.js';
 import { prepareCached } from '../indexer/db.js';
 import { jsonText } from './result.js';
+import { usageSourceNames } from '../indexer/xrefUsage.js';
 import { findInheritedMethod, verifyNameRefs, verifyXppNames } from './verifyNames.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
 import { ELEMENT_TYPES, NAME_PATTERN, NAME_REF_KINDS } from '../xpp/nameRefs.js';
@@ -236,15 +237,12 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
       .all(...types, like) as unknown as { type: string; name: string }[]);
 
   let narrowed = false;
-  const usageTable = prepareCached(db, `SELECT 1 FROM sqlite_master WHERE type='table' AND name='ax_usage_refs'`).get();
-  if (usageTable) {
-    const sources = prepareCached(db, 'SELECT DISTINCT source_name FROM ax_usage_refs WHERE target_name = ? COLLATE NOCASE').all(args.table) as { source_name: string }[];
-    if (sources.length) {
-      const names = new Set(sources.map((s) => s.source_name.toLowerCase()));
-      names.add(args.table.toLowerCase());
-      candidates = candidates.filter((c) => names.has(c.name.toLowerCase()));
-      narrowed = true;
-    }
+  const sources = usageSourceNames(db, args.table);
+  if (sources.length) {
+    const names = new Set(sources.map((name) => name.toLowerCase()));
+    names.add(args.table.toLowerCase());
+    candidates = candidates.filter((c) => names.has(c.name.toLowerCase()));
+    narrowed = true;
   }
   const truncated = candidates.length > maxObjects;
   if (truncated) {
