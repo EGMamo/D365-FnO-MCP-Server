@@ -271,6 +271,10 @@ export interface SourceHitRow {
 /**
  * Methods whose source contains `text` (LIKE), in object name and method order, at most `limit`; through
  * ax_source_tri when available. Forms are read from their owned list, other types from the plain list.
+ *
+ * When more than `limit` methods match, the ones returned are the first `limit` the text index gives (its own row
+ * order), not the first by name: taking the first by name means reading and sorting every match, which took 5 to
+ * 15 s on the standard application for a common text such as "select" (129,000 methods).
  */
 export function methodsWithSource(
   db: Database,
@@ -284,14 +288,21 @@ export function methodsWithSource(
   // would instead visit every method that contains the text (tens of thousands for a common name such as TransDate)
   // and only then drop the other objects, which took over 5 s on the standard application.
   const useTri = trigram && trigramUsable(text) && !options.objectName;
-  const from = useTri
-    ? `${TRI} t JOIN ax_method_source m ON m.id = t.rowid JOIN ax_objects o ON o.id = m.object_id WHERE t.source LIKE ? AND`
-    : `ax_method_source m JOIN ax_objects o ON o.id = m.object_id WHERE ? IS NOT NULL AND`;
-  const sql = `SELECT m.object_id, o.type, o.name, m.kind, m.method_name, m.owner_kind, m.owner_name, m.source, m.line_offset
-      FROM ${from} m.source LIKE ? ESCAPE '\\' AND o.type IN (${typeList})
-        AND (m.kind & (CASE WHEN o.type = 'Form' THEN ${OWNED} ELSE ${PLAIN} END)) <> 0
+  const columns = 'm.object_id, o.type, o.name, m.kind, m.method_name, m.owner_kind, m.owner_name, m.source, m.line_offset';
+  const kindOk = `(m.kind & (CASE WHEN o.type = 'Form' THEN ${OWNED} ELSE ${PLAIN} END)) <> 0`;
+  const order = 'ORDER BY o.name, o.type, m.ord, m.id';
+  const sql = useTri
+    ? // The inner query stops at `limit` matches in the text index's order; only those are then put in name order.
+      `SELECT ${columns}
+      FROM (SELECT m.id AS id FROM ${TRI} t JOIN ax_method_source m ON m.id = t.rowid JOIN ax_objects o ON o.id = m.object_id
+        WHERE t.source LIKE ? AND m.source LIKE ? ESCAPE '\\' AND o.type IN (${typeList}) AND ${kindOk}
+        ORDER BY t.rowid LIMIT ?) h
+      JOIN ax_method_source m ON m.id = h.id JOIN ax_objects o ON o.id = m.object_id ${order}`
+    : `SELECT ${columns}
+      FROM ax_method_source m JOIN ax_objects o ON o.id = m.object_id
+      WHERE ? IS NOT NULL AND m.source LIKE ? ESCAPE '\\' AND o.type IN (${typeList}) AND ${kindOk}
         ${options.objectName ? 'AND o.name = ? COLLATE NOCASE' : ''}
-      ORDER BY o.name, o.type, m.ord, m.id LIMIT ?`;
+      ${order} LIMIT ?`;
   const params = [`%${text.replace(/[%_\\]/g, '_')}%`, like, ...options.types, ...(options.objectName ? [options.objectName] : []), options.limit];
   return prepareCached(db, sql).all(...params) as unknown as SourceHitRow[];
 }
