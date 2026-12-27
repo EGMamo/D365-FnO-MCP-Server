@@ -16,8 +16,10 @@
          deletes every resource in the group except the Key Vaults, after showing them and asking
          you to type the resource group name.
       4. Writes infra/main.<environment>.local.bicepparam (git-ignored, no secret values). On a
-         redeploy it keeps the API image that is currently running and, once scheduled
-         acquisition runs are on, keeps them on. A new environment starts with them off.
+         redeploy it keeps the API image that is currently running, the cost profile, the App
+         Service plan size and whether there is a worker VM, unless you pass another value, and,
+         once scheduled acquisition runs are on, keeps them on. A new environment starts with
+         them off.
       5. Checks for existing resources that an in-place deployment cannot move to the chosen cost
          profile (worker disk type, registry private endpoint). With -ReplaceIncompatible it
          converts them after confirmation; without it, it stops and says what to do.
@@ -31,9 +33,14 @@
     Use -WorkerPriority Regular to choose a non-Spot worker. A Spot capacity allocation failure
     gives a clear retry instruction without silently increasing the cost.
 
-    The worker VM's local administrator password is read from D365_WORKER_ADMIN_PASSWORD when set,
-    otherwise prompted without echo. It reaches the template only through that process environment
-    variable, never a file or a command line.
+    The lowest cost is -CostProfile minimal -Worker None -ApiPlanSku B1: no worker VM (and no
+    password to give) and a Basic plan, which has no staging slot. The bundle is then refreshed by
+    scripts/azure-refresh-bundle.ps1 in a container that exists only for the run, and the Deploy
+    workflow replaces the image in production itself. See "Lowest cost" in infra/README.md.
+
+    With a worker VM, its local administrator password is read from D365_WORKER_ADMIN_PASSWORD
+    when set, otherwise prompted without echo. It reaches the template only through that process
+    environment variable, never a file or a command line.
 
     The signed-in identity needs Owner, or Contributor plus User Access Administrator, on the
     resource group (the template creates role assignments).
@@ -62,6 +69,10 @@
     # Move an existing dev environment to the cheapest profile, converting the worker disks and
     # removing the registry's private endpoint.
     ./scripts/azure-deploy.ps1 -ResourceGroup rg-d365mcp-dev -EnvironmentName dev -CostProfile cheapest -ReplaceIncompatible
+
+.EXAMPLE
+    # The lowest-cost dev environment: no worker VM, a Basic plan without a staging slot.
+    ./scripts/azure-deploy.ps1 -ResourceGroup rg-d365mcp-dev -EnvironmentName dev -CostProfile minimal -Worker None -ApiPlanSku B1
 
 .EXAMPLE
     # Start over: delete everything in the group except the Key Vaults, then deploy fresh.
@@ -115,10 +126,24 @@ param(
     # readEnvironmentVariable('D365_WORKER_ADMIN_PASSWORD').
     [string]$ParameterFile,
 
-    # Sizing profile. Defaults to 'cheapest' for environment names starting with 'dev' and to
-    # 'standard' otherwise. Ignored with -ParameterFile, which sets costProfile itself.
+    # Sizing profile. Defaults to the profile the environment was last deployed with; for a new
+    # environment to 'cheapest' when its name starts with 'dev' and to 'standard' otherwise.
+    # Ignored with -ParameterFile, which sets costProfile itself.
     [ValidateSet('standard', 'cheapest', 'minimal')]
     [string]$CostProfile,
+
+    # 'Vm' deploys the worker VM and its scheduler. 'None' leaves them out: no password is asked
+    # for, and scripts/azure-refresh-bundle.ps1 refreshes the bundle in a short-lived container.
+    # Defaults to what the environment was last deployed with, and to 'Vm' for a new one. With
+    # -ParameterFile, set deployWorker in the file instead.
+    [ValidateSet('Vm', 'None')]
+    [string]$Worker,
+
+    # App Service plan size, for example B1 or P0v3. A Basic plan (B1 to B3) has no staging slot.
+    # Defaults to the size the environment was last deployed with, then to the cost profile's.
+    # With -ParameterFile, set apiPlanSku in the file instead.
+    [ValidatePattern('^[A-Za-z][A-Za-z0-9]{1,9}$', ErrorMessage = '{0} is not an App Service plan size like B1 or P0v3.')]
+    [string]$ApiPlanSku,
 
     # Worker priority. Defaults to Spot for minimal and Regular otherwise. With -ParameterFile,
     # set workerPriority in the file instead.
@@ -496,12 +521,40 @@ else {
 Write-Step 'Parameters'
 if ($ParameterFile) {
     if ($WorkerPriority) { throw 'When using -ParameterFile, set workerPriority in that file and omit -WorkerPriority.' }
+    if ($Worker) { throw 'When using -ParameterFile, set deployWorker in that file and omit -Worker.' }
+    if ($ApiPlanSku) { throw 'When using -ParameterFile, set apiPlanSku in that file and omit -ApiPlanSku.' }
     $paramPath = (Resolve-Path -LiteralPath $ParameterFile).Path
     Write-Info "Using $paramPath."
 }
 else {
-    if (-not $CostProfile) { $CostProfile = if ($EnvironmentName -like 'dev*') { 'cheapest' } else { 'standard' } }
+    # What the environment was last deployed with. Without this a plain redeploy of an environment
+    # without a worker VM would add the VM, and one on a Basic plan would move to a Premium plan.
+    $deployed = Get-DeployedSettings $null
+    if ($exists) {
+        $previousName = Invoke-AzQuiet deployment group list -g $ResourceGroup `
+            --query "[?properties.provisioningState=='Succeeded' && properties.outputs.webAppName != null && properties.parameters.environmentName.value=='$EnvironmentName'] | sort_by(@, &properties.timestamp) | [-1].name" -o tsv
+        if ($LASTEXITCODE -eq 0 -and $previousName) {
+            $previousJson = Invoke-AzQuiet deployment group show -g $ResourceGroup -n $previousName --query properties -o json
+            if ($LASTEXITCODE -eq 0 -and $previousJson) {
+                $deployed = Get-DeployedSettings (($previousJson -join "`n") | ConvertFrom-Json)
+                Write-Verbose "Deployment '$previousName' used cost profile '$($deployed.CostProfile)', plan size '$($deployed.ApiPlanSku)', worker '$($deployed.Worker)'."
+            }
+        }
+    }
+    if (-not $CostProfile) {
+        if ($deployed.CostProfile) { $CostProfile = $deployed.CostProfile; Write-Info "Keeping the cost profile the environment has: $CostProfile." }
+        else { $CostProfile = if ($EnvironmentName -like 'dev*') { 'cheapest' } else { 'standard' } }
+    }
     Write-Info "Cost profile: $CostProfile."
+    if (-not $Worker) {
+        $Worker = if ($deployed.Worker) { $deployed.Worker } else { 'Vm' }
+        if ($deployed.Worker -eq 'None') { Write-Info 'Keeping the environment without a worker VM (-Worker Vm adds one).' }
+    }
+    if (-not $ApiPlanSku -and $deployed.ApiPlanSku) {
+        $ApiPlanSku = $deployed.ApiPlanSku
+        Write-Info "Keeping the App Service plan size $ApiPlanSku."
+    }
+    if ($Worker -eq 'None' -and $WorkerPriority) { throw '-WorkerPriority sets the priority of the worker VM, which -Worker None leaves out.' }
 
     # Infrastructure redeploys must keep the running image, or the app is reset to the default tag.
     $apiImage = $null
@@ -551,9 +604,16 @@ else {
         "param alertEmailReceivers = $(ConvertTo-BicepArray $AlertEmail)"
     )
     if ($apiImage) { $lines += "param apiImage = $(ConvertTo-BicepString $apiImage)" }
-    if ($WorkerPriority) { $lines += "param workerPriority = $(ConvertTo-BicepString $WorkerPriority)" }
-    if ($schedulerEnabled) { $lines += 'param workerSchedulerEnabled = true' }
-    $lines += "param workerAdminPassword = readEnvironmentVariable('$PasswordVariable')"
+    if ($ApiPlanSku) { $lines += "param apiPlanSku = $(ConvertTo-BicepString $ApiPlanSku)" }
+    if ($Worker -eq 'None') {
+        # No VM, so no scheduler state to keep and no password to read.
+        $lines += 'param deployWorker = false'
+    }
+    else {
+        if ($WorkerPriority) { $lines += "param workerPriority = $(ConvertTo-BicepString $WorkerPriority)" }
+        if ($schedulerEnabled) { $lines += 'param workerSchedulerEnabled = true' }
+        $lines += "param workerAdminPassword = readEnvironmentVariable('$PasswordVariable')"
+    }
 
     $paramPath = Join-Path $RepoRoot "infra/main.$EnvironmentName.local.bicepparam"
     Set-Content -LiteralPath $paramPath -Value ($lines -join "`n") -Encoding utf8NoBOM
@@ -561,8 +621,28 @@ else {
     Write-Debug "Generated parameters (no secret values):`n$($lines -join "`n")"
 }
 
-$passwordWasSet = [bool][Environment]::GetEnvironmentVariable($PasswordVariable)
-Write-Verbose "Worker password: $(if ($passwordWasSet) { "from $PasswordVariable" } else { 'prompted' }); the value is never shown."
+# Literal values from the parameter file; anything else falls back to the template default.
+$paramText = Get-Content -LiteralPath $paramPath -Raw
+$paramValue = {
+    param($name, $default)
+    if ($paramText -match "(?m)^\s*param\s+$name\s*=\s*'?([\w.-]*)'?\s*(//.*)?$" -and $Matches[1]) { $Matches[1] } else { $default }
+}
+$targetWorker = (& $paramValue 'deployWorker' 'true') -ne 'false'
+$targetPlanSku = & $paramValue 'apiPlanSku' ''
+$targetSlot = Test-PlanHasSlots $targetPlanSku
+Write-Info "Worker VM: $(if ($targetWorker) { 'yes' } else { 'no' }). Staging slot: $(if ($targetSlot) { 'yes' } else { "no (plan size $targetPlanSku)" })."
+# Without a worker VM the bundle is built in a container group outside the VNet, which cannot reach
+# a vault and a storage account closed to public traffic. Matches privateNetworking in infra/main.bicep.
+$targetPrivateNetworking = (& $paramValue 'enablePrivateNetworking' 'true') -ne 'false' -and (& $paramValue 'costProfile' 'standard') -ne 'minimal'
+if (-not $targetWorker -and $targetPrivateNetworking) {
+    throw ("An environment without a worker VM needs the 'minimal' cost profile (or enablePrivateNetworking = false in a parameter file): " +
+        'with private networking, the container that builds the bundle cannot reach the worker vault or the storage account. ' +
+        'Add -CostProfile minimal, or keep the worker with -Worker Vm.')
+}
+
+# Without a worker VM the template needs no password, so none is read or asked for.
+$passwordWasSet = -not $targetWorker -or [bool][Environment]::GetEnvironmentVariable($PasswordVariable)
+Write-Verbose "Worker password: $(if (-not $targetWorker) { 'not needed without a worker VM' } elseif ($passwordWasSet) { "from $PasswordVariable" } else { 'prompted' }); the value is never shown."
 if (-not $passwordWasSet) {
     while ($true) {
         $first = [Net.NetworkCredential]::new('', (Read-Host 'Worker VM administrator password' -AsSecureString)).Password
@@ -579,12 +659,6 @@ if (-not $passwordWasSet) {
 try {
     # -- 5. Existing resources the new settings cannot update in place ----------------------------
     Write-Step 'Checking existing resources against the new settings'
-    # Literal values from the parameter file; anything else falls back to the template default.
-    $paramText = Get-Content -LiteralPath $paramPath -Raw
-    $paramValue = {
-        param($name, $default)
-        if ($paramText -match "(?m)^\s*param\s+$name\s*=\s*'?([\w.-]*)'?\s*(//.*)?$" -and $Matches[1]) { $Matches[1] } else { $default }
-    }
     $targetProfile = & $paramValue 'costProfile' 'standard'
     $targetMinimal = $targetProfile -eq 'minimal'
     $targetCheapest = $targetProfile -in @('cheapest', 'minimal')
@@ -610,8 +684,10 @@ try {
     # resume below recreates them with the minimal settings.
     if ($targetMinimal) {
         $leftovers = @(Invoke-Az resource list -g $ResourceGroup --query "[?type=='Microsoft.Network/natGateways' || type=='Microsoft.Network/privateEndpoints'].name" -o json | ConvertFrom-Json)
-        $vmPriority = Invoke-AzQuiet vm show -g $ResourceGroup -n $vmName --query "priority || 'Regular'" -o tsv
-        if ($LASTEXITCODE -eq 0 -and $vmPriority -ne $targetWorkerPriority) { $leftovers += "$vmName ($vmPriority)" }
+        if ($targetWorker) {
+            $vmPriority = Invoke-AzQuiet vm show -g $ResourceGroup -n $vmName --query "priority || 'Regular'" -o tsv
+            if ($LASTEXITCODE -eq 0 -and $vmPriority -ne $targetWorkerPriority) { $leftovers += "$vmName ($vmPriority)" }
+        }
         Write-Verbose "Resources the minimal profile replaces: $($leftovers -join ', ')"
         if ($leftovers.Count -gt 0) {
             $message = "The minimal profile cannot be applied in place to $($leftovers -join ', '): a VM cannot become Spot, its data disk cannot shrink, and the NAT gateway and private endpoints would keep billing. Run ./scripts/azure-pause.ps1 -ResourceGroup $ResourceGroup first (it keeps the bundles, secrets, identities and images), then run this script again with -CostProfile minimal."
@@ -620,8 +696,21 @@ try {
     }
 
     $disks = @(Invoke-Az disk list -g $ResourceGroup --query "[?name=='osdisk-worker-$prefix' || name=='datadisk-worker-$prefix'].{id:id, name:name, sku:sku.name}" -o json | ConvertFrom-Json)
-    $disksToConvert = @($disks | Where-Object { $_.sku -ne $targetDiskType })
     Write-Debug "Worker disks: $(@($disks | ForEach-Object { "$($_.name) $($_.sku)" }) -join ', ')"
+    $disksToConvert = @()
+    if ($targetWorker) {
+        $disksToConvert = @($disks | Where-Object { $_.sku -ne $targetDiskType })
+    }
+    else {
+        # An incremental deployment deletes nothing, so a worker left from an earlier deployment
+        # keeps billing for its disks. The same goes for a slot when the plan stays on a size with slots.
+        $leftWorker = @($disks | ForEach-Object { $_.name })
+        Invoke-AzQuiet vm show -g $ResourceGroup -n $vmName --query name -o tsv | Out-Null
+        if ($LASTEXITCODE -eq 0) { $leftWorker = @($vmName) + $leftWorker }
+        if ($leftWorker.Count -gt 0) {
+            Write-Warning "This deployment leaves out the worker VM, but does not delete the one that exists: $($leftWorker -join ', ') stay and their disks stay billed. ./scripts/azure-pause.ps1 -ResourceGroup $ResourceGroup deletes them (it keeps the bundles, secrets, identities and images); then run this script again." @script:WarnAtAllLevels
+        }
+    }
     foreach ($disk in $disksToConvert) { $conversions += "Change disk '$($disk.name)' from $($disk.sku) to $targetDiskType (contents kept; the VM must be deallocated)" }
 
     $registryEndpoints = @()
@@ -746,7 +835,12 @@ if ($PostDeploy) {
 }
 elseif ($pausedAt) {
     Write-Info "`nResumed the environment paused at $pausedAt. The API loads the kept bundle from storage on start."
-    Write-Info "The worker VM is new: before the next acquisition run, run $postDeployScript -ResourceGroup $ResourceGroup -Step SetupWorker,PrepareWorker -DataverseUrl <url> -WorkerApplicationId <app id> (and ResumeScheduler if scheduled runs were on)."
+    if ($targetWorker) {
+        Write-Info "The worker VM is new: before the next acquisition run, run $postDeployScript -ResourceGroup $ResourceGroup -Step SetupWorker,PrepareWorker -DataverseUrl <url> -WorkerApplicationId <app id> (and ResumeScheduler if scheduled runs were on)."
+    }
+    else {
+        Write-Info "There is no worker VM to set up: $(Join-Path $PSScriptRoot 'azure-refresh-bundle.ps1') -ResourceGroup $ResourceGroup refreshes the bundle when the environment gets a new version."
+    }
     Write-Info "The Deploy workflow needs GitHub trust again: $(Join-Path $PSScriptRoot 'azure-github-trust.ps1') -ResourceGroup $ResourceGroup"
 }
 else {

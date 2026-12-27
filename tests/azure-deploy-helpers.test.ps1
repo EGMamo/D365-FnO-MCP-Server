@@ -272,4 +272,57 @@ Assert-Equal 'Single retained DNS zone' '1 private DNS zone (about $0.50/month)'
     Get-PrivateDnsZoneBillingSummary -Resources @($dnsResources[0])
 )
 
+# -- Environments without a worker VM or a staging slot ------------------------------------------
+foreach ($sku in @('B1', 'b2', 'B3', 'F1', 'D1')) { Assert-Equal "$sku has no slots" $false (Test-PlanHasSlots $sku) }
+foreach ($sku in @('', 'P0v3', 'P1v3', 'S1')) { Assert-Equal "'$sku' has slots" $true (Test-PlanHasSlots $sku) }
+
+$new = Get-DeployedSettings $null
+Assert-Equal 'A new environment has no cost profile to keep' '' $new.CostProfile
+Assert-Equal 'A new environment has no plan size to keep' '' $new.ApiPlanSku
+Assert-Equal 'A new environment has no worker choice to keep' '' $new.Worker
+
+$lean = Get-DeployedSettings ('{"parameters":{"costProfile":{"value":"minimal"},"apiPlanSku":{"value":"B1"},"deployWorker":{"value":false}},' +
+    '"outputs":{"workerDeployed":{"value":false},"workerVmName":{"value":""},"apiPlanSku":{"value":"B1"},"costProfile":{"value":"minimal"}}}' | ConvertFrom-Json)
+Assert-Equal 'A redeploy keeps the cost profile' 'minimal' $lean.CostProfile
+Assert-Equal 'A redeploy keeps the Basic plan' 'B1' $lean.ApiPlanSku
+Assert-Equal 'A redeploy keeps the environment without a worker VM' 'None' $lean.Worker
+
+# The apiPlanSku output also names the size a profile chose; only the parameter is a choice to keep.
+$standard = Get-DeployedSettings ('{"parameters":{"costProfile":{"value":"cheapest"},"apiPlanSku":{"value":""},"deployWorker":{"value":true}},' +
+    '"outputs":{"workerDeployed":{"value":true},"workerVmName":{"value":"vm-worker-x"},"apiPlanSku":{"value":"P0v3"}}}' | ConvertFrom-Json)
+Assert-Equal 'A profile-chosen plan size is not pinned' '' $standard.ApiPlanSku
+Assert-Equal 'An environment with a worker keeps it' 'Vm' $standard.Worker
+
+# Deployments from before deployWorker existed had no such parameter or output, and always a VM.
+$old = Get-DeployedSettings ('{"parameters":{"environmentName":{"value":"dev"}},"outputs":{"workerVmName":{"value":"vm-worker-x"},"costProfile":{"value":"cheapest"}}}' | ConvertFrom-Json)
+Assert-Equal 'An old deployment is read as having a worker' 'Vm' $old.Worker
+Assert-Equal 'An old deployment gives its profile through the output' 'cheapest' $old.CostProfile
+Assert-Equal 'A profile name that is not one is not kept' '' (Get-DeployedSettings ('{"parameters":{"costProfile":{"value":"x; rm"}}}' | ConvertFrom-Json)).CostProfile
+
+Assert-Equal 'All with a worker, nothing to prepare with' 'PauseScheduler,SeedApiKeys,SeedWorkerSecret,SetupWorker' (
+    (Get-PostDeploySteps -Requested All -WorkerDeployed $true) -join ',')
+Assert-Equal 'All with a worker' 'PauseScheduler,SeedApiKeys,SeedWorkerSecret,SetupWorker,PrepareWorker,FirstAcquisition,ResumeScheduler,GitHub,Deploy' (
+    (Get-PostDeploySteps -Requested All -WorkerDeployed $true -CanPrepare $true) -join ',')
+Assert-Equal 'All with a worker and your own config' 'PauseScheduler,SeedApiKeys,SeedWorkerSecret,SetupWorker,UploadConfig,FirstAcquisition,ResumeScheduler,GitHub,Deploy' (
+    (Get-PostDeploySteps -Requested All -WorkerDeployed $true -HasAcquisitionConfig $true) -join ',')
+Assert-Equal 'All without a worker' 'SeedApiKeys,SeedWorkerSecret,BuildImages,FirstAcquisition,GitHub,Deploy' (
+    (Get-PostDeploySteps -Requested All -WorkerDeployed $false -CanPrepare $true) -join ',')
+Assert-Equal 'All without a worker, no Dataverse values yet' 'SeedApiKeys,SeedWorkerSecret' (
+    (Get-PostDeploySteps -Requested All -WorkerDeployed $false) -join ',')
+Assert-Equal 'Named steps run in the fixed order' 'BuildImages,FirstAcquisition,Deploy' (
+    (Get-PostDeploySteps -Requested Deploy, FirstAcquisition, BuildImages -WorkerDeployed $false) -join ',')
+$caught = ''
+try { Get-PostDeploySteps -Requested SetupWorker, GitHub -WorkerDeployed $false | Out-Null } catch { $caught = $_.Exception.Message }
+if ($caught -notmatch '^SetupWorker needs the worker VM' -or $caught -notmatch 'azure-refresh-bundle\.ps1') {
+    throw "A VM step in an environment without a worker VM should stop with what to do instead, got '$caught'."
+}
+
+# The scripts themselves: every file parses, and the worker password is asked for only with a worker.
+foreach ($script in @('azure-deploy.ps1', 'azure-post-deploy.ps1', 'azure-pause.ps1', 'azure-deploy-helpers.ps1')) {
+    $scriptTokens = $null
+    $scriptErrors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path -Parent $PSScriptRoot) "scripts/$script"), [ref]$scriptTokens, [ref]$scriptErrors)
+    if ($scriptErrors) { throw "$script does not parse: $($scriptErrors[0].Message)" }
+}
+
 Write-Output 'Azure deployment helper tests passed.'

@@ -20,9 +20,10 @@ a tenant, subscription or resource name: they take them from parameters or the A
   -WorkerApplicationId <app id>
 ```
 
-`azure-deploy.ps1` writes `infra/main.<env>.local.bicepparam` (git-ignored, no secret values), keeps
-the running API image on redeploys, prompts for the worker VM password without echo unless
-`D365_WORKER_ADMIN_PASSWORD` is set, and asks before deploying. `-WhatIfOnly` stops after the
+`azure-deploy.ps1` writes `infra/main.<env>.local.bicepparam` (git-ignored, no secret values). On a
+redeploy it keeps the running API image, the cost profile, the App Service plan size and whether the
+environment has a worker VM, unless you pass another value. With a worker VM it prompts for the VM
+password without echo unless `D365_WORKER_ADMIN_PASSWORD` is set. It asks before deploying. `-WhatIfOnly` stops after the
 what-if; `-PostDeploy` continues straight into `azure-post-deploy.ps1`. Add `-UseDeviceCode` to sign
 in with a device code (`az login --use-device-code`) instead of a browser, for example over SSH or
 when the browser sign-in is blocked. Both scripts document their
@@ -126,14 +127,29 @@ lost, so run `azure-post-deploy.ps1`, the Deploy workflow and a first acquisitio
 ## Lowest cost: no worker VM, Basic plan
 
 For a dev environment where cost matters more than automation, two parameters remove the two largest
-fixed costs of `minimal`. Use them with `costProfile = 'minimal'` in a parameter file and deploy by
-hand (`az deployment group create -g <group> -p <file>`); `azure-deploy.ps1`,
-`azure-post-deploy.ps1` and the Deploy workflow assume the worker and the staging slot.
+fixed costs of `minimal`:
+
+```powershell
+./scripts/azure-deploy.ps1 -ResourceGroup <group> -EnvironmentName <env> -CostProfile minimal -Worker None -ApiPlanSku B1
+./scripts/azure-post-deploy.ps1 -ResourceGroup <group> -DataverseUrl https://<org>.crm.dynamics.com `
+  -WorkerApplicationId <app id> -LabelLanguages en-US,de
+```
+
+`-Worker None` writes `deployWorker = false` and asks for no VM password; `-ApiPlanSku` writes
+`apiPlanSku`. `-Worker None` needs the `minimal` profile: the container that builds the bundle runs
+outside the VNet and cannot reach a vault and a storage account behind private networking, so the
+script refuses the combination. A later `azure-deploy.ps1` without those switches keeps both, so a redeploy never adds
+the VM or moves the plan back by accident (`-Worker Vm` and another `-ApiPlanSku` change them). An
+incremental deployment deletes nothing: when a worker VM from an earlier deployment still exists, the
+script says so and names `azure-pause.ps1`, which deletes it. `azure-post-deploy.ps1` sees that there
+is no worker VM and runs other steps (see [Operator steps](#operator-steps-outside-the-template)),
+and the Deploy workflow sees that there is no staging slot (see
+[Deployment and rollback](#deployment-and-rollback)).
 
 | Parameter | What it leaves out | What you do instead |
 | --- | --- | --- |
 | `deployWorker = false` | The worker VM, its two disks (billed while deallocated), its public IP and the scheduler. `workerAdminPassword` is not needed. | `scripts/azure-refresh-bundle.ps1` runs the same acquisition in a container that exists only for the run, when the environment gets a new Finance and Operations version (below). Nothing refreshes the index on a schedule, and the worker alerts are not deployed. |
-| `apiPlanSku = 'B1'` (or `B2`, `B3`) | The staging slot: Basic plans have none. | A new image restarts production, which answers `/health` 503 while it loads the bundle again. The Deploy workflow needs the slot, so build and set the image by hand (below). |
+| `apiPlanSku = 'B1'` (or `B2`, `B3`) | The staging slot: Basic plans have none. | A new image restarts production, which answers `/health` 503 while it loads the bundle again (about 10 minutes on B1). The Deploy workflow does that itself when it finds no slot, and puts the previous image back if the new one never gets ready or fails the smoke test. |
 
 List prices in Sweden Central in December 2026, per month: B1 $13, B2 $26, B3 $52 against $65 for
 P0v3; the worker's disks $29 (256 GB and 127 GB Standard SSD) plus its run hours. What stays billed
@@ -163,7 +179,9 @@ never cross your own connection.
   `power-platform-client-secret`, as for the worker VM. `-SubscriptionId` names the subscription;
   the Azure CLI's default subscription is never changed.
 - **Image:** the worker image must be in the registry under the tag the web app runs, or the tag
-  you pass as `-ImageTag`. `acr-build.yaml` builds it together with the server image (below), so the
+  you pass as `-ImageTag`. `acr-build.yaml` builds it together with the server image (below), and so
+  does the Deploy workflow when the `production` environment's `WORKER_IMAGE` variable is `true`
+  (`azure-post-deploy.ps1 -Step GitHub` sets it for an environment without a worker VM), so the
   bundle is written by the code that serves it.
 - **Identity and secrets:** the container runs as the worker identity the template creates. It reads
   the client secret from the worker vault and writes to the artifact containers with that identity.
@@ -186,7 +204,9 @@ never cross your own connection.
   `-TimeoutMinutes` (180).
 - **After the run:** the script restarts the web app, which answers `/health` 503 while it loads the
   new bundle, and waits until it answers 200. `-NoRestart` leaves the app on the bundle it has
-  loaded, for example when a new image is about to be deployed anyway. The previous bundle stays the
+  loaded, for example when a new image is about to be deployed anyway (the Deploy workflow pins the
+  bundle production serves when it starts, so give it the new bundle as its `expected_*` inputs
+  then). The previous bundle stays the
   rollback target (`artifact rollback`).
 
 Only Microsoft's standard code belongs in a hosted bundle: the acquire step downloads it from
@@ -206,7 +226,8 @@ needs 40 GB free. Then run `node dist/src/index.js acquire --config <path>/acqui
 <id>` and restart the web app so it loads the new bundle.
 
 **Building and setting the image without the Deploy workflow.** `acr-build.yaml` builds the server
-image and the worker image in the registry itself, so the machine needs no Docker:
+image and the worker image in the registry itself, so the machine needs no Docker
+(`azure-post-deploy.ps1 -Step BuildImages` runs the first line for this clone's commit):
 
 ```bash
 az acr run -r <registry> -f acr-build.yaml --set tag=$(git rev-parse HEAD) .
@@ -237,6 +258,11 @@ the active bundle from storage when it starts, so no acquisition run is needed. 
 workflow can sign in only after `azure-github-trust.ps1` (below) runs again. The new worker VM
 starts empty, so run `azure-post-deploy.ps1 -Step SetupWorker,PrepareWorker` before the next
 acquisition and `-Step ResumeScheduler` if scheduled runs were on.
+
+An environment without a worker VM pauses the same way, with less to delete (no VM, disks or
+scheduler) and no worker steps after the resume: `azure-deploy.ps1` brings it back without a worker
+and on the same plan size. The script stops while a bundle refresh container
+(`azure-refresh-bundle.ps1`) is running.
 
 ## GitHub trust
 
@@ -350,6 +376,18 @@ to 30 minutes for `/health`. It swaps back only if production never gets ready, 
 `/live` for about 3 minutes: swapping back starts the previous release, which loads the bundle again too. It then stops `staging` while production is
 healthy (otherwise it leaves `staging` running and warns), and the next deployment starts it again.
 
+**Without a staging slot** (a Basic plan, `apiPlanSku` B1 to B3) the workflow finds no `staging`
+slot and replaces the image in production itself. Production restarts and answers `/health` 503
+while it loads the bundle again, about 10 minutes on B1: a plan without slots cannot avoid that. The
+old container can still answer for a moment after the change, so the workflow waits for a container
+that started after the change (`server.startedAt` in `/status`) before it runs the smoke test, and restarts
+the app once if the same tag was deployed again and nothing restarted. If production does not get
+ready within 40 minutes, stops answering `/live` for about 6 minutes or fails the smoke test, the
+workflow sets the previous image again, which then loads the bundle too, and fails.
+
+On a first deployment production serves nothing, so there is no approved bundle to compare with: the
+smoke gates then check only that the new release answers from an Azure Blob bundle.
+
 Disk: each App Service instance has a 15 GB host disk for images and container data that is not
 expandable and is shared by every container in the plan, both slots included
 ([App Service on Linux FAQ](https://learn.microsoft.com/troubleshoot/azure/app-service/faqs-app-service-linux-new#custom-containers)).
@@ -359,6 +397,11 @@ production alone holds one between deployments.
 
 Rollback paths:
 
+- **Image, without a staging slot:** set the previous tag on the web app and wait for `/health`
+  (the same downtime as a deployment): `az rest --method patch --url
+  "/subscriptions/{subscriptionId}/resourceGroups/<resource-group>/providers/Microsoft.Web/sites/<web-app>/config/web?api-version=2023-12-01"
+  --body '{"properties":{"linuxFxVersion":"DOCKER|<registry>/d365-fno-mcp-server:<tag>"}}'`, or run
+  the Deploy workflow with `image_tag` set to a commit that was deployed before.
 - **Image:** after a successful deployment the stopped `staging` slot holds the previous image;
   after a failed one it holds the candidate that failed. Check with `az webapp config show --slot
   staging --query linuxFxVersion`, and if needed point it at a known-good tag (deployments tag
@@ -370,6 +413,10 @@ Rollback paths:
   --slot staging`), wait until its `/health` answers 200, swap in two phases as the workflow does
   (`az webapp deployment slot swap --slot staging --target-slot production --action preview`, wait
   for `/health` 200 again, then `--action swap`), and stop `staging` again.
+- **Index, without a worker VM:** run `scripts/rollback.ps1 -Action Rollback -ExpectedRevision <n>`
+  from an operator machine whose Azure CLI sign-in holds Storage Blob Data Contributor on the
+  artifact container (`-AccountUrl` and `-Container` are the deployment outputs
+  `artifactAccountUrl` and `artifactContainerName`), then restart the web app.
 - **Index:** run `node F:\worker\app\dist\src\index.js artifact rollback --expected-revision <n>`
   on the worker VM through Run Command (`az vm start`, then `az vm run-command invoke
   --command-id RunPowerShellScript --scripts @rollback.ps1`), with `D365_ARTIFACT_ACCOUNT_URL`,
@@ -439,6 +486,14 @@ Every VM step goes through Run Command, so the worker needs no RDP, Bastion or i
    closed. Then re-enable the scheduler.
 5. Let the repository's `production` jobs sign in as the deploy identity, configure that
    environment with the outputs listed in `deploy.yml` (`GitHub`) and run the Deploy workflow.
+
+In an environment without a worker VM (`deployWorker = false`) steps 2 to 4 become two others, and
+`-Step All` picks them by itself: `BuildImages` builds the server image and the worker image of this
+clone's commit in the registry (`az acr run`, no Docker needed), and `FirstAcquisition` runs
+`azure-refresh-bundle.ps1`, which builds and promotes the bundle in a container that exists only for
+the run. There is no scheduler to pause or resume. `SetupWorker`, `PrepareWorker`, `UploadConfig`,
+`PauseScheduler` and `ResumeScheduler` stop with a message when you name them there. `GitHub` also
+sets the `WORKER_IMAGE` variable, so the Deploy workflow builds the worker image with every release.
 
 Two things only you can do, before `PrepareWorker`:
 

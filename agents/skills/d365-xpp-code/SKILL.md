@@ -15,14 +15,15 @@ memory.
 1. If the server offers `get_task_guidance`, call it with a short English summary of the task in standard business
    terms (for example "batch job that posts arrival journals and creates product receipts"). Leave out code,
    customer names and the names of custom objects: the hosted server answers this tool, so the text leaves this
-   machine. Read each topic it returns (its `d365kb://` URI) and every standard method it lists under `read` with
-   `get_method_source`: that is standard code doing the same job, so follow its call order. A server without it
+   machine. Read each topic it returns (its `d365kb://` URI) and the standard methods it lists under `read` with
+   one `get_method_source` call (`methods`): that is standard code doing the same job, so follow its call order. A server without it
    (the gateway in local mode, or the knowledge filter turned off) starts at step 2.
 2. Map business words to objects. `search_symbols` takes a name you half know, `Object.member` (for example
    `SalesTable.initFrom*`) and plain words. If the server offers `resolve_business_term`, use it for terms such as
    "delivery address".
 3. Read the objects you will use: `get_table_schema` for fields and indexes, `get_class_hierarchy` and
-   `get_method_signature` for classes, `get_method_source` for the X++ of one method. A field's default on a new
+   `get_method_signature` for classes, `get_method_source` for X++ (several methods in one call with `methods`
+   `["Object.method", ...]`, not one call each). A field's default on a new
    record is set in the table's `initValue`. If the server offers `search_code`, use it to find how standard code
    calls an API (for example `salesTable.initFromCustTable(`).
 4. Before you extend an object, run `find_extensions` on it (with `member` for one method) to reuse the Chain of

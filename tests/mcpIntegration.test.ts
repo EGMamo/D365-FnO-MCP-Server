@@ -191,6 +191,23 @@ describe('compiled MCP server over http', () => {
     expect(unfiltered.content).toHaveLength(1);
   }, 30_000);
 
+  it('answers a heavy tool from its worker thread exactly as on the main thread, and stays up without the worker', async () => {
+    const withWorker = await connect('http');
+    const withoutWorker = await connect('http', { ...environment, D365_HEAVY_TOOL_WORKER: '0' });
+    for (const call of [
+      { name: 'search_code', arguments: { query: 'postInvoice' } },
+      { name: 'search_labels', arguments: { query: 'no such label text' } },
+      { name: 'find_in_client', arguments: { query: 'AlreadyIndexed' } },
+      // Invalid input is refused before the worker is asked.
+      { name: 'search_code', arguments: { query: '' } },
+    ]) {
+      const [fromWorker, fromMain] = [await withWorker.callTool(call), await withoutWorker.callTool(call)];
+      expect(fromWorker, call.name).toEqual(fromMain);
+    }
+    // A cheap tool still answers on the main thread next to it.
+    expect(await search(withWorker, 'AlreadyIndexed')).toHaveLength(1);
+  });
+
   it('serves a 2026-07-28 client statelessly next to 2025-era sessions', async () => {
     const client = await connect('http', environment, {}, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
     expect(client.getProtocolEra()).toBe('modern');

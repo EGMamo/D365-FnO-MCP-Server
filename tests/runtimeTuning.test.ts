@@ -11,6 +11,9 @@ describe('runtime tuning', () => {
       D365_INDEX_SEARCH_LANGUAGES: ['en-US'],
       D365_INDEX_LABEL_LANGUAGES: ['*'],
       D365_SNAPSHOT_DROP_RAW_XML: false,
+      D365_HEAVY_TOOL_WORKER: true,
+      D365_HEAVY_TOOL_WORKER_HEAP_MB: 256,
+      D365_HEAVY_TOOL_WORKER_IDLE_SECONDS: 600,
       D365_PRETTY_JSON: false,
       D365_MAX_RESULT_BYTES: 256 * 1024,
     });

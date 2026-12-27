@@ -20,17 +20,10 @@ import { openKeyRegistry } from './keyRegistryOpen.js';
 import { createStatusProvider, describeArtifact, type ArtifactDescription } from './serverStatus.js';
 import { logger } from '../utils/logger.js';
 import { loadShippedSkills } from '../skills/servedSkills.js';
-import { registerMetadataTools } from '../tools/metadata.js';
-import { registerNavigationTools } from '../tools/navigation.js';
-import { registerLabelsTools } from '../tools/labels.js';
-import { registerSemanticTools } from '../tools/semantic.js';
-import { registerQueryPatternTools } from '../tools/queryPatterns.js';
+import { registerIndexTools, type IndexToolSettings } from './indexTools.js';
+import { HEAVY_TOOLS, HeavyToolLane, registerWithHeavyLane } from './heavyLane.js';
+import { runtimeTuning } from '../runtimeTuning.js';
 import { findQueryPatternsDir, loadQueryPatterns } from '../knowledge/queryPatterns.js';
-import { registerSecurityTools } from '../tools/security.js';
-import { registerEntityTools } from '../tools/entities.js';
-import { registerTelemetryTools } from '../tools/telemetry.js';
-import { registerCodeQualityTools } from '../tools/codeQuality.js';
-import { registerGeneratorTools } from '../tools/generators.js';
 import { newPendingChanges, registerWriterTools } from '../tools/writers.js';
 import {
   findKnowledgeDir,
@@ -43,7 +36,6 @@ import { registerWithKnowledgeFilter } from '../knowledge/toolWrapper.js';
 import { registerWorkspaceTools } from '../tools/workspace.js';
 import { registerWithToolProfile } from '../tools/profiles.js';
 import { registerWithResultBudget } from '../tools/result.js';
-import { registerWithFileTargets } from '../workspace/fileTargets.js';
 
 /** How long a graceful shutdown may take before the process exits regardless. */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -99,6 +91,40 @@ export async function startServer(): Promise<void> {
    */
   const callerStates = new CallerStateStore(() => ({ knowledge: new KnowledgeSession(), pendingChanges: newPendingChanges() }));
 
+  /** What the index tools are registered with, here and in the heavy tool worker. */
+  const indexToolSettings = (): IndexToolSettings => ({
+    configuredApplicationVersion: config.appVersion,
+    artifact: servedArtifact,
+    fileTargets: {
+      // A server that pulls its bundle from Azure never adds paths of its own machine.
+      customMetadataDir: config.artifactSource === 'azure-blob' ? '' : config.customMetadataDir || config.projectDir,
+      targetModel: config.targetModel,
+      targetPackage: config.targetPackage,
+      writableModels: config.writableModels,
+      workspaceDir: config.visualStudioWorkspaceDir,
+      targetSolution: config.targetSolution,
+      targetProject: config.targetProject,
+    },
+  });
+
+  /**
+   * The worker thread for the tools that read for seconds (heavyLane.ts), created with the first server built: the
+   * index is open and the served bundle known by then. The worker itself starts with the first heavy call.
+   */
+  let lane: HeavyToolLane | null = null;
+  const heavyLane = (): HeavyToolLane | null => {
+    const tuning = runtimeTuning();
+    if (!tuning.D365_HEAVY_TOOL_WORKER) return null;
+    lane ??= new HeavyToolLane({
+      workerData: { indexDbPath: config.indexDbPath, knowledgeDir, settings: indexToolSettings(), tools: HEAVY_TOOLS },
+      // Before the HTTP response timeout, so the caller gets the tool's own error instead of a bare 504.
+      callTimeoutMs: Math.max(1_000, Math.round(config.requestTimeoutMs * 0.9)),
+      idleStopMs: tuning.D365_HEAVY_TOOL_WORKER_IDLE_SECONDS * 1_000,
+      maxHeapMb: tuning.D365_HEAVY_TOOL_WORKER_HEAP_MB,
+    });
+    return lane;
+  };
+
   // Tools that depend on nothing but the index and the settings: their schemas are built once, not per server.
   const sharedIndexTools = createSharedRegistrations();
   const sharedWorkspaceTools = createSharedRegistrations();
@@ -137,32 +163,8 @@ export async function startServer(): Promise<void> {
     // (D365_MAX_RESULT_BYTES) after the knowledge filter has added to it.
     registerWithToolProfile(server, config.toolProfile, () => registerWithResultBudget(server, () => {
       registerWithKnowledgeFilter(server, knowledgeFilter.current, () => sharedIndexTools(server, (server) => {
-        registerNavigationTools(server, db);
-        registerMetadataTools(server, db, {
-          sourceFilesAvailable: false,
-          configuredApplicationVersion: config.appVersion,
-          artifact: servedArtifact,
-        });
-        registerLabelsTools(server, db);
-        registerSemanticTools(server, db);
-        registerQueryPatternTools(server, db, queryPatterns);
-        registerTelemetryTools(server, db);
-        registerCodeQualityTools(server, db);
-        // Generated files learn where they belong when a custom metadata folder is configured;
-        // a server that pulls its bundle from Azure never adds paths of its own machine.
-        registerWithFileTargets(server, {
-          customMetadataDir: config.artifactSource === 'azure-blob' ? '' : config.customMetadataDir || config.projectDir,
-          targetModel: config.targetModel,
-          targetPackage: config.targetPackage,
-          writableModels: config.writableModels,
-          workspaceDir: config.visualStudioWorkspaceDir,
-          targetSolution: config.targetSolution,
-          targetProject: config.targetProject,
-        }, () => {
-          registerSecurityTools(server, db);
-          registerEntityTools(server, db);
-          registerGeneratorTools(server, db);
-        });
+        // The tools that read for seconds are answered by the worker thread; the rest run here.
+        registerWithHeavyLane(server, heavyLane(), HEAVY_TOOLS, () => registerIndexTools(server, db, indexToolSettings(), queryPatterns));
       }), knowledgeSession);
       if (config.knowledgeFilter) registerTaskGuidanceTool(server, knowledgeFilter.current, knowledgeSession);
       registerWriterTools(server, db, {
@@ -326,6 +328,7 @@ export async function startServer(): Promise<void> {
     deadline.unref();
 
     keyRegistry?.stop();
+    void lane?.close();
     http.closeAllSessions();
     http.server.close(() => {
       db?.close();

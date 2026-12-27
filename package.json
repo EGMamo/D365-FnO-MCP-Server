@@ -57,6 +57,7 @@
     "bench:lookups": "npm run build && node scripts/bench/lookups.mjs",
     "bench:sdk": "npm run build && node scripts/bench/sdk-cost.mjs",
     "bench:fuzzy": "npm run build && node --expose-gc scripts/bench/fuzzy.mjs",
+    "bench:stall": "node scripts/bench/stall.mjs",
     "bench:compare": "node scripts/bench/compare.mjs",
     "eval:answers": "node scripts/eval/answers.mjs",
     "eval:climb": "node scripts/eval/climb.mjs"

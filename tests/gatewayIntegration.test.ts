@@ -24,7 +24,7 @@ import { registerSemanticTools } from '../src/tools/semantic.js';
 import { VERSION } from '../src/version.js';
 import { seedDb, type SeedObject } from './helpers/toolHarness.js';
 import { descriptorXml } from './workspaceFixtures.js';
-import { TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
+import { LOCAL_TOOL_FIRST_GUIDANCE, TOOL_FIRST_GUIDANCE } from '../src/server/toolGuidance.js';
 
 // The gateway in front of a stand-in hosted server, both in this process and on ephemeral loopback
 // ports. The stand-in serves STANDARD objects only, behind an API key, and records every request body
@@ -558,7 +558,7 @@ describe('gateway with the hosted server up', () => {
 
   it('adds the custom fields of table extensions to the hosted get_table_schema as localExtensions', async () => {
     const mark = stack().hosted.requests.length;
-    const result = await stack().call('get_table_schema', { tableName: 'CustTable' });
+    const result = await stack().call('get_table_schema', { tableName: 'CustTable', include: ['references'] });
     const schema = payloadOf<{
       name: string;
       fields: { name: string }[];
@@ -576,7 +576,9 @@ describe('gateway with the hosted server up', () => {
     const referencing = schema.xrefs.map((xref) => `${xref.source}:${String(xref.from_type)}:${String(xref.from_name)}`);
     expect(referencing).toEqual(expect.arrayContaining(['hosted:Form:CustTable', 'local:Query:ContosoCustQuery']));
     expect(warningsOf(result)).toEqual([]);
-    expect(stack().hosted.toolCalls(mark)).toEqual([{ name: 'get_table_schema', arguments: { tableName: 'CustTable' } }]);
+    expect(stack().hosted.toolCalls(mark)).toEqual([{ name: 'get_table_schema', arguments: { tableName: 'CustTable', include: ['references'] } }]);
+    // Without include, neither side's references are in the answer.
+    expect(payloadOf<object>(await stack().call('get_table_schema', { tableName: 'CustTable' }))).not.toHaveProperty('xrefs');
   }, TEST_TIMEOUT_MS);
 
   it('includes custom dependents in find_references and analyze_impact of a standard table', async () => {
@@ -673,6 +675,18 @@ describe('gateway with the hosted server up', () => {
     expect(hosted.toolCalls(mark)).toEqual([]);
     const sent = hosted.bodies(mark).toLowerCase();
     for (const secret of ['contoso', 'pastedsourcemarker42', 'tierfor', 'loyalty']) expect(sent).not.toContain(secret);
+  }, TEST_TIMEOUT_MS);
+
+  it('splits a method batch by owner, so a custom name in it never goes upstream', async () => {
+    const { hosted, call } = stack();
+    // A batch is split: only the standard entry goes to the hosted server, as a call for that one method.
+    const before = hosted.requests.length;
+    const batch = payloadOf<{ results: { object: { name: string } }[] }>(
+      await call('get_method_source', { methods: ['ContosoLoyaltyService.tierFor', 'SalesFormLetter.run'] })
+    );
+    expect(batch.results.map((entry) => entry.object.name)).toEqual(['ContosoLoyaltyService', 'SalesFormLetter']);
+    expect(hosted.toolCalls(before).map((sent) => sent.arguments)).toEqual([expect.objectContaining({ objectName: 'SalesFormLetter', methodName: 'run' })]);
+    expect(JSON.stringify(hosted.toolCalls(before))).not.toContain('ContosoLoyaltyService');
   }, TEST_TIMEOUT_MS);
 
   it('rejects a missing or wrong bearer token with 401 before anything reaches the hosted server', async () => {
@@ -990,7 +1004,10 @@ describe('gateway in local mode', () => {
     expect(names).not.toContain('get_index_stats');
     expect(tools.some((tool) => (tool.description ?? '').includes('[hosted unavailable]'))).toBe(false);
     expect(client.getInstructions()).toContain('local mode');
-    expect(client.getInstructions()).toContain(TOOL_FIRST_GUIDANCE);
+    expect(client.getInstructions()).toContain(LOCAL_TOOL_FIRST_GUIDANCE);
+    // Local mode has no knowledge base, so its guidance names no tool it does not offer.
+    expect(client.getInstructions()).not.toContain('get_task_guidance');
+    expect(client.getInstructions()).not.toContain('Call local_index_status');
     expect(stack().hosted.requests).toEqual([]);
   }, TEST_TIMEOUT_MS);
 
@@ -1166,6 +1183,13 @@ describe('gateway in local mode with a standard index', () => {
     const method = await call('get_method_source', { objectName: 'SalesFormLetter', methodName: 'run' });
     expect(method.isError).not.toBe(true);
     expect(textsOf(method).join('\n')).not.toContain('Local mode indexes only');
+
+    // One call for methods of a standard and a custom class: each entry is answered by the index that owns it.
+    const batch = payloadOf<{ results: { object?: { name: string }; request?: string; error?: string }[] }>(
+      await call('get_method_source', { methods: ['SalesFormLetter.run', 'ContosoLoyaltyService.tierFor', 'SalesFormLetter.noSuchMethod'] })
+    );
+    expect(batch.results.map((entry) => entry.object?.name ?? entry.request)).toEqual(['SalesFormLetter', 'ContosoLoyaltyService', 'SalesFormLetter.noSuchMethod']);
+    expect(batch.results[2].error).toContain('noSuchMethod was not found');
     const custom = await call('get_method_source', { objectName: 'ContosoLoyaltyService', methodName: 'tierFor' });
     expect(textsOf(custom).join('\n')).toContain('ContosoLoyaltyTier');
     expect(hosted.requests).toEqual([]);

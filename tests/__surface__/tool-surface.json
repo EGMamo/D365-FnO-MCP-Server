@@ -309,7 +309,8 @@
       "input": [
         "maxChars",
         "methodName",
-        "objectName*",
+        "methods",
+        "objectName",
         "objectType",
         "owner"
       ]
@@ -338,6 +339,7 @@
     },
     "get_table_schema": {
       "input": [
+        "include",
         "maxItems",
         "tableName*",
         "xrefLimit"

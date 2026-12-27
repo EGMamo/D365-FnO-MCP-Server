@@ -15,9 +15,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passed.
 - The README describes how to give the standard index the references of Microsoft's own code: restore the
   `DYNAMICSXREFDB.bak` that ships with each SDK version into a SQL Server (LocalDB is enough) and run `index-xref`
-  against it. Measured on the SDK of 10.0.2919.42: 30,060,769 references
-  imported in 11 minutes, 1.05 GB added to the index, answers in 2 to 90 ms. A gateway with a standard index on the same machine then answers `find_usages` for
-  standard code without a hosted server.
+  against it. Measured on the SDK of 10.0.2919.42: 30,060,769 references imported in 11 minutes, 1.05 GB added to
+  the index, answers in 2 to 90 ms. A gateway with a standard index on the same machine then answers `find_usages`
+  for standard code without a hosted server.
+- `serve` keeps answering while a long-running tool call is in progress. Node's SQLite driver is synchronous, so one
+  call that read for seconds held the thread that answers every session: on the hosted one-core server (App Service
+  B1, standard application 10.0.2919.42) cheap calls that take 0.1 s alone waited a median of 9 to 11 s, and up to 19 s,
+  while one `analyze_sod_conflicts` or `find_message_source` call ran. The eight tools that took over a second
+  there (`analyze_sod_conflicts`, `diff_roles`, `find_field_access`, `find_in_client`, `find_message_source`,
+  `get_entity_relationships`, `search_code`, `search_labels`) now run on one worker thread with its own read-only
+  connection (`src/server/heavyLane.ts`); every other tool stays on the main thread, and the operating system shares
+  the core between the two. On the same hosted
+  server with this change, cheap calls took a median of 0.12 s, 0.2 to 0.5 s at the 95th percentile and at most 1.0 s
+  while those heavy calls ran, and the plan's memory stayed at 78 to 80%. The heavy calls themselves took as long as
+  before or somewhat longer, since they now share the core with the calls they used to block.
+  Heavy calls wait for each other in arrival order. A heavy call still waiting or running after 90% of
+  `MCP_REQUEST_TIMEOUT_MS`, or cancelled by its client, is answered with an error and stopped with its worker, where
+  the main thread could only answer 504 and keep reading (the worker ends when its current SQLite statement returns;
+  `node:sqlite` has no interrupt). The worker starts with the first heavy call, is ended after
+  `D365_HEAVY_TOOL_WORKER_IDLE_SECONDS` (600) without one, and its JavaScript heap is capped at
+  `D365_HEAVY_TOOL_WORKER_HEAP_MB` (256), so a call that needs more fails alone. A worker that cannot start hands its
+  tools back to the main thread. `D365_HEAVY_TOOL_WORKER=0` restores the old behaviour. The gateway is unchanged.
+- `npm run bench:stall` (`scripts/bench/stall.mjs`) measures this on a running server: it times a list of calls to
+  find the heavy ones, then reports how long cheap calls take alone and while a heavy call runs.
+- The deploy scripts and the Deploy workflow work for the lowest-cost Azure setup (no worker VM, a Basic plan without
+  a staging slot), which until now had to be deployed and released by hand:
+  - `azure-deploy.ps1 -Worker None -ApiPlanSku B1` deploys it and asks for no VM password. A redeploy keeps the cost
+    profile, the plan size and the absence of a worker VM that the environment was last deployed with, so running
+    the script again no longer adds the VM or moves the plan to Premium.
+  - `azure-post-deploy.ps1` sees that there is no worker VM: `-Step All` builds both images in the registry (the new
+    `BuildImages` step), runs the first acquisition in a container (`azure-refresh-bundle.ps1`) and skips the VM and
+    scheduler steps, which stop with a message when named. `-Step GitHub` sets a `WORKER_IMAGE` variable.
+  - `azure-pause.ps1` no longer fails on the missing VM and scheduler, and stops while a refresh container runs.
+  - The Deploy workflow finds no `staging` slot and replaces the image in production itself: it waits for the
+    restarted container (told from the old one by its start time in `/status`), smoke-tests it and puts the previous
+    image back if it never gets ready or fails the test. With `WORKER_IMAGE` set it also builds the worker image, so
+    the next bundle refresh finds it under the tag the web app runs.
+  - On a first deployment, when production serves nothing yet, the Deploy workflow no longer fails for want of an
+    approved bundle: its gates then check only that the new release answers from an Azure Blob bundle.
 
 - `scripts/azure-refresh-bundle.ps1` refreshes the hosted bundle of an environment without a worker VM inside Azure:
   it runs the new worker image (`Dockerfile.worker`, the server image plus PowerShell 7 and the acquire scripts) once
@@ -265,6 +300,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reference from metadata is reported as coming from its object (the form, the entity), without a member.
 - `index-xref` logs its progress every million rows; an import of a whole application takes minutes.
 
+- `get_method_source` reads several methods in one call: `methods: ["SalesTable.insert", "SalesLine.initFromSalesTable"]`
+  returns one entry per method under `results`, sharing `maxChars`; a method that is not found is reported in its own
+  entry and does not fail the others. The gateway routes every entry by its own element, so a custom class in the list
+  is answered on the machine and never named to the hosted server. In 147 recorded answers of a coding assistant, 631
+  of 1,720 tool calls read one method each, and the cost of an answer followed its number of calls.
+- `get_method_source` returns a method the class or table inherits, or that a Chain of Command class adds to it, from
+  the element that declares it, with a note naming that element, instead of a miss. A miss on an element with more than 30 methods names the closest ones instead of
+  the first 50.
+- `get_table_schema` leaves the method signatures and the incoming references out unless asked for with
+  `include: ["methods", "references"]`; it gives `methodCount` and says how to get them. On a real standard index the
+  default answer for SalesTable goes from 146,000 characters to about 19,000: a client that keeps large results in a
+  file (VS Code chat did for every 40 to 145 KB answer) had the model call the tool again.
+- What `get_table_schema` lists is about half the size: a field lists `edt`, `label_id`, `data_source` and `data_field` only when
+  set, `mandatory` only when 1 and `allow_edit` only when 0; a method is one signature line
+  (`static CustTable find(CustAccount _custAccount, boolean _forUpdate)`); a reference row no longer repeats the table
+  it points at or the index's row id; empty lists are left out. It also answers for a view or a map of that name, and
+  sends a data entity to `get_data_entity_details`.
+- The gateway's instructions no longer ask the client to call `local_index_status` (it was called in 126 of 147
+  recorded answers, none of which needed it), and in local mode they no longer name `get_task_guidance`, which local
+  mode does not offer.
 - The index is smaller: a label row names its label file by a number instead of repeating the file's full path, in the
   row and again in an index on it. Measured on the standard application (SDK 10.0.2790.105, five label languages, 1.8
   million labels): 2.58 GB before, 1.96 GB after, with every label kept. An index written by an earlier version is

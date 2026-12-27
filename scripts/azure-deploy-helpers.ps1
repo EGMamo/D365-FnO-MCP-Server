@@ -126,3 +126,86 @@ function Get-PrivateDnsZoneBillingSummary {
     $monthlyCost = ([math]::Round($count * 0.5, 2)).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
     return "$count $noun (about `$$monthlyCost/month)"
 }
+
+# True when an App Service plan of this size has deployment slots. Free, Shared (D) and Basic plans
+# have none; the empty size means the cost profile's own, which is a Premium plan.
+# Matches apiStagingSlot in infra/main.bicep.
+function Test-PlanHasSlots {
+    param([string]$Sku)
+
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $true }
+    return $Sku.Substring(0, 1).ToUpperInvariant() -notin @('F', 'D', 'B')
+}
+
+# The settings a redeploy keeps unless told otherwise, from the properties of the environment's
+# newest infra/main.bicep deployment ($null for a new environment). Empty values mean "not known":
+# CostProfile ('' or a profile name), ApiPlanSku ('' when the profile chose the size) and Worker
+# ('' , 'Vm' or 'None').
+function Get-DeployedSettings {
+    param($Deployment)
+
+    $settings = [pscustomobject]@{ CostProfile = ''; ApiPlanSku = ''; Worker = '' }
+    if ($null -eq $Deployment) { return $settings }
+    $read = {
+        param([string]$Section, [string]$Key)
+        $bag = $Deployment.PSObject.Properties[$Section]?.Value
+        if ($null -eq $bag) { return $null }
+        $entry = $bag.PSObject.Properties[$Key]?.Value
+        if ($null -eq $entry) { return $null }
+        return $entry.PSObject.Properties['value']?.Value
+    }
+    $costProfile = [string](& $read 'parameters' 'costProfile')
+    if (-not $costProfile) { $costProfile = [string](& $read 'outputs' 'costProfile') }
+    if ($costProfile -in @('standard', 'cheapest', 'minimal')) { $settings.CostProfile = $costProfile }
+
+    # The parameter, not the apiPlanSku output: the output also names the size a profile chose.
+    $sku = [string](& $read 'parameters' 'apiPlanSku')
+    if ($sku -match '^[A-Za-z][A-Za-z0-9]{1,9}$') { $settings.ApiPlanSku = $sku }
+
+    # Deployments from before these values existed always had a worker VM.
+    $worker = & $read 'outputs' 'workerDeployed'
+    if ($null -eq $worker) { $worker = & $read 'parameters' 'deployWorker' }
+    if ($null -eq $worker) { $worker = [bool][string](& $read 'outputs' 'workerVmName') }
+    $settings.Worker = if ([bool]$worker) { 'Vm' } else { 'None' }
+    return $settings
+}
+
+# The steps azure-post-deploy.ps1 runs, in order. With a worker VM, -Step All is every VM step
+# (stopping after SetupWorker when the acquisition cannot be prepared yet). Without one there is
+# no VM or scheduler to act on: the images are built in the registry and the first acquisition
+# runs in a container, and a VM step named explicitly is an error rather than a silent skip.
+function Get-PostDeploySteps {
+    param(
+        [string[]]$Requested = @('All'),
+        [bool]$WorkerDeployed = $true,
+        [bool]$CanPrepare = $false,
+        [bool]$HasAcquisitionConfig = $false
+    )
+
+    $order = @('PauseScheduler', 'SeedApiKeys', 'SeedWorkerSecret', 'SetupWorker', 'PrepareWorker', 'UploadConfig',
+        'BuildImages', 'FirstAcquisition', 'ResumeScheduler', 'GitHub', 'Deploy')
+    $vmOnly = @('PauseScheduler', 'SetupWorker', 'PrepareWorker', 'UploadConfig', 'ResumeScheduler')
+
+    if (-not $WorkerDeployed) {
+        $refused = @($Requested | Where-Object { $_ -in $vmOnly })
+        if ($refused.Count -gt 0) {
+            throw ("$($refused -join ', ') need$(if ($refused.Count -eq 1) { 's' }) the worker VM, and this environment was deployed without one " +
+                '(deployWorker = false). Its bundle is built in a container: use -Step BuildImages,FirstAcquisition, or scripts/azure-refresh-bundle.ps1 for a later refresh.')
+        }
+        if ($Requested -contains 'All') {
+            if ($CanPrepare) { return @('SeedApiKeys', 'SeedWorkerSecret', 'BuildImages', 'FirstAcquisition', 'GitHub', 'Deploy') }
+            return @('SeedApiKeys', 'SeedWorkerSecret')
+        }
+        return @($order | Where-Object { $Requested -contains $_ })
+    }
+
+    if ($Requested -contains 'All') {
+        # The worker VM builds its own copy of the server, so no image is built for it here.
+        $all = @($order | Where-Object { $_ -ne 'BuildImages' })
+        if ($CanPrepare -or $HasAcquisitionConfig) {
+            return @($all | Where-Object { ($_ -ne 'PrepareWorker' -or $CanPrepare) -and ($_ -ne 'UploadConfig' -or $HasAcquisitionConfig) })
+        }
+        return @($all[0..3])
+    }
+    return @($order | Where-Object { $Requested -contains $_ })
+}

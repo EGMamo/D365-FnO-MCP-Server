@@ -2,34 +2,34 @@
   "estimate": "tokens = ceil(chars / 4)",
   "full": {
     "tools": 59,
-    "descriptionChars": 17899,
-    "schemaChars": 30039,
-    "descriptionTokens": 4475,
-    "schemaTokens": 7510,
-    "totalTokens": 11985
+    "descriptionChars": 17985,
+    "schemaChars": 30425,
+    "descriptionTokens": 4497,
+    "schemaTokens": 7607,
+    "totalTokens": 12103
   },
   "core": {
     "tools": 30,
-    "descriptionChars": 9461,
-    "schemaChars": 15445,
-    "descriptionTokens": 2366,
-    "schemaTokens": 3862,
-    "totalTokens": 6227
+    "descriptionChars": 9547,
+    "schemaChars": 15831,
+    "descriptionTokens": 2387,
+    "schemaTokens": 3958,
+    "totalTokens": 6345
   },
   "gateway": {
     "tools": 60,
-    "descriptionChars": 18114,
-    "schemaChars": 30129,
-    "descriptionTokens": 4529,
-    "schemaTokens": 7533,
-    "totalTokens": 12061
+    "descriptionChars": 18200,
+    "schemaChars": 30515,
+    "descriptionTokens": 4550,
+    "schemaTokens": 7629,
+    "totalTokens": 12179
   },
   "gatewayCore": {
     "tools": 31,
-    "descriptionChars": 9676,
-    "schemaChars": 15535,
-    "descriptionTokens": 2419,
-    "schemaTokens": 3884,
-    "totalTokens": 6303
+    "descriptionChars": 9762,
+    "schemaChars": 15921,
+    "descriptionTokens": 2441,
+    "schemaTokens": 3981,
+    "totalTokens": 6421
   }
 }

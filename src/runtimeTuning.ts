@@ -15,6 +15,15 @@ const flag = z
   .refine((value) => ['', '0', '1', 'true', 'false', 'yes', 'no', 'on', 'off'].includes(value), 'Use 1 or 0.')
   .transform((value) => ['1', 'true', 'yes', 'on'].includes(value));
 
+/** A flag that is on unless set to 0 (false, no, off). */
+const flagDefaultOn = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .default('')
+  .refine((value) => ['', '0', '1', 'true', 'false', 'yes', 'no', 'on', 'off'].includes(value), 'Use 1 or 0.')
+  .transform((value) => !['0', 'false', 'no', 'off'].includes(value));
+
 const integer = (fallback: number, min: number, max: number) =>
   z
     .string()
@@ -79,6 +88,15 @@ export const runtimeTuningSchema = z.object({
    * parts of that XML, then answer "not stored" for those types. Default: keep it.
    */
   D365_SNAPSHOT_DROP_RAW_XML: flag,
+  /**
+   * 0 runs every tool of `serve` on the main thread, as before. Default 1: the tools that read for seconds
+   * (HEAVY_TOOLS in src/server/heavyLane.ts) run on one worker thread, so other sessions keep answering meanwhile.
+   */
+  D365_HEAVY_TOOL_WORKER: flagDefaultOn,
+  /** Largest JavaScript heap of the heavy tool worker, in MiB (default 256). A call that needs more fails alone. */
+  D365_HEAVY_TOOL_WORKER_HEAP_MB: integer(256, 64, 8192),
+  /** The heavy tool worker is ended after this many seconds without a call, which frees its memory (default 600; 0 keeps it). */
+  D365_HEAVY_TOOL_WORKER_IDLE_SECONDS: integer(600, 0, 86_400),
   /** 1 pretty-prints JSON tool results (two-space indent). Default: compact JSON. */
   D365_PRETTY_JSON: flag,
   /** Largest tool result, in bytes of text, before it is cut with truncation metadata. Default 256 KiB. */

@@ -53,7 +53,7 @@ const GATEWAY_ONLY_FILE = 'src/gateway/localTools.ts';
  * through both, so a wrapper that dropped the annotations fails the runtime checks.
  */
 const TOOL_WRAPPERS = new Set(['src/knowledge/toolWrapper.ts', 'src/workspace/fileTargets.ts', 'src/tools/profiles.ts',
-  'src/tools/result.ts']);
+  'src/tools/result.ts', 'src/server/heavyLane.ts']);
 
 const HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const;
 

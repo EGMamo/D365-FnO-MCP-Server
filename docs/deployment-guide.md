@@ -285,6 +285,7 @@ Send each key over a channel you trust. Details: [Developer keys](hosted-deploym
 | secret | `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | your tenant and subscription |
 | secret | `MCP_SMOKE_API_KEY` | the `ci-smoke` entry of the API's `MCP_API_KEYS` secret |
 | variable | `RESOURCE_GROUP`, `WEBAPP_NAME`, `ACR_NAME` | resource group, outputs `webAppName`, `registryName` |
+| variable | `WORKER_IMAGE` | `true` when the environment has no worker VM (output `workerDeployed` is false): the workflow then also builds the worker image `azure-refresh-bundle.ps1` runs |
 
 The federated credential is created by `scripts/azure-github-trust.ps1` (run it again after moving the repository;
 see [moving-the-repository.md](moving-the-repository.md)). Add required reviewers to the `production` environment if
@@ -303,6 +304,11 @@ What a deployment does:
    cancels the swap and production is untouched.
 7. **Gate 3** on production; if production never becomes ready, swap back.
 8. Stops `staging` so only production holds a copy of the index.
+
+An environment on a Basic plan has no staging slot. The workflow sees that and, instead of steps 4 to 8, sets the
+new image on production, waits for the restarted container to load the bundle (production answers 503 meanwhile,
+about 10 minutes on B1), smoke-tests it and puts the previous image back if it never gets ready or fails the test.
+See [Deployment and rollback](../infra/README.md#deployment-and-rollback).
 
 ### D4. Post-deployment verification checklist
 

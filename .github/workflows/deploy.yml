@@ -7,16 +7,26 @@ name: Deploy
 # only production holds a copy of the index between deployments.
 # Infrastructure comes from infra/main.bicep.
 #
+# An environment on a Basic plan (apiPlanSku B1 to B3) has no staging slot. The
+# workflow sees that and replaces the image in production itself: production
+# restarts, answers /health 503 while it loads the bundle again (minutes), is
+# smoke-tested, and gets its previous image back if it never gets ready or fails
+# the test. There is no way to do that without downtime on a plan without slots.
+#
 # The environment needs these values, all non-secret outputs of infra/main.bicep:
 #   secrets.AZURE_CLIENT_ID  deployClientId (federated identity; no client secret)
 #   secrets.AZURE_TENANT_ID, secrets.AZURE_SUBSCRIPTION_ID
 #   vars.RESOURCE_GROUP, vars.WEBAPP_NAME, vars.ACR_NAME
 #   secrets.MCP_SMOKE_API_KEY  one entry of the API's MCP_API_KEYS secret
+#   vars.WORKER_IMAGE  'true' for an environment without a worker VM (deployWorker = false): the workflow
+#     then also builds the worker image that scripts/azure-refresh-bundle.ps1 runs, under the same tag
 #
 # Smoke gate (scripts/mcp-deploy-smoke.mjs): before the swap preview, after it and after the swap, one MCP
 # session checks that the slot answers get_index_stats from the approved Azure Blob bundle and get_table_schema
 # for CustTable. The approved bundle is the one production serves when the run starts (GET /status; the deploy
-# identity cannot read the artifact container), unless the expected_* inputs name another one.
+# identity cannot read the artifact container), unless the expected_* inputs name another one. When production
+# is not serving at all (a first deployment), there is no approved bundle yet and the gates check only that the
+# new release answers from an Azure Blob bundle.
 
 on:
   push:
@@ -50,6 +60,7 @@ concurrency:
 
 env:
   IMAGE_NAME: d365-fno-mcp-server
+  WORKER_IMAGE_NAME: d365-fno-mcp-worker
   SLOT: staging
 
 jobs:
@@ -69,11 +80,26 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # A Basic plan has no slots. The list is empty then; a failed call fails the run instead of
+      # being read as "no slot".
+      - name: Choose the deployment path
+        id: path
+        run: |
+          SLOTS="$(az webapp deployment slot list -g "${{ vars.RESOURCE_GROUP }}" -n "${{ vars.WEBAPP_NAME }}" --query "[?ends_with(name, '$SLOT')] | length(@)" -o tsv)"
+          if [ "$SLOTS" = "0" ]; then
+            echo "slot=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No $SLOT slot: the new image replaces production in place, which is unavailable while it loads the bundle."
+          else
+            echo "slot=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Resolve hosts
         id: hosts
         run: |
           echo "production=$(az webapp show -g "${{ vars.RESOURCE_GROUP }}" -n "${{ vars.WEBAPP_NAME }}" --query defaultHostName -o tsv)" >> "$GITHUB_OUTPUT"
-          echo "staging=$(az webapp show -g "${{ vars.RESOURCE_GROUP }}" -n "${{ vars.WEBAPP_NAME }}" --slot "$SLOT" --query defaultHostName -o tsv)" >> "$GITHUB_OUTPUT"
+          if [ "${{ steps.path.outputs.slot }}" = "true" ]; then
+            echo "staging=$(az webapp show -g "${{ vars.RESOURCE_GROUP }}" -n "${{ vars.WEBAPP_NAME }}" --slot "$SLOT" --query defaultHostName -o tsv)" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@v7
         with:
@@ -105,11 +131,15 @@ jobs:
             ' "$INPUT_BUNDLE_ID" "$INPUT_POINTER_REVISION" "$INPUT_APP_VERSION" "$INPUT_USAGE_STATUS"
             BASELINE="$(jq -cn --arg b "$INPUT_BUNDLE_ID" --argjson r "$INPUT_POINTER_REVISION" --arg v "$INPUT_APP_VERSION" \
               '{bundleId: $b, pointerRevision: $r, applicationVersion: $v}')"
-          else
-            if ! BASELINE="$(node scripts/mcp-deploy-smoke.mjs --status-baseline --url "https://$PRODUCTION" --timeout-ms 30000)"; then
+          elif ! BASELINE="$(node scripts/mcp-deploy-smoke.mjs --status-baseline --url "https://$PRODUCTION" --timeout-ms 30000)"; then
+            if curl -fsS --max-time 30 "https://$PRODUCTION/health" >/dev/null 2>&1; then
               echo "::error::Could not read the approved bundle from production's /status. Run the workflow with the expected_* inputs."
               exit 1
             fi
+            # A first deployment, or production is down: nothing is being served, so nothing can be pinned.
+            echo "::notice::Production is not serving, so there is no approved bundle to compare with. The gates check only that the new release answers from an Azure Blob bundle."
+            echo "usage_status=$INPUT_USAGE_STATUS" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           {
             echo "bundle_id=$(jq -r .bundleId <<<"$BASELINE")"
@@ -119,11 +149,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Approved bundle: $BASELINE (usage status: ${INPUT_USAGE_STATUS:-not checked})"
 
-      - name: Verify artifact-backed slot configuration
+      # The settings of the app the new image starts in: the staging slot, or production without one.
+      - name: Verify artifact-backed configuration
         run: |
+          SLOT_ARGS=()
+          if [ "${{ steps.path.outputs.slot }}" = "true" ]; then SLOT_ARGS=(--slot "$SLOT"); fi
           SETTINGS="$(az webapp config appsettings list \
             --resource-group "${{ vars.RESOURCE_GROUP }}" \
-            --name "${{ vars.WEBAPP_NAME }}" --slot "$SLOT" \
+            --name "${{ vars.WEBAPP_NAME }}" "${SLOT_ARGS[@]}" \
             --query "[].{name:name,value:value}" -o json)"
           node -e '
             const settings = new Map(JSON.parse(process.argv[1]).map(({name, value}) => [name, value]));
@@ -185,9 +218,26 @@ jobs:
             ${{ steps.acr.outputs.server }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.tag }}
             ${{ steps.acr.outputs.server }}/${{ env.IMAGE_NAME }}:latest
 
+      # An environment without a worker VM refreshes its bundle with scripts/azure-refresh-bundle.ps1, which
+      # runs the worker image under the tag the web app runs. It is the server image plus PowerShell.
+      - name: Build and push the worker image
+        if: vars.WORKER_IMAGE == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.worker
+          build-args: |
+            SERVER_IMAGE=${{ steps.acr.outputs.server }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.tag }}
+          provenance: false
+          sbom: false
+          outputs: type=image,push=true,oci-mediatypes=false
+          tags: |
+            ${{ steps.acr.outputs.server }}/${{ env.WORKER_IMAGE_NAME }}:${{ steps.tag.outputs.tag }}
+
       # The last step stops the staging slot between deployments, so start it if it is stopped.
       - name: Start the new image in the staging slot
         id: staging
+        if: steps.path.outputs.slot == 'true'
         env:
           IMAGE: ${{ steps.acr.outputs.server }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.tag }}
         run: |
@@ -207,6 +257,7 @@ jobs:
       # /health is readiness: it answers 503 until the slot has downloaded,
       # verified and activated the active bundle locally (/live is liveness only).
       - name: Wait for the staging slot to activate its bundle
+        if: steps.path.outputs.slot == 'true'
         run: |
           URL="https://${{ steps.hosts.outputs.staging }}"
           for _ in $(seq 1 180); do
@@ -221,6 +272,7 @@ jobs:
 
       # Gate 1: the new image in staging serves the approved bundle, before production's settings are applied.
       - name: Smoke test the staging slot
+        if: steps.path.outputs.slot == 'true'
         env:
           MCP_SMOKE_API_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
           EXPECTED_BUNDLE_ID: ${{ steps.baseline.outputs.bundle_id }}
@@ -229,9 +281,14 @@ jobs:
           EXPECTED_USAGE_STATUS: ${{ steps.baseline.outputs.usage_status }}
         run: |
           smoke() {
-            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 \
-              --expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
-              --expect-app-version="$EXPECTED_APP_VERSION" --expect-usage-status="$EXPECTED_USAGE_STATUS"
+            # No approved bundle on a first deployment: see "Capture the approved bundle baseline".
+            local pinned=()
+            if [ -n "$EXPECTED_BUNDLE_ID" ]; then
+              pinned=(--expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
+                --expect-app-version="$EXPECTED_APP_VERSION")
+            fi
+            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 "${pinned[@]}" \
+              --expect-usage-status="$EXPECTED_USAGE_STATUS"
           }
           smoke "https://${{ steps.hosts.outputs.staging }}"
 
@@ -244,6 +301,7 @@ jobs:
       # and production is untouched. Gate 2: with production's settings, staging must pass the
       # smoke test too, or the swap is cancelled.
       - name: Swap staging into production
+        if: steps.path.outputs.slot == 'true'
         env:
           MCP_SMOKE_API_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
           EXPECTED_BUNDLE_ID: ${{ steps.baseline.outputs.bundle_id }}
@@ -252,9 +310,14 @@ jobs:
           EXPECTED_USAGE_STATUS: ${{ steps.baseline.outputs.usage_status }}
         run: |
           smoke() {
-            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 \
-              --expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
-              --expect-app-version="$EXPECTED_APP_VERSION" --expect-usage-status="$EXPECTED_USAGE_STATUS"
+            # No approved bundle on a first deployment: see "Capture the approved bundle baseline".
+            local pinned=()
+            if [ -n "$EXPECTED_BUNDLE_ID" ]; then
+              pinned=(--expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
+                --expect-app-version="$EXPECTED_APP_VERSION")
+            fi
+            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 "${pinned[@]}" \
+              --expect-usage-status="$EXPECTED_USAGE_STATUS"
           }
           swap() {
             az webapp deployment slot swap \
@@ -286,6 +349,7 @@ jobs:
       # answering /live (it hangs or crashes) or never gets ready. Gate 3: once ready, production
       # must pass the smoke test, or it is swapped back.
       - name: Verify production, or swap back
+        if: steps.path.outputs.slot == 'true'
         env:
           MCP_SMOKE_API_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
           EXPECTED_BUNDLE_ID: ${{ steps.baseline.outputs.bundle_id }}
@@ -294,9 +358,14 @@ jobs:
           EXPECTED_USAGE_STATUS: ${{ steps.baseline.outputs.usage_status }}
         run: |
           smoke() {
-            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 \
-              --expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
-              --expect-app-version="$EXPECTED_APP_VERSION" --expect-usage-status="$EXPECTED_USAGE_STATUS"
+            # No approved bundle on a first deployment: see "Capture the approved bundle baseline".
+            local pinned=()
+            if [ -n "$EXPECTED_BUNDLE_ID" ]; then
+              pinned=(--expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
+                --expect-app-version="$EXPECTED_APP_VERSION")
+            fi
+            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 "${pinned[@]}" \
+              --expect-usage-status="$EXPECTED_USAGE_STATUS"
           }
           URL="https://${{ steps.hosts.outputs.production }}"
           LIVE_FAILURES=0
@@ -326,6 +395,100 @@ jobs:
           az webapp deployment slot swap \
             --resource-group "${{ vars.RESOURCE_GROUP }}" --name "${{ vars.WEBAPP_NAME }}" \
             --slot "$SLOT" --target-slot production
+          exit 1
+
+      # No staging slot (a Basic plan): the image is replaced in production, which restarts. The old
+      # container can still answer for a moment, or get ready only now if it was still loading, so
+      # the new one is recognised by a start time in /status that is later than the image change. /health answers 503 while it downloads and validates the bundle (about 10 minutes
+      # on B1). Once ready it must pass the smoke test. If it never gets ready, stops answering
+      # /live, or fails the test, production gets its previous image back, which then loads the
+      # bundle again too.
+      - name: Replace the image in production (no staging slot)
+        if: steps.path.outputs.slot == 'false'
+        env:
+          IMAGE: ${{ steps.acr.outputs.server }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.tag }}
+          MCP_SMOKE_API_KEY: ${{ secrets.MCP_SMOKE_API_KEY }}
+          EXPECTED_BUNDLE_ID: ${{ steps.baseline.outputs.bundle_id }}
+          EXPECTED_POINTER_REVISION: ${{ steps.baseline.outputs.pointer_revision }}
+          EXPECTED_APP_VERSION: ${{ steps.baseline.outputs.app_version }}
+          EXPECTED_USAGE_STATUS: ${{ steps.baseline.outputs.usage_status }}
+        run: |
+          smoke() {
+            # No approved bundle on a first deployment: see "Capture the approved bundle baseline".
+            local pinned=()
+            if [ -n "$EXPECTED_BUNDLE_ID" ]; then
+              pinned=(--expect-bundle-id="$EXPECTED_BUNDLE_ID" --expect-pointer-revision="$EXPECTED_POINTER_REVISION" \
+                --expect-app-version="$EXPECTED_APP_VERSION")
+            fi
+            node scripts/mcp-deploy-smoke.mjs --url "$1" --timeout-ms 30000 "${pinned[@]}" \
+              --expect-usage-status="$EXPECTED_USAGE_STATUS"
+          }
+          started_at() {
+            node scripts/mcp-deploy-smoke.mjs --status-baseline --url "$URL" --timeout-ms 30000 2>/dev/null | jq -r '.startedAt // ""'
+          }
+          set_image() {
+            az rest --method patch --output none --body "$(jq -cn --arg fx "$1" '{properties: {linuxFxVersion: $fx}}')" \
+              --url "/subscriptions/{subscriptionId}/resourceGroups/${{ vars.RESOURCE_GROUP }}/providers/Microsoft.Web/sites/${{ vars.WEBAPP_NAME }}/config/web?api-version=2023-12-01"
+          }
+          URL="https://${{ steps.hosts.outputs.production }}"
+          BEFORE=""
+          if curl -fsS --max-time 30 "$URL/health" >/dev/null 2>&1; then
+            BEFORE="$(started_at || true)"
+            if [ -z "$BEFORE" ]; then
+              echo "::error::Production is healthy but its /status could not be read, so the new container could not be told from the old one. Check MCP_SMOKE_API_KEY."
+              exit 1
+            fi
+          fi
+          PREVIOUS="$(az webapp config show --resource-group "${{ vars.RESOURCE_GROUP }}" --name "${{ vars.WEBAPP_NAME }}" --query linuxFxVersion -o tsv)"
+          echo "Production runs $PREVIOUS (started ${BEFORE:-unknown, it is not ready}); setting DOCKER|$IMAGE."
+          # The same format as startedAt (ISO 8601, UTC), so the two compare as text.
+          CHANGED="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+          set_image "DOCKER|$IMAGE"
+
+          RESTARTED=0
+          LIVE_FAILURES=0
+          REASON="Production did not report healthy within 40 minutes of the new image."
+          for ATTEMPT in $(seq 1 240); do
+            if curl -fsS --max-time 15 "$URL/health" >/dev/null 2>&1; then
+              NOW="$(started_at || true)"
+              # A container that started after the image change, whatever production was doing before.
+              if [ -n "$NOW" ] && [ "$NOW" != "$BEFORE" ] && [[ "$NOW" > "$CHANGED" ]]; then
+                # Only for the log. A container that stops being ready here must reach the restore below,
+                # which the smoke test decides, so a failure of this request is not one of the step.
+                curl -fsS --max-time 15 "$URL/health" || true; echo
+                if smoke "$URL"; then
+                  exit 0
+                fi
+                REASON="Production failed the smoke test with the new image."
+                break
+              fi
+              # Still the old container after 5 minutes: the image setting did not restart the app
+              # (the same tag deployed again), so restart it once.
+              if [ "$RESTARTED" = "0" ] && [ "$ATTEMPT" -ge 30 ]; then
+                echo "Production still runs the container started ${NOW:-before the image change}; restarting it."
+                az webapp restart --resource-group "${{ vars.RESOURCE_GROUP }}" --name "${{ vars.WEBAPP_NAME }}"
+                RESTARTED=1
+              fi
+              LIVE_FAILURES=0
+            elif curl -fsS --max-time 15 "$URL/live" >/dev/null 2>&1; then
+              LIVE_FAILURES=0
+            else
+              LIVE_FAILURES=$((LIVE_FAILURES + 1))
+              # About 6 minutes without /live (image pull and container start included) means the release is broken.
+              if [ "$LIVE_FAILURES" -ge 24 ]; then
+                REASON="Production stopped answering /live with the new image."
+                break
+              fi
+            fi
+            sleep 10
+          done
+          echo "::error::$REASON"
+          if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "DOCKER|$IMAGE" ]; then
+            set_image "$PREVIOUS"
+            echo "Production was set back to $PREVIOUS. It answers /health 503 for some minutes while it loads the bundle again."
+          else
+            echo "There is no other image to go back to; production stays on DOCKER|$IMAGE."
+          fi
           exit 1
 
       # Each instance's 15 GB host disk is shared by both slots, and a running slot
