@@ -93,6 +93,14 @@ describe('captureLocalTools', () => {
     expect(rows.map((row) => row.name)).toEqual(expect.arrayContaining(['ContosoCustTable', 'ContosoCustHelper']));
   });
 
+  it('reads name as the object-name parameter, as the hosted server does', async () => {
+    const { tools } = setup();
+    expect(tools.parseArgs('get_table_schema', { name: 'ContosoCustTable' })).toMatchObject({ tableName: 'ContosoCustTable' });
+    const byName = await tools.call('get_table_schema', { name: 'ContosoCustTable' });
+    expect(byName.isError).toBeFalsy();
+    expect(textOf(byName)).toBe(textOf(await tools.call('get_table_schema', { tableName: 'ContosoCustTable' })));
+  });
+
   it('strips unknown keys and applies the schema transforms', () => {
     const { tools } = setup();
     expect(tools.parseArgs('search_symbols', { query: '  Contoso  ', bogus: true })).toEqual({

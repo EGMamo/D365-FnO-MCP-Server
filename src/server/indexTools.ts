@@ -11,6 +11,7 @@ import { registerEntityTools } from '../tools/entities.js';
 import { registerTelemetryTools } from '../tools/telemetry.js';
 import { registerCodeQualityTools } from '../tools/codeQuality.js';
 import { registerGeneratorTools } from '../tools/generators.js';
+import { registerWithNameAlias } from '../tools/nameAlias.js';
 import { registerWithFileTargets, type FileTargetOptions } from '../workspace/fileTargets.js';
 import type { ArtifactDescription } from './serverStatus.js';
 
@@ -32,21 +33,24 @@ export interface IndexToolSettings {
  * sessions (sharedRegistrations.ts) and the group the heavy tool worker answers from.
  */
 export function registerIndexTools(server: McpServer, db: Database, settings: IndexToolSettings, queryPatterns: QueryPattern[]): void {
-  registerNavigationTools(server, db);
-  registerMetadataTools(server, db, {
-    sourceFilesAvailable: false,
-    configuredApplicationVersion: settings.configuredApplicationVersion,
-    artifact: settings.artifact,
-  });
-  registerLabelsTools(server, db);
-  registerSemanticTools(server, db);
-  registerQueryPatternTools(server, db, queryPatterns);
-  registerTelemetryTools(server, db);
-  registerCodeQualityTools(server, db);
-  // Generated files learn where they belong when a custom metadata folder is configured.
-  registerWithFileTargets(server, settings.fileTargets, () => {
-    registerSecurityTools(server, db);
-    registerEntityTools(server, db);
-    registerGeneratorTools(server, db);
+  // Every index tool reads `name` as its object-name parameter when it has one under another name (nameAlias.ts).
+  registerWithNameAlias(server, () => {
+    registerNavigationTools(server, db);
+    registerMetadataTools(server, db, {
+      sourceFilesAvailable: false,
+      configuredApplicationVersion: settings.configuredApplicationVersion,
+      artifact: settings.artifact,
+    });
+    registerLabelsTools(server, db);
+    registerSemanticTools(server, db);
+    registerQueryPatternTools(server, db, queryPatterns);
+    registerTelemetryTools(server, db);
+    registerCodeQualityTools(server, db);
+    // Generated files learn where they belong when a custom metadata folder is configured.
+    registerWithFileTargets(server, settings.fileTargets, () => {
+      registerSecurityTools(server, db);
+      registerEntityTools(server, db);
+      registerGeneratorTools(server, db);
+    });
   });
 }

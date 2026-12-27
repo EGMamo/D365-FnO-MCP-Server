@@ -4,6 +4,7 @@ import type { Database } from '../indexer/db.js';
 import { READ_ONLY_TOOL } from '../tools/annotations.js';
 import { registerCodeQualityTools } from '../tools/codeQuality.js';
 import { registerEntityTools } from '../tools/entities.js';
+import { applyNameAlias, nameAliasTarget } from '../tools/nameAlias.js';
 import { registerGeneratorTools } from '../tools/generators.js';
 import { registerLabelsTools } from '../tools/labels.js';
 import { registerMetadataTools } from '../tools/metadata.js';
@@ -26,6 +27,8 @@ interface CapturedTool {
   shape: z.ZodRawShape | null;
   /** The object the SDK would validate against; unknown keys are stripped and defaults applied. */
   schema: z.ZodObject;
+  /** The parameter `name` stands for (src/tools/nameAlias.ts), as on the hosted server. */
+  aliasTarget: string | null;
   handler: ToolHandler;
 }
 
@@ -52,6 +55,7 @@ function createToolCollector(): { server: McpServer; tools: Map<string, Captured
       description: config.description ?? '',
       shape: schema ? schema.shape : null,
       schema: schema ?? z.object({}),
+      aliasTarget: schema ? nameAliasTarget(Object.keys(schema.shape)) : null,
       handler: handler as ToolHandler,
     });
   };
@@ -142,7 +146,7 @@ export function captureLocalTools(db: Database, localIndex: LocalIndex, workspac
     async call(name, args) {
       const captured = tools.get(name);
       if (!captured) return failure(`Tool ${name} not found`);
-      const parsed = captured.schema.safeParse(args);
+      const parsed = captured.schema.safeParse(applyNameAlias(captured.aliasTarget, args));
       if (!parsed.success) {
         return failure(`Input validation error: Invalid arguments for tool ${name}: ${describeIssues(parsed.error)}`);
       }
@@ -153,7 +157,10 @@ export function captureLocalTools(db: Database, localIndex: LocalIndex, workspac
         return failure(error instanceof Error ? error.message : String(error));
       }
     },
-    parseArgs: (name, args) => lookup(name).schema.parse(args),
+    parseArgs: (name, args) => {
+      const captured = lookup(name);
+      return captured.schema.parse(applyNameAlias(captured.aliasTarget, args));
+    },
     shapeKeys: (name) => {
       const captured = tools.get(name);
       return captured ? Object.keys(captured.shape ?? {}) : null;

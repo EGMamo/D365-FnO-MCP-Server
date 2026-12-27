@@ -183,6 +183,20 @@ function extractApiKey(req: Request): string | undefined {
   return undefined;
 }
 
+/** Longest tool or method name copied into a log line; a caller chooses these. */
+const LOGGED_NAME_MAX = 100;
+
+/** The JSON-RPC method of a request body and, for a tool call, the tool: names only, never arguments. */
+export function describeRpc(body: unknown): { rpcMethod?: string; tool?: string } {
+  const message: unknown = Array.isArray(body) ? body[0] : body;
+  if (typeof message !== 'object' || message === null) return {};
+  const { method, params } = message as { method?: unknown; params?: unknown };
+  if (typeof method !== 'string') return {};
+  const rpcMethod = method.slice(0, LOGGED_NAME_MAX);
+  const tool = method === 'tools/call' && typeof params === 'object' && params !== null ? (params as { name?: unknown }).name : undefined;
+  return typeof tool === 'string' ? { rpcMethod, tool: tool.slice(0, LOGGED_NAME_MAX) } : { rpcMethod };
+}
+
 /**
  * Build the Express application exposing the MCP Streamable HTTP transport.
  * Exported separately from `startHttpServer` so tests can drive it directly.
@@ -304,6 +318,21 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
     res.locals.apiKeyDigest = digestKey(presented as string);
     res.locals.registryDigest = registryDigest;
     logger.info('Request', { method: req.method, path: req.path, ip: clientIp(req), apiKey: name });
+    // How long the answer took, and for which tool: without it a slow call cannot be told from a slow client.
+    // The time runs from here to the end of the response, so it includes waiting behind other calls; a stream a
+    // client keeps open (GET /mcp) is logged when it closes.
+    const startedAt = Date.now();
+    const path = req.path;
+    res.once('close', () => {
+      logger.info('Request done', {
+        method: req.method,
+        path,
+        apiKey: name,
+        status: res.statusCode,
+        durationMs: Date.now() - startedAt,
+        ...describeRpc(req.body),
+      });
+    });
     next();
   });
 

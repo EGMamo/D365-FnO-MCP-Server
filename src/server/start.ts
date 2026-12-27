@@ -2,7 +2,8 @@ import { McpServer } from '@modelcontextprotocol/server';
 import fsSync from 'fs';
 import path from 'path';
 import { config, VERSION } from '../config.js';
-import { openDbReadOnly, getMeta, INDEX_SCHEMA_VERSION, META_KEYS, type Database } from '../indexer/db.js';
+import { openDbReadOnly, getMeta, searchMembers, INDEX_SCHEMA_VERSION, META_KEYS, type Database } from '../indexer/db.js';
+import { fuzzyNameMatches } from '../indexer/fuzzyNames.js';
 import { buildSessionInstructions } from '../indexer/appVersion.js';
 import { TOOL_FIRST_GUIDANCE } from './toolGuidance.js';
 import { readIndexApplicationVersion } from '../indexer/buildIndex.js';
@@ -40,6 +41,8 @@ import { registerWithResultBudget } from '../tools/result.js';
 /** How long a graceful shutdown may take before the process exits regardless. */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 const ARTIFACT_STARTUP_RETRY_MS = 10_000;
+/** A name no object or member carries, so the warm-up reads everything a search with no hit reads. */
+const WARM_UP_QUERY = 'ZzWarmUpNoSuchName';
 
 /** Boots the MCP server over authenticated HTTP. */
 export async function startServer(): Promise<void> {
@@ -54,10 +57,26 @@ export async function startServer(): Promise<void> {
 
   /** The served index: the active bundle's database, opened read-only once the bundle is validated and activated. */
   let db: Database | null = null;
+  /**
+   * Pays before readiness what the first search_symbols call with no direct hit would pay inside a request, with
+   * every other caller waiting behind it: building the in-memory name index of the fuzzy search (seconds on one
+   * small core) and reading the member names from disk. A failure only costs the warm-up.
+   */
+  const warmSearch = (opened: Database) => {
+    const startedAt = Date.now();
+    try {
+      fuzzyNameMatches(opened, WARM_UP_QUERY, { limit: 1 });
+      searchMembers(opened, WARM_UP_QUERY, undefined, 1);
+      logger.info('Search warmed up', { durationMs: Date.now() - startedAt });
+    } catch (error) {
+      logger.warn('Search warm-up failed; the first search pays for it instead', { error: String(error) });
+    }
+  };
   const openIndex = () => {
     const opened = openDbReadOnly(config.indexDbPath);
     // A representative read proves the activated snapshot is queryable before readiness.
     opened.prepare('SELECT name FROM ax_objects LIMIT 1').get();
+    warmSearch(opened);
     db = opened;
     logger.info('Opened SQLite DB', { path: config.indexDbPath, readOnly: true });
   };

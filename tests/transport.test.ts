@@ -4,7 +4,7 @@ import { connect } from 'net';
 import { request, type Server } from 'http';
 import { Server as ProtocolServer, McpServer } from '@modelcontextprotocol/server';
 import express, { type Request, type Response, type Router } from 'express';
-import { createHttpApp, startHttpServer, type ConnectableServer } from '../src/server/httpTransport.js';
+import { createHttpApp, describeRpc, startHttpServer, type ConnectableServer } from '../src/server/httpTransport.js';
 import { digestKey } from '../src/server/apiKeys.js';
 import { logger } from '../src/utils/logger.js';
 import type { ServerStatus, StatusProvider } from '../src/server/serverStatus.js';
@@ -61,6 +61,18 @@ afterAll(async () => {
   await Promise.all(extraServers.map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
 });
 
+describe('describeRpc', () => {
+  it('names the method and, for a tool call, the tool, never the arguments', () => {
+    expect(describeRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_symbols', arguments: { query: 'secret' } } }))
+      .toEqual({ rpcMethod: 'tools/call', tool: 'search_symbols' });
+    expect(describeRpc([{ method: 'tools/list' }])).toEqual({ rpcMethod: 'tools/list' });
+    expect(describeRpc({ method: 'tools/call', params: { name: 5 } })).toEqual({ rpcMethod: 'tools/call' });
+    expect(describeRpc({ method: 'tools/call', params: { name: 'x'.repeat(500) } }).tool).toHaveLength(100);
+    expect(describeRpc(undefined)).toEqual({});
+    expect(describeRpc({ id: 1 })).toEqual({});
+  });
+});
+
 describe('http transport auth', () => {
   it('returns 401 when the API key is missing', async () => {
     const res = await fetch(`${baseUrl}/mcp`, { method: 'GET' });
@@ -106,6 +118,10 @@ describe('http transport auth', () => {
     const request = lines.map((line) => JSON.parse(line) as { message: string; apiKey?: string })
       .find((entry) => entry.message === 'Request');
     expect(request?.apiKey).toBe('second');
+    const done = lines.map((line) => JSON.parse(line) as { message: string; apiKey?: string; status?: number; durationMs?: number })
+      .find((entry) => entry.message === 'Request done');
+    expect(done).toMatchObject({ apiKey: 'second', status: 400 });
+    expect(done?.durationMs).toBeGreaterThanOrEqual(0);
     expect(lines.join('')).not.toContain(SECOND_KEY);
   });
 
