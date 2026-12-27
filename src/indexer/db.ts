@@ -435,6 +435,10 @@ export function openDb(dbPath: string): Database {
     CREATE INDEX IF NOT EXISTS idx_ax_objects_change_check_size ON ax_objects(name, type, file_mtime, file_path, file_size);
     CREATE INDEX IF NOT EXISTS idx_ax_fields_object_id ON ax_fields(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_methods_object_id ON ax_methods(object_id);
+    -- Cover search_symbols' member search (a name contains the query), which otherwise reads every field and method
+    -- row: on the standard application 1.2 million rows, against about 38 MB for these two.
+    CREATE INDEX IF NOT EXISTS idx_ax_fields_name ON ax_fields(name, object_id);
+    CREATE INDEX IF NOT EXISTS idx_ax_methods_name ON ax_methods(name, object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_enum_values_object_id ON ax_enum_values(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_datasources_object_id ON ax_datasources(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_form_controls_object_id ON ax_form_controls(object_id);

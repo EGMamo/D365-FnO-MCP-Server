@@ -704,6 +704,11 @@ version (`/status` and the header can trail a change to the index by up to a min
 
 ## MCP tools
 
+Tools name the object they read in different ways (`name`, `entityName`, `tableName`, `enumName`, `className`,
+`objectName`, `edtName`, `formName`, `queryName`). A tool that has one of these and no `name` of its own also reads
+`name` as that parameter, so `get_data_entity_details` answers `{"name": "CustCustomerV3Entity"}` instead of failing
+validation. The listed schemas are unchanged.
+
 ### Tool profiles
 
 `D365_TOOL_PROFILE=full` (the default) registers every tool below; existing `.mcp.json` entries and gateway
@@ -1030,6 +1035,7 @@ database. Set `D365_RUN_SQL_INTEGRATION=1` and `D365_XREF_CONNECTION_STRING`, th
 
 | Symptom | Cause and fix |
 | --- | --- |
+| A call is slow in the client | `serve` logs a `Request done` line for every authenticated request: `durationMs`, the key's name, the JSON-RPC method and, for a tool call, the `tool` (never its arguments). The time includes waiting behind other calls. A call that is slow in the client but fast here spent its time before it reached the server (client approval, network). |
 | HTTP `401 Unauthorized` | The answer says which: no key was sent (send it as `X-API-Key: <key>` or `Authorization: Bearer <key>`), or the key was not recognized: it may have been revoked, so ask your operator for a new one (`keys new`). |
 | HTTP `429 Too Many Requests` | Too many requests from your address (the answer says how many seconds to wait), or your key holds its maximum number of sessions: close one, or wait for idle sessions to end. |
 | HTTP `503 Service Unavailable` | The server is starting, or every session slot is taken; retry after the `Retry-After` seconds. |
