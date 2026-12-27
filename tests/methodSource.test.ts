@@ -350,3 +350,23 @@ describe('search_code regex time limit', () => {
     expect(() => withinRegexBudget(() => { throw new Error('boom'); })).toThrow('boom');
   });
 });
+
+describe('search_code within one object', () => {
+  const method = (name: string) => `public void ${name}()\n{\n    transDate = today();\n}`;
+  const db = seedDb([
+    { type: 'Class', name: 'PostingA', raw_xml: xml({ run: method('run') }) },
+    { type: 'Class', name: 'PostingB', raw_xml: xml({ run: method('run'), init: method('init') }) },
+  ]);
+
+  it('returns only that object’s matches, found through the object and not the text index', async () => {
+    const all = JSON.parse((await searchCode(db, { query: 'transDate' })).content[0].text);
+    expect(all.matches).toHaveLength(3);
+    const one = JSON.parse((await searchCode(db, { query: 'transDate', objectName: 'postingb' })).content[0].text);
+    expect(one.matches.map((m: { object: string; method: string }) => `${m.object}.${m.method}`).sort()).toEqual(['PostingB.init', 'PostingB.run']);
+    const plan = db
+      .prepare(`EXPLAIN QUERY PLAN SELECT m.id FROM ax_method_source m JOIN ax_objects o ON o.id = m.object_id
+        WHERE m.source LIKE '%transDate%' AND o.name = 'PostingB' COLLATE NOCASE`)
+      .all() as { detail: string }[];
+    expect(plan.map((row) => row.detail).join(' | ')).toMatch(/idx_ax_method_source_object_id/);
+  });
+});

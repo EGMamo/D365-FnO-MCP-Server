@@ -280,7 +280,10 @@ export function methodsWithSource(
   const typeList = options.types.map(() => '?').join(', ');
   const like = likeContains(text);
   const { trigram } = methodSourceCapability(db);
-  const useTri = trigram && trigramUsable(text);
+  // With one object named, its own methods are read through the object index: a handful of rows. The trigram index
+  // would instead visit every method that contains the text (tens of thousands for a common name such as TransDate)
+  // and only then drop the other objects, which took over 5 s on the standard application.
+  const useTri = trigram && trigramUsable(text) && !options.objectName;
   const from = useTri
     ? `${TRI} t JOIN ax_method_source m ON m.id = t.rowid JOIN ax_objects o ON o.id = m.object_id WHERE t.source LIKE ? AND`
     : `ax_method_source m JOIN ax_objects o ON o.id = m.object_id WHERE ? IS NOT NULL AND`;
