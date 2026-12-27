@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SQL Server (the free Express edition of SQL Server 2025) beside the worker container for the length of the run:
   reached on localhost only, with a password made for the run, deleted with the container group. The worker image
   now carries the `mssql` driver; the server image still does not. Off by default; the choice is saved with the
-  other refresh settings.
+  other refresh settings. Measured on SDK 10.0.2919.42: 30,060,769 references, the bundle grows from 3.7 GiB to
+  4.6 GiB, a refresh takes 59 to 101 minutes (about $0.26 to $0.45) instead of 21, and the hosted `find_usages`
+  answers for standard code in 0.1 to 0.9 seconds on a B1 plan.
 - `find_usages` takes `field` or `enumValue` beside `method`, so the references to one table field
   (`name: "CustTable", field: "CreditMax"`) or one enum value (`name: "NoYes", enumValue: "Yes"`) can be asked for.
   Rows name the member on both sides (`sourceMember`, `targetMember` with their kinds). Only one of the three may be
