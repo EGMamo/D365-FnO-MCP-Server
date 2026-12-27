@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { restoreXrefBackup, withDatabase, XREF_RESTORE_DATABASE, type XrefRestoreConnection } from '../src/indexer/xrefRestore.js';
+import { dropXrefRestore, restoreXrefBackup, withDatabase, XREF_RESTORE_DATABASE, type XrefRestoreConnection } from '../src/indexer/xrefRestore.js';
 
 const CONNECTION = 'Server=localhost,1433;Database=master;User Id=sa;Password=p;Encrypt=true';
 
@@ -78,5 +78,17 @@ describe('restoreXrefBackup', () => {
     await expect(restoreXrefBackup(CONNECTION, '/x.bak', { connect: fake.connect, signal: AbortSignal.abort(new Error('cancelled')) }))
       .rejects.toThrow('cancelled');
     expect(fake.opened).toEqual([]);
+  });
+});
+
+describe('dropXrefRestore', () => {
+  it('drops the restored database from master and closes the connection', async () => {
+    const fake = server('/d', '/d', []);
+    await dropXrefRestore(withDatabase(CONNECTION, XREF_RESTORE_DATABASE), { connect: fake.connect });
+    expect(fake.opened).toEqual([withDatabase(CONNECTION, 'master')]);
+    expect(fake.statements).toHaveLength(1);
+    expect(fake.statements[0]).toContain(`IF DB_ID(N'${XREF_RESTORE_DATABASE}') IS NOT NULL`);
+    expect(fake.statements[0]).toContain(`DROP DATABASE [${XREF_RESTORE_DATABASE}]`);
+    expect(fake.closed()).toBe(1);
   });
 });

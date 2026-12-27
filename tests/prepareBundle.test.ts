@@ -429,12 +429,13 @@ describe('prepare-bundle', () => {
               row('/Classes/SampleClass/Methods/run', '/Tables/SampleTable/Fields/AccountNum'),
             ], closed);
           },
+          drop: async (connectionString) => { calls.push(`drop ${connectionString === CONNECTION}`); },
         }
       );
 
       expect(stderr.join('\n')).not.toMatch(/failed/);
       expect(code).toBe(0);
-      expect(calls).toEqual([`restore true ${backup}`, 'client restored']);
+      expect(calls).toEqual([`restore true ${backup}`, 'client restored', 'drop true']);
       expect(closed.value).toBe(true);
       expect(JSON.parse(stdout[0])).toMatchObject({ objects: 7, usageRows: 2 });
       expect(stderr.join('\n')).not.toContain('Secret12345');
@@ -455,6 +456,7 @@ describe('prepare-bundle', () => {
         {
           restore: async () => { throw new Error(`cannot open ${CONNECTION}`); },
           createClient: async () => { throw new Error('not reached'); },
+          drop: async () => { throw new Error('not reached'); },
         }
       );
 

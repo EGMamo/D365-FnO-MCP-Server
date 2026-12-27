@@ -129,3 +129,19 @@ export async function restoreXrefBackup(
     await connection.close();
   }
 }
+
+/**
+ * Drops the restored database, which frees its files (several GB) for the steps that follow the import.
+ * Sessions still open on it are rolled back first.
+ */
+export async function dropXrefRestore(connectionString: string, options: Pick<XrefRestoreOptions, 'connect'> = {}): Promise<void> {
+  const connection = await (options.connect ?? connectMssql)(withDatabase(connectionString, 'master'));
+  try {
+    await connection.query(
+      `IF DB_ID(${literal(XREF_RESTORE_DATABASE)}) IS NOT NULL BEGIN ` +
+        `ALTER DATABASE [${XREF_RESTORE_DATABASE}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${XREF_RESTORE_DATABASE}]; END`
+    );
+  } finally {
+    await connection.close();
+  }
+}

@@ -19,7 +19,7 @@ import { stripBuildOnlyData } from '../indexer/indexSnapshot.js';
 import type { Database } from '../indexer/db.js';
 import { importXrefSnapshotInto, safeError } from '../indexer/xrefSnapshotImport.js';
 import { createMssqlClient, type XrefSqlClient } from '../indexer/xrefSql.js';
-import { restoreXrefBackup, type XrefRestoreResult } from '../indexer/xrefRestore.js';
+import { dropXrefRestore, restoreXrefBackup, type XrefRestoreResult } from '../indexer/xrefRestore.js';
 
 export interface PrepareBundleOptions {
   sources?: string;
@@ -38,12 +38,15 @@ export interface PrepareBundleOptions {
 export interface PrepareBundleXrefDependencies {
   restore(connectionString: string, backupFile: string): Promise<XrefRestoreResult>;
   createClient(connectionString: string): Promise<XrefSqlClient>;
+  /** Removes the restored database again; a failure here is only reported. */
+  drop(connectionString: string): Promise<void>;
 }
 
 const DEFAULT_XREF_DEPENDENCIES: PrepareBundleXrefDependencies = {
   restore: (connectionString, backupFile) => restoreXrefBackup(connectionString, backupFile),
   // Nothing compiles into a restored copy, so a serializable read holds nobody up.
   createClient: (connectionString) => createMssqlClient(connectionString, { allowSourceLocks: true, requestTimeoutMs: 3_600_000 }),
+  drop: (connectionString) => dropXrefRestore(connectionString),
 };
 
 /** Where `acquire-ude-sources.ps1` leaves the cross-reference backup: beside the extracted SDK. */
@@ -62,9 +65,11 @@ async function importStandardXref(
   dependencies: PrepareBundleXrefDependencies
 ): Promise<number> {
   let client: XrefSqlClient | undefined;
+  let restoredDatabase = false;
   try {
     const started = Date.now();
     const restored = await dependencies.restore(connectionString, backupFile);
+    restoredDatabase = true;
     console.error(`Restored the cross-reference backup in ${Math.round((Date.now() - started) / 1000)} s.`);
     const importStarted = Date.now();
     client = await dependencies.createClient(restored.connectionString);
@@ -75,6 +80,12 @@ async function importStandardXref(
     throw new Error(`The cross-reference import failed: ${safeError(err, connectionString)}`, { cause: err });
   } finally {
     await client?.close().catch(() => undefined);
+    // The restored copy is as large as the backup; the bundle step that follows needs the room.
+    if (restoredDatabase) {
+      await dependencies.drop(connectionString).catch((err: unknown) => {
+        console.error(`Warning: the restored cross-reference database was not removed: ${safeError(err, connectionString)}`);
+      });
+    }
   }
 }
 
