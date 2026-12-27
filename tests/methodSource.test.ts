@@ -4,6 +4,10 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { Client } from '@modelcontextprotocol/client';
 import { compactSource, getMethodSource, registerCodeQualityTools, searchCode, withinRegexBudget } from '../src/tools/codeQuality.js';
 import { seedDb } from './helpers/toolHarness.js';
+import {
+  createMethodSourceSchema, createSourceTrigramTable, extractMethodSourceRows, markMethodSourceReady, methodSourceCapability,
+  methodsWithSource, rebuildSourceTrigram,
+} from '../src/indexer/methodSource.js';
 
 const xml = (methods: Record<string, string>) =>
   `<AxClass><Name>Calc</Name><SourceCode><Declaration><![CDATA[class Calc\n{\n}]]></Declaration><Methods>` +
@@ -368,5 +372,36 @@ describe('search_code within one object', () => {
         WHERE m.source LIKE '%transDate%' AND o.name = 'PostingB' COLLATE NOCASE`)
       .all() as { detail: string }[];
     expect(plan.map((row) => row.detail).join(' | ')).toMatch(/idx_ax_method_source_object_id/);
+  });
+});
+
+describe('search_code for a text many methods contain', () => {
+  const method = (name: string) => `public void ${name}()\n{\n    ttsbegin;\n}`;
+  // Indexed in this order, so the text index gives Zeta before Alpha.
+  const db = seedDb([
+    { type: 'Class', name: 'Zeta', raw_xml: xml({ run: method('run') }) },
+    { type: 'Class', name: 'Middle', raw_xml: xml({ run: method('run') }) },
+    { type: 'Class', name: 'Alpha', raw_xml: xml({ run: method('run') }) },
+  ]);
+  createMethodSourceSchema(db);
+  const insert = db.prepare(`INSERT INTO ax_method_source (object_id, kind, ord, method_name, source) VALUES (?, ?, ?, ?, ?)`);
+  for (const object of db.prepare(`SELECT id, type, raw_xml FROM ax_objects ORDER BY id`).all() as { id: number; type: string; raw_xml: string }[]) {
+    for (const row of extractMethodSourceRows(object.type, object.raw_xml)) insert.run(object.id, row.kind, row.ord, row.method, row.source);
+  }
+  createSourceTrigramTable(db);
+  rebuildSourceTrigram(db);
+  markMethodSourceReady(db);
+  const names = (limit: number) => methodsWithSource(db, 'ttsbegin', { types: ['Class'], limit }).map((row) => row.name);
+
+  it('uses the text index', () => {
+    expect(methodSourceCapability(db).trigram).toBe(true);
+  });
+
+  it('gives every match in name order when they fit in the limit', () => {
+    expect(names(10)).toEqual(['Alpha', 'Middle', 'Zeta']);
+  });
+
+  it('stops at the limit in the text index’s order, and puts those in name order', () => {
+    expect(names(2)).toEqual(['Middle', 'Zeta']);
   });
 });
