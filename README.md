@@ -865,7 +865,11 @@ metadata provider's (`Table/CustTable/TableFieldString/AccountNum`: a form data 
 field, a field group, a relation or a menu item pointing at another element, without a line).
 
 Each name is stored once and each reference as five small integers, so the references of a whole
-application fit beside the index. MEASURED_NUMBERS
+application fit beside the index. Measured on the SDK of 10.0.2919.42 (a 7.9 GB backup, 4 cores, 16 GB
+of memory): the restore takes under 5 minutes, the import reads 30,060,769 references in 11 minutes and adds 1.05 GB
+to the index, and `find_usages` answers in 2 to 90 ms (`CustTable.find` has 4,812 call sites). Give the import a
+larger heap for a whole application: `NODE_OPTIONS=--max-old-space-size=6144`. Microsoft's own test models are part
+of the backup, so their classes show up among the callers.
 
 ## Performance traces (Trace Parser)
 
