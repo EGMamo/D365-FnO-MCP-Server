@@ -172,6 +172,16 @@ never cross your own connection.
 ./scripts/azure-refresh-bundle.ps1 -ResourceGroup <group>
 ```
 
+`-StandardUsages On` also puts the compiler's cross-references of the standard application into the
+bundle, so the hosted `find_usages` answers for Microsoft's code. For the length of the run a SQL
+Server (`mcr.microsoft.com/mssql/server:2025-latest`, the free Express edition, which takes a
+database of up to 50 GB) runs in the same container group. It restores the SDK's cross-reference
+backup from the worker's volume, and `prepare-bundle --import-xref` reads it into the index. The SQL
+Server is reached on localhost only (the group has no address), its password is made for the run and
+passed as a secure value, and it is deleted with the group. Running it accepts Microsoft's license
+terms for that image. The choice is saved with the other settings; `-StandardUsages Off` turns it off
+again. It takes 1 vCPU and 3 GB of the group's 4 vCPU and 16 GB.
+
 - **Needs:** PowerShell 7 and an Azure CLI sign-in that can create a container group in the resource
   group, and once, on the first run, register `Microsoft.ContainerInstance` in the subscription and
   give the worker identity `AcrPull` on the registry (Owner or User Access Administrator). The

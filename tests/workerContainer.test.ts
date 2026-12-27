@@ -19,7 +19,12 @@ describe('worker image', () => {
   it('is the server image of the same build plus a pinned PowerShell', () => {
     const dockerfile = read('Dockerfile.worker');
 
-    expect(dockerfile).toMatch(/^ARG SERVER_IMAGE=\S+\nFROM \$\{SERVER_IMAGE\}$/m);
+    expect(dockerfile).toMatch(/^ARG SERVER_IMAGE=\S+$/m);
+    expect(dockerfile).toMatch(/^FROM \$\{SERVER_IMAGE\}$/m);
+    // The SQL Server driver comes from the same lock file, installed in a stage of its own (the server image has no npm).
+    expect(dockerfile).toMatch(/^FROM node:\S+ AS modules$/m);
+    expect(dockerfile).toMatch(/^COPY --from=modules \/app\/node_modules \.\/node_modules$/m);
+    expect(dockerfile.indexOf('AS modules')).toBeLessThan(dockerfile.indexOf('FROM ${SERVER_IMAGE}'));
     expect(dockerfile).toMatch(/^ARG PWSH_VERSION=\d+\.\d+\.\d+$/m);
     expect(dockerfile).toMatch(/^ARG PWSH_SHA256=[0-9a-f]{64}$/m);
     expect(dockerfile).toMatch(/ADD --checksum=sha256:\$\{PWSH_SHA256\} \\\n\s+https:\/\/github\.com\/PowerShell\/PowerShell\/releases\/download\/v\$\{PWSH_VERSION\}\//);
@@ -88,7 +93,12 @@ describe('bundle refresh in a container', () => {
     expect(helpers).toMatch(/type\s*=\s*'UserAssigned'/);
     // The registry is read with the same identity, not with an admin user or a password.
     expect(helpers).toContain('imageRegistryCredentials = @([ordered]@{ server = $RegistryServer; identity = $WorkerIdentityId })');
-    expect(helpers).not.toMatch(/password|username/i);
+    expect(helpers).not.toMatch(/username/i);
+    // The only password is the one made for the run's own SQL Server, and Azure gets it as secure values only.
+    const passwordLines = helpers.split(/\r?\n/).filter((line) => /password/i.test(line) && !line.trimStart().startsWith('#'));
+    expect(passwordLines.length).toBeGreaterThan(0);
+    for (const line of passwordLines) expect(line).toMatch(/SqlServerPassword|secureValue/);
+    expect(helpers).not.toMatch(/value\s*=\s*[^\n]*SqlServerPassword/);
     // The client secret stays in the vault: the config names only the helper that reads it.
     expect(helpers).toContain(`'-SecretHelper', "$script:ContainerConfigRoot/Get-WorkerSecret.ps1"`);
   });

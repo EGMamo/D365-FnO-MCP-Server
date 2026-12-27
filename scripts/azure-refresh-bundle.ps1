@@ -97,6 +97,18 @@ param(
     [ValidateRange(30, 480)]
     [int]$TimeoutMinutes = 180,
 
+    # On: the bundle also carries the compiler's cross-references of the standard application, so
+    # find_usages answers for Microsoft's code. A SQL Server (Express edition, free) runs beside the
+    # worker for the run, restores the SDK's cross-reference backup and is deleted with the group.
+    # Running it accepts Microsoft's license terms for that image. The choice is saved like the
+    # other settings; Off turns it off again. It adds about 1 GB to the bundle.
+    [ValidateSet('On', 'Off')]
+    [string]$StandardUsages,
+
+    # The SQL Server image for -StandardUsages On. The 2025 Express edition takes databases up to 50 GB.
+    [ValidatePattern('^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$', ErrorMessage = '{0} is not an image reference with a tag.')]
+    [string]$SqlServerImage = 'mcr.microsoft.com/mssql/server:2025-latest',
+
     # Leave the web app running on the bundle it loaded at its last start.
     [switch]$NoRestart,
 
@@ -114,6 +126,7 @@ $SettingTags = [ordered]@{
     WorkerApplicationId   = 'd365mcp-refresh-worker-application-id'
     PowerPlatformTenantId = 'd365mcp-refresh-power-platform-tenant-id'
     LabelLanguages        = 'd365mcp-refresh-label-languages'
+    StandardUsages        = 'd365mcp-refresh-standard-usages'
 }
 
 function Write-Step([string]$Text) { Write-Host "`n== $Text ==" -ForegroundColor Cyan }
@@ -172,6 +185,8 @@ $powerPlatformTenant = if ($PowerPlatformTenantId) { $PowerPlatformTenantId } el
 # -LabelLanguages en-US,de is an array in PowerShell and one string from another shell.
 $languages = if ($LabelLanguages) { $LabelLanguages -join ',' } else { & $saved LabelLanguages }
 if (-not $powerPlatformTenant) { $powerPlatformTenant = [string]$account.tenantId }
+$usages = if ($StandardUsages) { $StandardUsages } else { & $saved StandardUsages }
+$importXref = $usages -eq 'On'
 if (-not $dataverse -or -not $workerApplication) {
     throw "The first run needs -DataverseUrl and -WorkerApplicationId (and -PowerPlatformTenantId when that tenant is not the subscription's). They are saved on $ResourceGroup for later runs."
 }
@@ -184,6 +199,7 @@ Write-Host "Subscription $($account.name) ($subscription)"
 Write-Host "Resource group $ResourceGroup ($location), deployment '$DeploymentName', web app $webApp"
 Write-Host "Environment $dataverse, worker app $workerApplication, tenant $powerPlatformTenant"
 Write-Host "Label languages: $(if ($languages) { $languages } else { '(the indexer default)' })"
+Write-Host "Standard usages (find_usages on Microsoft's code): $(if ($importXref) { "on, with $SqlServerImage" } else { 'off' })"
 
 # -- 2. Image ---------------------------------------------------------------------------------------
 Write-Step 'Choosing the worker image'
@@ -227,12 +243,13 @@ Write-Step "Starting run $runId"
 $acquisition = New-ContainerAcquisitionConfig -TenantId $powerPlatformTenant -ApplicationId $workerApplication `
     -DataverseUrl $dataverse -SecretName $WorkerSecretName -ArtifactAccountUrl $artifactAccountUrl `
     -ArtifactContainer $artifactContainer -WorkerClientId $workerClientId -TimeoutMinutes $TimeoutMinutes `
-    -MemoryGb $MemoryGb -AppVersion $AppVersion -LabelLanguages $languages
+    -MemoryGb $MemoryGb -AppVersion $AppVersion -LabelLanguages $languages -ImportXref:$importXref
+$sqlServer = if ($importXref) { @{ SqlServerImage = $SqlServerImage; SqlServerPassword = (New-SqlServerPassword) } } else { @{} }
 $definition = New-ContainerGroupDefinition -Name $groupName -Location $location -Image $image `
     -RegistryServer $registryInfo.loginServer -WorkerIdentityId $identity.id -RunId $runId `
     -AcquisitionJson ($acquisition | ConvertTo-Json -Depth 10) `
     -SecretHelper (New-ContainerSecretHelper -WorkerClientId $workerClientId -WorkerVault $workerVault) `
-    -Cpu $Cpu -MemoryGb $MemoryGb -Tags @{ purpose = 'd365mcp-bundle-refresh' }
+    -Cpu $Cpu -MemoryGb $MemoryGb -Tags @{ purpose = 'd365mcp-bundle-refresh' } @sqlServer
 
 $file = Join-Path ([IO.Path]::GetTempPath()) "$groupName.yaml"
 [IO.File]::WriteAllText($file, ($definition | ConvertTo-Json -Depth 20))
@@ -252,11 +269,12 @@ $log = ''
 $state = ''
 $exitCode = $null
 $lastState = ''
+$containerState = ''
 while ($true) {
     Start-Sleep -Seconds 30
     # A failed poll is retried at the next round rather than abandoning a running acquisition.
     $json = & az container show -g $ResourceGroup -n $groupName @script:Scope `
-        --query '{state: instanceView.state, containerState: containers[0].instanceView.currentState.state, exitCode: containers[0].instanceView.currentState.exitCode}' -o json 2>$null
+        --query "{state: instanceView.state, containerState: containers[?name=='acquire'] | [0].instanceView.currentState.state, exitCode: containers[?name=='acquire'] | [0].instanceView.currentState.exitCode}" -o json 2>$null
     if ($LASTEXITCODE -eq 0 -and $json) {
         # The projection makes absent fields null.
         $view = $json | ConvertFrom-Json
@@ -268,7 +286,7 @@ while ($true) {
             $lastState = "$state/$containerState"
         }
     }
-    $text = & az container logs -g $ResourceGroup -n $groupName @script:Scope 2>$null
+    $text = & az container logs -g $ResourceGroup -n $groupName --container-name acquire @script:Scope 2>$null
     if ($LASTEXITCODE -eq 0 -and $text) {
         $log = ($text -join "`n")
         $new = Get-NewLogText -Log $log -PrintedLength $printed
@@ -276,6 +294,12 @@ while ($true) {
         $printed = $log.Length
     }
     if ($state -in @('Succeeded', 'Failed', 'Stopped')) { break }
+    if ($containerState -eq 'Terminated' -and $importXref) {
+        # The SQL Server never ends by itself, so the group would stay running, and billed.
+        Invoke-AzBestEffort container stop -g $ResourceGroup -n $groupName --output none
+        $state = if ($exitCode -eq 0) { 'Succeeded' } else { 'Failed' }
+        break
+    }
     if ((Get-Date) -gt $deadline) {
         Write-Warning "Run $runId passed $TimeoutMinutes minutes; stopping the container group."
         Invoke-AzBestEffort container stop -g $ResourceGroup -n $groupName --output none
@@ -302,7 +326,7 @@ if (-not $KeepContainer) {
     Write-Host "Deleted container group $groupName."
 }
 $changed = @()
-foreach ($setting in @{ DataverseUrl = $dataverse; WorkerApplicationId = $workerApplication; PowerPlatformTenantId = $powerPlatformTenant; LabelLanguages = $languages }.GetEnumerator()) {
+foreach ($setting in @{ DataverseUrl = $dataverse; WorkerApplicationId = $workerApplication; PowerPlatformTenantId = $powerPlatformTenant; LabelLanguages = $languages; StandardUsages = $usages }.GetEnumerator()) {
     if ($setting.Value -and (& $saved $setting.Key) -ne $setting.Value) { $changed += "$($SettingTags[$setting.Key])=$($setting.Value)" }
 }
 if ($changed) {

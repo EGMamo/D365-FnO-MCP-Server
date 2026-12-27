@@ -107,6 +107,8 @@ async function run(argv: string[]): Promise<CliResult> {
           bundleOptions: flagString(flags, 'bundle-options'),
           releaseId: flagString(flags, 'release-id'),
           inMemory: flagBool(flags, 'in-memory'),
+          importXref: flagBool(flags, 'import-xref'),
+          xrefBackup: flagString(flags, 'xref-backup'),
         }),
       };
     }

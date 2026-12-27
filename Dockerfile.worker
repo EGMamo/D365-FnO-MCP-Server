@@ -12,6 +12,18 @@
 # acr-build.yaml builds both images in the registry.
 
 ARG SERVER_IMAGE=d365-fno-mcp-server:latest
+
+# The SQL Server driver (`mssql`, an optional dependency the server image leaves out), for restoring and
+# reading the SDK's cross-reference backup (`prepare-bundle --import-xref`). The server image has no npm,
+# so the same lock file is installed here, with the optional dependencies, and copied over.
+FROM node:26.15-slim AS modules
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    --mount=type=secret,id=cafile,target=/etc/npm-cafile.crt \
+    npm ci --omit=dev
+
 FROM ${SERVER_IMAGE}
 
 # The release's own hash of powershell-<version>-linux-x64.tar.gz (hashes.sha256 of the release).
@@ -36,6 +48,7 @@ RUN apt-get update \
     && rm /tmp/powershell.tar.gz \
     && pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 
+COPY --from=modules /app/node_modules ./node_modules
 COPY scripts/acquire-ude-assets.ps1 ./scripts/acquire-ude-assets.ps1
 COPY scripts/worker ./scripts/worker
 

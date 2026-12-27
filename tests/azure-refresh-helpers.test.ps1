@@ -119,6 +119,49 @@ Assert-Equal 'acquisition.json travels unchanged' $json (& $decode $volumes['con
 Assert-Equal 'the secret helper travels unchanged' $helper (& $decode $volumes['config'].secret.'Get-WorkerSecret.ps1')
 Assert-True 'the data volume is an empty one' ($null -ne $volumes['data'].PSObject.Properties['emptyDir'])
 
+# -- With the SQL Server for the cross-reference backup -------------------------------------------
+$withXref = New-ContainerAcquisitionConfig @base -ImportXref
+Assert-True 'the build imports the cross-references' (@($withXref.build[0].args) -contains '--import-xref')
+Assert-True 'without the switch it does not' (-not (@($config.build[0].args) -contains '--import-xref'))
+Assert-True 'the config still carries no secret' (($withXref | ConvertTo-Json -Depth 10) -notmatch '(?i)password')
+$password = New-SqlServerPassword
+Assert-True 'the password is 40 letters and digits' ($password -cmatch '^[A-Za-z0-9]{40}$')
+Assert-True 'the password has an upper-case letter, a lower-case letter and a digit' ($password -cmatch '[A-Z]' -and $password -cmatch '[a-z]' -and $password -match '[0-9]')
+Assert-True 'two passwords differ' ($password -cne (New-SqlServerPassword))
+$sqlDefinition = New-ContainerGroupDefinition -Name 'aci-refresh-20260101t000000z' -Location 'swedencentral' `
+    -Image 'crexample.azurecr.io/d365-fno-mcp-worker:abc123' -RegistryServer 'crexample.azurecr.io' `
+    -WorkerIdentityId $identityId -RunId 'refresh-20260101t000000z' -AcquisitionJson $json -SecretHelper $helper `
+    -Cpu 4 -MemoryGb 16 -SqlServerImage 'mcr.microsoft.com/mssql/server:2025-latest' -SqlServerPassword $password
+$sqlGroup = ($sqlDefinition | ConvertTo-Json -Depth 20) | ConvertFrom-Json
+Assert-Equal 'two containers' 2 @($sqlGroup.properties.containers).Count
+$worker = @($sqlGroup.properties.containers | Where-Object name -EQ 'acquire')[0].properties
+$sql = @($sqlGroup.properties.containers | Where-Object name -EQ 'sqlserver')[0].properties
+Assert-Equal 'the worker gives up one CPU' 3 $worker.resources.requests.cpu
+Assert-Equal 'the worker gives up 3 GB' 13 $worker.resources.requests.memoryInGB
+Assert-Equal 'the SQL Server gets one CPU' 1 $sql.resources.requests.cpu
+Assert-Equal 'the SQL Server gets 3 GB' 3 $sql.resources.requests.memoryInGB
+Assert-Equal 'the SQL Server image' 'mcr.microsoft.com/mssql/server:2025-latest' $sql.image
+$connection = @($worker.environmentVariables | Where-Object name -EQ 'D365_XREF_CONNECTION_STRING')[0]
+Assert-True 'the connection string is a secure value' ($connection.secureValue -and -not $connection.PSObject.Properties['value'])
+Assert-True 'the connection string names localhost and the password' ($connection.secureValue.StartsWith('Server=localhost,1433;') -and $connection.secureValue.Contains("Password=$password;"))
+$sqlEnvironment = @{}
+foreach ($entry in $sql.environmentVariables) { $sqlEnvironment[$entry.name] = $entry }
+Assert-Equal 'the free edition' 'Express' $sqlEnvironment['MSSQL_PID'].value
+Assert-Equal 'the license is accepted' 'Y' $sqlEnvironment['ACCEPT_EULA'].value
+Assert-Equal 'the SQL Server password is a secure value' $password $sqlEnvironment['MSSQL_SA_PASSWORD'].secureValue
+Assert-Equal 'the SQL Server sees the data volume at the worker path' '/worker/data' $sql.volumeMounts[0].mountPath
+Assert-True 'and only reads it' ([bool]$sql.volumeMounts[0].readOnly)
+Assert-True 'the group exposes no address' (-not $sqlGroup.properties.PSObject.Properties['ipAddress'])
+Assert-Equal 'without the image there is one container' 1 @($group.properties.containers).Count
+foreach ($bad in @{ SqlServerPassword = 'short' }, @{ SqlServerPassword = $password; Cpu = 1 }, @{ SqlServerPassword = $password; MemoryGb = 8 }) {
+    $arguments = @{ Name = 'g'; Location = 'l'; Image = 'i'; RegistryServer = 'r'; WorkerIdentityId = $identityId; RunId = 'r'
+        AcquisitionJson = '{}'; SecretHelper = 'x'; Cpu = 4; MemoryGb = 16; SqlServerImage = 'mcr.microsoft.com/mssql/server:2025-latest' }
+    foreach ($key in $bad.Keys) { $arguments[$key] = $bad[$key] }
+    $threw = $false
+    try { New-ContainerGroupDefinition @arguments | Out-Null } catch { $threw = $true }
+    Assert-True "a SQL Server group with $($bad.Keys -join ', ') is refused" $threw
+}
+
 # -- What the container printed -------------------------------------------------------------------
 $okLog = @'
 Acquisition run refresh-1, v26.15.1, PowerShell 7.7.1
