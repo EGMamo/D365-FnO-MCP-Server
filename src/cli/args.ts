@@ -94,6 +94,11 @@ Commands:
       --release-id <id>     Release identity for the manifest (default ude-<applicationVersion>)
       --in-memory           Build the index in memory and write the file once at the end: for a disk that is slow at
                             small writes (a cloud container). Needs memory for the whole index
+      --import-xref         Also restore the SDK's cross-reference backup into the SQL Server that
+                            D365_XREF_CONNECTION_STRING names and import it, so the bundle answers find_usages for
+                            standard code. The login must be allowed to create a database
+      --xref-backup <file>  The backup as that SQL Server sees it (default: where the acquire step put it,
+                            <cache>/<version>/download/crossreference/<file name>)
   index                     No longer supported: use index-standard for the standard SDK, gateway for custom models
   index-standard            Build the standard local index: Microsoft's SDK on this machine, never custom code.
                             Optional: for when the hosted server is not available. Use the file it writes as

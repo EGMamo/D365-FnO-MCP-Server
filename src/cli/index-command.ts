@@ -16,6 +16,8 @@ export interface IndexPassOptions {
    * suits a new index: `dbPath` must not exist.
    */
   inMemory?: boolean;
+  /** Runs on the finished index before `beforeWrite` and before an in-memory index is written; it manages its own transactions. */
+  afterIndex?: (db: Database) => Promise<void>;
   /** With `inMemory`: runs on the finished index, in one transaction, before the file is written. */
   beforeWrite?: (db: Database) => void;
 }
@@ -54,6 +56,7 @@ export async function runIndexPass(
   }
   try {
     const stats = await buildIndex(db, packagesDir, force, onProgress ? { onProgress } : {});
+    if (options.afterIndex) await options.afterIndex(db);
     const summary = getIndexStats(db);
     if (inMemory) {
       if (options.beforeWrite) {

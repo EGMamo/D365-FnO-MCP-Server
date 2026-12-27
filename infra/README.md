@@ -172,6 +172,24 @@ never cross your own connection.
 ./scripts/azure-refresh-bundle.ps1 -ResourceGroup <group>
 ```
 
+`-StandardUsages On` also puts the compiler's cross-references of the standard application into the
+bundle, so the hosted `find_usages` answers for Microsoft's code. For the length of the run a SQL
+Server (`mcr.microsoft.com/mssql/server:2025-latest`, the free Express edition, which takes a
+database of up to 50 GB) runs in the same container group. It restores the SDK's cross-reference
+backup from the worker's volume, and `prepare-bundle --import-xref` reads it into the index. The SQL
+Server is reached on localhost only (the group has no address), its password is made for the run and
+passed as a secure value, and it is deleted with the group. Running it accepts Microsoft's license
+terms for that image. The choice is saved with the other settings; `-StandardUsages Off` turns it off
+again. It takes 1 vCPU and 3 GB of the group's 4 vCPU and 16 GB.
+
+Measured on SDK 10.0.2919.42 (Sweden Central, December 2026): 30,060,769 references, and the bundle
+grew from 3.7 GiB to 4.6 GiB. Two runs took 59 and 101 minutes and cost about $0.26 and $0.45 (without
+the references: 21 minutes, about $0.10). The import was most of the difference, 14 minutes in one
+run and 40 in the other: its speed follows the disk the container group happens to get. The restored
+database is dropped as soon as it is read, which left 14 GB of the group's 49 GB free at the lowest
+point. On a B1 plan the hosted `find_usages` then answered for standard code in 0.1 to 0.9 seconds,
+with the plan's memory where it was before.
+
 - **Needs:** PowerShell 7 and an Azure CLI sign-in that can create a container group in the resource
   group, and once, on the first run, register `Microsoft.ContainerInstance` in the subscription and
   give the worker identity `AcrPull` on the registry (Owner or User Access Administrator). The

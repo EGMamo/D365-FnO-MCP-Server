@@ -17,6 +17,7 @@ import { INDEX_SCHEMA_VERSION, openDbReadOnly } from '../src/indexer/db.js';
 import { getUsageSnapshotStatus } from '../src/indexer/xrefUsage.js';
 import { prepareArtifactBackedIndex } from '../src/server/artifactStartup.js';
 import { VERSION } from '../src/version.js';
+import type { XrefSqlClient } from '../src/indexer/xrefSql.js';
 
 const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const APP_VERSION = '10.0.2645.124';
@@ -391,5 +392,93 @@ describe('prepare-bundle', () => {
 
     expect(stderr.pop()).toMatch(/d365\.releaseId: /);
     expect(fs.existsSync(optionsFile)).toBe(false);
+  });
+
+  describe('--import-xref', () => {
+    const CONNECTION = 'Server=localhost,1433;Database=master;User Id=sa;Password=Secret12345;Encrypt=true';
+    const row = (source: string, target: string) => ({ __source_path: source, __target_path: target, Kind: 1, Line: 3, Column: 7 });
+    const client = (rows: Record<string, unknown>[], closed: { value: boolean }): XrefSqlClient => ({
+      source: { consistency: 'serializable', expectedRows: rows.length, tables: [{ name: 'References', columns: ['SourceId', 'TargetId'], keys: [] }] },
+      async *batches() { yield { table: 'References', rows }; },
+      async close() { closed.value = true; },
+    });
+    const stageBackup = () => {
+      const file = path.join(root, 'cache', APP_VERSION, 'download', 'crossreference', 'DYNAMICSXREFDB.bak');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'backup');
+      return file;
+    };
+
+    it('restores the acquired backup, imports it and builds a bundle that carries the usages', async () => {
+      writeSources(sourcesDocument());
+      const backup = stageBackup();
+      const calls: string[] = [];
+      const closed = { value: false };
+      const code = await prepareBundleCommand(
+        { sources: sourcesFile, dbPath, bundleOptions: optionsFile, inMemory: true, importXref: true },
+        { D365_XREF_CONNECTION_STRING: CONNECTION },
+        {
+          restore: async (connectionString, backupFile) => {
+            calls.push(`restore ${connectionString === CONNECTION} ${backupFile}`);
+            return { database: 'D365McpXrefRestore', connectionString: 'restored', files: 2 };
+          },
+          createClient: async (connectionString) => {
+            calls.push(`client ${connectionString}`);
+            return client([
+              row('/Classes/SampleClass/Methods/run', '/Tables/SampleTable/Methods/find'),
+              row('/Classes/SampleClass/Methods/run', '/Tables/SampleTable/Fields/AccountNum'),
+            ], closed);
+          },
+          drop: async (connectionString) => { calls.push(`drop ${connectionString === CONNECTION}`); },
+        }
+      );
+
+      expect(stderr.join('\n')).not.toMatch(/failed/);
+      expect(code).toBe(0);
+      expect(calls).toEqual([`restore true ${backup}`, 'client restored', 'drop true']);
+      expect(closed.value).toBe(true);
+      expect(JSON.parse(stdout[0])).toMatchObject({ objects: 7, usageRows: 2 });
+      expect(stderr.join('\n')).not.toContain('Secret12345');
+      const db = openDbReadOnly(dbPath);
+      try {
+        expect(getUsageSnapshotStatus(db)).toMatchObject({ status: 'imported', rowCount: 2 });
+      } finally {
+        db.close();
+      }
+    });
+
+    it('fails the build, without bundle options, when the restore fails', async () => {
+      writeSources(sourcesDocument());
+      stageBackup();
+      const code = await prepareBundleCommand(
+        { sources: sourcesFile, dbPath, bundleOptions: optionsFile, importXref: true },
+        { D365_XREF_CONNECTION_STRING: CONNECTION },
+        {
+          restore: async () => { throw new Error(`cannot open ${CONNECTION}`); },
+          createClient: async () => { throw new Error('not reached'); },
+          drop: async () => { throw new Error('not reached'); },
+        }
+      );
+
+      expect(code).toBe(1);
+      expect(stderr.join('\n')).toMatch(/cross-reference import failed/);
+      expect(stderr.join('\n')).not.toContain('Secret12345');
+      expect(fs.existsSync(optionsFile)).toBe(false);
+    });
+
+    it('needs the connection string and the backup before it indexes', async () => {
+      writeSources(sourcesDocument());
+      expect(await prepareBundleCommand({ sources: sourcesFile, dbPath, bundleOptions: optionsFile, importXref: true }, {})).toBe(1);
+      expect(stderr.pop()).toMatch(/D365_XREF_CONNECTION_STRING/);
+      expect(await prepareBundleCommand(
+        { sources: sourcesFile, dbPath, bundleOptions: optionsFile, importXref: true }, { D365_XREF_CONNECTION_STRING: CONNECTION }
+      )).toBe(1);
+      expect(stderr.pop()).toMatch(/DYNAMICSXREFDB\.bak" does not exist/);
+      expect(await prepareBundleCommand(
+        { sources: sourcesFile, dbPath, bundleOptions: optionsFile, xrefBackup: '/x.bak' }, {}
+      )).toBe(1);
+      expect(stderr.pop()).toMatch(/--xref-backup needs --import-xref/);
+      expect(fs.existsSync(dbPath)).toBe(false);
+    });
   });
 });

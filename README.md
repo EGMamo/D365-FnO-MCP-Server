@@ -270,6 +270,11 @@ Commands:
       --release-id <id>     Release identity for the manifest (default ude-<applicationVersion>)
       --in-memory           Build the index in memory and write the file once at the end: for a disk that is slow at
                             small writes (a cloud container). Needs memory for the whole index
+      --import-xref         Also restore the SDK's cross-reference backup into the SQL Server that
+                            D365_XREF_CONNECTION_STRING names and import it, so the bundle answers find_usages for
+                            standard code. The login must be allowed to create a database
+      --xref-backup <file>  The backup as that SQL Server sees it (default: where the acquire step put it,
+                            <cache>/<version>/download/crossreference/<file name>)
   index                     No longer supported: use index-standard for the standard SDK, gateway for custom models
   index-standard            Build the standard local index: Microsoft's SDK on this machine, never custom code.
                             Optional: for when the hosted server is not available. Use the file it writes as
@@ -873,6 +878,10 @@ of memory): the restore takes under 5 minutes, the import reads 30,060,769 refer
 to the index, and `find_usages` answers in 2 to 90 ms (`CustTable.find` has 4,812 call sites). Give the import a
 larger heap for a whole application: `NODE_OPTIONS=--max-old-space-size=6144`. Microsoft's own test models are part
 of the backup, so their classes show up among the callers.
+
+A hosted server gets the same data from its bundle when the bundle is built with
+`prepare-bundle --import-xref`; `scripts/azure-refresh-bundle.ps1 -StandardUsages On` does that inside Azure (see
+[Lowest cost](infra/README.md#lowest-cost-no-worker-vm-basic-plan)).
 
 ## Performance traces (Trace Parser)
 

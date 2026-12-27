@@ -11,6 +11,11 @@ $script:ContainerDataRoot = '/worker/data'
 # each run, so no room for a second version is needed.
 $script:ContainerRequiredFreeGb = 32
 
+# What the SQL Server beside the worker gets of the group's CPU and memory. The Express edition
+# uses at most 1.4 GB for its buffer pool, and the restore and the read are sequential.
+$script:SqlServerCpu = 1
+$script:SqlServerMemoryGb = 3
+
 # acquisition.json for a run in the worker container: the same pipeline azure-post-deploy.ps1
 # writes for the worker VM, with the image's paths. It carries no secret: the acquire step reads the
 # client secret at run time through the secret helper.
@@ -26,7 +31,9 @@ function New-ContainerAcquisitionConfig {
         [Parameter(Mandatory)][int]$TimeoutMinutes,
         [Parameter(Mandatory)][int]$MemoryGb,
         [string]$AppVersion,
-        [string]$LabelLanguages
+        [string]$LabelLanguages,
+        # Restore the SDK's cross-reference backup into the SQL Server beside the worker and import it.
+        [switch]$ImportXref
     )
 
     $sourcesArgs = @('-NoProfile', '-NonInteractive',
@@ -44,12 +51,15 @@ function New-ContainerAcquisitionConfig {
     # A quarter of the container's memory for the indexer's heap, at least Node's default of about
     # 4 GB: the index itself is held in memory outside that heap until it is written (--in-memory).
     $heapMb = [Math]::Max(4096, [int]($MemoryGb * 1024 / 4))
+    $buildArgs = @("--max-old-space-size=$heapMb", "$script:ContainerAppRoot/dist/src/index.js", 'prepare-bundle',
+        '--sources', '${WORK_DIR}/sources.json', '--db-path', '${SOURCE_DB}',
+        '--bundle-options', '${BUNDLE_OPTIONS_FILE}', '--in-memory')
+    # The connection string is not here: the container gets it as a secure environment variable.
+    if ($ImportXref) { $buildArgs += '--import-xref' }
     $build = [ordered]@{
         name       = 'prepare-bundle'
         executable = '/usr/local/bin/node'
-        args       = @("--max-old-space-size=$heapMb", "$script:ContainerAppRoot/dist/src/index.js", 'prepare-bundle',
-            '--sources', '${WORK_DIR}/sources.json', '--db-path', '${SOURCE_DB}',
-            '--bundle-options', '${BUNDLE_OPTIONS_FILE}', '--in-memory')
+        args       = $buildArgs
     }
     if ($LabelLanguages) { $build['env'] = [ordered]@{ D365_INDEX_LABEL_LANGUAGES = $LabelLanguages } }
 
@@ -101,10 +111,23 @@ for ($attempt = 1; $attempt -le 6 -and -not $token; $attempt++) {
 '@.Replace('__CLIENT_ID__', $WorkerClientId).Replace('__VAULT__', $WorkerVault)
 }
 
+# A password for the SQL Server that lives as long as one container group and listens only inside
+# it: 40 letters and digits from the system's random generator, with all three kinds present.
+function New-SqlServerPassword {
+    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+    $chars = 1..37 | ForEach-Object { $alphabet[[Security.Cryptography.RandomNumberGenerator]::GetInt32($alphabet.Length)] }
+    return 'Aq7' + (-join $chars)
+}
+
 # The container group for `az container create --file`: one container that runs once, the worker
 # identity for the image pull, the vault and the storage account, the two generated files as a
 # read-only volume, and an empty volume for the cache and the work files. JSON is valid YAML, so
 # the caller writes this with ConvertTo-Json.
+#
+# With -SqlServerImage a SQL Server runs beside the worker, for the cross-reference backup: it
+# reads the backup from the worker's data volume (the same path in both containers), is reached
+# on localhost only (the group has no IP address) and takes its share of the group's CPU and
+# memory. Both containers get the password as secure values, which Azure never shows again.
 function New-ContainerGroupDefinition {
     param(
         [Parameter(Mandatory)][string]$Name,
@@ -117,8 +140,38 @@ function New-ContainerGroupDefinition {
         [Parameter(Mandatory)][string]$SecretHelper,
         [Parameter(Mandatory)][int]$Cpu,
         [Parameter(Mandatory)][int]$MemoryGb,
-        [hashtable]$Tags = @{}
+        [hashtable]$Tags = @{},
+        [string]$SqlServerImage,
+        [string]$SqlServerPassword
     )
+    $environment = @(
+        [ordered]@{ name = 'D365_ACQUISITION_CONFIG'; value = "$script:ContainerConfigRoot/acquisition.json" },
+        [ordered]@{ name = 'D365_ACQUISITION_RUN_ID'; value = $RunId })
+    $workerCpu = $Cpu
+    $workerMemoryGb = $MemoryGb
+    $sqlServer = $null
+    if ($SqlServerImage) {
+        if ($SqlServerPassword -notmatch '^[A-Za-z0-9]{20,}$') { throw 'The SQL Server password must be at least 20 letters and digits.' }
+        if ($Cpu -lt 2 -or $MemoryGb -lt 12) { throw 'A run with the SQL Server needs at least 2 vCPU and 12 GB.' }
+        $workerCpu = $Cpu - $script:SqlServerCpu
+        $workerMemoryGb = $MemoryGb - $script:SqlServerMemoryGb
+        $environment += [ordered]@{
+            name        = 'D365_XREF_CONNECTION_STRING'
+            secureValue = "Server=localhost,1433;Database=master;User Id=sa;Password=$SqlServerPassword;Encrypt=true;TrustServerCertificate=true"
+        }
+        $sqlServer = [ordered]@{
+            name       = 'sqlserver'
+            properties = [ordered]@{
+                image                = $SqlServerImage
+                environmentVariables = @(
+                    [ordered]@{ name = 'ACCEPT_EULA'; value = 'Y' },
+                    [ordered]@{ name = 'MSSQL_PID'; value = 'Express' },
+                    [ordered]@{ name = 'MSSQL_SA_PASSWORD'; secureValue = $SqlServerPassword })
+                resources            = [ordered]@{ requests = [ordered]@{ cpu = $script:SqlServerCpu; memoryInGB = $script:SqlServerMemoryGb } }
+                volumeMounts         = @([ordered]@{ name = 'data'; mountPath = $script:ContainerDataRoot; readOnly = $true })
+            }
+        }
+    }
     $encode = { param($text) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)) }
     return [ordered]@{
         apiVersion = '2023-05-01'
@@ -139,15 +192,13 @@ function New-ContainerGroupDefinition {
                     name       = 'acquire'
                     properties = [ordered]@{
                         image                = $Image
-                        environmentVariables = @(
-                            [ordered]@{ name = 'D365_ACQUISITION_CONFIG'; value = "$script:ContainerConfigRoot/acquisition.json" },
-                            [ordered]@{ name = 'D365_ACQUISITION_RUN_ID'; value = $RunId })
-                        resources            = [ordered]@{ requests = [ordered]@{ cpu = $Cpu; memoryInGB = $MemoryGb } }
+                        environmentVariables = $environment
+                        resources            = [ordered]@{ requests = [ordered]@{ cpu = $workerCpu; memoryInGB = $workerMemoryGb } }
                         volumeMounts         = @(
                             [ordered]@{ name = 'config'; mountPath = $script:ContainerConfigRoot; readOnly = $true },
                             [ordered]@{ name = 'data'; mountPath = $script:ContainerDataRoot; readOnly = $false })
                     }
-                })
+                }) + @($sqlServer | Where-Object { $_ })
             volumes                  = @(
                 [ordered]@{
                     name   = 'config'

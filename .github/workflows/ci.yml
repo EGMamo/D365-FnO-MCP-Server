@@ -264,6 +264,8 @@ jobs:
           set -euo pipefail
           docker build -f Dockerfile.worker --build-arg SERVER_IMAGE=d365-fno-mcp-server:ci -t d365-fno-mcp-worker:ci .
           docker run --rm --entrypoint pwsh d365-fno-mcp-worker:ci -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          # The worker image, unlike the server image, carries the SQL Server driver for --import-xref.
+          docker run --rm --entrypoint node d365-fno-mcp-worker:ci -e 'import("mssql").then(() => console.log("mssql loads"))'
           # Both acquisition scripts are in the image and parse, and culture-aware .NET calls work.
           docker run --rm --entrypoint pwsh d365-fno-mcp-worker:ci -NoProfile -Command '
             $ErrorActionPreference = "Stop"

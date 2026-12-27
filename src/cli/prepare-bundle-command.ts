@@ -16,6 +16,10 @@ import { computeCapabilityInventory, DEFAULT_REQUIRED_CAPABILITIES } from '../in
 import { getMeta, INDEX_SCHEMA_VERSION, META_KEYS, openDb } from '../indexer/db.js';
 import { runIndexPass } from './index-command.js';
 import { stripBuildOnlyData } from '../indexer/indexSnapshot.js';
+import type { Database } from '../indexer/db.js';
+import { importXrefSnapshotInto, safeError } from '../indexer/xrefSnapshotImport.js';
+import { createMssqlClient, type XrefSqlClient } from '../indexer/xrefSql.js';
+import { dropXrefRestore, restoreXrefBackup, type XrefRestoreResult } from '../indexer/xrefRestore.js';
 
 export interface PrepareBundleOptions {
   sources?: string;
@@ -24,6 +28,65 @@ export interface PrepareBundleOptions {
   releaseId?: string;
   /** Build the index in memory and write the database file once at the end (see `IndexPassOptions.inMemory`). */
   inMemory?: boolean;
+  /** Restore the SDK's cross-reference backup into the SQL Server of D365_XREF_CONNECTION_STRING and import it. */
+  importXref?: boolean;
+  /** The backup as the SQL Server sees it; the default is where the acquire step downloads it. */
+  xrefBackup?: string;
+}
+
+/** The SQL Server side of `--import-xref`; tests replace it. */
+export interface PrepareBundleXrefDependencies {
+  restore(connectionString: string, backupFile: string): Promise<XrefRestoreResult>;
+  createClient(connectionString: string): Promise<XrefSqlClient>;
+  /** Removes the restored database again; a failure here is only reported. */
+  drop(connectionString: string): Promise<void>;
+}
+
+const DEFAULT_XREF_DEPENDENCIES: PrepareBundleXrefDependencies = {
+  restore: (connectionString, backupFile) => restoreXrefBackup(connectionString, backupFile),
+  // Nothing compiles into a restored copy, so a serializable read holds nobody up.
+  createClient: (connectionString) => createMssqlClient(connectionString, { allowSourceLocks: true, requestTimeoutMs: 3_600_000 }),
+  drop: (connectionString) => dropXrefRestore(connectionString),
+};
+
+/** Where `acquire-ude-sources.ps1` leaves the cross-reference backup: beside the extracted SDK. */
+function acquiredXrefBackup(sources: AcquiredSources): string {
+  return path.join(path.dirname(path.resolve(sources.packagesLocalDirectory)), 'download', 'crossreference', sources.sources.crossreference.fileName);
+}
+
+/**
+ * Restores the backup and imports its references into `db`. A failure fails the build: a bundle that was asked
+ * to carry usages must not be published without them.
+ */
+async function importStandardXref(
+  db: Database,
+  connectionString: string,
+  backupFile: string,
+  dependencies: PrepareBundleXrefDependencies
+): Promise<number> {
+  let client: XrefSqlClient | undefined;
+  let restoredDatabase = false;
+  try {
+    const started = Date.now();
+    const restored = await dependencies.restore(connectionString, backupFile);
+    restoredDatabase = true;
+    console.error(`Restored the cross-reference backup in ${Math.round((Date.now() - started) / 1000)} s.`);
+    const importStarted = Date.now();
+    client = await dependencies.createClient(restored.connectionString);
+    const count = await importXrefSnapshotInto(db, client);
+    console.error(`Imported ${count} compiler cross-references in ${Math.round((Date.now() - importStarted) / 1000)} s.`);
+    return count;
+  } catch (err) {
+    throw new Error(`The cross-reference import failed: ${safeError(err, connectionString)}`, { cause: err });
+  } finally {
+    await client?.close().catch(() => undefined);
+    // The restored copy is as large as the backup; the bundle step that follows needs the room.
+    if (restoredDatabase) {
+      await dependencies.drop(connectionString).catch((err: unknown) => {
+        console.error(`Warning: the restored cross-reference database was not removed: ${safeError(err, connectionString)}`);
+      });
+    }
+  }
 }
 
 const manifest = ArtifactManifestSchema.shape;
@@ -195,7 +258,11 @@ function requiredFlag(value: string | undefined, flag: string): string {
  * describes and writes the `CreateArtifactBundleOptions` the acquisition
  * worker bundles it with. Stdout carries only the one-line JSON summary.
  */
-export async function prepareBundleCommand(options: PrepareBundleOptions): Promise<number> {
+export async function prepareBundleCommand(
+  options: PrepareBundleOptions,
+  env: NodeJS.ProcessEnv = process.env,
+  xrefDependencies: PrepareBundleXrefDependencies = DEFAULT_XREF_DEPENDENCIES
+): Promise<number> {
   try {
     const sourcesFile = path.resolve(requiredFlag(options.sources, '--sources'));
     const dbPath = path.resolve(requiredFlag(options.dbPath, '--db-path'));
@@ -220,11 +287,28 @@ export async function prepareBundleCommand(options: PrepareBundleOptions): Promi
       throw new Error(versionMismatch(`packagesLocalDirectory "${packagesDir}" names`, detected, declared));
     }
 
+    const xrefConnectionString = env.D365_XREF_CONNECTION_STRING?.trim();
+    let xrefBackup: string | undefined;
+    if (options.importXref) {
+      if (!xrefConnectionString) throw new Error('--import-xref needs D365_XREF_CONNECTION_STRING.');
+      xrefBackup = options.xrefBackup?.trim() || acquiredXrefBackup(sources);
+      // The SQL Server may see the file under another path; when it is visible here too, fail early on a wrong one.
+      if (!options.xrefBackup?.trim() && !fs.statSync(xrefBackup, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`The cross-reference backup "${xrefBackup}" does not exist; pass --xref-backup.`);
+      }
+    } else if (options.xrefBackup) {
+      throw new Error('--xref-backup needs --import-xref.');
+    }
+
     const inMemory = options.inMemory === true;
     console.error(`Indexing ${packagesDir} -> ${dbPath} (force${inMemory ? ', in memory' : ''})`);
     const indexStarted = Date.now();
+    let usageRows = 0;
     const { stats, summary } = await runIndexPass(packagesDir, dbPath, true, undefined, {
       inMemory,
+      afterIndex: xrefBackup && xrefConnectionString
+        ? async (db) => { usageRows = await importStandardXref(db, xrefConnectionString, xrefBackup, xrefDependencies); }
+        : undefined,
       // The bundle step strips this from its copy of the file; done here, it costs no disk writes there.
       beforeWrite: (db) => stripBuildOnlyData(db, packagesDir),
     });
@@ -256,6 +340,7 @@ export async function prepareBundleCommand(options: PrepareBundleOptions): Promi
       JSON.stringify({
         applicationVersion: declared,
         objects: summary.totalObjects,
+        ...(options.importXref ? { usageRows } : {}),
         releaseId: bundleOptions.releaseId,
         bundleOptionsFile: outputFile,
       })
