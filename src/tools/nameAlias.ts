@@ -2,13 +2,13 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 
 /**
- * `name` as another spelling of a tool's object-name parameter.
+ * Other spellings of a tool's object-name parameter.
  *
  * The tools name the object they read in different ways (find_usages takes `name`, get_data_entity_details
- * `entityName`, get_table_schema `tableName`), and a model that has just used one tool often calls the next with
- * `name`. That call used to fail validation and cost the chat a second round trip. A tool that has exactly one of
- * the parameters below, and no `name` of its own, now reads `name` as that parameter when it is not given. The
- * listed schema does not change: `name` is accepted, not advertised.
+ * `entityName`, get_table_schema `tableName`, get_method_source `objectName`), and a model that has just used one
+ * tool often calls the next with the previous tool's spelling. That call used to fail and cost the chat a second
+ * round trip. A tool that has exactly one of the parameters below now reads any of the others as that parameter
+ * when it is not given. The listed schema does not change: the other spellings are accepted, not advertised.
  */
 export const NAME_ALIAS_TARGETS: readonly string[] = Object.freeze([
   'className',
@@ -16,25 +16,30 @@ export const NAME_ALIAS_TARGETS: readonly string[] = Object.freeze([
   'entityName',
   'enumName',
   'formName',
+  'name',
   'objectName',
   'queryName',
   'tableName',
 ]);
 
-/** The parameter `name` stands for in a tool with this input shape, or null when the tool takes no alias. */
+/** The parameter the other spellings stand for in a tool with this input shape, or null when the tool takes no alias. */
 export function nameAliasTarget(shapeKeys: readonly string[]): string | null {
-  if (shapeKeys.includes('name')) return null;
   const targets = shapeKeys.filter((key) => NAME_ALIAS_TARGETS.includes(key));
   return targets.length === 1 ? (targets[0] as string) : null;
 }
 
-/** `args` with `name` moved to `target`, when `name` is a string and `target` is not given; otherwise `args` itself. */
+/**
+ * `args` with another spelling moved to `target`, when `target` is not given and the other spellings that are given
+ * as strings all carry the same value; otherwise `args` itself.
+ */
 export function applyNameAlias(target: string | null, args: unknown): unknown {
   if (!target || typeof args !== 'object' || args === null || Array.isArray(args)) return args;
   const record = args as Record<string, unknown>;
-  if (typeof record.name !== 'string' || record[target] !== undefined) return args;
-  const { name, ...rest } = record;
-  return { ...rest, [target]: name };
+  if (record[target] !== undefined) return args;
+  const given = NAME_ALIAS_TARGETS.filter((key) => key !== target && typeof record[key] === 'string');
+  if (given.length === 0 || given.some((key) => record[key] !== record[given[0] as string])) return args;
+  const rest = Object.fromEntries(Object.entries(record).filter(([key]) => !given.includes(key)));
+  return { ...rest, [target]: record[given[0] as string] };
 }
 
 /**

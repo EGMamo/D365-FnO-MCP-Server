@@ -705,9 +705,9 @@ version (`/status` and the header can trail a change to the index by up to a min
 ## MCP tools
 
 Tools name the object they read in different ways (`name`, `entityName`, `tableName`, `enumName`, `className`,
-`objectName`, `edtName`, `formName`, `queryName`). A tool that has one of these and no `name` of its own also reads
-`name` as that parameter, so `get_data_entity_details` answers `{"name": "CustCustomerV3Entity"}` instead of failing
-validation. The listed schemas are unchanged.
+`objectName`, `edtName`, `formName`, `queryName`). A tool that has exactly one of these also reads any of the others
+as that parameter, so `get_data_entity_details` answers `{"name": "CustCustomerV3Entity"}` and `get_method_source`
+answers `{"className": "SalesFormLetter"}` instead of failing. The listed schemas are unchanged.
 
 ### Tool profiles
 

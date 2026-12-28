@@ -159,6 +159,9 @@ describe('compiled MCP server over http', () => {
     const aliased = await client.callTool({ name: 'get_method_signature', arguments: { name: 'AlreadyIndexed', methodName: 'postInvoice' } });
     expect(aliased.isError).not.toBe(true);
     expect(JSON.parse(textOf(aliased))).toMatchObject({ name: 'postInvoice', return_type: 'boolean' });
+    const otherSpelling = await client.callTool({ name: 'get_method_signature', arguments: { objectName: 'AlreadyIndexed', methodName: 'postInvoice' } });
+    expect(otherSpelling.isError).not.toBe(true);
+    expect(JSON.parse(textOf(otherSpelling))).toMatchObject({ name: 'postInvoice', return_type: 'boolean' });
     await expect(client.callTool({
       name: 'search_symbols', arguments: { query: '   ' },
     })).resolves.toMatchObject({ isError: true });
