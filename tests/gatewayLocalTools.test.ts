@@ -99,6 +99,7 @@ describe('captureLocalTools', () => {
     const byName = await tools.call('get_table_schema', { name: 'ContosoCustTable' });
     expect(byName.isError).toBeFalsy();
     expect(textOf(byName)).toBe(textOf(await tools.call('get_table_schema', { tableName: 'ContosoCustTable' })));
+    expect(tools.parseArgs('get_table_schema', { objectName: 'ContosoCustTable' })).toMatchObject({ tableName: 'ContosoCustTable' });
   });
 
   it('strips unknown keys and applies the schema transforms', () => {
