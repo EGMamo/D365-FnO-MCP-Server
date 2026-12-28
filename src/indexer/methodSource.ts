@@ -349,7 +349,8 @@ function firstNamedObjectsWithSource(
   // Index only: idx_ax_method_source_object_id holds the object and the row id.
   const ownerOf = new Map<number, number>();
   const methodIds = prepareCached(db, `SELECT m.id, m.object_id FROM ax_method_source m WHERE m.object_id IN (SELECT value FROM json_each(?1))`);
-  for (const row of methodIds.iterate(JSON.stringify([...byId.keys()])) as Iterable<{ id: number | bigint; object_id: number | bigint }>) {
+  // all(), not iterate(): a cached statement is shared, and a second caller would reset a running iterator.
+  for (const row of methodIds.all(JSON.stringify([...byId.keys()])) as unknown as { id: number | bigint; object_id: number | bigint }[]) {
     ownerOf.set(Number(row.id), Number(row.object_id));
   }
   const contains = prepareCached(db, `SELECT 1 FROM ax_method_source m WHERE m.id = ?1 AND (m.kind & ${PLAIN}) <> 0 AND m.source LIKE ?2 ESCAPE '\\'`);
