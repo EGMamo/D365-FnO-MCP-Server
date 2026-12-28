@@ -221,17 +221,19 @@ export function findLabelUsages(db: Database, labelId: string, limit: number): {
                  WHERE r.label_id = ? COLLATE NOCASE`);
     params.push(labelId);
   }
+  // Each element lookup repeats the condition of its partial index (idx_ax_*_label_ref in db.ts) word for word:
+  // without it SQLite reads every field, enum value and property, for each label, twice.
   parts.push(`SELECT 'element', o.type, o.name, f.name, 0, o.package, o.model, 1
                 FROM ax_fields f JOIN ax_objects o ON o.id = f.object_id
-               WHERE f.label_id = ? COLLATE NOCASE`);
+               WHERE f.label_id = ? COLLATE NOCASE AND substr(f.label_id, 1, 1) = '@'`);
   params.push(reference);
   parts.push(`SELECT 'element', o.type, o.name, v.name, 0, o.package, o.model, 2
                 FROM ax_enum_values v JOIN ax_objects o ON o.id = v.object_id
-               WHERE v.label_id = ? COLLATE NOCASE`);
+               WHERE v.label_id = ? COLLATE NOCASE AND substr(v.label_id, 1, 1) = '@'`);
   params.push(reference);
   parts.push(`SELECT 'element', o.type, o.name, p.key, 0, o.package, o.model, 3
                 FROM ax_properties p JOIN ax_objects o ON o.id = p.object_id
-               WHERE p.key IN ('label', 'caption', 'title') AND p.value = ? COLLATE NOCASE`);
+               WHERE p.key IN ('label', 'caption', 'title') AND p.value = ? COLLATE NOCASE AND substr(p.value, 1, 1) = '@'`);
   params.push(reference);
   const union = parts.join(' UNION ALL ');
   const count = (prepareCached(db, `SELECT COUNT(*) AS n FROM (${union})`).get(...params) as { n: number }).n;

@@ -464,6 +464,12 @@ export function openDb(dbPath: string): Database {
     -- The few labels that are plain text instead of a reference, found in any casing (find_in_client).
     CREATE INDEX IF NOT EXISTS idx_ax_fields_label_text ON ax_fields(label_id COLLATE NOCASE) WHERE substr(label_id, 1, 1) <> '@';
     CREATE INDEX IF NOT EXISTS idx_ax_properties_label_text ON ax_properties(value COLLATE NOCASE) WHERE key = 'label' AND substr(value, 1, 1) <> '@';
+    -- Where a label is used, by its reference in any casing (find_message_source). Without them each label of an
+    -- answer read every field, enum value and property twice: 3 to 5 s a call on the hosted plan, 31 s for 50 labels.
+    CREATE INDEX IF NOT EXISTS idx_ax_fields_label_ref ON ax_fields(label_id COLLATE NOCASE) WHERE substr(label_id, 1, 1) = '@';
+    CREATE INDEX IF NOT EXISTS idx_ax_enum_values_label_ref ON ax_enum_values(label_id COLLATE NOCASE) WHERE substr(label_id, 1, 1) = '@';
+    CREATE INDEX IF NOT EXISTS idx_ax_properties_label_ref ON ax_properties(value COLLATE NOCASE)
+      WHERE key IN ('label', 'caption', 'title') AND substr(value, 1, 1) = '@';
     CREATE INDEX IF NOT EXISTS idx_ax_relations_object_id ON ax_relations(object_id);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_owner ON ax_relations(kind, owner COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_ax_relations_related ON ax_relations(kind, related COLLATE NOCASE);
@@ -1496,6 +1502,9 @@ export interface LabelHit {
  * Full-text label search backed by `ax_labels_fts`, falling back to a LIKE scan
  * when the FTS table is unavailable or the query has no usable tokens.
  */
+/** Most full-text matches search_labels_fts ranks; a query with more is answered from the first ones found. */
+export const LABEL_RANK_CAP = 20_000;
+
 export function searchLabelsFts(
   db: Database,
   query: string,
@@ -1510,19 +1519,23 @@ export function searchLabelsFts(
 
   try {
     const ftsQuery = `"${query.replace(/"/g, '""')}"`;
-    let sql = `
-      SELECT l.label_id, l.language, l.value
-      FROM ax_labels_fts f
-      JOIN ax_labels l ON l.id = f.rowid
-      WHERE f.ax_labels_fts MATCH ?
-    `;
+    // The best of the first LABEL_RANK_CAP matches: a word such as "the" is in 260,000 labels of the standard
+    // application, and ranking them all took over a second on the hosted plan while every other call waited.
+    // The language is tested inside the cap, so a word that is common in other languages too still fills it with
+    // labels of the asked one. CROSS JOIN keeps the text index as the outer loop.
     const params: SQLInputValue[] = [ftsQuery];
-    if (language) {
-      sql += ` AND l.language = ? COLLATE NOCASE`;
-      params.push(language);
-    }
-    sql += ` ORDER BY rank LIMIT ?`;
+    if (language) params.push(language);
     params.push(limit);
+    const matches = language
+      ? `SELECT f.rowid AS id, f.rank AS score FROM ax_labels_fts f CROSS JOIN ax_labels m ON m.id = f.rowid
+          WHERE f.ax_labels_fts MATCH ? AND m.language = ? COLLATE NOCASE LIMIT ${LABEL_RANK_CAP}`
+      : `SELECT rowid AS id, rank AS score FROM ax_labels_fts WHERE ax_labels_fts MATCH ? LIMIT ${LABEL_RANK_CAP}`;
+    // Only the rows that are returned read their label.
+    const sql = `
+      SELECT l.label_id, l.language, l.value
+      FROM (SELECT id, score FROM (${matches}) ORDER BY score, id LIMIT ?) h
+      JOIN ax_labels l ON l.id = h.id
+      ORDER BY h.score, h.id`;
     const rows = prepareCached(db, sql).all(...params) as unknown as LabelHit[];
     return rows.length > 0 ? rows : likeSearch();
   } catch {

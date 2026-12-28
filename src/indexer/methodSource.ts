@@ -237,23 +237,39 @@ export function storedOwnedMethods(db: Database, objectId: number | bigint): Xpp
   );
 }
 
-/** Objects of `types` whose stored source contains `text` (LIKE), by name; through ax_source_tri when available. */
-export function objectsWithSource(db: Database, text: string, types: readonly string[], limit = -1): { type: string; name: string }[] {
-  const typeList = types.map(() => '?').join(', ');
-  const like = likeContains(text);
+/**
+ * Up to `limit` objects of `types` whose stored plain source contains `text` (LIKE), in the order the text index gives
+ * them, not by name: taking the first by name means reading every method that contains the text (100,000 for a
+ * field such as RecId on the standard application), which took 10 s and more on the hosted plan. With `names`, only
+ * objects of those names (any casing) count, and the source of the others is not read at all.
+ */
+export function firstObjectsWithSource(
+  db: Database,
+  text: string,
+  types: readonly string[],
+  options: { limit: number; names?: readonly string[] }
+): { id: number | bigint; type: string; name: string }[] {
+  // Every parameter is numbered: a bare ? after ?4 would take the next number wherever it stands in the text.
+  const typeList = types.map((_, i) => `?${i + 5}`).join(', ');
   const { trigram } = methodSourceCapability(db);
-  const sql =
-    trigram && trigramUsable(text)
-      ? `SELECT DISTINCT o.type, o.name FROM ${TRI} t JOIN ax_method_source m ON m.id = t.rowid JOIN ax_objects o ON o.id = m.object_id
-          WHERE t.source LIKE ? AND m.source LIKE ? ESCAPE '\\' AND (m.kind & ${PLAIN}) <> 0 AND o.type IN (${typeList})
-          ORDER BY o.name, o.type LIMIT ?`
-      : `SELECT DISTINCT o.type, o.name FROM ax_method_source m JOIN ax_objects o ON o.id = m.object_id
-          WHERE ? IS NOT NULL AND m.source LIKE ? ESCAPE '\\' AND (m.kind & ${PLAIN}) <> 0 AND o.type IN (${typeList})
-          ORDER BY o.name, o.type LIMIT ?`;
-  return prepareCached(db, sql).all(`%${text.replace(/[%_\\]/g, '_')}%`, like, ...types, limit) as unknown as {
-    type: string;
-    name: string;
-  }[];
+  const useTri = trigram && trigramUsable(text);
+  // CASE fixes the order of the tests: the cheap ones first, the read of the method's source only for a row that
+  // passed them. As plain AND terms SQLite is free to run the LIKE first.
+  const wanted = `CASE WHEN (m.kind & ${PLAIN}) <> 0 AND o.type IN (${typeList})
+        AND (?3 IS NULL OR o.name COLLATE NOCASE IN (SELECT value FROM json_each(?3)))
+      THEN m.source LIKE ?2 ESCAPE '\\' ELSE 0 END`;
+  const sql = useTri
+    ? `SELECT DISTINCT o.id, o.type, o.name FROM ${TRI} t JOIN ax_method_source m ON m.id = t.rowid JOIN ax_objects o ON o.id = m.object_id
+        WHERE t.source LIKE ?1 AND ${wanted} LIMIT ?4`
+    : `SELECT DISTINCT o.id, o.type, o.name FROM ax_method_source m JOIN ax_objects o ON o.id = m.object_id
+        WHERE ?1 IS NOT NULL AND ${wanted} LIMIT ?4`;
+  return prepareCached(db, sql).all(
+    `%${text.replace(/[%_\\]/g, '_')}%`,
+    likeContains(text),
+    options.names ? JSON.stringify(options.names) : null,
+    options.limit,
+    ...types
+  ) as unknown as { id: number | bigint; type: string; name: string }[];
 }
 
 export interface SourceHitRow {

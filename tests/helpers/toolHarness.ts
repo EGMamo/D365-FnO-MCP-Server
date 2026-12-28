@@ -63,7 +63,7 @@ export interface SeedObject {
   file_path?: string;
   file_mtime?: number;
   raw_xml?: string;
-  fields?: { name: string; type?: string; edt?: string }[];
+  fields?: { name: string; type?: string; edt?: string; labelId?: string }[];
   methods?: {
     name: string;
     accessModifier?: string;

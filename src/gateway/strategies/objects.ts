@@ -226,7 +226,7 @@ const BY_METHOD_SHOWN = 50;
 const TABLE_NOT_INDEXED = / is not indexed; scanning by name only\.$/;
 const FIELD_NOT_INDEXED = / is not a field of .+ in the index \(it may come from a table extension\)\.$/;
 const ACCESSES_CUT = /^Showing up to \d+ writes and \d+ reads of \d+ accesses;/;
-const SCAN_CAPPED = /^\d+ objects mention /;
+const SCAN_CAPPED = /^(?:More than )?\d+ objects mention /;
 
 const NOTHING_TO_SCAN = 'The local index holds no custom objects to scan, and the hosted server gave no field access report.';
 

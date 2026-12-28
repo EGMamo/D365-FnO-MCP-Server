@@ -402,6 +402,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     once per connection. Close names are looked up for the first 15 unknown owners of a call, once per name, and the
     note says so when there were more. On a workstation copy of that index the 500 names take 0.3 to 0.8 s, from 5
     to 7 s, with the same names reported missing.
+- Seven tools that took seconds on a hosted B1 core (standard application of 10.0.2919.42) read the same rows again on
+  every call, or read every match before keeping the few they return. Times after the change are from a workstation
+  copy of that index, where each call took about a tenth of its hosted time before:
+  - `find_field_access` (2 to 15 s, 13 to 40 s with `maxObjects: 2000`): it listed every object whose source mentions
+    the field (36,000 for `RecId`) and sorted them before scanning the first 200. It now stops one past the cap, reads
+    only the source of objects that use the table when the cross-references are imported, and skips methods that do
+    not name the field. 0.4 s became 0.02 s; 2,000 objects take 0.3 s, from 0.9 to 1.5 s. When more objects mention
+    the field than the cap, the ones scanned are the first found, no longer the first by name, and the note reads
+    "More than 200 objects mention ..." in place of an exact count. Under the cap the report is the same.
+  - `find_message_source` (3 to 5 s, 31 s with `limit: 50`): for each label of the answer, every field, enum value and
+    property was read, twice. Three partial indexes (`idx_ax_fields_label_ref`, `idx_ax_enum_values_label_ref`,
+    `idx_ax_properties_label_ref`, about 6 MB on the standard application) answer those lookups: 50 labels take
+    0.02 s, from 3.9 s. An index gets them on its next index run; a hosted bundle on its next refresh.
+  - `get_entity_relationships` (1 to 17 s), and `get_data_entity_details` with `includeRelationships`: the entities
+    over each related table were found by walking every entity's data sources, once per table. The entities are now
+    listed by root table once per connection: 0.2 to 0.9 s became 0.01 to 0.03 s, with the same answers.
+  - `find_in_client` (3 to 12 s): every call read the whole menu tree and the label of each of its 9,000 entries. The
+    tree is kept per connection until the index changes: 0.1 to 0.17 s became 0.002 to 0.07 s.
+  - `analyze_sod_conflicts` with every preset (6 to 9 s): looking up duty and privilege names read every object of the
+    type for each batch of names, and nothing was kept between calls. Names are now found through the name index and
+    the duties of a role are kept per connection: the first call takes 0.18 s, from 0.57 s, a repeat 0.02 s.
+  - `search_labels_fts` for a word in very many labels (`the`: 1.3 to 1.9 s, on the serving thread): all 260,000
+    matches were ranked. At most 20,000 matches are ranked now (`LABEL_RANK_CAP`), in the asked language when one is
+    given: 0.11 s became 0.015 s. A query with fewer matches gets the same labels as before.
 - An index built on Linux left out every object whose type folder the standard SDK spells in another letter case:
   `axsecurityprivilege`, `axsecurityduty`, `axsecurityrole`, `axMap`, `AxEDT`, and label files under `AxlabelFile`. On
   SDK 10.0.2919.42 that is 16,756 of 194,512 objects, among them two thirds of the security privileges, with no error.

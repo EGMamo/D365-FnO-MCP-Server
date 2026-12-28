@@ -1,4 +1,5 @@
 import { prepareCached, resolveLabel, type Database } from '../indexer/db.js';
+import { keptPerConnection } from '../indexer/dataSignature.js';
 import type { SodRule } from './model.js';
 
 /**
@@ -181,10 +182,17 @@ export const SOD_PRESETS: readonly SodPreset[] = Object.freeze([
 
 export const SOD_PRESET_IDS = SOD_PRESETS.map((preset) => preset.id) as [string, ...string[]];
 
+const globs = new Map<string, RegExp>();
+
 /** Case-insensitive glob: `*` matches any run of characters. */
 function globMatches(pattern: string, value: string): boolean {
-  const body = pattern.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp(`^${body}$`, 'i').test(value);
+  let glob = globs.get(pattern);
+  if (!glob) {
+    const body = pattern.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '.*');
+    glob = new RegExp(`^${body}$`, 'i');
+    globs.set(pattern, glob);
+  }
+  return glob.test(value);
 }
 
 interface IndexedDuty {
@@ -193,7 +201,8 @@ interface IndexedDuty {
   label: string;
 }
 
-function indexedDuties(db: Database): IndexedDuty[] {
+/** Every duty with its label, kept per connection: reading 3,000 labels again on each call was a quarter of it. */
+const indexedDuties = keptPerConnection((db: Database): IndexedDuty[] => {
   const rows = prepareCached(
     db,
     `SELECT o.name, p.value AS label_id FROM ax_objects o
@@ -204,7 +213,7 @@ function indexedDuties(db: Database): IndexedDuty[] {
     name: row.name,
     label: row.label_id ? (row.label_id.startsWith('@') ? (resolveLabel(db, row.label_id)?.value ?? '') : row.label_id).toLowerCase() : '',
   }));
-}
+});
 
 const words = (text: string): Set<string> => new Set(text.split(/[^a-z0-9]+/).filter(Boolean));
 

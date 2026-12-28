@@ -1,4 +1,5 @@
 import type { Database } from './db.js';
+import { keptPerConnection } from './dataSignature.js';
 import { getMeta, getObjectHeader, labelReferences, META_KEYS, RELATIONS_VERSION, suggestObjectNames, prepareCached } from './db.js';
 import type { AxRelationConstraint } from './parser.js';
 import { odataEntityType, odataImport } from './odataMetadata.js';
@@ -153,22 +154,6 @@ export function findEntity(db: Database, input: string, language = 'en-US'): Ent
   return byPublicName ? entityRecord(db, byPublicName.id, byPublicName.name, language) : null;
 }
 
-/** Entities whose root data source reads `table`, public ones first. */
-function entitiesOverTable(db: Database, table: string): { id: number | bigint; name: string; isPublic: boolean }[] {
-  // The root data source is the first one stored for an entity.
-  const rows = prepareCached(db, 
-      `SELECT o.id, o.name,
-         EXISTS (SELECT 1 FROM ax_properties p WHERE p.object_id = o.id AND p.key = 'isPublic' AND p.value = 'true') AS is_public
-       FROM ax_datasources d JOIN ax_objects o ON o.id = d.object_id
-       WHERE o.type = 'DataEntity' AND d.table_name = ? COLLATE NOCASE
-         AND d.id = (SELECT MIN(d2.id) FROM ax_datasources d2 WHERE d2.object_id = d.object_id)
-       ORDER BY is_public DESC, length(o.name), o.name
-       LIMIT 50`
-    )
-    .all(table) as { id: number | bigint; name: string; is_public: number }[];
-  return rows.map((r) => ({ id: r.id, name: r.name, isPublic: r.is_public === 1 }));
-}
-
 /** Ids per statement when rows are read by a list of ids; a fixed count, so one prepared statement serves every call. */
 const ID_CHUNK = 200;
 const ID_PLACEHOLDERS = Array.from({ length: ID_CHUNK }, () => '?').join(', ');
@@ -191,6 +176,53 @@ function rowsByIds<T>(db: Database, sql: (ids: string) => string, ids: readonly 
   }
   return rows;
 }
+
+interface EntityOverTable {
+  id: number | bigint;
+  name: string;
+  isPublic: boolean;
+}
+
+/**
+ * Every data entity by the table of its root data source (lower case), public ones first, then shorter names; at most
+ * 50 a table. Read once per connection: asked table by table, each answer walked every entity's data sources again,
+ * and one get_entity_relationships call asks for some hundred tables (94% of its time on the standard application).
+ */
+const entitiesByRootTable = keptPerConnection((db: Database): Map<string, EntityOverTable[]> => {
+  const entities = prepareCached(db, `SELECT id, name FROM ax_objects WHERE type = 'DataEntity'`).all() as { id: number | bigint; name: string }[];
+  const ids = entities.map((entity) => entity.id);
+  // The root data source is the first one stored for an entity.
+  const roots = new Map<number | bigint, string>();
+  for (const row of rowsByIds<{ object_id: number | bigint; table_name: string | null }>(
+    db,
+    (list) => `SELECT object_id, table_name, MIN(id) FROM ax_datasources WHERE object_id IN (${list}) GROUP BY object_id`,
+    ids
+  )) {
+    roots.set(row.object_id, row.table_name ?? '');
+  }
+  const publicIds = new Set(
+    rowsByIds<{ object_id: number | bigint }>(
+      db,
+      (list) => `SELECT object_id FROM ax_properties WHERE object_id IN (${list}) AND key = 'isPublic' AND value = 'true'`,
+      ids
+    ).map((row) => row.object_id)
+  );
+  const byTable = new Map<string, EntityOverTable[]>();
+  for (const { id, name } of entities) {
+    const table = roots.get(id);
+    if (!table) continue;
+    const key = table.toLowerCase();
+    const list = byTable.get(key);
+    const entry = { id, name, isPublic: publicIds.has(id) };
+    if (list) list.push(entry);
+    else byTable.set(key, [entry]);
+  }
+  for (const [table, list] of byTable) {
+    list.sort((x, y) => Number(y.isPublic) - Number(x.isPublic) || x.name.length - y.name.length || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+    if (list.length > 50) byTable.set(table, list.slice(0, 50));
+  }
+  return byTable;
+});
 
 interface ObjectName {
   id: number | bigint;
@@ -476,6 +508,8 @@ interface EdgeContext {
   includeIncoming: boolean;
   /** Cache of entity records by lower-case name. */
   entities: Map<string, EntityRecord | null>;
+  /** entitiesByRootTable of this connection, read once for the call. */
+  overTable: Map<string, EntityOverTable[]>;
 }
 
 function cachedEntity(ctx: EdgeContext, name: string): EntityRecord | null {
@@ -489,7 +523,7 @@ function cachedEntity(ctx: EdgeContext, name: string): EntityRecord | null {
 
 /** Best entity over `table` and the runners-up, excluding `exclude`. */
 function entityCandidates(ctx: EdgeContext, table: string, exclude: string): { best: EntityRecord | null; others: string[] } {
-  const candidates = entitiesOverTable(ctx.db, table).filter((c) => c.name.toLowerCase() !== exclude.toLowerCase());
+  const candidates = (ctx.overTable.get(table.toLowerCase()) ?? []).filter((c) => c.name.toLowerCase() !== exclude.toLowerCase());
   const best = candidates[0] ? cachedEntity(ctx, candidates[0].name) : null;
   return { best, others: candidates.slice(1, 6).map((c) => c.name) };
 }
@@ -732,6 +766,7 @@ export function getEntityRelationships(
     language,
     includeIncoming: options.includeIncoming ?? false,
     entities: new Map([[entity.name.toLowerCase(), entity]]),
+    overTable: entitiesByRootTable(db),
   };
   const relationships: Relationship[] = [];
   const visited = new Set([entity.name.toLowerCase()]);
