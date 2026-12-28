@@ -519,10 +519,10 @@ function extensionMethods(db: Database): Map<string, Set<string>> {
   if (cached?.signature === signature) return cached.byMethod;
   const byMethod = new Map<string, Set<string>>();
   // One statement per table: the gateway serves these tables as views over two indexes, where a join in SQL is slow.
-  const classes = db.prepare(`SELECT id, name FROM ax_objects WHERE type = 'Class' AND name LIKE '%\\_extension' ESCAPE '\\'`).all() as { id: number | bigint; name: string }[];
+  const classes = dbUtils.prepareCached(db, `SELECT id, name FROM ax_objects WHERE type = 'Class' AND name LIKE '%\\_extension' ESCAPE '\\'`).all() as { id: number | bigint; name: string }[];
   // A Chain of Command class is not static; its static methods are called with `::`.
-  const wraps = db.prepare(`SELECT 1 FROM ax_xref WHERE from_type = 'Class' AND from_name = ? COLLATE NOCASE AND xref_kind = 'extension_of' LIMIT 1`);
-  const methods = db.prepare(`SELECT name, params FROM ax_methods WHERE object_id = ? AND is_static = 1 AND lower(coalesce(access_modifier, '')) <> 'private'`);
+  const wraps = dbUtils.prepareCached(db, `SELECT 1 FROM ax_xref WHERE from_type = 'Class' AND from_name = ? COLLATE NOCASE AND xref_kind = 'extension_of' LIMIT 1`);
+  const methods = dbUtils.prepareCached(db, `SELECT name, params FROM ax_methods WHERE object_id = ? AND is_static = 1 AND lower(coalesce(access_modifier, '')) <> 'private'`);
   for (const holder of classes) {
     if (wraps.get(holder.name) !== undefined) continue;
     for (const row of methods.all(holder.id) as { name: string; params: string | null }[]) {
