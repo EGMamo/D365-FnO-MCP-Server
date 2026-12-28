@@ -388,6 +388,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Three calls no longer hold up every other caller of `serve` for seconds. Timed on a hosted B1 core with the
+  standard application of 10.0.2919.42 indexed, a status request from another connection waited as long as the call:
+  - `search_symbols` for a word that starts a package or type name (`a` 12 to 19 s, `App` 4 to 8 s, `Table` 3 s):
+    most of the index carries such a package or type, and every one of those rows was ranked before the first 20
+    were kept. Names that start with the word are now ranked on their own, and objects that match by type or package
+    alone fill what is left of `limit` without ranking. The order among name matches can differ where the package or
+    type matched as well.
+  - `list_models` (10 to 12 s on every call): no index covers the model column, so each call read every object row.
+    The counts are kept per connection, counted again when the index changes, and `serve` reads them before readiness.
+  - `verify_xpp_names` with many wrong names (40 s for 500 names, a third of them wrong): every method the index
+    lacks was compared with every method name in it. The methods that static `_Extension` classes add are now read
+    once per connection. Close names are looked up for the first 15 unknown owners of a call, once per name, and the
+    note says so when there were more. On a workstation copy of that index the 500 names take 0.3 to 0.8 s, from 5
+    to 7 s, with the same names reported missing.
 - An index built on Linux left out every object whose type folder the standard SDK spells in another letter case:
   `axsecurityprivilege`, `axsecurityduty`, `axsecurityrole`, `axMap`, `AxEDT`, and label files under `AxlabelFile`. On
   SDK 10.0.2919.42 that is 16,756 of 194,512 objects, among them two thirds of the security privileges, with no error.

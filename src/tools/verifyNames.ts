@@ -7,6 +7,7 @@
  */
 import type { Database } from '../indexer/db.js';
 import * as dbUtils from '../indexer/db.js';
+import { dataSignature } from '../indexer/dataSignature.js';
 import { osaDistance } from '../indexer/fuzzyNames.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
 import { storedPlainMethods } from '../indexer/methodSource.js';
@@ -140,6 +141,9 @@ interface Owner {
   fields?: string[];
 }
 
+/** How many unknown owners of one call get close names looked up. */
+const MAX_SUGGESTED = 15;
+
 export function verifyXppNames(db: Database, source: string): NameCheckResult {
   return verifyNameRefs(db, extractNameRefs(source));
 }
@@ -174,6 +178,22 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
   const miss = (ref: NameRefInput, problem: string, closest: string[]) => result.missing.push({ ...parts(ref), problem, closest });
   const skip = (ref: NameRefInput, reason: string) => result.notChecked.push({ ...parts(ref), reason });
   const isKernel = (name: string) => KERNEL_TYPES.has(name.toLowerCase());
+  // Near names for an owner the index lacks, looked up once per name and for the first MAX_SUGGESTED names only:
+  // each lookup reads every object name of the allowed types, on the thread that answers every other caller.
+  const suggestions = new Map<string, string[]>();
+  let unsuggested = 0;
+  const suggestFor = (name: string, types: readonly string[]): string[] => {
+    const key = `${types.join(',')}|${name.toLowerCase()}`;
+    const known = suggestions.get(key);
+    if (known) return known;
+    if (suggestions.size >= MAX_SUGGESTED) {
+      unsuggested++;
+      return [];
+    }
+    const found = suggest(db, name, types);
+    suggestions.set(key, found);
+    return found;
+  };
   const enumValues = new Map<string, string[]>();
   const valuesOf = (name: string): string[] => {
     const key = name.toLowerCase();
@@ -208,7 +228,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
       if (ownerOf(ref.owner, types)) result.verified++;
       else if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else if (ref.mayBeClr) skip(ref, CLR_REASON);
-      else miss(ref, `no ${types.length === 1 ? types[0].toLowerCase() : 'type'} named ${ref.owner}`, suggest(db, ref.owner, types));
+      else miss(ref, `no ${types.length === 1 ? types[0].toLowerCase() : 'type'} named ${ref.owner}`, suggestFor(ref.owner, types));
       continue;
     }
 
@@ -222,7 +242,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
       else if (ownerOf(ref.owner, METHOD_TYPES)) skip(ref, 'a constant or static member of a class or table; only methods are indexed');
       else if (isKernel(ref.owner)) skip(ref, 'kernel type, not in the AOT index');
       else if (ref.mayBeClr) skip(ref, CLR_REASON);
-      else miss(ref, `no enum, class or table named ${ref.owner}`, suggest(db, ref.owner, ['Enum', ...METHOD_TYPES]));
+      else miss(ref, `no enum, class or table named ${ref.owner}`, suggestFor(ref.owner, ['Enum', ...METHOD_TYPES]));
       continue;
     }
 
@@ -240,7 +260,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
       // A variable of an unknown type was already reported once, under its declaration.
       else if ((ref.kind === 'method' || ref.kind === 'field') && declaredTypes.has(ref.owner.toLowerCase())) skip(ref, `type ${ref.owner} is not in the index`);
       else if (ref.mayBeClr) skip(ref, CLR_REASON);
-      else miss(ref, `no ${memberTypes.length === 1 ? memberTypes[0].toLowerCase() : 'class or table'} named ${ref.owner}`, suggest(db, ref.owner, memberTypes));
+      else miss(ref, `no ${memberTypes.length === 1 ? memberTypes[0].toLowerCase() : 'class or table'} named ${ref.owner}`, suggestFor(ref.owner, memberTypes));
       continue;
     }
 
@@ -278,6 +298,7 @@ export function verifyNameRefs(db: Database, refs: readonly NameRefInput[]): Nam
   }
 
   result.note = noteFor(result);
+  if (unsuggested > 0) result.note += ` Close names are listed for the first ${MAX_SUGGESTED} unknown owners only; look the others up with search_symbols.`;
   return result;
 }
 
@@ -472,18 +493,49 @@ function loadMethodRows(db: Database, owner: Owner): MethodRow[] {
  * with `::`. Read only for a name nothing else explains, so the unindexed scan of method names runs on that path alone.
  */
 function hasExtensionMethod(db: Database, targets: readonly string[], method: string): boolean {
-  const rows = dbUtils
-    .prepareCached(db, `SELECT object_id, params FROM ax_methods WHERE name = ? COLLATE NOCASE AND is_static = 1 AND lower(coalesce(access_modifier, '')) <> 'private'`)
-    .all(method) as { object_id: number | bigint; params: string | null }[];
-  if (rows.length === 0) return false;
-  const wanted = new Set(targets.map((name) => name.toLowerCase()));
-  const holder = dbUtils.prepareCached(db, `SELECT name FROM ax_objects WHERE id = ? AND type = 'Class'`);
-  const wraps = dbUtils.prepareCached(db, `SELECT 1 FROM ax_xref WHERE from_type = 'Class' AND from_name = ? COLLATE NOCASE AND xref_kind = 'extension_of' LIMIT 1`);
-  return rows.some((row) => {
-    if (!wanted.has(firstParameterType(row.params))) return false;
-    const found = holder.get(row.object_id) as { name: string } | undefined;
-    return found !== undefined && found.name.toLowerCase().endsWith('_extension') && wraps.get(found.name) === undefined;
-  });
+  const givenTo = extensionMethods(db).get(method.toLowerCase());
+  return givenTo !== undefined && targets.some((name) => givenTo.has(name.toLowerCase()));
+}
+
+/**
+ * Reads what a name check keeps per connection (the methods static `_Extension` classes add), so `serve` pays for it
+ * before readiness instead of inside the first call that names a method the index lacks.
+ */
+export function warmNameChecks(db: Database): void {
+  extensionMethods(db);
+}
+
+const extensionMethodLists = new WeakMap<Database, { signature: string; byMethod: Map<string, Set<string>> }>();
+
+/**
+ * Every method a static `_Extension` class gives a type: method name to the types of its first parameter, lower case.
+ * Read once per connection and again after the index changes. Asking the index per name instead compared every
+ * method name in it (no index fits a comparison that ignores case): 50 to 100 ms a name on a workstation and several
+ * times that on a small hosted core, for every name the code got wrong.
+ */
+function extensionMethods(db: Database): Map<string, Set<string>> {
+  const signature = dataSignature(db);
+  const cached = extensionMethodLists.get(db);
+  if (cached?.signature === signature) return cached.byMethod;
+  const byMethod = new Map<string, Set<string>>();
+  // One statement per table: the gateway serves these tables as views over two indexes, where a join in SQL is slow.
+  const classes = db.prepare(`SELECT id, name FROM ax_objects WHERE type = 'Class' AND name LIKE '%\\_extension' ESCAPE '\\'`).all() as { id: number | bigint; name: string }[];
+  // A Chain of Command class is not static; its static methods are called with `::`.
+  const wraps = db.prepare(`SELECT 1 FROM ax_xref WHERE from_type = 'Class' AND from_name = ? COLLATE NOCASE AND xref_kind = 'extension_of' LIMIT 1`);
+  const methods = db.prepare(`SELECT name, params FROM ax_methods WHERE object_id = ? AND is_static = 1 AND lower(coalesce(access_modifier, '')) <> 'private'`);
+  for (const holder of classes) {
+    if (wraps.get(holder.name) !== undefined) continue;
+    for (const row of methods.all(holder.id) as { name: string; params: string | null }[]) {
+      const target = firstParameterType(row.params);
+      if (!target) continue;
+      const key = row.name.toLowerCase();
+      const targets = byMethod.get(key);
+      if (targets) targets.add(target);
+      else byMethod.set(key, new Set([target]));
+    }
+  }
+  extensionMethodLists.set(db, { signature, byMethod });
+  return byMethod;
 }
 
 /** The type of a stored method's first parameter, lower case; '' when it has none or the row cannot be read. */

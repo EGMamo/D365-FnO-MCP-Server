@@ -2,8 +2,9 @@ import { McpServer } from '@modelcontextprotocol/server';
 import fsSync from 'fs';
 import path from 'path';
 import { config, VERSION } from '../config.js';
-import { openDbReadOnly, getMeta, searchMembers, INDEX_SCHEMA_VERSION, META_KEYS, type Database } from '../indexer/db.js';
+import { openDbReadOnly, getMeta, searchMembers, listModels, INDEX_SCHEMA_VERSION, META_KEYS, type Database } from '../indexer/db.js';
 import { fuzzyNameMatches } from '../indexer/fuzzyNames.js';
+import { warmNameChecks } from '../tools/verifyNames.js';
 import { buildSessionInstructions } from '../indexer/appVersion.js';
 import { TOOL_FIRST_GUIDANCE } from './toolGuidance.js';
 import { readIndexApplicationVersion } from '../indexer/buildIndex.js';
@@ -60,13 +61,17 @@ export async function startServer(): Promise<void> {
   /**
    * Pays before readiness what the first search_symbols call with no direct hit would pay inside a request, with
    * every other caller waiting behind it: building the in-memory name index of the fuzzy search (seconds on one
-   * small core) and reading the member names from disk. A failure only costs the warm-up.
+   * small core) and reading the member names from disk. The model counts of list_models and the extension method
+   * list of verify_xpp_names are read here too, for the same reason. A failure only costs the warm-up.
    */
   const warmSearch = (opened: Database) => {
     const startedAt = Date.now();
     try {
       fuzzyNameMatches(opened, WARM_UP_QUERY, { limit: 1 });
       searchMembers(opened, WARM_UP_QUERY, undefined, 1);
+      // list_models counts every object row once and keeps the answer; 10 seconds on a small core.
+      listModels(opened);
+      warmNameChecks(opened);
       logger.info('Search warmed up', { durationMs: Date.now() - startedAt });
     } catch (error) {
       logger.warn('Search warm-up failed; the first search pays for it instead', { error: String(error) });

@@ -1,4 +1,5 @@
 import type { Database } from './db.js';
+import { dataSignature } from './dataSignature.js';
 
 /**
  * Fuzzy object-name matching (plan Track C1.2): misspelled names and CamelCase abbreviations.
@@ -45,17 +46,6 @@ interface NameIndex {
 }
 
 const indexes = new WeakMap<Database, NameIndex>();
-
-/** Changes whenever this connection writes or another connection commits to any attached database. */
-function dataSignature(db: Database): string {
-  const schemas = db.prepare(`PRAGMA database_list`).all() as { name: string }[];
-  const versions = schemas.map((s) => {
-    const row = db.prepare(`PRAGMA "${s.name.replace(/"/g, '""')}".data_version`).get() as { data_version?: number } | undefined;
-    return `${s.name}=${row?.data_version ?? 0}`;
-  });
-  const changes = db.prepare(`SELECT total_changes() AS n`).get() as { n: number };
-  return `${changes.n};${versions.join(',')}`;
-}
 
 /** Padded trigrams, so short names and word edges get trigrams of their own. */
 function trigrams(lower: string): Set<string> {
