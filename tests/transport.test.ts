@@ -523,14 +523,27 @@ describe('json-rpc validation', () => {
 });
 
 describe('body size limit', () => {
-  it('returns 413 for a payload over 1mb', async () => {
-    const huge = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(2 * 1024 * 1024) } };
-    const res = await fetch(`${baseUrl}/mcp`, {
-      method: 'POST',
-      headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify(huge),
-    });
+  const send = (body: string, headers: Record<string, string> = { 'X-API-Key': API_KEY }) =>
+    fetch(`${baseUrl}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
+
+  it('returns 413, naming the limit, for a payload over 8 MB', async () => {
+    const huge = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(9 * 1024 * 1024) } };
+    const res = await send(JSON.stringify(huge));
     expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toBe('Request body too large: the limit is 8 MB.');
+  });
+
+  it('reads the largest input a tool declares: 2,000,000 characters that each need escaping', async () => {
+    // convert_security_customizations takes 2,000,000 characters of XML; quotes and line breaks double in JSON.
+    const xml = '"\n'.repeat(1_000_000);
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x', arguments: { xml } } });
+    expect(Buffer.byteLength(body)).toBeGreaterThan(4_000_000);
+    expect((await send(body)).status).not.toBe(413);
+  });
+
+  it('does not read the body of a caller without a valid key', async () => {
+    const res = await send(JSON.stringify({ pad: 'x'.repeat(9 * 1024 * 1024) }), { 'X-API-Key': 'wrong-key' });
+    expect(res.status).toBe(401);
   });
 });
 
@@ -1090,7 +1103,7 @@ describe('rate limiting', () => {
     const url = await listen(app);
 
     expect((await post(url, '{not json')).status).toBe(400);
-    expect((await post(url, JSON.stringify({ pad: 'x'.repeat(2 * 1024 * 1024) }))).status).toBe(413);
+    expect((await post(url, JSON.stringify({ pad: 'x'.repeat(9 * 1024 * 1024) }))).status).toBe(413);
     expect((await post(url, '{not json')).status).toBe(429);
   });
 

@@ -16,6 +16,7 @@ import { objectRanks } from '../indexer/objectRank.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
 import { findInheritedMethod } from './verifyNames.js';
 import { NO_SYMBOL_HINT, NO_XREF_HINT } from './missHints.js';
+import { kernelTypeNote } from '../xpp/kernelTypes.js';
 
 /** Every object type the indexer stores, for tools that accept any indexed type. */
 const INDEXED_OBJECT_TYPES = [
@@ -114,6 +115,10 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
     },
     async ({ query, type, limit, explain }) => {
       const results = dbUtils.searchSymbols(db, query, type, limit);
+      // A kernel type the index has no object for: the other hits are members or similar names, not the type itself.
+      const asked = query.trim().toLowerCase();
+      const kernel = results.some((row) => (row as { name: string }).name.toLowerCase() === asked) ? undefined : kernelTypeNote(query, type);
+      const missNote = kernel ?? (results.length === 0 ? NO_SYMBOL_HINT : undefined);
       if (explain) {
         const explained = explainSearchHits(query, results as { name: string; type: string; package: string; id: number; member?: string; memberType?: string; memberMatch?: string; glossaryTerm?: string; fuzzy?: string; distance?: number }[]).map(
           ({ hit, match, explanation }) => ({ ...hit, match, explanation })
@@ -125,11 +130,11 @@ export function registerMetadataTools(server: McpServer, db: Database, options: 
           return rank ? { ...row, score: rank.score, why: rank.why } : row;
         });
         const content = [{ type: 'text' as const, text: jsonText(scored) }];
-        if (results.length === 0) content.push({ type: 'text' as const, text: NO_SYMBOL_HINT });
+        if (missNote) content.push({ type: 'text' as const, text: missNote });
         return { content };
       }
       const content = [{ type: 'text' as const, text: jsonText(results) }];
-      if (results.length === 0) content.push({ type: 'text' as const, text: NO_SYMBOL_HINT });
+      if (missNote) content.push({ type: 'text' as const, text: missNote });
       return { content };
     }
   );

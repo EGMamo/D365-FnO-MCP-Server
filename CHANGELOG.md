@@ -483,6 +483,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   public Key Vault access enabled when the deployed profile has no private networking. The deploy script supports
   `-WorkerPriority Regular`; a Spot allocation failure now explains how to retry with Regular without silently
   increasing the cost.
+- Kernel types are no longer answered with "not found. Did you mean ..." and a list of other names. `NoYes`,
+  `RecId`, `Object`, `Common` and the other types built into the runtime have no metadata file, so no index has a
+  row for them; `get_enum_values`, `get_edt_details`, `get_class_hierarchy`, `get_method_signature`,
+  `get_table_schema`, `analyze_impact` and every other tool that reports a missing element now answer that the
+  name is a kernel enum, class, system type or the base of every table buffer, that it exists and can be used as it
+  is, and, when the tool asked for another kind of element, which kind it is. `search_symbols` adds the same note
+  when it finds only other names. `generate_class` accepts a kernel class as the parent. A name the index does have
+  is still answered from the index. The list is the one `verify_xpp_names` already used (`src/xpp/kernelTypes.ts`).
+- `convert_security_customizations` can be sent the 2,000,000 characters of XML it declares. The HTTP server read
+  at most 1 MB of request body, so a larger export was refused with "Request body too large" before the tool saw
+  it. The limit is now 8 MB, which holds 2,000,000 characters after JSON escaping, and the refusal names it. The
+  body is read after the API key is checked, not before, so a caller without a valid key cannot make the server
+  read a large body.
 
 ### Documentation
 
