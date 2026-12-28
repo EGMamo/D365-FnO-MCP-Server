@@ -434,10 +434,10 @@ describe('owner-routed tools', () => {
   it('degrades a miss to the local answer plus a warning when the hosted server is down', async () => {
     const { ctx, upstream } = setup();
     upstream.isAvailable.mockReturnValue(false);
-    const result = await executeToolCall('get_enum_values', { enumName: 'NoYes' }, ctx);
+    const result = await executeToolCall('get_enum_values', { enumName: 'NoSuchEnum' }, ctx);
     expect(upstream.callTool).not.toHaveBeenCalled();
     expect(result.isError).toBeFalsy();
-    expect(textOf(result)).toContain('NoYes not found');
+    expect(textOf(result)).toContain('NoSuchEnum not found');
     expect(warningsOf(result)).toEqual([expect.stringMatching(/^hosted unavailable: /)]);
   });
 

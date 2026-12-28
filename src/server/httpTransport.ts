@@ -133,6 +133,13 @@ interface SessionEntry {
 }
 
 const SESSION_SWEEP_INTERVAL_MS = 60_000;
+/**
+ * Largest request body read, in bytes. The largest declared tool input is 2,000,000 characters of XML
+ * (convert_security_customizations); in JSON a quote, a backslash or a line break takes two bytes and a non-Latin
+ * letter up to three, so the body of a call the tool accepts can be several times that. Read only after the API key
+ * is checked.
+ */
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_OPEN_REQUESTS = 200;
 const DEFAULT_MAX_OPEN_REQUESTS_PER_API_KEY = 32;
 /** Seconds a 2026-era client is asked to wait when too many of its requests are open; a request usually ends within one. */
@@ -275,8 +282,6 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   // Before the JSON parser and API-key auth: they parse their own (small) bodies and check the admin key.
   if (options.admin) app.use('/admin', options.admin.router);
 
-  app.use(express.json({ limit: '1mb' }));
-
   const isReady = () => options.readiness?.isReady() ?? true;
 
   // ── Health checks (unauthenticated) ───────────────────────────────────────
@@ -335,6 +340,10 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
     });
     next();
   });
+
+  // ── JSON body parser ──────────────────────────────────────────────────────
+  // After authentication, so only a caller with a valid key can make the server read a large body.
+  app.use(express.json({ limit: MAX_BODY_BYTES }));
 
   // ── What this server is serving ───────────────────────────────────────────
   // After authentication, so an unauthenticated caller learns nothing; before the readiness gate, so it answers
@@ -721,7 +730,7 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
     if (res.headersSent) return;
     if (err?.type === 'entity.too.large') {
       logger.warn('Request body too large');
-      res.status(413).json(jsonRpcError(-32600, 'Request body too large'));
+      res.status(413).json(jsonRpcError(-32600, `Request body too large: the limit is ${MAX_BODY_BYTES / (1024 * 1024)} MB.`));
       return;
     }
     if (err?.type === 'entity.parse.failed') {

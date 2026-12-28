@@ -60,31 +60,7 @@ const KEYWORDS = new Set(
   ).split(/\s+/)
 );
 
-/** Kernel (system) types and classes: real, but not AOT elements, so the index cannot know them. Lower case. */
-export const KERNEL_TYPES = new Set(
-  (
-    'args array asciiio binaryio binary bindata box classfactory comio commaio commatextio common connection dictclass dictenum dictfield ' +
-    'dictindex dictmethod dictrelation dicttable dicttype dictionary datetimeutil enumerator error exception filename formrun formdatasource ' +
-    'formcontrol formbuildcontrol formdesign global image info infolog io list listenumerator listiterator map mapenumerator mapiterator ' +
-    'object query querybuilddatasource querybuildfieldlist querybuildlink querybuildrange querybuilddynalink queryrun queryfilter ' +
-    'recordinsertlist recordsortedlist resultset session set setenumerator setiterator sqlstatementexecutepermission statement struct ' +
-    'textbuffer textio timezone treenode userconnection xapplication xclassfactory xglobal xinfo xrecord xsession xversioncontrol ' +
-    // Event handler arguments and system enums the generators and common code use.
-    'xppprepostargs dataeventargs dataeventtype validateeventargs validatefieldvalueeventargs formeventtype formeventargs ' +
-    'formdatasourceeventtype formdatasourceeventargs formcontroleventtype formcontroleventargs types tablegroupall xformrun ' +
-    'formstringcontrol formintcontrol formint64control formrealcontrol formdatecontrol formdatetimecontrol formcheckboxcontrol ' +
-    'formcomboboxcontrol formbuttoncontrol formcommandbuttoncontrol formmenubuttoncontrol formgroupcontrol formtabpagecontrol ' +
-    'formgridcontrol formreferencegroupcontrol formsegmentedentrycontrol formdataobject formobjectset ' +
-    // System types for the ids and names of elements, and the arguments of field events: standard code declares them.
-    'fieldid tableid classid recid enumid extendedtypeid indexid dataareaid tablename fieldname classname methodname ' +
-    'modifyfieldeventargs modifyfieldvalueeventargs ' +
-    // System enums: the real 10.0.2790.105 index has no NoYes, yet every confirm/post answer uses NoYes::No. A name the
-    // index does have is still checked against it, because the index lookup comes before this list.
-    'noyes dialogbutton dialogboxtype sortorder joinmode fieldgroupextendedfieldtype querytype dbbackend ' +
-    // Kernel enums standard code checks files and records with (`file.status() != IO_Status::Ok`).
-    'io_status concurrencymodel utilelementtype tabletype'
-  ).split(/\s+/)
-);
+export { KERNEL_TYPES } from './kernelTypes.js';
 
 /** Intrinsic functions whose first argument names an element of this type, and whose second (if any) a member. */
 const INTRINSICS: Readonly<Record<string, { type: string; member?: 'field' | 'method' | 'staticMethod' }>> = {

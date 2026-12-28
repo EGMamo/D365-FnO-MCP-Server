@@ -14,6 +14,7 @@ import { createMethodSourceSchema, type MethodSourceRow } from './methodSource.j
 import { createObjectRankSchema } from './objectRank.js';
 import { SqliteDatabase } from './sqlite.js';
 import { logger } from '../utils/logger.js';
+import { kernelTypeNote } from '../xpp/kernelTypes.js';
 
 export type Database = SqliteDatabase;
 
@@ -1936,8 +1937,13 @@ function containedObjectNames(db: Database, name: string, type: string, limit: n
     .map((c) => c.name);
 }
 
-/** Not-found message with "Did you mean" suggestions drawn from the index. */
+/**
+ * Not-found message with "Did you mean" suggestions drawn from the index. A kernel type (NoYes, RecId, Object) has
+ * no row in any index, yet it exists: the answer says so and suggests nothing, because a similar name is a wrong one.
+ */
 export function notFoundMessage(db: Database, label: string, name: string, type: string): string {
+  const kernel = kernelTypeNote(name, type);
+  if (kernel) return kernel;
   const base = `${label} ${name} not found.`;
   const hints = suggestObjectNames(db, name, type);
   return hints.length ? `${base} Did you mean: ${hints.join(', ')}? (use search_symbols to browse)` : base;

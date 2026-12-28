@@ -15,6 +15,7 @@ import * as dbUtils from '../indexer/db.js';
 import { READ_ONLY_TOOL } from './annotations.js';
 import { axClassFile, withGeneratedFiles, xppClassText, type XppClassParts } from './generatedFiles.js';
 import { jsonText } from './result.js';
+import { kernelKind } from '../xpp/kernelTypes.js';
 
 export type ToolResult = {
   content: { type: 'text'; text: string }[];
@@ -618,7 +619,8 @@ export function registerGeneratorTools(server: McpServer, db: Database) {
       if (!naming.ok) return fail(`Invalid class name: ${naming.error}`);
 
       const errors: string[] = [];
-      if (ext && !resolveClass(db, ext)) {
+      // A kernel class (Object, FormRun) is a real parent that no index has.
+      if (ext && !resolveClass(db, ext) && kernelKind(ext) !== 'class') {
         errors.push(`Parent class '${ext}' was not found in the index as a Class.`);
       }
       for (const iface of impl ?? []) {

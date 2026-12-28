@@ -199,7 +199,7 @@ Request pipeline on the server (`src/server/httpTransport.ts`):
 
 ```text
 Host allowlist (D365_ALLOWED_HOSTS) → per-IP rate limit → /admin (own body parser, admin key)
-→ JSON body parser (1 MB) → /health, /live → API-key auth (fixed keys, then registry digests)
+→ /health, /live → API-key auth (fixed keys, then registry digests) → JSON body parser (8 MB)
 → /status, x-d365-index-version header → readiness gate → JSON-RPC shape check → request timeout → /mcp sessions
 ```
 
