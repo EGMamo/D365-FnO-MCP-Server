@@ -21,7 +21,7 @@ import { usageSourceNames } from '../indexer/xrefUsage.js';
 import { findInheritedMethod, verifyNameRefs, verifyXppNames } from './verifyNames.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
 import { ELEMENT_TYPES, NAME_PATTERN, NAME_REF_KINDS } from '../xpp/nameRefs.js';
-import { methodsWithSource, methodSourceCapability, objectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
+import { methodsWithSource, methodSourceCapability, firstObjectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
 
 /** Reference kinds that name an element alone, without a member. */
 const MEMBERLESS_KINDS: ReadonlySet<string> = new Set(['type', 'new', 'element']);
@@ -228,33 +228,40 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const maxObjects = args.maxObjects ?? 200;
   const types = args.objectType ? [args.objectType] : [...CODE_TYPES];
   const like = `%${args.field.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  // Names only: a short field name matches most of the index, and loading every
-  // candidate's XML at once would hold gigabytes in memory before truncation.
-  let candidates = fromRows
-    ? objectsWithSource(db, args.field, types)
-    : (prepareCached(db, `SELECT type, name FROM ax_objects
-      WHERE type IN (${types.map(() => '?').join(',')}) AND raw_xml LIKE ? ESCAPE '\\' ORDER BY name`)
-      .all(...types, like) as unknown as { type: string; name: string }[]);
-
-  let narrowed = false;
   const sources = usageSourceNames(db, args.table);
-  if (sources.length) {
-    const names = new Set(sources.map((name) => name.toLowerCase()));
-    names.add(args.table.toLowerCase());
-    candidates = candidates.filter((c) => names.has(c.name.toLowerCase()));
-    narrowed = true;
+  const narrowed = sources.length > 0;
+  const allowed = narrowed ? new Set([...sources, args.table].map((name) => name.toLowerCase())) : null;
+  let candidates: { id?: number | bigint; type: string; name: string }[];
+  let truncated: boolean;
+  /** How many objects mention the field; a lower bound when the search stopped at the cap. */
+  let mentioned: string;
+  if (fromRows) {
+    // One past the cap tells whether there are more, without reading the source of every other object.
+    const found = firstObjectsWithSource(db, args.field, types, { limit: maxObjects + 1, ...(allowed ? { names: [...allowed] } : {}) });
+    truncated = found.length > maxObjects;
+    mentioned = truncated ? `More than ${maxObjects}` : String(found.length);
+    candidates = found.slice(0, maxObjects).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
+  } else {
+    // Names only: a short field name matches most of the index, and loading every
+    // candidate's XML at once would hold gigabytes in memory before truncation.
+    let named = prepareCached(db, `SELECT type, name FROM ax_objects
+      WHERE type IN (${types.map(() => '?').join(',')}) AND raw_xml LIKE ? ESCAPE '\\' ORDER BY name`)
+      .all(...types, like) as unknown as { type: string; name: string }[];
+    if (allowed) named = named.filter((c) => allowed.has(c.name.toLowerCase()));
+    truncated = named.length > maxObjects;
+    mentioned = String(named.length);
+    candidates = named.slice(0, maxObjects);
   }
-  const truncated = candidates.length > maxObjects;
   if (truncated) {
-    notes.push(`${candidates.length} objects mention "${args.field}"; scanned the first ${maxObjects} by name. Raise maxObjects or filter objectType${narrowed ? '' : ', or import the XRef snapshot (index-xref) to narrow candidates'}.`);
-    candidates = candidates.slice(0, maxObjects);
+    notes.push(`${mentioned} objects mention "${args.field}"; scanned the first ${maxObjects}${fromRows ? ' found' : ' by name'}. Raise maxObjects or filter objectType${narrowed ? '' : ', or import the XRef snapshot (index-xref) to narrow candidates'}.`);
   }
 
+  const fieldWord = args.field.toLowerCase();
   const accesses: (FieldAccess & { objectType: string; object: string })[] = [];
   const objectId = prepareCached(db, 'SELECT id FROM ax_objects WHERE type = ? AND name = ?');
   const rawXml = prepareCached(db, 'SELECT raw_xml FROM ax_objects WHERE type = ? AND name = ?');
   for (const obj of candidates) {
-    const id = (objectId.get(obj.type, obj.name) as { id: number } | undefined)?.id;
+    const id = obj.id ?? (objectId.get(obj.type, obj.name) as { id: number } | undefined)?.id;
     const stored = id === undefined ? null : storedPlainMethods(db, id);
     const methods = stored ?? extractMethodSources((rawXml.get(obj.type, obj.name) as { raw_xml: string | null } | undefined)?.raw_xml ?? '');
     const decl = methods.find((m) => m.name === 'classDeclaration');
@@ -264,6 +271,9 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
     const declaration = decl ? maskXpp(decl.source).code : undefined;
     for (const method of methods) {
       if (method.name === 'classDeclaration') continue;
+      // Every access names the field, so a method without the word has none: most methods of a candidate, and
+      // masking and scanning each was most of a scan of 2,000 objects.
+      if (!method.source.toLowerCase().includes(fieldWord)) continue;
       for (const a of findFieldAccess(method, { table: args.table, field: args.field, thisIsTable, declaration })) {
         if (!args.access || a.access === args.access) accesses.push({ objectType: obj.type, object: obj.name, ...a });
       }

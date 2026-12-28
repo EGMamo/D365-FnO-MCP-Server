@@ -1,4 +1,5 @@
 import type { Database } from './db.js';
+import { keptPerConnection } from './dataSignature.js';
 import { getMeta, getObjectByName, getObjectHeader, LAYOUT_VERSION, MENUS_VERSION, META_KEYS, prepareCached, resolveLabel } from './db.js';
 import { resolveEntryPoints } from '../security/model.js';
 import { splitArrayIndex } from './parser.js';
@@ -143,7 +144,7 @@ const MENU_CHANGES: ReadonlyMap<string, 'labelId' | keyof Conditions> = new Map(
   ['modified.CountryRegionCodes', 'countryRegionCodes'],
 ]);
 
-/** Every menu with its extensions merged in, read once per lookup (about 9,000 entries on the standard application). */
+/** Every menu with its extensions merged in (about 9,000 entries on the standard application); see menuGraph. */
 class MenuGraph {
   readonly menus = new Map<string, Menu>();
   /**
@@ -154,6 +155,7 @@ class MenuGraph {
   /** Entries by what they open: a menu item, or a menu for a menu reference. */
   private readonly byTarget = new Map<string, MenuEntry[]>();
   private readonly labels = new Map<string, string>();
+  private readonly itemLabels = new Map<string, string>();
 
   constructor(private readonly db: Database, private readonly language: string | undefined) {
     // One table per statement, joined here: over the gateway's layered views (standard and custom rows as one) SQLite
@@ -271,13 +273,16 @@ class MenuGraph {
   }
 
   itemLabel(type: string, name: string): string {
-    // The object first, then its label by object id: see the constructor on joins.
-    const item = prepareCached(this.db, `SELECT id FROM ax_objects WHERE type = ? AND name = ? COLLATE NOCASE`).get(type, name) as { id: number } | undefined;
-    if (!item) return '';
-    const row = prepareCached(this.db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'label'`).get(item.id) as
-      | { value: string | null }
-      | undefined;
-    return row?.value ?? '';
+    const id = key(type, name);
+    let label = this.itemLabels.get(id);
+    if (label === undefined) {
+      // The object first, then its label by object id: see the constructor on joins.
+      const item = prepareCached(this.db, `SELECT id FROM ax_objects WHERE type = ? AND name = ? COLLATE NOCASE`).get(type, name) as { id: number } | undefined;
+      const row = item && (prepareCached(this.db, `SELECT value FROM ax_properties WHERE object_id = ? AND key = 'label'`).get(item.id) as { value: string | null } | undefined);
+      label = row?.value ?? '';
+      this.itemLabels.set(id, label);
+    }
+    return label;
   }
 
   menuCaption(menu: Menu): string {
@@ -385,6 +390,24 @@ const notes = {
   metadataOnly: 'Paths come from metadata. Security roles, licence and feature settings, and personalisation can hide an entry from a user.',
 };
 
+/**
+ * The menus of a connection by language, kept until the index changes. Reading them, and the label of every entry
+ * for a search by text, was most of a find_in_client call: 0.1 to 0.2 s each time on a fast disk, seconds on the
+ * hosted plan. A graph only reads; what it keeps (label texts) is the same for every call in its language.
+ */
+const menuGraphs = keptPerConnection(() => new Map<string, MenuGraph>());
+
+function menuGraph(db: Database, language: string | undefined): MenuGraph {
+  const graphs = menuGraphs(db);
+  const key = (language ?? '').toLowerCase();
+  let graph = graphs.get(key);
+  if (!graph) {
+    graph = new MenuGraph(db, language);
+    graphs.set(key, graph);
+  }
+  return graph;
+}
+
 /** Reads one lookup shares: the menus, and the forms it comes across. */
 class Lookup {
   readonly graph: MenuGraph;
@@ -392,7 +415,7 @@ class Lookup {
   private readonly menuPaths = new Map<string, MenuPath[]>();
 
   constructor(readonly db: Database, readonly language: string | undefined) {
-    this.graph = new MenuGraph(db, language);
+    this.graph = menuGraph(db, language);
     this.fields = new FormFields(db, (labelId) => this.graph.text(labelId), (type, name) => this.graph.text(this.graph.itemLabel(type, name)));
   }
 

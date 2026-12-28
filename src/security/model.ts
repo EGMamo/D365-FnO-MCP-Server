@@ -1,4 +1,5 @@
 import type { Database } from '../indexer/db.js';
+import { keptPerConnection } from '../indexer/dataSignature.js';
 import { getObjectHeader, getSecurityGrants, getXrefsTo, type SecurityGrantRow, prepareCached } from '../indexer/db.js';
 
 /**
@@ -96,7 +97,9 @@ class SecurityGraph {
     for (const chunk of chunked(missing)) {
       const rows = prepareCached(
         this.db,
-        `SELECT name FROM ax_objects WHERE type = ? AND name COLLATE NOCASE IN (${placeholders(chunk.length)}) ORDER BY name`
+        // +type keeps SQLite off the (type, name) index, which cannot seek a name in any casing and reads every
+        // object of the type for each chunk (20,000 privileges on the standard application); the name index seeks.
+        `SELECT name FROM ax_objects WHERE +type = ? AND name COLLATE NOCASE IN (${placeholders(chunk.length)}) ORDER BY name`
       ).all(type, ...chunk) as { name: string }[];
       for (const { name } of rows) {
         const list = byFold.get(fold(name));
@@ -490,16 +493,27 @@ export interface SodConflict {
   dutyB: string;
 }
 
+/**
+ * The effective duties of roles, by the name a role was asked under, kept per connection until the index changes.
+ * Expanding every role of the standard application took 6 to 8 s on the hosted plan, on each call.
+ */
+const roleDuties = keptPerConnection(() => new Map<string, { role: string; duties: Map<string, string> }>());
+
 /** Roles whose effective duties include both duties of a segregation-of-duties rule. */
 export function analyzeSodConflicts(db: Database, rules: SodRule[], roles: string[]): SodConflict[] {
+  const known = roleDuties(db);
   const cache = new Map<string, EffectiveRole>();
   const conflicts: SodConflict[] = [];
   for (const role of roles) {
-    const effective = expandRole(db, role, cache);
-    const duties = new Map(effective.duties.map((duty) => [duty.toLowerCase(), duty]));
+    let effective = known.get(role);
+    if (!effective) {
+      const expanded = expandRole(db, role, cache);
+      effective = { role: expanded.role, duties: new Map(expanded.duties.map((duty) => [duty.toLowerCase(), duty])) };
+      known.set(role, effective);
+    }
     for (const rule of rules) {
-      const dutyA = duties.get(rule.dutyA.toLowerCase());
-      const dutyB = duties.get(rule.dutyB.toLowerCase());
+      const dutyA = effective.duties.get(rule.dutyA.toLowerCase());
+      const dutyB = effective.duties.get(rule.dutyB.toLowerCase());
       if (dutyA && dutyB) {
         conflicts.push({ rule: rule.name, role: effective.role, dutyA, dutyB });
       }
