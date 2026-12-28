@@ -254,11 +254,16 @@ export function storedPlainMethodsByIds(db: Database, objectId: number | bigint,
     db,
     `SELECT m.id, m.ord, m.method_name, m.source FROM ax_method_source m WHERE m.object_id = ?1 AND (m.kind & ${PLAIN}) <> 0 ORDER BY m.ord LIMIT 1`
   ).get(objectId) as { id: number | bigint; ord: number; method_name: string; source: string } | undefined;
-  const rows = prepareCached(
+  // One row at a time by its id: a list in the statement cost more than the reads it saves on small objects.
+  const byId = prepareCached(
     db,
-    `SELECT m.id, m.ord, m.method_name, m.source FROM ax_method_source m
-      WHERE m.id IN (SELECT value FROM json_each(?1)) AND m.object_id = ?2 AND (m.kind & ${PLAIN}) <> 0`
-  ).all(JSON.stringify(methodIds.map(Number)), objectId) as unknown as { id: number | bigint; ord: number; method_name: string; source: string }[];
+    `SELECT m.id, m.ord, m.method_name, m.source FROM ax_method_source m WHERE m.id = ?1 AND m.object_id = ?2 AND (m.kind & ${PLAIN}) <> 0`
+  );
+  const rows: { id: number | bigint; ord: number; method_name: string; source: string }[] = [];
+  for (const id of methodIds) {
+    const row = byId.get(id, objectId) as (typeof rows)[number] | undefined;
+    if (row) rows.push(row);
+  }
   if (first?.method_name === 'classDeclaration' && !rows.some((row) => Number(row.id) === Number(first.id))) rows.push(first);
   return rows.sort((a, b) => a.ord - b.ord).map((row) => ({ name: row.method_name, source: row.source }));
 }
@@ -279,7 +284,15 @@ export function firstObjectsWithSource(
   const typeList = types.map((_, i) => `?${i + 5}`).join(', ');
   const { trigram } = methodSourceCapability(db);
   const useTri = trigram && trigramUsable(text);
-  if (useTri && options.names && /^\w{3,}$/.test(text)) return firstNamedObjectsWithSource(db, text, types, options.names, options.limit);
+  if (useTri && options.names && /^\w{3,}$/.test(text)) {
+    // Under this many rows the single query below reads them all sooner than the named objects' rows are listed.
+    const match = trigramTerms(text);
+    const many = prepareCached(db, `SELECT COUNT(*) AS n FROM (SELECT rowid FROM ${TRI} WHERE ${TRI} MATCH ?1 LIMIT ?2)`).get(match, NAMED_SCAN_MIN_ROWS + 1) as { n: number };
+    if (many.n > NAMED_SCAN_MIN_ROWS) {
+      const offered = prepareCached(db, `SELECT rowid AS id FROM ${TRI} WHERE ${TRI} MATCH ?1`).all(match) as unknown as { id: number | bigint }[];
+      return firstNamedObjectsWithSource(db, text, types, options.names, options.limit, offered.map((row) => row.id));
+    }
+  }
   // CASE fixes the order of the tests: the cheap ones first, the read of the method's source only for a row that
   // passed them. As plain AND terms SQLite is free to run the LIKE first.
   const wanted = `CASE WHEN (m.kind & ${PLAIN}) <> 0 AND o.type IN (${typeList})
@@ -299,6 +312,17 @@ export function firstObjectsWithSource(
   ) as unknown as { id: number | bigint; type: string; name: string }[];
 }
 
+/** Rows the text index offers before a scan for named objects goes row by row (firstNamedObjectsWithSource). */
+const NAMED_SCAN_MIN_ROWS = 5_000;
+
+/** Every trigram of `text` (a word of three characters or more) as its own term: the rows that hold them all. */
+function trigramTerms(text: string): string {
+  const lower = text.toLowerCase();
+  const terms = new Set<string>();
+  for (let i = 0; i + 3 <= lower.length; i++) terms.add(`"${lower.slice(i, i + 3)}"`);
+  return [...terms].join(' AND ');
+}
+
 /**
  * firstObjectsWithSource for a list of names, through the text index. The single query above reads the stored row
  * of every method the index offers (100,000 for RecId) before it can tell whose method it is, and with a name list
@@ -312,7 +336,8 @@ function firstNamedObjectsWithSource(
   text: string,
   types: readonly string[],
   names: readonly string[],
-  limit: number
+  limit: number,
+  offered: readonly (number | bigint)[]
 ): ObjectWithSource[] {
   const objects = prepareCached(
     db,
@@ -327,18 +352,13 @@ function firstNamedObjectsWithSource(
   for (const row of methodIds.iterate(JSON.stringify([...byId.keys()])) as Iterable<{ id: number | bigint; object_id: number | bigint }>) {
     ownerOf.set(Number(row.id), Number(row.object_id));
   }
-  // Every trigram of the text as its own term: the rows that hold them all, without reading any row.
-  const lower = text.toLowerCase();
-  const terms = new Set<string>();
-  for (let i = 0; i + 3 <= lower.length; i++) terms.add(`"${lower.slice(i, i + 3)}"`);
   const contains = prepareCached(db, `SELECT 1 FROM ax_method_source m WHERE m.id = ?1 AND (m.kind & ${PLAIN}) <> 0 AND m.source LIKE ?2 ESCAPE '\\'`);
   const like = likeContains(text);
   const found = new Map<number, ObjectWithSource>();
   /** Rows offered for an object before one of them was read and held the text. */
   const pending = new Map<number, (number | bigint)[]>();
-  // A fresh statement, not a cached one: it is read to its end here, row ids only.
-  const offered = db.prepare(`SELECT rowid AS id FROM ${TRI} WHERE ${TRI} MATCH ?1`);
-  for (const row of offered.iterate([...terms].join(' AND ')) as Iterable<{ id: number | bigint }>) {
+  for (const id of offered) {
+    const row = { id };
     const owner = ownerOf.get(Number(row.id));
     if (owner === undefined) continue;
     const known = found.get(owner);

@@ -122,6 +122,13 @@ describe('find_field_access candidates', () => {
     stageUsageSnapshot(db);
     stageUsageBatch(db, refs);
     publishUsageSnapshot(db, version, 'run-1', refs.length, {});
+    // Enough rows with the field for the row-by-row scan to be chosen, all of an object the snapshot does not name.
+    const zeta = (db.prepare(`SELECT id FROM ax_objects WHERE name = 'Zeta'`).get() as { id: number }).id;
+    const insert = db.prepare(`INSERT INTO ax_method_source (object_id, kind, ord, method_name, source) VALUES (?, 1, ?, ?, ?)`);
+    db.exec('BEGIN');
+    for (let i = 0; i < 5_001; i++) insert.run(zeta, 10 + i, `filler${i}`, `public void filler${i}()\n{\n    custTable.CreditMax = ${i};\n}`);
+    db.exec('COMMIT');
+    rebuildSourceTrigram(db);
     const found = firstObjectsWithSource(db, 'CreditMax', ['Class'], { limit: 10, names: ['alpha', 'middle', 'unrelated', 'custtable'] });
     expect(found.map((o) => [o.name, o.methodIds?.length])).toEqual([['Middle', 1], ['Alpha', 1]]);
     const narrowed = await report(db);
