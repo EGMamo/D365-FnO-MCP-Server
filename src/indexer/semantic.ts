@@ -224,6 +224,11 @@ const entitiesByRootTable = keptPerConnection((db: Database): Map<string, Entity
   return byTable;
 });
 
+/** Reads what the entity tools keep per connection, ahead of their first call (heavyWarmUp.ts). */
+export function warmEntityLookups(db: Database): void {
+  entitiesByRootTable(db);
+}
+
 interface ObjectName {
   id: number | bigint;
   type: string;

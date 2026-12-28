@@ -13,6 +13,7 @@ import {
   HeavyLaneUnavailableError,
   HeavyToolLane,
   registerWithHeavyLane,
+  WARM_UP_REQUEST,
   type HeavyLaneReply,
   type HeavyLaneRequest,
   type LaneWorker,
@@ -20,6 +21,7 @@ import {
 import { registerIndexTools, type IndexToolSettings } from '../src/server/indexTools.js';
 import { openDb, openDbReadOnly, rebuildFts, rebuildLabelsFts } from '../src/indexer/db.js';
 import { parseRuntimeTuning } from '../src/runtimeTuning.js';
+import { logger } from '../src/utils/logger.js';
 import { fakeToolServer, type ToolResult } from './helpers/toolHarness.js';
 import { upsertLabels, upsertMethods, upsertObject } from './helpers/seedRows.js';
 
@@ -409,6 +411,21 @@ describe('the heavy tool worker thread', () => {
     }
   }, 60_000);
 
+  it('warms up when started ahead of the first call, and answers calls afterwards', async () => {
+    lane = new HeavyToolLane({ workerData: { indexDbPath: dbPath, knowledgeDir: null, settings, tools: HEAVY_TOOLS }, callTimeoutMs: 60_000 });
+    const info = vi.spyOn(logger, 'info');
+    lane.warm();
+    const found = await lane.run('search_code', { query: 'ttsbegin', limit: 20 });
+    expect(JSON.stringify(found)).toContain('LaneInvoicePoster');
+    await vi.waitFor(() => expect(info.mock.calls.some(([message]) => message === 'Heavy tool worker warmed up')).toBe(true), { timeout: 30_000 });
+    const steps = info.mock.calls.find(([message]) => message === 'Heavy tool worker warmed up')![1] as { steps: Record<string, unknown> };
+    // Every step ran: a number of milliseconds each, not an error text.
+    expect(Object.keys(steps.steps)).toEqual(['find_in_client', 'get_entity_relationships', 'entities', 'analyze_sod_conflicts', 'verify_xpp_names']);
+    for (const took of Object.values(steps.steps)) expect(took).toEqual(expect.any(Number));
+    expect(lane.stats()).toMatchObject({ workerStarts: 1, completed: 1 });
+    info.mockRestore();
+  }, 60_000);
+
   it('hands its tools back when the index cannot be opened', async () => {
     lane = new HeavyToolLane({
       workerData: { indexDbPath: path.join(root, 'missing.db'), knowledgeDir: null, settings, tools: HEAVY_TOOLS },
@@ -417,4 +434,44 @@ describe('the heavy tool worker thread', () => {
     await expect(lane.run('search_code', { query: 'x' })).rejects.toBeInstanceOf(HeavyLaneUnavailableError);
     expect(lane.available).toBe(false);
   }, 60_000);
+
+  describe('warm-up', () => {
+    it('sends a new worker the warm-up once nothing waits, and real calls go first', async () => {
+      const workers: FakeWorker[] = [];
+      const lane = new HeavyToolLane({ callTimeoutMs: 5_000, startWorker: () => { const w = new FakeWorker(); w.autoEnd = true; workers.push(w); return w; } });
+      lane.warm();
+      expect(workers).toHaveLength(1);
+      workers[0].ready([...HEAVY_TOOLS, WARM_UP_REQUEST]);
+      expect(workers[0].requests.map((r) => r.name)).toEqual([WARM_UP_REQUEST]);
+      // A call that arrives during the warm-up waits for it and is not counted with it.
+      const answer = lane.run('search_code', {});
+      expect(workers[0].requests).toHaveLength(1);
+      workers[0].answer('{"find_in_client":3}');
+      expect(workers[0].requests.map((r) => r.name)).toEqual([WARM_UP_REQUEST, 'search_code']);
+      workers[0].answer('found');
+      await expect(answer).resolves.toEqual(text('found'));
+      expect(lane.stats()).toMatchObject({ completed: 1, workerStarts: 1 });
+      // Not again for the same worker.
+      expect(workers[0].requests).toHaveLength(2);
+      await lane.close();
+    });
+
+    it('answers a waiting call before the warm-up, and skips it for a worker that has none', async () => {
+      const workers: FakeWorker[] = [];
+      const lane = new HeavyToolLane({ callTimeoutMs: 5_000, startWorker: () => { const w = new FakeWorker(); w.autoEnd = true; workers.push(w); return w; } });
+      const answer = lane.run('search_code', {});
+      workers[0].ready([...HEAVY_TOOLS, WARM_UP_REQUEST]);
+      expect(workers[0].requests.map((r) => r.name)).toEqual(['search_code']);
+      workers[0].answer('found');
+      await answer;
+      expect(workers[0].requests.map((r) => r.name)).toEqual(['search_code', WARM_UP_REQUEST]);
+      await lane.close();
+
+      const plain = new HeavyToolLane({ callTimeoutMs: 5_000, startWorker: () => { const w = new FakeWorker(); w.autoEnd = true; workers.push(w); return w; } });
+      plain.warm();
+      workers[1].ready();
+      expect(workers[1].requests).toEqual([]);
+      await plain.close();
+    });
+  });
 });

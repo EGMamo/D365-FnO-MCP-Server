@@ -237,6 +237,32 @@ export function storedOwnedMethods(db: Database, objectId: number | bigint): Xpp
   );
 }
 
+export interface ObjectWithSource {
+  id: number | bigint;
+  type: string;
+  name: string;
+  /** When known: the rows of the object the text index offers for the text. Its other methods do not contain it. */
+  methodIds?: (number | bigint)[];
+}
+
+/**
+ * The declaration (when the object has one) and the methods of `methodIds`, in stored order: what a scan for one
+ * word needs of an object, without reading the source of its other methods.
+ */
+export function storedPlainMethodsByIds(db: Database, objectId: number | bigint, methodIds: readonly (number | bigint)[]): XppMethodSource[] {
+  const first = prepareCached(
+    db,
+    `SELECT m.id, m.ord, m.method_name, m.source FROM ax_method_source m WHERE m.object_id = ?1 AND (m.kind & ${PLAIN}) <> 0 ORDER BY m.ord LIMIT 1`
+  ).get(objectId) as { id: number | bigint; ord: number; method_name: string; source: string } | undefined;
+  const rows = prepareCached(
+    db,
+    `SELECT m.id, m.ord, m.method_name, m.source FROM ax_method_source m
+      WHERE m.id IN (SELECT value FROM json_each(?1)) AND m.object_id = ?2 AND (m.kind & ${PLAIN}) <> 0`
+  ).all(JSON.stringify(methodIds.map(Number)), objectId) as unknown as { id: number | bigint; ord: number; method_name: string; source: string }[];
+  if (first?.method_name === 'classDeclaration' && !rows.some((row) => Number(row.id) === Number(first.id))) rows.push(first);
+  return rows.sort((a, b) => a.ord - b.ord).map((row) => ({ name: row.method_name, source: row.source }));
+}
+
 /**
  * Up to `limit` objects of `types` whose stored plain source contains `text` (LIKE), in the order the text index gives
  * them, not by name: taking the first by name means reading every method that contains the text (100,000 for a
@@ -248,11 +274,12 @@ export function firstObjectsWithSource(
   text: string,
   types: readonly string[],
   options: { limit: number; names?: readonly string[] }
-): { id: number | bigint; type: string; name: string }[] {
+): ObjectWithSource[] {
   // Every parameter is numbered: a bare ? after ?4 would take the next number wherever it stands in the text.
   const typeList = types.map((_, i) => `?${i + 5}`).join(', ');
   const { trigram } = methodSourceCapability(db);
   const useTri = trigram && trigramUsable(text);
+  if (useTri && options.names && /^\w{3,}$/.test(text)) return firstNamedObjectsWithSource(db, text, types, options.names, options.limit);
   // CASE fixes the order of the tests: the cheap ones first, the read of the method's source only for a row that
   // passed them. As plain AND terms SQLite is free to run the LIKE first.
   const wanted = `CASE WHEN (m.kind & ${PLAIN}) <> 0 AND o.type IN (${typeList})
@@ -270,6 +297,67 @@ export function firstObjectsWithSource(
     options.limit,
     ...types
   ) as unknown as { id: number | bigint; type: string; name: string }[];
+}
+
+/**
+ * firstObjectsWithSource for a list of names, through the text index. The single query above reads the stored row
+ * of every method the index offers (100,000 for RecId) before it can tell whose method it is, and with a name list
+ * most are thrown away: 27 s on the hosted plan for a field of a much used table. Here the methods of the named
+ * objects are listed first, from the object index alone; the text index then gives row ids only, and a source is read
+ * just for a row that is one of them and whose object was not found yet. Same objects, in the same order, each with
+ * the rows the index offers for it, so the caller need not read its other methods.
+ */
+function firstNamedObjectsWithSource(
+  db: Database,
+  text: string,
+  types: readonly string[],
+  names: readonly string[],
+  limit: number
+): ObjectWithSource[] {
+  const objects = prepareCached(
+    db,
+    `SELECT o.id, o.type, o.name FROM ax_objects o
+      WHERE o.name COLLATE NOCASE IN (SELECT value FROM json_each(?1)) AND o.type IN (SELECT value FROM json_each(?2))`
+  ).all(JSON.stringify(names), JSON.stringify(types)) as unknown as { id: number | bigint; type: string; name: string }[];
+  if (objects.length === 0) return [];
+  const byId = new Map(objects.map((o) => [Number(o.id), o]));
+  // Index only: idx_ax_method_source_object_id holds the object and the row id.
+  const ownerOf = new Map<number, number>();
+  const methodIds = prepareCached(db, `SELECT m.id, m.object_id FROM ax_method_source m WHERE m.object_id IN (SELECT value FROM json_each(?1))`);
+  for (const row of methodIds.iterate(JSON.stringify([...byId.keys()])) as Iterable<{ id: number | bigint; object_id: number | bigint }>) {
+    ownerOf.set(Number(row.id), Number(row.object_id));
+  }
+  // Every trigram of the text as its own term: the rows that hold them all, without reading any row.
+  const lower = text.toLowerCase();
+  const terms = new Set<string>();
+  for (let i = 0; i + 3 <= lower.length; i++) terms.add(`"${lower.slice(i, i + 3)}"`);
+  const contains = prepareCached(db, `SELECT 1 FROM ax_method_source m WHERE m.id = ?1 AND (m.kind & ${PLAIN}) <> 0 AND m.source LIKE ?2 ESCAPE '\\'`);
+  const like = likeContains(text);
+  const found = new Map<number, ObjectWithSource>();
+  /** Rows offered for an object before one of them was read and held the text. */
+  const pending = new Map<number, (number | bigint)[]>();
+  // A fresh statement, not a cached one: it is read to its end here, row ids only.
+  const offered = db.prepare(`SELECT rowid AS id FROM ${TRI} WHERE ${TRI} MATCH ?1`);
+  for (const row of offered.iterate([...terms].join(' AND ')) as Iterable<{ id: number | bigint }>) {
+    const owner = ownerOf.get(Number(row.id));
+    if (owner === undefined) continue;
+    const known = found.get(owner);
+    if (known) {
+      known.methodIds!.push(row.id);
+      continue;
+    }
+    // Past the limit only the objects already found still collect their rows.
+    if (found.size >= limit) continue;
+    const earlier = pending.get(owner) ?? [];
+    earlier.push(row.id);
+    if (contains.get(row.id, like)) {
+      found.set(owner, { ...byId.get(owner)!, methodIds: earlier });
+      pending.delete(owner);
+    } else {
+      pending.set(owner, earlier);
+    }
+  }
+  return [...found.values()];
 }
 
 export interface SourceHitRow {

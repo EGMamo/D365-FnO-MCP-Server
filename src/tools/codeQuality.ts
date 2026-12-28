@@ -21,7 +21,7 @@ import { usageSourceNames } from '../indexer/xrefUsage.js';
 import { findInheritedMethod, verifyNameRefs, verifyXppNames } from './verifyNames.js';
 import { closestMemberNames } from '../indexer/memberHints.js';
 import { ELEMENT_TYPES, NAME_PATTERN, NAME_REF_KINDS } from '../xpp/nameRefs.js';
-import { methodsWithSource, methodSourceCapability, firstObjectsWithSource, storedOwnedMethods, storedPlainMethods } from '../indexer/methodSource.js';
+import { methodsWithSource, methodSourceCapability, firstObjectsWithSource, storedOwnedMethods, storedPlainMethods, storedPlainMethodsByIds } from '../indexer/methodSource.js';
 
 /** Reference kinds that name an element alone, without a member. */
 const MEMBERLESS_KINDS: ReadonlySet<string> = new Set(['type', 'new', 'element']);
@@ -231,7 +231,7 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const sources = usageSourceNames(db, args.table);
   const narrowed = sources.length > 0;
   const allowed = narrowed ? new Set([...sources, args.table].map((name) => name.toLowerCase())) : null;
-  let candidates: { id?: number | bigint; type: string; name: string }[];
+  let candidates: { id?: number | bigint; type: string; name: string; methodIds?: (number | bigint)[] }[];
   let truncated: boolean;
   /** How many objects mention the field; a lower bound when the search stopped at the cap. */
   let mentioned: string;
@@ -262,7 +262,8 @@ export async function fieldAccessReport(db: Database, args: FieldAccessArgs): Pr
   const rawXml = prepareCached(db, 'SELECT raw_xml FROM ax_objects WHERE type = ? AND name = ?');
   for (const obj of candidates) {
     const id = obj.id ?? (objectId.get(obj.type, obj.name) as { id: number } | undefined)?.id;
-    const stored = id === undefined ? null : storedPlainMethods(db, id);
+    // With the rows that can hold the field known, only they and the declaration are read.
+    const stored = id === undefined ? null : obj.methodIds ? storedPlainMethodsByIds(db, id, obj.methodIds) : storedPlainMethods(db, id);
     const methods = stored ?? extractMethodSources((rawXml.get(obj.type, obj.name) as { raw_xml: string | null } | undefined)?.raw_xml ?? '');
     const decl = methods.find((m) => m.name === 'classDeclaration');
     const ext = decl ? extensionTarget(decl.source) : null;

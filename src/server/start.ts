@@ -312,6 +312,8 @@ export async function startServer(): Promise<void> {
         await activateArtifactIndex();
         openIndex();
         logger.info('MCP server ready', { indexDbPath: config.indexDbPath });
+        // Off the main thread, after readiness: the worker reads what its tools keep before their first caller asks.
+        heavyLane()?.warm();
         return;
       } catch (error) {
         if (!(error instanceof NoActiveArtifactBundleError)) throw error;

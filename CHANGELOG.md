@@ -496,6 +496,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. The limit is now 8 MB, which holds 2,000,000 characters after JSON escaping, and the refusal names it. The
   body is read after the API key is checked, not before, so a caller without a valid key cannot make the server
   read a large body.
+- The hosted server answers faster in four places found by timing every tool on it. `verify_xpp_names` runs on the
+  worker thread of `serve`, and the close names it and every "not found, did you mean" answer suggest are read from
+  the name list already in memory, not with a search of every object on disk (0.1 s a wrong name, on the thread every
+  other caller waited for). `find_field_access` with usage data reads only the methods of the objects that use the
+  table and that the text index offers for the field, instead of every method that mentions the field: for
+  `SalesTable.RecId` that was 146,000 methods and 27 s on a B1 plan; the answers are the same. The worker thread now
+  starts with the server and reads ahead what its tools keep in memory (menus, entities by table, role duties, name
+  lists), so the first caller of each no longer waits 5 to 12 s for it. And the Azure deployment keeps the worker
+  between calls (`D365_HEAVY_TOOL_WORKER_IDLE_SECONDS=0`): starting it again after ten idle minutes took 7 s on the
+  one core, for the call that needed it and for every call beside it.
 
 ### Documentation
 
