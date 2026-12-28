@@ -227,6 +227,33 @@ const entry = (index: NameIndex, at: number, kind: FuzzyKind): FuzzyNameMatch =>
 });
 
 /**
+ * The distinct names of one object type, lower case to name, from the in-memory index: what a "did you mean" scan
+ * reads instead of asking SQLite for `name LIKE '%text%'`, which reads every object of the type from disk each time.
+ */
+export function namesOfType(db: Database, type: string): Map<string, string> {
+  const index = nameIndex(db);
+  let byType = typeNameLists.get(index);
+  if (!byType) typeNameLists.set(index, (byType = new Map()));
+  let names = byType.get(type);
+  if (!names) {
+    names = new Map();
+    const typeId = index.typeNames.indexOf(type);
+    if (typeId >= 0) {
+      for (let at = 0; at < index.names.length; at++) {
+        if (index.types[at] !== typeId) continue;
+        const lower = index.names[at].toLowerCase();
+        if (!names.has(lower)) names.set(lower, index.names[at]);
+      }
+    }
+    byType.set(type, names);
+  }
+  return names;
+}
+
+/** Per name index, so the lists go when the index is rebuilt. */
+const typeNameLists = new WeakMap<NameIndex, Map<string, Map<string, string>>>();
+
+/**
  * Objects whose name is a near miss of `query`: names one edit away first, then abbreviations, then names further
  * away. Each object once. Typos need a query of MIN_TYPO_LENGTH characters, abbreviations two CamelCase words.
  */

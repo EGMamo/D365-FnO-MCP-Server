@@ -71,6 +71,9 @@ var appSettings = [
   { name: 'MCP_KEY_REGISTRY_ACCOUNT_URL', value: artifactBlobEndpoint }
   { name: 'MCP_KEY_REGISTRY_CONTAINER', value: keyRegistryContainerName }
   { name: 'D365_ENABLE_WRITE_TOOLS', value: '0' }
+  // Keep the heavy tool worker between calls. Starting it again after ten idle minutes took 7 s on a one-core plan,
+  // for the call that needed it and for every call beside it; the plan's memory is paid for either way.
+  { name: 'D365_HEAVY_TOOL_WORKER_IDLE_SECONDS', value: '0' }
   { name: 'D365_ARTIFACT_SOURCE', value: 'azure-blob' }
   { name: 'D365_ARTIFACT_STORE_PATH', value: artifactStorePath }
   { name: 'D365_INDEX_DB_PATH', value: indexDbPath }

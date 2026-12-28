@@ -29,7 +29,16 @@ export const HEAVY_TOOLS: readonly string[] = Object.freeze([
   'get_entity_relationships',
   'search_code',
   'search_labels',
+  // Each name the index lacks costs a search for close names: 1.2 s for 10 wrong names on the hosted plan (2026-12-28).
+  'verify_xpp_names',
 ]);
+
+/**
+ * The request the lane sends a new worker once nothing waits for it: the worker reads what its tools keep per
+ * connection (menus, entities by table, role duties, name lists), so the first real call of each does not. A call
+ * that arrives meanwhile waits for it, a few seconds at most.
+ */
+export const WARM_UP_REQUEST = '__warm_up__';
 
 /** What the worker is started with (heavyLaneWorker.ts reads it from workerData). */
 export interface HeavyLaneWorkerData {
@@ -131,6 +140,8 @@ export class HeavyToolLane {
   private idleTimer: NodeJS.Timeout | null = null;
   private stopping: Promise<void> | null = null;
   private readonly counts = { completed: 0, timedOut: 0, workerStarts: 0 };
+  /** Whether the running worker was sent WARM_UP_REQUEST. */
+  private warmed = false;
 
   constructor(private readonly options: HeavyLaneOptions) {}
 
@@ -184,6 +195,12 @@ export class HeavyToolLane {
       this.queue.push(call);
       this.pump();
     });
+  }
+
+  /** Starts the worker ahead of the first call, so its warm-up is over by then. Used once the index is open. */
+  warm(): void {
+    if (!this.available || this.worker || this.stopping) return;
+    this.startWorker();
   }
 
   /** Ends the worker and fails what is waiting. The lane answers no further calls. */
@@ -242,6 +259,24 @@ export class HeavyToolLane {
     }
     if (this.closed || this.current || this.stopping) return;
     if (this.queue.length === 0) {
+      if (this.worker && this.ready && !this.warmed && this.workerTools?.has(WARM_UP_REQUEST)) {
+        this.warmed = true;
+        const startedAt = Date.now();
+        // Nobody waits for the answer; a failure only leaves the cost with the first call of each tool.
+        const call: PendingCall = {
+          id: this.nextId++,
+          name: WARM_UP_REQUEST,
+          args: {},
+          startedAt,
+          resolve: (result) => logger.info('Heavy tool worker warmed up', { durationMs: Date.now() - startedAt, steps: warmUpSteps(result) }),
+          reject: (error) => logger.warn('Heavy tool worker warm-up failed; the first calls pay for it instead', { error: error.message }),
+          timer: setTimeout(() => this.abandon(call, new Error('not finished at the call deadline')), this.options.callTimeoutMs),
+        };
+        call.timer.unref?.();
+        this.current = call;
+        this.worker.postMessage({ id: call.id, name: call.name, args: call.args });
+        return;
+      }
       const idleStopMs = this.options.idleStopMs ?? 0;
       if (this.worker && idleStopMs > 0) {
         this.idleTimer = setTimeout(() => {
@@ -284,6 +319,7 @@ export class HeavyToolLane {
       return;
     }
     this.worker = worker;
+    this.warmed = false;
     this.counts.workerStarts++;
     worker.on('message', (message) => {
       if (this.worker !== worker) return;
@@ -297,7 +333,7 @@ export class HeavyToolLane {
       const call = this.current;
       if (!call || call.id !== message.id) return;
       this.current = null;
-      this.counts.completed++;
+      if (call.name !== WARM_UP_REQUEST) this.counts.completed++;
       if (message.type === 'result') this.settle(call, () => call.resolve(message.result));
       else this.settle(call, () => call.reject(new Error(message.message)));
       this.pump();
@@ -333,6 +369,16 @@ export class HeavyToolLane {
 export class HeavyLaneUnavailableError extends Error {
   constructor() {
     super('The heavy tool worker is not available.');
+  }
+}
+
+/** The per-step times the worker answers its warm-up with, for the log. */
+function warmUpSteps(result: CallToolResult): unknown {
+  const first = result.content?.[0];
+  try {
+    return first?.type === 'text' ? JSON.parse(first.text) : null;
+  } catch {
+    return null;
   }
 }
 

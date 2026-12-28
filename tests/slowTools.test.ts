@@ -8,6 +8,7 @@ import {
 } from '../src/indexer/methodSource.js';
 import { analyzeSodConflicts } from '../src/security/model.js';
 import { fieldAccessReport } from '../src/tools/codeQuality.js';
+import { publishUsageSnapshot, stageUsageBatch, stageUsageSnapshot, usageSnapshotVersion, type UsageRef } from '../src/indexer/xrefUsage.js';
 import { seedDb } from './helpers/toolHarness.js';
 import { upsertLabels } from './helpers/seedRows.js';
 
@@ -70,6 +71,13 @@ describe('find_field_access candidates', () => {
     const db = seeded();
     expect(names(firstObjectsWithSource(db, 'CreditMax', ['Class'], { limit: 10, names: ['alpha', 'UNRELATED', 'Missing'] }))).toEqual(['Alpha']);
     expect(firstObjectsWithSource(db, 'CreditMax', ['Class'], { limit: 10, names: [] })).toEqual([]);
+    // In the order of the text index, each object once, up to the limit, and only of the asked types.
+    const all = ['zeta', 'middle', 'alpha', 'unrelated', 'custtable'];
+    expect(names(firstObjectsWithSource(db, 'CreditMax', ['Class'], { limit: 10, names: all }))).toEqual(['Zeta', 'Middle', 'Alpha']);
+    expect(names(firstObjectsWithSource(db, 'CreditMax', ['Class'], { limit: 2, names: all }))).toEqual(['Zeta', 'Middle']);
+    expect(firstObjectsWithSource(db, 'CreditMax', ['Table'], { limit: 10, names: all })).toEqual([]);
+    // A text the trigrams offer but no source contains as written is not a match.
+    expect(firstObjectsWithSource(db, 'CreditMaxCredit', ['Class'], { limit: 10, names: all })).toEqual([]);
     db.close();
   });
 
@@ -99,6 +107,36 @@ describe('find_field_access candidates', () => {
     expect(full.summary).toMatchObject({ reads: 1, writes: 2 });
     expect(full.accesses.map((a) => `${a.object}.${a.method} ${a.access}`)).toEqual(['Alpha.run Write', 'Middle.run Read', 'Zeta.run Write']);
     expect(full.notes.some((note) => note.includes('objects mention'))).toBe(false);
+    db.close();
+  });
+
+  it('gives the same accesses when the usage snapshot narrows the objects, reading only the methods with the field', async () => {
+    const db = seeded();
+    const plain = await report(db);
+    // The snapshot names three of the classes as users of the table; Zeta is not one of them.
+    const refs: UsageRef[] = ['Alpha', 'Middle', 'Unrelated'].map((sourceName) => ({
+      sourceType: 'Class', sourceName, sourceMethod: 'run', targetType: 'Table', targetName: 'CustTable',
+      referenceKind: 'TypeReference', sourceLine: 3, sourceColumn: 4, sourceTable: 'References', raw: {},
+    }));
+    const version = usageSnapshotVersion(db);
+    stageUsageSnapshot(db);
+    stageUsageBatch(db, refs);
+    publishUsageSnapshot(db, version, 'run-1', refs.length, {});
+    // Enough rows with the field for the row-by-row scan to be chosen, all of an object the snapshot does not name.
+    const zeta = (db.prepare(`SELECT id FROM ax_objects WHERE name = 'Zeta'`).get() as { id: number }).id;
+    const insert = db.prepare(`INSERT INTO ax_method_source (object_id, kind, ord, method_name, source) VALUES (?, 1, ?, ?, ?)`);
+    db.exec('BEGIN');
+    for (let i = 0; i < 5_001; i++) insert.run(zeta, 10 + i, `filler${i}`, `public void filler${i}()\n{\n    custTable.CreditMax = ${i};\n}`);
+    db.exec('COMMIT');
+    rebuildSourceTrigram(db);
+    const found = firstObjectsWithSource(db, 'CreditMax', ['Class'], { limit: 10, names: ['alpha', 'middle', 'unrelated', 'custtable'] });
+    expect(found.map((o) => [o.name, o.methodIds?.length])).toEqual([['Middle', 1], ['Alpha', 1]]);
+    const narrowed = await report(db);
+    expect(narrowed.scannedObjects).toBe(2);
+    expect(narrowed.accesses).toEqual(plain.accesses.filter((a) => a.object !== 'Zeta'));
+    const capped = await report(db, 1);
+    expect(capped.accesses.map((a) => a.object)).toEqual(['Middle']);
+    expect(capped.notes.some((note) => note.startsWith('More than 1 objects mention'))).toBe(true);
     db.close();
   });
 

@@ -6,7 +6,7 @@ import type { LabelRef } from '../xpp/labelRefs.js';
 import { createUsageSchema } from './xrefUsage.js';
 import { searchGlossary } from './glossary.js';
 import { closestMemberNames } from './memberHints.js';
-import { fuzzyNameMatches } from './fuzzyNames.js';
+import { fuzzyNameMatches, namesOfType } from './fuzzyNames.js';
 import { dataSignature } from './dataSignature.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
@@ -1911,18 +1911,22 @@ export function suggestObjectNames(db: Database, name: string, type: string, lim
   return [...near, ...rest].slice(0, limit);
 }
 
-/** Names of `type` that contain the input or share its head or tail, scored by edit distance (at most 200 rows read). */
+/**
+ * Names of `type` that contain the input or share its head or tail, scored by edit distance (at most 200 read, in
+ * index order). Read from the in-memory name list: the same test as `name LIKE` in SQL took 0.1 s a name on the
+ * hosted plan, on the thread every other call waits for.
+ */
 function containedObjectNames(db: Database, name: string, type: string, limit: number): string[] {
   const q = name.trim().toLowerCase();
   if (q.length < 2) return [];
-  const esc = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`);
-  const head = esc(q.slice(0, Math.min(3, q.length)));
-  const rows = prepareCached(db, 
-      `SELECT DISTINCT name FROM ax_objects
-       WHERE type = ? AND (name LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')
-       LIMIT 200`
-    )
-    .all(type, `${head}%`, `%${esc(q)}%`, `%${esc(q.slice(-Math.min(4, q.length)))}`) as { name: string }[];
+  const head = q.slice(0, Math.min(3, q.length));
+  const tail = q.slice(-Math.min(4, q.length));
+  const rows: { name: string }[] = [];
+  for (const [lower, original] of namesOfType(db, type)) {
+    if (!lower.startsWith(head) && !lower.includes(q) && !lower.endsWith(tail)) continue;
+    rows.push({ name: original });
+    if (rows.length === 200) break;
+  }
   const max = Math.max(2, Math.floor(q.length / 3));
   return rows
     .map((r) => {

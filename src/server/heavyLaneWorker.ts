@@ -3,7 +3,8 @@ import type { McpServer, CallToolResult } from '@modelcontextprotocol/server';
 import { openDbReadOnly } from '../indexer/db.js';
 import { findQueryPatternsDir, loadQueryPatterns } from '../knowledge/queryPatterns.js';
 import { registerIndexTools } from './indexTools.js';
-import type { HeavyLaneReply, HeavyLaneRequest, HeavyLaneWorkerData } from './heavyLane.js';
+import { WARM_UP_REQUEST, type HeavyLaneReply, type HeavyLaneRequest, type HeavyLaneWorkerData } from './heavyLane.js';
+import { warmHeavyTools } from './heavyWarmUp.js';
 
 /**
  * Heavy tool worker thread (src/server/heavyLane.ts): opens the served index read-only for itself, registers the
@@ -30,6 +31,11 @@ function collectHandlers(data: HeavyLaneWorkerData): Map<string, Handler> {
     registerPrompt: (): void => undefined,
   };
   registerIndexTools(recorder as unknown as McpServer, db, data.settings, loadQueryPatterns(findQueryPatternsDir(data.knowledgeDir)));
+  const calls = new Map([...handlers].map(([name, handler]) => [name, (args: unknown) => handler.callback(args, {})]));
+  handlers.set(WARM_UP_REQUEST, {
+    callback: async () => ({ content: [{ type: 'text', text: JSON.stringify(await warmHeavyTools(db, calls)) }] }),
+    takesArguments: false,
+  });
   return handlers;
 }
 

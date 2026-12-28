@@ -123,6 +123,8 @@ Read path rules:
   registers the same index tools through `registerIndexTools` (`src/server/indexTools.ts`). An index tool must
   therefore not read its request context or keep per-caller state, and its settings must be plain data. Add a tool
   to `HEAVY_TOOLS` when it takes over a second on a full index (`npm run bench:stall` measures a running server).
+  A tool that keeps data per connection (`keptPerConnection`) and takes seconds to read it gets a step in
+  `src/server/heavyWarmUp.ts`, which the worker runs before its first real call.
 - Optional data (trigram tables, counts, method source, object ranks) is gated by an `ax_meta` marker plus a check
   of the connection's own `main` schema, with the old query as the fallback. Do not bump `INDEX_SCHEMA_VERSION` or
   add artifact-contract members for additive data. A new table a forward tool reads goes into `LAYERS`
