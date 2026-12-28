@@ -7,6 +7,7 @@ import { createUsageSchema } from './xrefUsage.js';
 import { searchGlossary } from './glossary.js';
 import { closestMemberNames } from './memberHints.js';
 import { fuzzyNameMatches } from './fuzzyNames.js';
+import { dataSignature } from './dataSignature.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { searchLabelsSubstring, searchNamesSubstring } from './trigram.js';
 import { createMethodSourceSchema, type MethodSourceRow } from './methodSource.js';
@@ -1392,9 +1393,18 @@ export function listPackages(db: Database): { package: string; objectCount: numb
     .all() as { package: string; objectCount: number }[];
 }
 
-/** Distinct model names currently present in the index. */
+const modelCounts = new WeakMap<Database, { signature: string; rows: { model: string; objectCount: number }[] }>();
+
+/**
+ * Distinct model names currently present in the index. No index covers the model column, so the count reads every
+ * object row (10 seconds on a small hosted core, with every other caller waiting). The answer only changes when the
+ * index does, so it is kept per connection and counted again after a write.
+ */
 export function listModels(db: Database): { model: string; objectCount: number }[] {
-  return prepareCached(db, 
+  const signature = dataSignature(db);
+  const cached = modelCounts.get(db);
+  if (cached?.signature === signature) return cached.rows.map((row) => ({ ...row }));
+  const rows = prepareCached(db, 
       `SELECT model AS "model", COUNT(*) AS objectCount
        FROM ax_objects
        WHERE model <> ''
@@ -1402,6 +1412,8 @@ export function listModels(db: Database): { model: string; objectCount: number }
        ORDER BY model`
     )
     .all() as { model: string; objectCount: number }[];
+  modelCounts.set(db, { signature, rows });
+  return rows.map((row) => ({ ...row }));
 }
 
 /**
@@ -1586,31 +1598,10 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
     const similar = searchSimilarMembers(db, dotted, type, limit);
     if (similar.length > 0) return similar;
   }
-  // Sanitize query for FTS5: a quoted phrase with internal quotes doubled, as a prefix.
-  const ftsQuery = `"${query.replace(/"/g, '""')}"*`;
-
-  // Use a subquery joining FTS results back to ax_objects for reliable type filtering.
-  // Direct WHERE on FTS virtual table columns is unreliable with content= tables.
-  let sql = `
-    SELECT o.name, o.type, o.package, o.id
-    FROM ax_fts f
-    JOIN ax_objects o ON o.id = f.rowid
-    WHERE f.ax_fts MATCH ?
-  `;
-  const params: SQLInputValue[] = [ftsQuery];
-
-  if (type) {
-    sql += ` AND o.type = ?`;
-    params.push(type);
-  }
-
-  sql += ` ORDER BY o.name = ? COLLATE NOCASE DESC, rank LIMIT ?`;
-  params.push(query, limit);
-
   let rows: unknown[] = [];
   if (/[\p{L}\p{N}]/u.test(query)) {
     try {
-      rows = prepareCached(db, sql).all(...params);
+      rows = searchSymbolsFts(db, query, type, limit);
     } catch {
       // FTS5 syntax the phrase quoting does not cover; the LIKE search below still runs.
     }
@@ -1625,6 +1616,39 @@ export function searchSymbols(db: Database, query: string, type?: string, limit:
   const glossary = searchGlossary(db, query, type, limit);
   if (glossary.length > 0) return glossary;
   return searchFuzzy(db, query, type, limit);
+}
+
+/**
+ * The full-text step of searchSymbols: names that start with `query`, best first, then objects whose type or package
+ * starts with it. The two are read apart because a short word (`a`, `App`) starts a package or type name that most of
+ * the index carries: ranking every one of those rows took 4 to 19 seconds on a small hosted core, on the thread that
+ * answers every caller. Rows that match by type or package alone are all equally good, so they are taken in index
+ * order and the read stops at `limit`.
+ */
+function searchSymbolsFts(db: Database, query: string, type: string | undefined, limit: number): unknown[] {
+  // A quoted phrase with internal quotes doubled, as a prefix.
+  const phrase = `"${query.replace(/"/g, '""')}"*`;
+  const typeFilter = type ? ` AND o.type = ?` : '';
+  const named = prepareCached(
+    db,
+    `SELECT o.name, o.type, o.package, o.id
+       FROM ax_fts f
+       JOIN ax_objects o ON o.id = f.rowid
+      WHERE f.ax_fts MATCH ?${typeFilter}
+      ORDER BY o.name = ? COLLATE NOCASE DESC, rank LIMIT ?`
+  ).all(`{name} : ${phrase}`, ...(type ? [type] : []), query, limit) as { id: number | bigint }[];
+  if (named.length >= limit) return named;
+  const seen = new Set(named.map((row) => Number(row.id)));
+  // Unordered, so SQLite stops at the limit; the names found above may come back and are skipped.
+  const others = prepareCached(
+    db,
+    `SELECT o.name, o.type, o.package, o.id
+       FROM ax_fts f
+       JOIN ax_objects o ON o.id = f.rowid
+      WHERE f.ax_fts MATCH ?${typeFilter}
+      LIMIT ?`
+  ).all(`{type package} : ${phrase}`, ...(type ? [type] : []), limit + named.length) as { id: number | bigint }[];
+  return [...named, ...others.filter((row) => !seen.has(Number(row.id)))].slice(0, limit);
 }
 
 /**
