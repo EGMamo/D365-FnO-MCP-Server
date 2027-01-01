@@ -83,7 +83,7 @@ jobs:
           node-version: '26.15'
       - run: npm ci
       - name: Check native file and directory ACL enforcement
-        run: npm test -- tests/connect.test.ts -t 'refuses extended allow rules'
+        run: npm test -- tests/connect.test.ts -t 'refuses extended allow rules|trusted directory alias'
 
   build:
     needs: changes

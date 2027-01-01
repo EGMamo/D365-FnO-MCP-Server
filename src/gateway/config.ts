@@ -443,13 +443,13 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
 
   const token = randomBytes(32).toString('hex');
   // Written aside and renamed, so a second gateway starting at once never reads a half-written token.
-  const staging = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
+  let staging = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
   let staged = false;
   try {
-    stagePrivateFile(staging, token + '\n');
+    staging = stagePrivateFile(staging, token + '\n');
     staged = true;
     try {
-      fs.renameSync(staging, tokenFile);
+      fs.renameSync(staging, path.join(path.dirname(staging), TOKEN_FILE_NAME));
       staged = false;
     } catch (renameError) {
       // On Windows a concurrent first start holds the name: adopt what it wrote instead of failing.

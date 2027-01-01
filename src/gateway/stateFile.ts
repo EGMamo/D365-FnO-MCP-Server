@@ -37,10 +37,10 @@ export function writeGatewayState(
   restrict?: (file: string) => boolean
 ): { file: string; ownerOnly: boolean } {
   const file = gatewayStateFilePath(env);
-  const staging = `${file}.${randomUUID()}.tmp`;
-  stagePrivateFile(staging, `${JSON.stringify(state, null, 2)}\n`, restrict);
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  const staging = stagePrivateFile(temporary, `${JSON.stringify(state, null, 2)}\n`, restrict);
   try {
-    fs.renameSync(staging, file);
+    fs.renameSync(staging, path.join(path.dirname(staging), path.basename(file)));
     return { file, ownerOnly: true };
   } finally {
     fs.rmSync(staging, { force: true });

@@ -84,37 +84,84 @@ function checkMacAcl(entry: string): void {
   }
 }
 
-// Verify each ancestor before descending. A sticky temporary directory protects the next
-// entry from replacement only when that entry also has a trusted owner.
-function privateParent(file: string, create: boolean): void {
+// Walk links one component at a time. Check both the path to each alias and the
+// path to its target. Never resolve the final file (a linked token is not private).
+function privatePath(name: string, create: boolean): { file: string; aliases: string[] } {
+  const file = path.resolve(name);
   const parent = path.dirname(file);
-  let current = path.parse(parent).root;
+  const windows = process.platform === 'win32';
   const uid = process.getuid?.();
-  for (const name of parent.slice(current.length).split(path.sep).filter(Boolean)) {
-    current = path.join(current, name);
-    if (create && !fs.lstatSync(current, { throwIfNoEntry: false })) {
-      try { fs.mkdirSync(current, { mode: 0o700 }); }
+  const aliases: string[] = [];
+  let current = path.parse(parent).root;
+  const pending = parent.slice(current.length).split(path.sep).filter(Boolean);
+  let links = 0;
+  while (pending.length) {
+    const part = pending.shift()!;
+    if (part === '.') continue;
+    if (part === '..') { current = path.dirname(current); continue; }
+    const entry = path.join(current, part);
+    let info = fs.lstatSync(entry, { throwIfNoEntry: false });
+    if (!info && create) {
+      // Windows creates missing folders during its ACL walk, after checking each parent.
+      if (windows) {
+        current = path.join(entry, ...pending);
+        break;
+      }
+      try { fs.mkdirSync(entry, { mode: 0o700 }); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     }
-    let info = fs.lstatSync(current);
-    let checked = current;
-    if (process.platform === 'darwin' && info.uid === 0 && info.isSymbolicLink()
-        && ['/tmp', '/var'].includes(current) && path.resolve('/', fs.readlinkSync(current)) === '/private' + current) {
-      checked = '/private' + current;
-      info = fs.lstatSync(checked);
+    info ??= fs.lstatSync(entry);
+    if (!windows && info.uid !== uid && info.uid !== 0) throw new PrivateFileError('Unsafe gateway directory owner');
+    if (info.isSymbolicLink()) {
+      if (++links > 40) throw new PrivateFileError('Too many gateway directory links');
+      if (windows) aliases.push(current);
+      const target = fs.readlinkSync(entry);
+      const root = path.parse(target).root;
+      if (root) current = root;
+      pending.unshift(...target.slice(root.length).split(path.sep).filter(Boolean));
+      continue;
     }
-    if (!info.isDirectory() || (info.uid !== uid && info.uid !== 0)
-        || (current === parent && info.uid !== uid)
-        || ((info.mode & 0o022) && (current === parent || !(info.mode & 0o1000)))) {
-      throw new PrivateFileError('Unsafe gateway directory permissions');
+    // A cloud placeholder is fine when it still names the same directory.
+    // Refuse unrecognized redirects instead of trusting the apparent parent chain.
+    if (windows && path.relative(entry, fs.realpathSync.native(entry)) !== '') {
+      throw new PrivateFileError('Unexpected gateway directory redirection');
     }
-    checkMacAcl(checked);
+    if (!info.isDirectory()) throw new PrivateFileError('Unsafe gateway directory');
+    if (!windows) {
+      if ((info.mode & 0o022) && !(info.mode & 0o1000)) throw new PrivateFileError('Unsafe gateway directory permissions');
+      checkMacAcl(entry);
+    }
+    current = entry;
   }
+  if (!windows) {
+    const leaf = fs.lstatSync(current);
+    if (leaf.uid !== uid || (leaf.mode & 0o022)) throw new PrivateFileError('Unsafe gateway directory permissions');
+  }
+  return { file: path.join(current, path.basename(file)), aliases };
 }
+
+// Shared with native tests using in-memory security descriptors only.
+export const windowsAclChecks = `
+    function Assert-Dacl($acl) {
+      $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+      if (!($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -or
+          $null -eq $raw.DiscretionaryAcl -or !$raw.DiscretionaryAcl.Count) { throw 'No verifiable access list' }
+    }
+    function Assert-DirectoryRules($acl, $leaf) {
+      # A drive root can grant create-folder access without permitting replacement of existing children.
+      $mask = if ($leaf) { 0xD0156 } else { 0xD0040 }
+      $mask = $mask -bor 0x50000000 # GENERIC_WRITE or GENERIC_ALL
+      foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
+        if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -in $trusted) { continue }
+        if (([int]$rule.PropagationFlags -band 2) -ne 0) { continue }
+        if (([int]$rule.FileSystemRights -band $mask) -ne 0) { throw 'Untrusted directory access' }
+      }
+    }
+`;
 
 // Windows PowerShell runs on .NET Framework, where FileStream can supply the protected
 // security descriptor to CreateNew. No inherited handle can outlive a later ACL change.
-function windowsFile(file: string, create: boolean): void {
+function windowsFile(file: string, create: boolean, aliases: string[]): void {
   const check = `
     $ErrorActionPreference = 'Stop'
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -122,21 +169,25 @@ function windowsFile(file: string, create: boolean): void {
     $sid = [Security.Principal.SecurityIdentifier]
     $trusted = @($me,'S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $parent = [IO.DirectoryInfo]::new($env:MCP_CHECK_PARENT)
-    $chain = @()
-    for ($d = $parent; $null -ne $d; $d = $d.Parent) { $chain = @($d) + $chain }
-    foreach ($d in $chain) {
-      if (!$d.Exists -and $env:MCP_CREATE -eq '1') { $d.Create(); $d.Refresh() }
-      if (!$d.Exists -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe directory' }
-      $acl = $d.GetAccessControl()
-      if ($acl.GetOwner($sid).Value -notin $trusted) { throw 'Unexpected directory owner' }
-      # A drive root can grant create-folder access without permitting replacement of existing children.
-      $mask = if ($d.FullName -eq $parent.FullName) { 0xD0156 } else { 0xD0040 }
-      foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
-        if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -in $trusted) { continue }
-        if (([int]$rule.PropagationFlags -band 2) -ne 0) { continue }
-        if (([int]$rule.FileSystemRights -band $mask) -ne 0) { throw 'Untrusted directory access' }
+    ${windowsAclChecks}
+    function Test-DirectoryChain($leaf, $create) {
+      $chain = @()
+      for ($d = $leaf; $null -ne $d; $d = $d.Parent) { $chain = @($d) + $chain }
+      foreach ($d in $chain) {
+        if (!$d.Exists -and $create) { $d.Create(); $d.Refresh() }
+        # Node resolved junctions and symbolic links. Cloud placeholders may carry
+        # ReparsePoint without redirecting the directory to a different path.
+        if (!$d.Exists) { throw 'Unsafe directory' }
+        $acl = $d.GetAccessControl()
+        Assert-Dacl $acl
+        if ($acl.GetOwner($sid).Value -notin $trusted) { throw 'Unexpected directory owner' }
+        Assert-DirectoryRules $acl ($d.FullName -eq $leaf.FullName)
       }
     }
+    foreach ($alias in (ConvertFrom-Json -InputObject $env:MCP_CHECK_ALIASES)) {
+      Test-DirectoryChain ([IO.DirectoryInfo]::new($alias)) $false
+    }
+    Test-DirectoryChain $parent ($env:MCP_CREATE -eq '1')
     if ($env:MCP_CREATE -eq '1') {
       $security = [Security.AccessControl.FileSecurity]::new()
       $security.SetAccessRuleProtection($true,$false)
@@ -149,6 +200,7 @@ function windowsFile(file: string, create: boolean): void {
       $principal = [Security.Principal.WindowsPrincipal]::new($identity)
       if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $owners += 'S-1-5-32-544' }
       $acl = [IO.File]::GetAccessControl($env:MCP_CHECK_FILE)
+      Assert-Dacl $acl
       if ($acl.GetOwner($sid).Value -notin $owners) { throw 'Unexpected file owner' }
       foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
         if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $me) { throw 'Unexpected file grant' }
@@ -157,20 +209,19 @@ function windowsFile(file: string, create: boolean): void {
   `;
   execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', check],
-    { env: { ...process.env, MCP_CHECK_FILE: file, MCP_CHECK_PARENT: path.dirname(file), MCP_CREATE: create ? '1' : '0' },
+    { env: { ...process.env, MCP_CHECK_FILE: file, MCP_CHECK_ALIASES: JSON.stringify(aliases), MCP_CHECK_PARENT: path.dirname(file), MCP_CREATE: create ? '1' : '0' },
       windowsHide: true, timeout: 10_000, stdio: ['ignore', 'ignore', 'pipe'] });
 }
 
-function verifiedHandle(file: string, flags: number, created = false): number {
+function verifiedHandle(file: string, flags: number, aliases: string[], created = false): number {
   const entry = fs.lstatSync(file, { bigint: true });
   if (!entry.isFile() || entry.nlink !== 1n || entry.size > 65536n) throw new PrivateFileError('Expected a regular private file');
   if (process.platform === 'win32') {
     if (!created) {
-      try { windowsFile(file, false); }
+      try { windowsFile(file, false, aliases); }
       catch { throw new PrivateFileError('Cannot verify Windows gateway ownership and access rules'); }
     }
   } else {
-    privateParent(file, false);
     checkMacAcl(file);
     if (Number(entry.uid) !== process.getuid?.() || (entry.mode & 0o077n)) throw new PrivateFileError('Unsafe gateway file permissions');
   }
@@ -187,17 +238,17 @@ function verifiedHandle(file: string, flags: number, created = false): number {
 }
 
 export function readPrivateFile(name: string): string {
-  const fd = verifiedHandle(path.resolve(name), fs.constants.O_RDONLY);
+  const { file, aliases } = privatePath(name, false);
+  const fd = verifiedHandle(file, fs.constants.O_RDONLY, aliases);
   try { return fs.readFileSync(fd, 'utf8'); }
   finally { fs.closeSync(fd); }
 }
 
-export function stagePrivateFile(name: string, data: string, check?: (file: string) => boolean): void {
-  const file = path.resolve(name);
-  if (process.platform === 'win32') windowsFile(file, true);
-  else privateParent(file, true);
+export function stagePrivateFile(name: string, data: string, check?: (file: string) => boolean): string {
+  const { file, aliases } = privatePath(name, true);
+  if (process.platform === 'win32') windowsFile(file, true, aliases);
   const fd = process.platform === 'win32'
-    ? verifiedHandle(file, fs.constants.O_WRONLY, true)
+    ? verifiedHandle(file, fs.constants.O_WRONLY, aliases, true)
     : fs.openSync(file, 'wx', 0o600);
   try {
     try {
@@ -209,4 +260,5 @@ export function stagePrivateFile(name: string, data: string, check?: (file: stri
     fs.rmSync(file, { force: true });
     throw error;
   }
+  return file;
 }

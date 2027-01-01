@@ -1,4 +1,4 @@
-import { readPrivateFile, restrictToOwner, stagePrivateFile } from '../src/utils/ownerOnly.js';
+import { readPrivateFile, restrictToOwner, stagePrivateFile, windowsAclChecks } from '../src/utils/ownerOnly.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -97,6 +97,50 @@ describe('resolveGatewayConnection', () => {
     expect(() => readPrivateFile(dir)).toThrow(/regular private file/);
   });
 
+  it('allows a trusted directory alias and rejects unsafe permissions on its target', { timeout: TIMEOUT_MS }, () => {
+    const root = tmp('connect-alias-');
+    const dir = path.join(root, 'private');
+    const alias = path.join(root, 'alias');
+    fs.mkdirSync(dir, { mode: 0o700 });
+    fs.symlinkSync(dir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const file = path.join(alias, 'token');
+    stagePrivateFile(file, TOKEN);
+    expect(readPrivateFile(file)).toBe(TOKEN);
+    expect(readPrivateFile(path.join(dir, 'token'))).toBe(TOKEN);
+    if (process.platform === 'win32') execFileSync('icacls', [dir, '/grant', '*S-1-1-0:W']);
+    else fs.chmodSync(dir, 0o777);
+    expect(() => readPrivateFile(file)).toThrow();
+    expect(() => stagePrivateFile(path.join(alias, 'unsafe'), TOKEN)).toThrow();
+    expect(fs.existsSync(path.join(dir, 'unsafe'))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('rejects null access lists and generic directory grants in memory', { timeout: TIMEOUT_MS }, () => {
+    const script = `
+      $ErrorActionPreference = 'Stop'
+      ${windowsAclChecks}
+      $sid = [Security.Principal.SecurityIdentifier]
+      $trusted = @()
+      $empty = [Security.AccessControl.RawSecurityDescriptor]::new('O:SYG:SY')
+      $empty.SetFlags([Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)
+      $descriptor = New-Object PSObject
+      $descriptor | Add-Member ScriptMethod GetSecurityDescriptorBinaryForm {
+        $bytes = [byte[]]::new($empty.BinaryLength)
+        $empty.GetBinaryForm($bytes, 0)
+        return ,$bytes
+      }
+      try { Assert-Dacl $descriptor; throw 'Null DACL accepted' }
+      catch { if ($_.Exception.Message -ne 'No verifiable access list') { throw } }
+      foreach ($rights in @('GW', 'GA', 'GR')) {
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetSecurityDescriptorSddlForm('D:(A;;' + $rights + ';;;WD)')
+        Assert-Dacl $acl
+        try { Assert-DirectoryRules $acl $false; if ($rights -ne 'GR') { throw 'Unsafe access accepted' } }
+        catch { if ($rights -eq 'GR' -or $_.Exception.Message -ne 'Untrusted directory access') { throw } }
+      }
+    `;
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  });
+
   it.runIf(process.platform === 'win32')('rejects extra read grants on a private file and write grants on its parent', { timeout: TIMEOUT_MS }, () => {
     const dir = tmp('connect-acl-');
     const file = path.join(dir, 'token');
@@ -178,7 +222,7 @@ describe('gateway state file', () => {
     fs.writeFileSync(`${env.D365_GATEWAY_STATE_FILE}.${process.pid}.tmp`, 'left behind');
     const seen: { sameFolder: boolean; content: string }[] = [];
     const restrict = (file: string) => {
-      seen.push({ sameFolder: path.dirname(file) === dir, content: fs.readFileSync(file, 'utf8') });
+      seen.push({ sameFolder: fs.realpathSync(path.dirname(file)) === fs.realpathSync(dir), content: fs.readFileSync(file, 'utf8') });
       return false;
     };
     expect(() => writeGatewayState(state, env, restrict)).toThrow(/protect gateway state/);
