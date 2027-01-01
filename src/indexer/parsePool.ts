@@ -35,7 +35,9 @@ export async function runParseJob(job: ParseJob, wantContent: boolean): Promise<
       // Read the size we checked plus a single sentinel, even when a producer is still appending.
       const bytes = Buffer.allocUnsafe(info.size + 1);
       let offset = 0;
-      while (offset < bytes.length) {
+      // The final stat checks for late growth. Once all expected bytes arrive,
+      // a separate read just to observe EOF adds a system call for every file.
+      while (offset < info.size) {
         const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
         if (!bytesRead) break;
         offset += bytesRead;

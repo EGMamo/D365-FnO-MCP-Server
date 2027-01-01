@@ -131,7 +131,7 @@ describe('indexing with worker threads', () => {
   });
 });
 
-it.each(['short reads', 'growth', 'truncation', 'changed after EOF', 'read failure'])(
+it.each(['complete read', 'short reads', 'growth', 'truncation', 'changed after EOF', 'read failure'])(
   'closes the metadata handle after %s and only parses complete input', async (scenario) => {
     const job = { filePath: path.join(golden, 'GoldenApp', 'GoldenApp', 'AxTable', 'GoldCustTable.xml'),
       type: 'Table', name: 'GoldCustTable', package: 'GoldenApp' };
@@ -142,19 +142,20 @@ it.each(['short reads', 'growth', 'truncation', 'changed after EOF', 'read failu
     const close = vi.fn(async () => {});
     let checks = 0;
     const stat = async () => ({
-      isFile: () => true, size: ++checks > 1 && scenario === 'changed after EOF' ? size + 1 : size,
+      isFile: () => true, size: ++checks > 1 && (scenario === 'changed after EOF' || scenario === 'growth') ? size + 1 : size,
     });
     const read = vi.fn(async (buffer: Buffer, offset: number, length: number, position: number) => {
       if (scenario === 'read failure') throw new Error('interrupted read');
-      const bytesRead = actual.copy(buffer, offset, position, position + Math.min(length, 97));
+      const bytesRead = actual.copy(buffer, offset, position, position + (scenario === 'short reads' ? Math.min(length, 97) : length));
       return { bytesRead, buffer };
     });
     const open = vi.spyOn(fsp, 'open').mockResolvedValueOnce({ stat, read, close } as unknown as FileHandle);
     try {
       const result = await runParseJob(job, true);
       expect(close).toHaveBeenCalledOnce();
-      if (scenario === 'short reads') {
-        expect(read.mock.calls.length).toBeGreaterThan(1);
+      if (scenario === 'short reads' || scenario === 'complete read') {
+        expect(read).toHaveBeenCalledTimes(scenario === 'short reads' ? Math.ceil(size / 97) : 1);
+        expect(checks).toBe(2);
         expect(result).toMatchObject({ ok: true, content: bytes.toString('utf8') });
       } else {
         expect(result).toMatchObject({ ok: false, error: expect.stringContaining(
