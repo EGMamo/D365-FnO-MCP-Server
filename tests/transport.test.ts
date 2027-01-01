@@ -522,6 +522,68 @@ describe('json-rpc validation', () => {
   });
 });
 
+describe('concurrent JSON readers', () => {
+  const keys = Array.from({ length: 5 }, (_, i) => ({ name: 'test' + i, key: API_KEY + i }));
+  const post = (url: string, i: number) => fetch(url + '/mcp', {
+    method: 'POST', headers: { 'X-API-Key': keys[i].key, 'Content-Type': 'application/json' }, body: '{}',
+  });
+
+  // Synchronize on the body parser attaching its reader, without sleeping or relying on socket order.
+  async function hold(url: string, i: number) {
+    const listener = extraServers[extraServers.length - 1];
+    const reading = new Promise<void>(resolve => {
+      listener.once('request', req => {
+        req.on('newListener', event => { if (event === 'data') resolve(); });
+      });
+    });
+    const client = request(url + '/mcp', {
+      method: 'POST', headers: { 'X-API-Key': keys[i].key, 'Content-Type': 'application/json' },
+    });
+    const status = new Promise<number>(resolve => {
+      client.on('response', response => { response.resume(); resolve(response.statusCode ?? 0); });
+      client.on('error', () => resolve(0));
+    });
+    client.write('{');
+    await Promise.race([reading, status.then(code => { throw new Error('Reader refused: ' + code); })]);
+    return { client, status };
+  }
+
+  it('limits parallel readers per key and globally and releases slots after success, malformed JSON and disconnect', async () => {
+    const url = await listen(makeApp(undefined, { apiKeys: keys, requestTimeoutMs: 15000 }).app);
+    const held: Awaited<ReturnType<typeof hold>>[] = [];
+    try {
+      held.push(await hold(url, 0), await hold(url, 0));
+      const busy = await post(url, 0);
+      expect(busy.status).toBe(429);
+      expect(busy.headers.get('retry-after')).toBe('1');
+      for (let i = 1; i < 4; i++) held.push(await hold(url, i), await hold(url, i));
+      expect((await post(url, 4)).status).toBe(503);
+      held[0].client.end('}');
+      expect(await held[0].status).toBe(400);
+      expect((await post(url, 0)).status).toBe(400);
+      held[2].client.end('broken');
+      expect(await held[2].status).toBe(400);
+      expect((await post(url, 1)).status).toBe(400);
+      held[4].client.destroy();
+      await vi.waitFor(async () => expect((await post(url, 2)).status).toBe(400));
+    } finally {
+      for (const { client } of held) client.destroy();
+    }
+  });
+
+  it('frees the quota when partial requests time out', async () => {
+    const url = await listen(makeApp(undefined, { apiKeys: keys, requestTimeoutMs: 500 }).app);
+    const held = [await hold(url, 0), await hold(url, 0)];
+    try {
+      expect((await post(url, 0)).status).toBe(429);
+      for (const { status } of held) expect(await status).toBe(408);
+      expect((await post(url, 0)).status).toBe(400);
+    } finally {
+      for (const { client } of held) client.destroy();
+    }
+  });
+});
+
 describe('body size limit', () => {
   const send = (body: string, headers: Record<string, string> = { 'X-API-Key': API_KEY }) =>
     fetch(`${baseUrl}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
@@ -1079,6 +1141,27 @@ describe('rate limiting', () => {
       headers: { 'X-API-Key': API_KEY, 'Content-Type': 'application/json', ...headers },
       body,
     });
+
+  it('separates the authenticated gateway quota from the IP flood guard', async () => {
+    const url = await listen(makeApp(undefined, { gatewayQuota: true, rateLimitMaxRequests: 2 }).app);
+    const invalid = () => post(url, '{}', { 'X-API-Key': 'invalid' });
+    for (let i = 0; i < 3; i++) expect((await invalid()).status).toBe(401);
+    const first = await post(url, '{}');
+    expect(first.status).toBe(400);
+    expect(first.headers.get('ratelimit-limit')).toBe('2');
+    expect(first.headers.get('ratelimit-remaining')).toBe('1');
+    expect((await post(url, '{}')).status).toBe(400);
+    const limited = await post(url, '{}');
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('ratelimit-remaining')).toBe('0');
+    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await post(url, '{}', { 'X-API-Key': SECOND_KEY })).status).toBe(400);
+    for (let i = 7; i < 20; i++) expect((await invalid()).status).toBe(401);
+    const flood = await invalid();
+    expect(flood.status).toBe(429);
+    expect(await flood.text()).toContain('from this address');
+    for (const route of ['/health', '/live']) expect((await fetch(url + route)).status).toBe(200);
+  });
 
   it('answers 429 with a JSON-RPC error once the budget is spent, and never throttles the health probes', async () => {
     const { app } = makeApp(undefined, { rateLimitMaxRequests: 2 });
