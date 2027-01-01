@@ -135,27 +135,22 @@ describe('gateway in front of a hosted server with a renamed merge tool', () => 
     expect(String((status.surfaceSkew as { note: string }).note)).toContain('renamed');
   });
 
-  it('forwards the unknown tool with a warning that the custom models are not included, instead of silently', async () => {
+  it('refuses an unknown tool until the gateway has a reviewed route', async () => {
     const { client, upstream } = await connect(renamedSurface());
     const result = await call(client, 'search_symbols_v2', { query: 'CustTable' });
-
-    expect(result.isError).toBeFalsy();
-    expect(upstream.callTool).toHaveBeenCalledWith('search_symbols_v2', { query: 'CustTable' });
-    const warnings = warningsOf(result);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/^surface skew: search_symbols_v2 is not a tool this gateway knows/);
-    expect(warnings[0]).toContain('custom models on this machine are not included');
+    expect(result.isError).toBe(true);
+    expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
-  it('warns for a cached unknown tool while the first catalog refresh is pending', async () => {
+  it('refuses a cached unknown tool while the first catalog refresh is pending', async () => {
     const { client, upstream, catalog } = await connect(renamedSurface(), baseConfig, false);
     let finishRefresh!: (tools: Tool[]) => void;
     upstream.listTools.mockImplementationOnce(() => new Promise<Tool[]>((resolve) => { finishRefresh = resolve; }));
 
     const result = await call(client, 'search_symbols_v2', { query: 'CustTable' });
     expect(catalog.loaded).toBe(false);
-    expect(upstream.callTool).toHaveBeenCalledWith('search_symbols_v2', { query: 'CustTable' });
-    expect(warningsOf(result)).toEqual([expect.stringContaining('custom models on this machine are not included')]);
+    expect(result.isError).toBe(true);
+    expect(upstream.callTool).not.toHaveBeenCalled();
 
     finishRefresh(renamedSurface());
     await catalog.refresh(upstream as unknown as UpstreamSession);
