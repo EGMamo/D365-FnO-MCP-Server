@@ -128,3 +128,18 @@ describe('indexing with worker threads', () => {
     }
   });
 });
+
+it('reports oversized metadata as a file error with or without a worker', async () => {
+  const filePath = path.join(root, 'too-large.xml');
+  fs.writeFileSync(filePath, '');
+  fs.truncateSync(filePath, 16 * 1024 * 1024 + 1);
+  for (const workers of [0, 1]) {
+    const pool = createParsePool({ workers, startAfter: 0, storeRawXml: false });
+    try {
+      const result = await pool.parse({ filePath, name: 'Oversize', type: 'Class', package: 'Test' });
+      expect(result).toMatchObject({ ok: false, error: expect.stringContaining('oversized metadata') });
+    } finally {
+      await pool.close();
+    }
+  }
+});

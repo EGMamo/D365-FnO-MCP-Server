@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Indexing limits XML files to 16 MiB and label files to 32 MiB. Oversized files appear in the index errors.
+
 - The hosted bundle can carry the compiler's cross-references of the standard application, so the hosted
   `find_usages` answers for Microsoft's code. `prepare-bundle --import-xref` restores the SDK's cross-reference
   backup into the SQL Server that `D365_XREF_CONNECTION_STRING` names and imports it into the index before the
