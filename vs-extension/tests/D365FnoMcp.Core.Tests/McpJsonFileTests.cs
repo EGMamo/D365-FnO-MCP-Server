@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json.Nodes;
 using D365FnoMcp.Core;
 
@@ -17,6 +19,27 @@ public class McpJsonFileTests
             McpJsonFile.Write(path, "test", GatewayB, "rotated");
             AssertOwnerOnlyAccess(path);
             AssertOwnerOnlyAccess(path + ".bak");
+
+            // A gateway file can predate the permissions fix even when its contents are current.
+            if (OperatingSystem.IsWindows())
+            {
+                var info = new FileInfo(path);
+                var acl = info.GetAccessControl();
+                acl.AddAccessRule(new FileSystemAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+                    FileSystemRights.Read, AccessControlType.Allow));
+                info.SetAccessControl(acl);
+            }
+            else
+            {
+                File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.GroupRead);
+            }
+            var before = File.ReadAllText(path);
+            var modified = File.GetLastWriteTimeUtc(path);
+            McpJsonFile.Write(path, "test", GatewayB, "rotated");
+            AssertOwnerOnlyAccess(path);
+            Assert.Equal(before, File.ReadAllText(path));
+            Assert.Equal(modified, File.GetLastWriteTimeUtc(path));
 
             static void AssertOwnerOnlyAccess(string filePath)
             {
