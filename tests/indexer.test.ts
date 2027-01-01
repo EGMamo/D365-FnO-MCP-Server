@@ -698,7 +698,7 @@ describe('index lifecycle: pruning, renames and collisions', () => {
     fs.writeFileSync(second, '@SYS1=Second\n');
     const retryDb = openDb(':memory:');
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    const realReadFile = fsp.readFile;
+    const realOpen = fsp.open;
 
     try {
       await buildIndex(retryDb, duplicateRoot, true);
@@ -711,17 +711,18 @@ describe('index lifecycle: pruning, renames and collisions', () => {
       // Fail reads of the survivor so the post-prune recovery pass fails. A
       // chmod 0o000 cannot do this portably: Windows ignores POSIX permission
       // bits and root bypasses them, so the file would stay readable.
-      const readFile = vi.spyOn(fsp, 'readFile').mockImplementation((async (file: unknown, ...rest: unknown[]) => {
+      const open = vi.spyOn(fsp, 'open').mockImplementation((async (file: unknown, ...rest: unknown[]) => {
         if (file === survivor) {
           throw Object.assign(new Error(`EACCES: permission denied, open '${survivor}'`), { code: 'EACCES' });
         }
-        return (realReadFile as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
-      }) as typeof fsp.readFile);
+        return (realOpen as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
+      }) as typeof fsp.open);
       try {
-        await buildIndex(retryDb, duplicateRoot, false);
-        expect(readFile).toHaveBeenCalledWith(survivor, 'utf-8');
+        // Inject the failure in this process while still using the bounded parser.
+        await buildIndex(retryDb, duplicateRoot, false, { indexWorkers: 0 });
+        expect(open).toHaveBeenCalledWith(survivor, 'r');
       } finally {
-        readFile.mockRestore();
+        open.mockRestore();
       }
 
       expect(warn).toHaveBeenCalledWith(
