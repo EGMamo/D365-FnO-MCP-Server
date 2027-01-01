@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import fsp, { type FileHandle } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import path from 'node:path';
@@ -129,6 +130,42 @@ describe('indexing with worker threads', () => {
     }
   });
 });
+
+it.each(['short reads', 'growth', 'truncation', 'changed after EOF', 'read failure'])(
+  'closes the metadata handle after %s and only parses complete input', async (scenario) => {
+    const job = { filePath: path.join(golden, 'GoldenApp', 'GoldenApp', 'AxTable', 'GoldCustTable.xml'),
+      type: 'Table', name: 'GoldCustTable', package: 'GoldenApp' };
+    const bytes = fs.readFileSync(job.filePath);
+    const size = bytes.length;
+    const actual = scenario === 'growth' ? Buffer.concat([bytes, Buffer.from('x')])
+      : scenario === 'truncation' ? bytes.subarray(0, size - 1) : bytes;
+    const close = vi.fn(async () => {});
+    let checks = 0;
+    const stat = async () => ({
+      isFile: () => true, size: ++checks > 1 && scenario === 'changed after EOF' ? size + 1 : size,
+    });
+    const read = vi.fn(async (buffer: Buffer, offset: number, length: number, position: number) => {
+      if (scenario === 'read failure') throw new Error('interrupted read');
+      const bytesRead = actual.copy(buffer, offset, position, position + Math.min(length, 97));
+      return { bytesRead, buffer };
+    });
+    const open = vi.spyOn(fsp, 'open').mockResolvedValueOnce({ stat, read, close } as unknown as FileHandle);
+    try {
+      const result = await runParseJob(job, true);
+      expect(close).toHaveBeenCalledOnce();
+      if (scenario === 'short reads') {
+        expect(read.mock.calls.length).toBeGreaterThan(1);
+        expect(result).toMatchObject({ ok: true, content: bytes.toString('utf8') });
+      } else {
+        expect(result).toMatchObject({ ok: false, error: expect.stringContaining(
+          scenario === 'read failure' ? 'interrupted read' : 'changed during indexing'
+        ) });
+      }
+    } finally {
+      open.mockRestore();
+    }
+  }
+);
 
 it('reports oversized metadata as a file error with or without a worker', async () => {
   const filePath = path.join(root, 'too-large.xml');
