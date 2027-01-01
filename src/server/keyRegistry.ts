@@ -182,6 +182,13 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     const started = now();
     const read = await bounded(signal => store.read(signal));
     if (stopped) return;
+    // A read can finish after the old deadline but before the event loop runs
+    // its timer. Revoke existing streams before even an unchanged snapshot renews access.
+    if (expires && !isFresh()) {
+      clearTimeout(expiry);
+      expire();
+      if (stopped) return;
+    }
     const remaining = deadline - performance.now();
     if (remaining <= 0) throw new KeyRegistryError('Key registry read took too long.');
     loadedAt = started.toISOString();

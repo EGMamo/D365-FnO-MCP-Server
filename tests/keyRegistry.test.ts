@@ -349,6 +349,31 @@ describe('createKeyRegistry', () => {
     }
   });
 
+  it('revokes existing streams before renewing an expired unchanged snapshot ahead of its timer', async () => {
+    const store = memoryStore();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const registry = await createKeyRegistry(store, { pollMs: 0, maxStaleMs: 60_000 });
+    try {
+      await registry.createKey('alice');
+      const sizes: number[] = [];
+      registry.onChange(() => sizes.push(registry.developerKeys().size));
+      const read = store.read.bind(store);
+      clock.mockReturnValue(59_000);
+      vi.spyOn(store, 'read').mockImplementationOnce(async () => {
+        const snapshot = await read();
+        clock.mockReturnValue(60_001);
+        return snapshot;
+      });
+      await registry.checkNow();
+      expect(sizes).toEqual([0, 1]);
+      expect(registry.isFresh()).toBe(true);
+      expect(registry.developerKeys().size).toBe(1);
+    } finally {
+      registry.stop();
+      clock.mockRestore();
+    }
+  });
+
   it('revokes streams on schedule even if the wall clock moves back an hour', async () => {
     vi.useFakeTimers();
     try {
