@@ -232,6 +232,14 @@ describe('loadGatewayConfig token', () => {
     expect(second.tokenFile).toBe(tokenFile());
   });
 
+  it.skipIf(process.platform === 'win32')('recommends a private folder when the current directory is writable by others', () => {
+    const folder = path.dirname(tokenFile());
+    fs.mkdirSync(folder, { recursive: true });
+    fs.chmodSync(folder, 0o777);
+    expect(() => loadGatewayConfig(validEnv())).toThrow(/Unsafe gateway directory permissions.*private index folder/);
+    expect(fs.readdirSync(folder)).toEqual([]);
+  });
+
   it.skipIf(process.platform === 'win32')('stores the token with mode 0600', () => {
     loadGatewayConfig(validEnv());
     expect(fs.statSync(tokenFile()).mode & 0o777).toBe(0o600);

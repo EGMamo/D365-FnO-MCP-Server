@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { parseApiKeys } from '../server/apiKeys.js';
 import { canonicalRoot, errorMessage, isMissing, safeSegment } from '../workspace/safety.js';
-import { readPrivateFile, stagePrivateFile } from '../utils/ownerOnly.js';
+import { PrivateFileError, readPrivateFile, stagePrivateFile } from '../utils/ownerOnly.js';
 import type { ForwardPolicy, GatewayConfig } from './types.js';
 import { TOOL_PROFILES, type ToolProfile } from '../tools/profiles.js';
 
@@ -469,9 +469,11 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
     } catch {
       // Nothing was staged (for example the folder could not be created).
     }
+    const reason = err instanceof PrivateFileError ? err.message : (err as NodeJS.ErrnoException).code ?? 'ownership or access check failed';
     throw new GatewayConfigError([
-      `D365_GATEWAY_TOKEN: cannot store the generated token in ${tokenFile} (${(err as NodeJS.ErrnoException).code ?? 'unknown error'}); ` +
-        'make that folder writable or set D365_GATEWAY_TOKEN',
+      `D365_GATEWAY_TOKEN: cannot store the generated token in ${tokenFile} (${reason}). ` +
+        'Choose a private index folder owned by your account. Check that other users cannot replace it or its contents. ' +
+        'Alternatively, set D365_GATEWAY_TOKEN directly.',
     ]);
   }
   throw new GatewayConfigError(['D365_GATEWAY_TOKEN: could not verify the stored gateway token']);
