@@ -749,6 +749,15 @@ describe('merge tools', () => {
   });
 
   describe('version skew', () => {
+    it('does not label a local fallback as forwarded when the hosted schema differs', async () => {
+      const { ctx, upstream, localCall } = setup({ skewedTools: new Set(['search_symbols']) });
+      const result = await executeToolCall('search_symbols', { query: 'Cust', newHostedOnlyOption: true }, ctx);
+      expect(result.isError).not.toBe(true);
+      expect(localCall).toHaveBeenCalled();
+      expect(upstream.callTool).not.toHaveBeenCalled();
+      expect(warningsOf(result).join(' ')).not.toContain('forwarded without merging');
+    });
+
     it('forwards a skewed merge tool as received and adds a warning', async () => {
       const { ctx, upstream, localCall } = setup({ skewedTools: new Set(['search_symbols']) });
       const raw = { query: 'Cust', explain: true };
