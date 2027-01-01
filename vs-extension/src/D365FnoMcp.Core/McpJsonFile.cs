@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -81,10 +83,20 @@ public static class McpJsonFile
         using Mutex fileLock = AcquireLock(fullPath);
         try
         {
+            if (File.Exists(fullPath) && File.GetAttributes(fullPath).HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new IOException("Choose a regular configuration file.");
+            }
+
             string? existing = File.Exists(fullPath) ? File.ReadAllText(fullPath) : null;
             string merged = Merge(existing, serverName, gatewayEndpoint, bearerToken);
             if (existing == merged)
             {
+                if (OperatingSystem.IsWindows())
+                {
+                    ApplyOwnerAccess(fullPath);
+                }
+
                 return;
             }
 
@@ -184,7 +196,33 @@ public static class McpJsonFile
         string temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            File.WriteAllText(temp, contents);
+            if (OperatingSystem.IsWindows())
+            {
+                using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+                SecurityIdentifier user = identity.User ?? throw new UnauthorizedAccessException("Cannot identify the current Windows user.");
+                var security = new FileSecurity();
+                security.SetOwner(user);
+                security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
+
+                // Create with the final ACL. No token bytes are written under inherited permissions.
+                using FileStream stream = new FileInfo(temp).Create(
+                    FileMode.CreateNew, FileSystemRights.FullControl, FileShare.None, 4096, FileOptions.None, security);
+                using var writer = new StreamWriter(stream);
+                writer.Write(contents);
+            }
+            else
+            {
+                using var stream = new FileStream(temp, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                });
+                using var writer = new StreamWriter(stream);
+                writer.Write(contents);
+            }
+
             File.Move(temp, path, overwrite: true);
         }
         finally
@@ -194,6 +232,19 @@ public static class McpJsonFile
                 File.Delete(temp);
             }
         }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void ApplyOwnerAccess(string path)
+    {
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        SecurityIdentifier user = identity.User ?? throw new UnauthorizedAccessException("Cannot identify the current Windows user.");
+        var file = new FileInfo(path);
+        var access = new FileSecurity();
+        access.SetOwner(user);
+        access.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        access.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
+        file.SetAccessControl(access);
     }
 
     private static string RedactOwnedSecrets(string json, string serverName)

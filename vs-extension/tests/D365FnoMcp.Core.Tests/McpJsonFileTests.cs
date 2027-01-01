@@ -5,6 +5,32 @@ namespace D365FnoMcp.Core.Tests;
 
 public class McpJsonFileTests
 {
+    [Fact]
+    public void GatewayFileHasProtectedPermissions()
+    {
+        string dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string path = McpJsonFile.SolutionFilePath(dir);
+            McpJsonFile.Write(path, "test", GatewayA, "local");
+            McpJsonFile.Write(path, "test", GatewayB, "rotated");
+            if (OperatingSystem.IsWindows())
+            {
+                var acl = new FileInfo(path).GetAccessControl();
+                Assert.True(acl.AreAccessRulesProtected);
+                Assert.Single(acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Cast<object>());
+            }
+            else
+            {
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static readonly Uri GatewayA = new("http://127.0.0.1:45123/mcp");
     private static readonly Uri GatewayB = new("http://localhost:45124/mcp");
 
