@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import promises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,6 +63,50 @@ describe('file registry store', () => {
   });
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('excludes other file writers between the final version check and administrator reset', async () => {
+    const file = path.join(root, 'keys.json');
+    const first = createFileRegistryStore(file);
+    const second = createFileRegistryStore(file);
+    const old = { ...emptyRegistryDocument(), admin: { digest: 'a'.repeat(64), createdAt: NOW } };
+    const expected = await first.write(old, null);
+    const reset = { ...old, admin: { digest: 'b'.repeat(64), createdAt: NOW } };
+    const rename = promises.rename.bind(promises);
+    const spy = vi.spyOn(promises, 'rename').mockImplementationOnce(async (from, to) => {
+      await expect(second.write(old, expected)).rejects.toBeInstanceOf(KeyRegistryConflictError);
+      await rename(from, to);
+    });
+    try {
+      const current = await first.write(reset, expected);
+      expect(spy).toHaveBeenCalledOnce();
+      await expect(second.write(old, expected)).rejects.toBeInstanceOf(KeyRegistryConflictError);
+      expect(await second.read()).toEqual({ document: reset, version: current });
+      expect(fs.readdirSync(root)).toEqual(['keys.json']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not cache a later replacement version against the document just written', async () => {
+    const file = path.join(root, 'keys.json');
+    const store = createFileRegistryStore(file);
+    const rename = promises.rename.bind(promises);
+    const spy = vi.spyOn(promises, 'rename').mockImplementationOnce(async (from, to) => {
+      await rename(from, to);
+      const replacement = path.join(root, 'replacement');
+      fs.writeFileSync(replacement, JSON.stringify(emptyRegistryDocument()));
+      await rename(replacement, file);
+    });
+    try {
+      const doc = { ...emptyRegistryDocument(), admin: { digest: 'c'.repeat(64), createdAt: NOW } };
+      const version = await store.write(doc, null);
+      const current = await store.read();
+      expect(current.document?.admin).toBeNull();
+      expect(version).not.toBe(current.version);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('reads a missing file as no document, creates it owner-only, and refuses a stale version', async () => {
@@ -210,6 +255,201 @@ describe('createKeyRegistry', () => {
     two.stop();
   });
 
+  it.each(['revocation', 'conflict'])('keeps a newer %s read when an unchanged poll finishes first', async (operation) => {
+    const store = memoryStore();
+    const remote = await createKeyRegistry(store, { pollMs: 0 });
+    await remote.createKey('alice');
+    const local = await createKeyRegistry(store, { pollMs: 0 });
+    const read = store.read.bind(store);
+    const pending: Array<() => void> = [];
+    store.read = () => {
+      const snapshot = read();
+      return new Promise(resolve => pending.push(() => resolve(snapshot)));
+    };
+    try {
+      const poll = local.checkNow();
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      await remote.revokeKey('alice');
+      const newer = operation === 'conflict' ? local.createKey('bob') : local.checkNow();
+      pending[0]!();
+      await poll;
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      pending[1]!();
+      await newer;
+      expect([...local.developerKeys().values()]).toEqual(operation === 'conflict' ? ['bob'] : []);
+    } finally {
+      local.stop();
+      remote.stop();
+    }
+  });
+
+  it('applies a remote revocation queued during a delayed write response', async () => {
+    const store = memoryStore();
+    const local = await createKeyRegistry(store, { pollMs: 0 });
+    const write = store.write.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(store, 'write').mockImplementationOnce(async (doc, version) => {
+      const committed = await write(doc, version);
+      await gate;
+      return committed;
+    });
+    const pending = local.createKey('alice');
+    await vi.waitFor(() => expect(store.tag).toBe(1));
+    const remote = await createKeyRegistry(store, { pollMs: 0 });
+    await remote.revokeKey('alice');
+    const poll = local.checkNow();
+    release();
+    await Promise.all([pending, poll]);
+    expect(local.developerKeys().size).toBe(0);
+    local.stop();
+    remote.stop();
+  });
+
+  it.each([15_000, 65_000])('allows storage retries at startup for %i ms without trusting stale data', async delay => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const read = store.read.bind(store);
+      vi.spyOn(store, 'read').mockImplementationOnce(async () => {
+        const snapshot = await read();
+        await new Promise(resolve => setTimeout(resolve, delay));
+        return snapshot;
+      });
+      const opening = createKeyRegistry(store, { pollMs: 0 });
+      await vi.advanceTimersByTimeAsync(delay);
+      const registry = await opening;
+      expect(registry.isFresh()).toBe(true);
+      expect(store.reads).toBe(delay > 60_000 ? 2 : 1);
+      registry.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['developer', 'admin'])('recovers the one-time %s key after a committed write loses its reply', async kind => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const registry = await createKeyRegistry(store, { pollMs: 0 });
+      const write = store.write.bind(store);
+      vi.spyOn(store, 'write').mockImplementationOnce(async (doc, version) => {
+        const committed = await write(doc, version);
+        await new Promise(resolve => setTimeout(resolve, 15_000));
+        return committed;
+      });
+      const creating = kind === 'developer' ? registry.createKey('alice') : registry.resetAdmin();
+      await vi.advanceTimersByTimeAsync(10_001);
+      const key = await creating;
+      if (kind === 'developer') expect(registry.developerKeys().get(digestKey(key))).toBe('alice');
+      else expect(registry.adminDigest()).toBe(digestKey(key));
+      expect(store.tag).toBe(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      registry.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not return an uncommitted key when a different writer won the same name', async () => {
+    const store = memoryStore();
+    const local = await createKeyRegistry(store, { pollMs: 0 });
+    const other = await createKeyRegistry(store, { pollMs: 0 });
+    vi.spyOn(store, 'write').mockImplementationOnce(async () => {
+      await other.createKey('alice');
+      throw new Error('lost reply');
+    });
+    await expect(local.createKey('alice')).rejects.toThrow('lost reply');
+    expect(local.developerKeys()).toEqual(other.developerKeys());
+    local.stop();
+    other.stop();
+  });
+
+  it('cancels stalled storage and ignores late reads and writes after recovery', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const registry = await createKeyRegistry(store, { pollMs: 0, maxStaleMs: 100 });
+      await registry.createKey('alice');
+      const old = await store.read();
+      let finishRead!: () => void;
+      let finishWrite!: () => void;
+      const signals: AbortSignal[] = [];
+      vi.spyOn(store, 'read').mockImplementationOnce(signal => new Promise(resolve => {
+        signals.push(signal!);
+        finishRead = () => resolve(old);
+      }));
+      const stalled = registry.checkNow();
+      await vi.advanceTimersByTimeAsync(101);
+      await stalled;
+      store.text = JSON.stringify(emptyRegistryDocument());
+      store.tag++;
+      await registry.checkNow();
+      expect(registry.isFresh()).toBe(true);
+      finishRead();
+      await Promise.resolve();
+      expect(registry.developerKeys().size).toBe(0);
+      vi.spyOn(store, 'write').mockImplementationOnce((_doc, _version, signal) => new Promise(resolve => {
+        signals.push(signal!);
+        finishWrite = () => resolve('late');
+      }));
+      const write = expect(registry.createKey('bob')).rejects.toThrow(/timed out/);
+      await vi.advanceTimersByTimeAsync(101);
+      await write;
+      await registry.checkNow();
+      finishWrite();
+      await Promise.resolve();
+      expect(signals.map(signal => signal.aborted)).toEqual([true, true]);
+      expect(registry.isFresh()).toBe(true);
+      expect(registry.developerKeys().size).toBe(0);
+      registry.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('revokes existing streams before renewing an expired unchanged snapshot ahead of its timer', async () => {
+    const store = memoryStore();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const registry = await createKeyRegistry(store, { pollMs: 0, maxStaleMs: 60_000 });
+    try {
+      await registry.createKey('alice');
+      const sizes: number[] = [];
+      registry.onChange(() => sizes.push(registry.developerKeys().size));
+      const read = store.read.bind(store);
+      clock.mockReturnValue(59_000);
+      vi.spyOn(store, 'read').mockImplementationOnce(async () => {
+        const snapshot = await read();
+        clock.mockReturnValue(60_001);
+        return snapshot;
+      });
+      await registry.checkNow();
+      expect(sizes).toEqual([0, 1]);
+      expect(registry.isFresh()).toBe(true);
+      expect(registry.developerKeys().size).toBe(1);
+    } finally {
+      registry.stop();
+      clock.mockRestore();
+    }
+  });
+
+  it('revokes streams on schedule even if the wall clock moves back an hour', async () => {
+    vi.useFakeTimers();
+    try {
+      let time = 1000;
+      const registry = await createKeyRegistry(memoryStore(), { pollMs: 0, maxStaleMs: 100, now: () => new Date(time) });
+      await registry.createKey('alice');
+      const changed = vi.fn();
+      registry.onChange(changed);
+      time -= 3_600_000;
+      await vi.advanceTimersByTimeAsync(99);
+      expect(registry.isFresh()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(registry.developerKeys().size).toBe(0);
+      expect(changed).toHaveBeenCalledOnce();
+      expect(registry.isFresh()).toBe(false);
+      registry.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('retries a write that lost a race once, on the fresh document', async () => {
     const store = memoryStore();
     const one = await createKeyRegistry(store, { pollMs: 0 });
@@ -219,6 +459,44 @@ describe('createKeyRegistry', () => {
     await two.createKey('second');
     await one.checkNow();
     expect([...one.developerKeys().values()].sort()).toEqual(['first', 'second']);
+  });
+
+  it('rechecks the admin on both kinds of write after a conflict', async () => {
+    const store = memoryStore();
+    const one = await createKeyRegistry(store, { pollMs: 0 });
+    const digest = digestKey(await one.resetAdmin());
+    await one.createKey('existing', digest);
+    const two = await createKeyRegistry(store, { pollMs: 0 });
+    const three = await createKeyRegistry(store, { pollMs: 0 });
+    await one.resetAdmin();
+    await expect(two.createKey('new', digest)).rejects.toThrow(/Authenticate again/);
+    await expect(three.revokeKey('existing', digest)).rejects.toThrow(/Authenticate again/);
+    await one.checkNow();
+    expect([...one.developerKeys().values()]).toEqual(['existing']);
+    for (const registry of [one, two, three]) registry.stop();
+  });
+
+  it('expires credentials even without a completed poll, then recovers on an unchanged read', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const registry = await createKeyRegistry(store, { pollMs: 0, maxStaleMs: 100 });
+      await registry.resetAdmin();
+      await registry.createKey('existing');
+      const changed = vi.fn();
+      registry.onChange(changed);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(registry.isFresh()).toBe(false);
+      expect(registry.adminDigest()).toBeNull();
+      expect(registry.developerKeys().size).toBe(0);
+      expect(changed).toHaveBeenCalledOnce();
+      await registry.checkNow();
+      expect(registry.isFresh()).toBe(true);
+      expect(registry.developerKeys().size).toBe(1);
+      registry.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the previous keys when a reload fails, with one warning that names no key', async () => {
