@@ -67,6 +67,20 @@ export function restrictToOwner(file: string, options: OwnerOnlyOptions = {}): b
   }
 }
 
+// macOS ACLs can grant rights independently of mode bits. Reject inherited grants
+// on the directory before creating a staging file, and inspect the file before use.
+function checkMacAcl(entry: string): void {
+  if (process.platform !== 'darwin') return;
+  const output = execFileSync('/bin/ls', ['-ldebn', entry], {
+    encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const [summary, ...rules] = output.trimEnd().split('\n');
+  if (!/^[d-][rwxstST-]{9}[+@]?\s/.test(summary) || (summary[10] === '+' && !rules.length)
+      || rules.some(rule => !/^\s*\d+:\s+.+\sdeny\s+\S/.test(rule) || /\ballow\b/.test(rule))) {
+    throw new Error('Cannot verify a private gateway ACL');
+  }
+}
+
 // Verify each ancestor before descending. A sticky temporary directory protects the next
 // entry from replacement only when that entry also has a trusted owner.
 function privateParent(file: string, create: boolean): void {
@@ -80,15 +94,18 @@ function privateParent(file: string, create: boolean): void {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     }
     let info = fs.lstatSync(current);
+    let checked = current;
     if (process.platform === 'darwin' && info.uid === 0 && info.isSymbolicLink()
         && ['/tmp', '/var'].includes(current) && path.resolve('/', fs.readlinkSync(current)) === '/private' + current) {
-      info = fs.lstatSync('/private' + current);
+      checked = '/private' + current;
+      info = fs.lstatSync(checked);
     }
     if (!info.isDirectory() || (info.uid !== uid && info.uid !== 0)
         || (current === parent && info.uid !== uid)
         || ((info.mode & 0o022) && (current === parent || !(info.mode & 0o1000)))) {
       throw new Error('Unsafe gateway directory permissions');
     }
+    checkMacAcl(checked);
   }
 }
 
@@ -148,6 +165,7 @@ function verifiedHandle(file: string, flags: number, created = false): number {
     if (!created) windowsFile(file, false);
   } else {
     privateParent(file, false);
+    checkMacAcl(file);
     if (Number(entry.uid) !== process.getuid?.() || (entry.mode & 0o077n)) throw new Error('Unsafe gateway file permissions');
   }
   const fd = fs.openSync(file, flags | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
@@ -177,6 +195,7 @@ export function stagePrivateFile(name: string, data: string, check?: (file: stri
     : fs.openSync(file, 'wx', 0o600);
   try {
     try {
+      checkMacAcl(file);
       if (check && !check(file)) throw new Error('Cannot protect gateway state');
       fs.writeFileSync(fd, data);
     } finally { fs.closeSync(fd); }

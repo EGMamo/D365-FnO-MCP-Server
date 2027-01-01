@@ -238,6 +238,17 @@ describe('loadGatewayConfig token', () => {
     expect(fs.statSync(path.dirname(tokenFile())).mode & 0o777).toBe(0o700);
   });
 
+  it.skipIf(process.platform === 'win32')('replaces a symlinked token without reading or changing the target', () => {
+    const target = path.join(root, 'original');
+    fs.mkdirSync(path.dirname(tokenFile()), { recursive: true });
+    fs.writeFileSync(target, TOKEN, { mode: 0o600 });
+    fs.symlinkSync(target, tokenFile());
+    const config = loadGatewayConfig(validEnv());
+    expect(config.token).not.toBe(TOKEN);
+    expect(fs.readFileSync(target, 'utf8')).toBe(TOKEN);
+    expect(fs.lstatSync(tokenFile()).isFile()).toBe(true);
+  });
+
   it.skipIf(process.platform === 'win32')('rotates an existing token that others could read', () => {
     fs.mkdirSync(path.dirname(tokenFile()), { recursive: true });
     fs.writeFileSync(tokenFile(), `${TOKEN}\n`, { mode: 0o644 });

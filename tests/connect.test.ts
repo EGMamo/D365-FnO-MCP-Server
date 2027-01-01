@@ -1,4 +1,4 @@
-import { restrictToOwner } from '../src/utils/ownerOnly.js';
+import { readPrivateFile, restrictToOwner, stagePrivateFile } from '../src/utils/ownerOnly.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -63,7 +63,39 @@ describe('resolveGatewayConnection', () => {
     expect(resolveGatewayConnection({ D365_GATEWAY_URL: 'https://example.com/mcp', D365_GATEWAY_TOKEN: TOKEN }).url).toBe('https://example.com/mcp');
   });
 
-  it('follows the state file of a running gateway to its token file', () => {
+  it.each(['https://example.com/mcp', 'http://user:pass@localhost:3101/mcp', 'http://127.0.0.1:3101/other'])(
+    'rejects an untrusted discovery URL before trying to read its token: %s', { timeout: TIMEOUT_MS }, (url) => {
+      const dir = tmp('connect-discovery-');
+      const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
+      writeGatewayState({ url, tokenFile: path.join(dir, 'missing'), pid: process.pid, startedAt: 'now' }, env);
+      expect(readGatewayState(env)?.url).toBe(url);
+      expect(() => resolveGatewayConnection(env, dir)).toThrow(/explicitly select/);
+      expect(resolveGatewayConnection({ ...env, D365_GATEWAY_URL: 'https://example.com/mcp', D365_GATEWAY_TOKEN: TOKEN }, dir).source)
+        .toBe('D365_GATEWAY_URL');
+    }
+  );
+
+  it('rejects hard links and non-regular gateway files', { timeout: TIMEOUT_MS }, () => {
+    const dir = tmp('connect-private-');
+    const file = path.join(dir, 'token');
+    stagePrivateFile(file, TOKEN);
+    expect(readPrivateFile(file)).toBe(TOKEN);
+    fs.linkSync(file, path.join(dir, 'alias'));
+    expect(() => readPrivateFile(file)).toThrow(/regular private file/);
+    expect(() => readPrivateFile(dir)).toThrow(/regular private file/);
+  });
+
+  it.runIf(process.platform === 'darwin')('refuses extended allow rules even with private mode bits', () => {
+    const dir = tmp('connect-acl-');
+    const file = path.join(dir, 'token');
+    stagePrivateFile(file, TOKEN);
+    execFileSync('/bin/chmod', ['+a', 'everyone allow read', file]);
+    expect(() => readPrivateFile(file)).toThrow(/ACL/);
+    execFileSync('/bin/chmod', ['+a', 'everyone allow add_file', dir]);
+    expect(() => stagePrivateFile(path.join(dir, 'another'), TOKEN)).toThrow(/ACL/);
+  });
+
+  it('follows the state file of a running gateway to its token file', { timeout: TIMEOUT_MS }, () => {
     const dir = tmp('connect-state-');
     const tokenFile = path.join(dir, 'gateway-token');
     fs.writeFileSync(tokenFile, `${TOKEN}\n`);
@@ -96,7 +128,7 @@ describe('resolveGatewayConnection', () => {
 });
 
 describe('gateway state file', () => {
-  it('is owner-only, and is removed only by the gateway it describes', () => {
+  it('is owner-only, and is removed only by the gateway it describes', { timeout: TIMEOUT_MS }, () => {
     const dir = tmp('connect-file-');
     const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'sub', 'gateway.json') };
     const { file, ownerOnly } = writeGatewayState(
