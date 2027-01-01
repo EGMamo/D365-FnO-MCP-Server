@@ -306,6 +306,61 @@ describe('createKeyRegistry', () => {
     remote.stop();
   });
 
+  it.each([15_000, 65_000])('allows storage retries at startup for %i ms without trusting stale data', async delay => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const read = store.read.bind(store);
+      vi.spyOn(store, 'read').mockImplementationOnce(async () => {
+        const snapshot = await read();
+        await new Promise(resolve => setTimeout(resolve, delay));
+        return snapshot;
+      });
+      const opening = createKeyRegistry(store, { pollMs: 0 });
+      await vi.advanceTimersByTimeAsync(delay);
+      const registry = await opening;
+      expect(registry.isFresh()).toBe(true);
+      expect(store.reads).toBe(delay > 60_000 ? 2 : 1);
+      registry.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['developer', 'admin'])('recovers the one-time %s key after a committed write loses its reply', async kind => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const registry = await createKeyRegistry(store, { pollMs: 0 });
+      const write = store.write.bind(store);
+      vi.spyOn(store, 'write').mockImplementationOnce(async (doc, version) => {
+        const committed = await write(doc, version);
+        await new Promise(resolve => setTimeout(resolve, 15_000));
+        return committed;
+      });
+      const creating = kind === 'developer' ? registry.createKey('alice') : registry.resetAdmin();
+      await vi.advanceTimersByTimeAsync(10_001);
+      const key = await creating;
+      if (kind === 'developer') expect(registry.developerKeys().get(digestKey(key))).toBe('alice');
+      else expect(registry.adminDigest()).toBe(digestKey(key));
+      expect(store.tag).toBe(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      registry.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not return an uncommitted key when a different writer won the same name', async () => {
+    const store = memoryStore();
+    const local = await createKeyRegistry(store, { pollMs: 0 });
+    const other = await createKeyRegistry(store, { pollMs: 0 });
+    vi.spyOn(store, 'write').mockImplementationOnce(async () => {
+      await other.createKey('alice');
+      throw new Error('lost reply');
+    });
+    await expect(local.createKey('alice')).rejects.toThrow('lost reply');
+    expect(local.developerKeys()).toEqual(other.developerKeys());
+    local.stop();
+    other.stop();
+  });
+
   it('cancels stalled storage and ignores late reads and writes after recovery', async () => {
     vi.useFakeTimers();
     try {

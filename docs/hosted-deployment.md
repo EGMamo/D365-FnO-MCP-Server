@@ -225,7 +225,10 @@ Microsoft sign-in for it. The server keeps only a SHA-256 fingerprint of each ke
 
 A replica that cannot refresh the registry for 60 seconds reports unready, drops registry sessions and
 refuses registry credentials until a fresh read succeeds. After an admin reset, retry pending key changes
-with the new admin key.
+with the new admin key. The initial read allows up to two minutes for storage retries. A snapshot
+older than the freshness limit must be read again before it can be used. When a key write loses its
+reply, the server checks for the generated fingerprint before returning the one-time key. If storage
+also prevents confirmation, check the registry before reissuing the key.
 
 1. Make the admin key once, with your own Azure access to that container (the deploy walkthrough does this):
 

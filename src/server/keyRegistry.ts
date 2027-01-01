@@ -145,7 +145,7 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
   let active: AbortController | undefined;
   // Bound the queue even if a backend ignores cancellation. Only the winning
   // promise can return a snapshot to load() or a version to update().
-  const bounded = async <T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const bounded = async <T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs = Math.min(10_000, maxStaleMs)): Promise<T> => {
     if (stopped) throw new KeyRegistryError('Key registry stopped.');
     const controller = new AbortController();
     active = controller;
@@ -153,7 +153,7 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     const cancelled = new Promise<never>((_, reject) => {
       signal.addEventListener('abort', () => reject(new KeyRegistryError('Key registry operation cancelled or timed out.')), { once: true });
     });
-    const timer = setTimeout(() => controller.abort(), Math.min(10_000, maxStaleMs));
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       return await Promise.race([operation(signal), cancelled]);
     } finally {
@@ -177,10 +177,12 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     apply(emptyRegistryDocument(), null);
   };
 
-  const load = async (): Promise<void> => {
+  const load = async (startup = false): Promise<void> => {
     const deadline = performance.now() + maxStaleMs;
     const started = now();
-    const read = await bounded(signal => store.read(signal));
+    // Startup has no live sessions. Allow storage retries without relaxing the age
+    // limit on any credential or the short deadlines for ongoing refreshes.
+    const read = await bounded(signal => store.read(signal), startup ? 120_000 : undefined);
     if (stopped) return;
     // A read can finish after the old deadline but before the event loop runs
     // its timer. Revoke existing streams before even an unchanged snapshot renews access.
@@ -190,6 +192,7 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
       if (stopped) return;
     }
     const remaining = deadline - performance.now();
+    if (remaining <= 0 && startup) return load();
     if (remaining <= 0) throw new KeyRegistryError('Key registry read took too long.');
     loadedAt = started.toISOString();
     expires = deadline;
@@ -201,13 +204,16 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
   };
 
   try {
-    await load();
+    await load(true);
   } catch (error) {
     throw new KeyRegistryError(`The key registry cannot be read: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   /** Applies `change` to the current document and writes it; on a conflict re-reads once and tries again. */
-  const update = <T>(change: (doc: RegistryDocument) => { next: RegistryDocument; result: T }): Promise<T> => serial(async () => {
+  const update = <T>(
+    change: (doc: RegistryDocument) => { next: RegistryDocument; result: T },
+    confirmed?: (current: RegistryDocument) => boolean,
+  ): Promise<T> => serial(async () => {
     for (let attempt = 1; ; attempt++) {
       const { next, result } = change(structuredClone(document));
       try {
@@ -215,8 +221,20 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
         if (!stopped && isFresh()) apply(next, written);
         return result;
       } catch (error) {
-        if (!(error instanceof KeyRegistryConflictError) || attempt >= 2) throw error;
-        await load();
+        if (stopped) throw error;
+        const conflict = error instanceof KeyRegistryConflictError;
+        if (!confirmed && (!conflict || attempt >= 2)) throw error;
+        // A lost acknowledgement (including a conditional retry returning 412) does
+        // not prove the write failed. Reconcile inside the serial queue, using the
+        // exact digest generated for this request, never the name alone.
+        try {
+          await load();
+        } catch (readError) {
+          if (conflict) throw readError;
+          throw new KeyRegistryError('Could not confirm the key change. Check the registry before retrying.');
+        }
+        if (!stopped && isFresh() && confirmed?.(document)) return result;
+        if (!conflict || attempt >= 2) throw error;
       }
     }
   });
@@ -268,6 +286,7 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
         throw new KeyRegistryError("A key name must be 1-64 characters of letters, digits, '.', '_', '@' or '-'.");
       }
       const key = generateApiKey();
+      const digest = digestKey(key);
       return update((doc) => {
         if (expectedAdmin !== undefined && (doc.admin?.digest !== expectedAdmin || !isFresh())) {
           throw new KeyRegistryError('Key administration changed. Authenticate again.');
@@ -275,9 +294,9 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
         if (doc.keys.some((entry) => entry.name === name)) {
           throw new KeyRegistryError(`${name} already has a key; revoke it first to issue a new one.`);
         }
-        doc.keys.push({ name, digest: digestKey(key), createdAt: now().toISOString() });
+        doc.keys.push({ name, digest, createdAt: now().toISOString() });
         return { next: doc, result: key };
-      });
+      }, current => current.keys.some(entry => entry.name === name && entry.digest === digest));
     },
     async revokeKey(name, expectedAdmin) {
       return update((doc) => {
@@ -290,7 +309,11 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     },
     async resetAdmin() {
       const key = generateAdminKey();
-      return update((doc) => ({ next: { ...doc, admin: { digest: digestKey(key), createdAt: now().toISOString() } }, result: key }));
+      const digest = digestKey(key);
+      return update(
+        doc => ({ next: { ...doc, admin: { digest, createdAt: now().toISOString() } }, result: key }),
+        current => current.admin?.digest === digest,
+      );
     },
     checkNow,
     stop() {
