@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { requirePrivateFile, restrictToOwner } from '../utils/ownerOnly.js';
+import { readPrivateFile, stagePrivateFile } from '../utils/ownerOnly.js';
 
 /**
  * The gateway's state file: where a running gateway listens and which file holds its token. `connect` (the stdio
@@ -34,16 +34,12 @@ export function gatewayStateFilePath(env: NodeJS.ProcessEnv = process.env): stri
 export function writeGatewayState(
   state: GatewayState,
   env: NodeJS.ProcessEnv = process.env,
-  restrict: (file: string) => boolean = restrictToOwner
+  restrict?: (file: string) => boolean
 ): { file: string; ownerOnly: boolean } {
   const file = gatewayStateFilePath(env);
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const staging = `${file}.${randomUUID()}.tmp`;
-  fs.writeFileSync(staging, '', { mode: 0o600, flag: 'wx' });
+  stagePrivateFile(staging, `${JSON.stringify(state, null, 2)}\n`, restrict);
   try {
-    if (!restrict(staging)) throw new Error('Cannot protect gateway state');
-    requirePrivateFile(staging);
-    fs.writeFileSync(staging, `${JSON.stringify(state, null, 2)}\n`);
     fs.renameSync(staging, file);
     return { file, ownerOnly: true };
   } finally {
@@ -78,8 +74,7 @@ export function readGatewayState(env: NodeJS.ProcessEnv = process.env): GatewayS
   let raw: string;
   try {
     const file = gatewayStateFilePath(env);
-    requirePrivateFile(file);
-    raw = fs.readFileSync(file, 'utf8');
+    raw = readPrivateFile(file);
   } catch {
     return null;
   }

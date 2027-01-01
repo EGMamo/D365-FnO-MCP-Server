@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import { requirePrivateFile } from '../utils/ownerOnly.js';
+import { readPrivateFile } from '../utils/ownerOnly.js';
 import path from 'node:path';
 import { StreamableHTTPClientTransport, SdkHttpError, isInitializeRequest, isJSONRPCRequest } from '@modelcontextprotocol/client';
 import type { JSONRPCMessage, JSONRPCRequest, Transport } from '@modelcontextprotocol/client';
@@ -36,8 +35,7 @@ export type GatewayBin = 'd365-fno-mcp' | 'd365-fno-mcp-server';
 function readToken(file: string, bin: GatewayBin): string {
   let token: string;
   try {
-    requirePrivateFile(file);
-    token = fs.readFileSync(file, 'utf8').trim();
+    token = readPrivateFile(file).trim();
   } catch (error) {
     throw new ConnectSetupError(
       `cannot read the gateway token file ${file} (${(error as NodeJS.ErrnoException).code ?? 'unknown error'}). ` +

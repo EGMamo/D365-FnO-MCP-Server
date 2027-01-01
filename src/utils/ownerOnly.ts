@@ -67,48 +67,121 @@ export function restrictToOwner(file: string, options: OwnerOnlyOptions = {}): b
   }
 }
 
-/** Check ownership before trusting existing bytes. Restricting an existing file cannot restore secrecy. */
-export function requirePrivateFile(file: string): void {
-  const parent = path.dirname(path.resolve(file));
-  const folder = fs.lstatSync(parent);
-  const entry = fs.lstatSync(file);
-  if (!folder.isDirectory() || !entry.isFile() || entry.nlink !== 1 || entry.size > 64 * 1024) {
-    throw new Error('Expected a regular private file in a trusted directory');
-  }
-  if (process.platform !== 'win32') {
-    const uid = process.getuid?.();
-    if (folder.uid !== uid || (folder.mode & 0o022) || entry.uid !== uid || (entry.mode & 0o077)) {
-      throw new Error('Unsafe gateway file permissions');
+// Verify each ancestor before descending. A sticky temporary directory protects the next
+// entry from replacement only when that entry also has a trusted owner.
+function privateParent(file: string, create: boolean): void {
+  const parent = path.dirname(file);
+  let current = path.parse(parent).root;
+  const uid = process.getuid?.();
+  for (const name of parent.slice(current.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, name);
+    if (create && !fs.lstatSync(current, { throwIfNoEntry: false })) {
+      try { fs.mkdirSync(current, { mode: 0o700 }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     }
-    return;
+    let info = fs.lstatSync(current);
+    if (process.platform === 'darwin' && info.uid === 0 && info.isSymbolicLink()
+        && ['/tmp', '/var'].includes(current) && path.resolve('/', fs.readlinkSync(current)) === '/private' + current) {
+      info = fs.lstatSync('/private' + current);
+    }
+    if (!info.isDirectory() || (info.uid !== uid && info.uid !== 0)
+        || (current === parent && info.uid !== uid)
+        || ((info.mode & 0o022) && (current === parent || !(info.mode & 0o1000)))) {
+      throw new Error('Unsafe gateway directory permissions');
+    }
   }
-  // Pass paths as data. Inspect both the file and grants that allow replacing its directory entries.
+}
+
+// Windows PowerShell runs on .NET Framework, where FileStream can supply the protected
+// security descriptor to CreateNew. No inherited handle can outlive a later ACL change.
+function windowsFile(file: string, create: boolean): void {
   const check = `
     $ErrorActionPreference = 'Stop'
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $me = $identity.User.Value
-    $owners = @($me)
-    # Elevated processes can create objects owned by the local Administrators group.
-    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $owners += 'S-1-5-32-544' }
-    $sid = [System.Security.Principal.SecurityIdentifier]
-    foreach ($item in @($env:MCP_CHECK_FILE, $env:MCP_CHECK_PARENT)) {
-      if ($item -eq $env:MCP_CHECK_FILE) {
-        $acl = [System.IO.File]::GetAccessControl($item)
-      } else {
-        $acl = [System.IO.Directory]::GetAccessControl($item)
-      }
-      if ($acl.GetOwner($sid).Value -notin $owners) { throw 'Unexpected owner on gateway file or parent folder' }
+    $sid = [Security.Principal.SecurityIdentifier]
+    $trusted = @($me,'S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $parent = [IO.DirectoryInfo]::new($env:MCP_CHECK_PARENT)
+    $chain = @()
+    for ($d = $parent; $null -ne $d; $d = $d.Parent) { $chain = @($d) + $chain }
+    foreach ($d in $chain) {
+      if (!$d.Exists -and $env:MCP_CREATE -eq '1') { $d.Create(); $d.Refresh() }
+      if (!$d.Exists -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe directory' }
+      $acl = $d.GetAccessControl()
+      if ($acl.GetOwner($sid).Value -notin $trusted) { throw 'Unexpected directory owner' }
+      # A drive root can grant create-folder access without permitting replacement of existing children.
+      $mask = if ($d.FullName -eq $parent.FullName) { 0xD0156 } else { 0xD0040 }
       foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
-        if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -eq $me) { continue }
-        if ($item -eq $env:MCP_CHECK_FILE) { throw 'Unexpected access grant on gateway file' }
+        if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -in $trusted) { continue }
         if (([int]$rule.PropagationFlags -band 2) -ne 0) { continue }
-        if ($rule.IdentityReference.Value -in @('S-1-5-18','S-1-5-32-544')) { continue }
-        if (([int]$rule.FileSystemRights -band 0xD0156) -ne 0) { throw 'Untrusted write access to gateway folder' }
+        if (([int]$rule.FileSystemRights -band $mask) -ne 0) { throw 'Untrusted directory access' }
+      }
+    }
+    if ($env:MCP_CREATE -eq '1') {
+      $security = [Security.AccessControl.FileSecurity]::new()
+      $security.SetAccessRuleProtection($true,$false)
+      $rights = [Security.AccessControl.FileSystemRights]::FullControl
+      $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User,$rights,'Allow'))
+      $stream = [IO.FileStream]::new($env:MCP_CHECK_FILE,[IO.FileMode]::CreateNew,$rights,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$security)
+      $stream.Dispose()
+    } else {
+      $owners = @($me)
+      $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+      if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $owners += 'S-1-5-32-544' }
+      $acl = [IO.File]::GetAccessControl($env:MCP_CHECK_FILE)
+      if ($acl.GetOwner($sid).Value -notin $owners) { throw 'Unexpected file owner' }
+      foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
+        if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $me) { throw 'Unexpected file grant' }
       }
     }
   `;
   execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', check],
-    { env: { ...process.env, MCP_CHECK_FILE: path.resolve(file), MCP_CHECK_PARENT: parent }, windowsHide: true, timeout: 10_000, stdio: ['ignore', 'ignore', 'pipe'] });
+    { env: { ...process.env, MCP_CHECK_FILE: file, MCP_CHECK_PARENT: path.dirname(file), MCP_CREATE: create ? '1' : '0' },
+      windowsHide: true, timeout: 10_000, stdio: ['ignore', 'ignore', 'pipe'] });
+}
+
+function verifiedHandle(file: string, flags: number, created = false): number {
+  const entry = fs.lstatSync(file, { bigint: true });
+  if (!entry.isFile() || entry.nlink !== 1n || entry.size > 65536n) throw new Error('Expected a regular private file');
+  if (process.platform === 'win32') {
+    if (!created) windowsFile(file, false);
+  } else {
+    privateParent(file, false);
+    if (Number(entry.uid) !== process.getuid?.() || (entry.mode & 0o077n)) throw new Error('Unsafe gateway file permissions');
+  }
+  const fd = fs.openSync(file, flags | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    const actual = fs.fstatSync(fd, { bigint: true });
+    if (entry.dev !== actual.dev || entry.ino !== actual.ino || actual.nlink !== 1n || actual.size > 65536n
+        || entry.uid !== actual.uid || entry.mode !== actual.mode) throw new Error('Gateway file changed during verification');
+    return fd;
+  } catch (error) {
+    fs.closeSync(fd);
+    throw error;
+  }
+}
+
+export function readPrivateFile(name: string): string {
+  const fd = verifiedHandle(path.resolve(name), fs.constants.O_RDONLY);
+  try { return fs.readFileSync(fd, 'utf8'); }
+  finally { fs.closeSync(fd); }
+}
+
+export function stagePrivateFile(name: string, data: string, check?: (file: string) => boolean): void {
+  const file = path.resolve(name);
+  if (process.platform === 'win32') windowsFile(file, true);
+  else privateParent(file, true);
+  const fd = process.platform === 'win32'
+    ? verifiedHandle(file, fs.constants.O_WRONLY, true)
+    : fs.openSync(file, 'wx', 0o600);
+  try {
+    try {
+      if (check && !check(file)) throw new Error('Cannot protect gateway state');
+      fs.writeFileSync(fd, data);
+    } finally { fs.closeSync(fd); }
+  } catch (error) {
+    fs.rmSync(file, { force: true });
+    throw error;
+  }
 }

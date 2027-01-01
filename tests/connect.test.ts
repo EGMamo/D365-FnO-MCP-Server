@@ -142,6 +142,16 @@ describe('gateway state file', () => {
     expect(readGatewayState(env)).toBeNull();
   });
 
+  it.skipIf(process.platform === 'win32')('rejects a replaceable ancestor of an otherwise private directory', () => {
+    const dir = tmp('connect-chain-');
+    const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'private', 'gateway.json') };
+    const state = { url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1234, startedAt: 'now' };
+    writeGatewayState(state, env);
+    fs.chmodSync(dir, 0o777);
+    expect(readGatewayState(env)).toBeNull();
+    expect(() => writeGatewayState(state, env)).toThrow(/directory/);
+  });
+
   it('reads a malformed file as no state', () => {
     const dir = tmp('connect-bad-');
     const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };

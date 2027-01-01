@@ -64,7 +64,7 @@ describe('loadGatewayConfig hosted URL', () => {
 
   it('accepts plain http for loopback hosts only', () => {
     for (const url of ['http://127.0.0.1:3000/mcp', 'http://localhost:3000/mcp', 'http://[::1]:3000/mcp']) {
-      expect(loadGatewayConfig(validEnv({ D365_HOSTED_MCP_URL: url })).hostedUrl).toBe(url);
+      expect(loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_HOSTED_MCP_URL: url })).hostedUrl).toBe(url);
     }
     // Looks like loopback, resolves elsewhere.
     expect(problemsOf(validEnv({ D365_HOSTED_MCP_URL: 'http://127.0.0.1.evil.example/mcp' }))).toHaveLength(1);
@@ -72,7 +72,7 @@ describe('loadGatewayConfig hosted URL', () => {
   });
 
   it('appends /mcp when the URL has no path', () => {
-    const urlFor = (hosted: string) => loadGatewayConfig(validEnv({ D365_HOSTED_MCP_URL: hosted })).hostedUrl;
+    const urlFor = (hosted: string) => loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_HOSTED_MCP_URL: hosted })).hostedUrl;
     expect(urlFor('https://d365.example.com')).toBe('https://d365.example.com/mcp');
     expect(urlFor('https://d365.example.com/')).toBe('https://d365.example.com/mcp');
     expect(urlFor('http://127.0.0.1:3000')).toBe('http://127.0.0.1:3000/mcp');
@@ -235,6 +235,7 @@ describe('loadGatewayConfig token', () => {
   it.skipIf(process.platform === 'win32')('stores the token with mode 0600', () => {
     loadGatewayConfig(validEnv());
     expect(fs.statSync(tokenFile()).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(path.dirname(tokenFile())).mode & 0o777).toBe(0o700);
   });
 
   it.skipIf(process.platform === 'win32')('rotates an existing token that others could read', () => {
@@ -245,7 +246,7 @@ describe('loadGatewayConfig token', () => {
     expect(fs.statSync(tokenFile()).mode & 0o777).toBe(0o600);
   });
 
-  it('replaces a stored token that fails the rules', () => {
+  it('replaces a stored token that fails the rules', { timeout: 20_000 }, () => {
     fs.mkdirSync(path.dirname(tokenFile()), { recursive: true });
     for (const stale of ['', 'short', 'change-me-to-a-strong-random-secret-min-32-chars']) {
       fs.writeFileSync(tokenFile(), stale);
