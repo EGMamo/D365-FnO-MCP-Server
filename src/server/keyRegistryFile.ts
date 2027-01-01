@@ -14,10 +14,11 @@ const MAX_BYTES = 1024 * 1024;
 export function createFileRegistryStore(file: string): RegistryStore {
   const target = path.resolve(file);
 
+  const versionOf = (stat: import('node:fs').Stats): string => [stat.mtimeMs, stat.size, stat.ino].join(':');
   const currentVersion = async (): Promise<string | null> => {
     try {
       const stat = await fs.stat(target);
-      return `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+      return versionOf(stat);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw new KeyRegistryError(`The key registry file cannot be read (${(error as NodeJS.ErrnoException).code ?? 'unknown error'}).`);
@@ -27,11 +28,19 @@ export function createFileRegistryStore(file: string): RegistryStore {
   return {
     kind: 'file',
     async read(signal) {
-      const version = await currentVersion();
-      if (version === null) return { document: null, version: null };
-      const stat = await fs.stat(target);
-      if (stat.size > MAX_BYTES) throw new KeyRegistryError('The key registry file is larger than 1 MiB.');
-      return { document: parseRegistryDocument(await fs.readFile(target, { encoding: 'utf8', signal })), version };
+      const handle = await fs.open(target, 'r').catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw new KeyRegistryError('The key registry file cannot be read.');
+      });
+      if (!handle) return { document: null, version: null };
+      try {
+        const stat = await handle.stat();
+        if (stat.size > MAX_BYTES) throw new KeyRegistryError('The key registry file is larger than 1 MiB.');
+        const document = parseRegistryDocument(await handle.readFile({ encoding: 'utf8', signal }));
+        return { document, version: versionOf(stat) };
+      } finally {
+        await handle.close();
+      }
     },
     async write(document, expected, signal) {
       if (await currentVersion() !== expected) throw new KeyRegistryConflictError();
@@ -39,6 +48,8 @@ export function createFileRegistryStore(file: string): RegistryStore {
       const staging = `${target}.${randomBytes(4).toString('hex')}.tmp`;
       try {
         await fs.writeFile(staging, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600, flag: 'wx', signal });
+        // This version belongs to these bytes even if another writer immediately replaces the target.
+        const written = versionOf(await fs.stat(staging));
         // Checked again right before the rename, which narrows the window a second writer could slip into.
         // It does not close it: two concurrent writers both pass this check and the last rename wins.
         // Both writers produce a whole, valid document (write-to-temp + rename), so this is a benign
@@ -46,12 +57,10 @@ export function createFileRegistryStore(file: string): RegistryStore {
         if (await currentVersion() !== expected) throw new KeyRegistryConflictError();
         signal?.throwIfAborted();
         await fs.rename(staging, target);
+        return written;
       } finally {
         await fs.rm(staging, { force: true });
       }
-      const written = await currentVersion();
-      if (written === null) throw new KeyRegistryError('The key registry file disappeared after it was written.');
-      return written;
     },
   };
 }

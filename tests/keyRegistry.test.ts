@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import promises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,6 +63,27 @@ describe('file registry store', () => {
   });
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('does not cache a later replacement version against the document just written', async () => {
+    const file = path.join(root, 'keys.json');
+    const store = createFileRegistryStore(file);
+    const rename = promises.rename.bind(promises);
+    const spy = vi.spyOn(promises, 'rename').mockImplementationOnce(async (from, to) => {
+      await rename(from, to);
+      const replacement = path.join(root, 'replacement');
+      fs.writeFileSync(replacement, JSON.stringify(emptyRegistryDocument()));
+      await rename(replacement, file);
+    });
+    try {
+      const doc = { ...emptyRegistryDocument(), admin: { digest: 'c'.repeat(64), createdAt: NOW } };
+      const version = await store.write(doc, null);
+      const current = await store.read();
+      expect(current.document?.admin).toBeNull();
+      expect(version).not.toBe(current.version);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('reads a missing file as no document, creates it owner-only, and refuses a stale version', async () => {
