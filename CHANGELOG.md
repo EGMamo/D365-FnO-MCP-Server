@@ -388,8 +388,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Hosted replicas suspend registry access after 60 seconds without a refresh. Key changes recheck admin authority on retry.
-
 - Three calls no longer hold up every other caller of `serve` for seconds. Timed on a hosted B1 core with the
   standard application of 10.0.2919.42 indexed, a status request from another connection waited as long as the call:
   - `search_symbols` for a word that starts a package or type name (`a` 12 to 19 s, `App` 4 to 8 s, `Table` 3 s):
@@ -404,6 +402,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     once per connection. Close names are looked up for the first 15 unknown owners of a call, once per name, and the
     note says so when there were more. On a workstation copy of that index the 500 names take 0.3 to 0.8 s, from 5
     to 7 s, with the same names reported missing.
+- Hosted replicas suspend registry access after 60 seconds without a refresh. Key changes recheck admin authority on retry.
 - Seven tools that took seconds on a hosted B1 core (standard application of 10.0.2919.42) read the same rows again on
   every call, or read every match before keeping the few they return. Times after the change are from a workstation
   copy of that index, where each call took about a tenth of its hosted time before:
