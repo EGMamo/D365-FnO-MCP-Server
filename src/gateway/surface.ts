@@ -75,7 +75,7 @@ export interface SurfaceSkew {
    */
   missing: string[];
   /**
-   * Hosted tools this gateway does not know. They are forwarded unchanged and never merged with the local
+   * Hosted tools this gateway does not know. They are refused pending review and never merged with the local
    * index, so their results leave out the custom models; a renamed merge tool shows up here and under missing.
    */
   unknown: string[];
@@ -110,7 +110,7 @@ export function describeSurfaceSkew(skew: SurfaceSkew): string | null {
     parts.push(`the hosted server does not list ${skew.missing.join(', ')}, which this gateway merges with the custom models`);
   }
   if (skew.unknown.length > 0) {
-    parts.push(`it lists ${skew.unknown.join(', ')}, which this gateway does not know and forwards without the custom models`);
+    parts.push(`it lists ${skew.unknown.join(', ')}, which this gateway does not know and will not forward`);
   }
   const renamed = skew.missing.length > 0 && skew.unknown.length > 0 ? ' A tool may have been renamed.' : '';
   return `The hosted tool surface differs from this gateway: ${parts.join('; ')}.${renamed} Update the gateway and the hosted server to the same version.`;

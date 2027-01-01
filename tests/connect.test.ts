@@ -97,6 +97,19 @@ describe('resolveGatewayConnection', () => {
     expect(() => readPrivateFile(dir)).toThrow(/regular private file/);
   });
 
+  it.runIf(process.platform === 'win32')('rejects extra read grants on a private file and write grants on its parent', { timeout: TIMEOUT_MS }, () => {
+    const dir = tmp('connect-acl-');
+    const file = path.join(dir, 'token');
+    stagePrivateFile(file, TOKEN);
+    expect(readPrivateFile(file)).toBe(TOKEN);
+    execFileSync('icacls', [file, '/grant', '*S-1-1-0:R']);
+    expect(() => readPrivateFile(file)).toThrow(/ownership and access rules/);
+    execFileSync('icacls', [dir, '/grant', '*S-1-1-0:W']);
+    const other = path.join(dir, 'another');
+    expect(() => stagePrivateFile(other, TOKEN)).toThrow();
+    expect(fs.existsSync(other)).toBe(false);
+  });
+
   it.runIf(process.platform === 'darwin')('refuses extended allow rules even with private mode bits', () => {
     const dir = tmp('connect-acl-');
     const file = path.join(dir, 'token');

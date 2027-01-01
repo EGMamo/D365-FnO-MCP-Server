@@ -450,6 +450,7 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
     staged = true;
     try {
       fs.renameSync(staging, tokenFile);
+      staged = false;
     } catch (renameError) {
       // On Windows a concurrent first start holds the name: adopt what it wrote instead of failing.
       const code = (renameError as NodeJS.ErrnoException).code;
@@ -460,21 +461,21 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
     // the instant between this read and a competing rename — far smaller than a whole startup.
     const winner = readPrivateFile(tokenFile).trim();
     if (winner.length > 0 && tokenProblems(winner).length === 0) {
-      if (staged) fs.rmSync(staging, { force: true });
       return { token: winner, tokenFile, tokenFileOwnerOnly: true };
     }
   } catch (err) {
-    try {
-      if (staged) fs.rmSync(staging, { force: true });
-    } catch {
-      // Nothing was staged (for example the folder could not be created).
-    }
     const reason = err instanceof PrivateFileError ? err.message : (err as NodeJS.ErrnoException).code ?? 'ownership or access check failed';
     throw new GatewayConfigError([
       `D365_GATEWAY_TOKEN: cannot store the generated token in ${tokenFile} (${reason}). ` +
         'Choose a private index folder owned by your account. Check that other users cannot replace it or its contents. ' +
         'Alternatively, set D365_GATEWAY_TOKEN directly.',
     ]);
+  } finally {
+    // A competing writer can leave an invalid token even when the read succeeds.
+    if (staged) {
+      try { fs.rmSync(staging, { force: true }); }
+      catch { throw new GatewayConfigError(['D365_GATEWAY_TOKEN: could not remove the private staging file']); }
+    }
   }
   throw new GatewayConfigError(['D365_GATEWAY_TOKEN: could not verify the stored gateway token']);
 }

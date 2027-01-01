@@ -5,6 +5,43 @@ namespace D365FnoMcp.Core.Tests;
 
 public class McpJsonFileTests
 {
+    [Fact]
+    public void GatewayFileHasProtectedPermissions()
+    {
+        string dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string path = McpJsonFile.SolutionFilePath(dir);
+            McpJsonFile.Write(path, "test", GatewayA, "local");
+            AssertOwnerOnlyAccess(path);
+            McpJsonFile.Write(path, "test", GatewayB, "rotated");
+            AssertOwnerOnlyAccess(path);
+            AssertOwnerOnlyAccess(path + ".bak");
+
+            static void AssertOwnerOnlyAccess(string filePath)
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    var acl = new FileInfo(filePath).GetAccessControl();
+                    Assert.True(acl.AreAccessRulesProtected);
+                    var rule = Assert.Single(acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Cast<System.Security.AccessControl.FileSystemAccessRule>());
+                    using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                    Assert.Equal(identity.User, rule.IdentityReference);
+                    Assert.Equal(System.Security.AccessControl.AccessControlType.Allow, rule.AccessControlType);
+                    Assert.Equal(System.Security.AccessControl.FileSystemRights.FullControl, rule.FileSystemRights);
+                }
+                else
+                {
+                    Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(filePath));
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static readonly Uri GatewayA = new("http://127.0.0.1:45123/mcp");
     private static readonly Uri GatewayB = new("http://localhost:45124/mcp");
 

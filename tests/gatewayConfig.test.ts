@@ -265,6 +265,19 @@ describe('loadGatewayConfig token', () => {
     expect(fs.statSync(tokenFile()).mode & 0o777).toBe(0o600);
   });
 
+  it('removes staging files when the competing token is invalid', { timeout: 20_000 }, () => {
+    loadGatewayConfig(validEnv());
+    fs.writeFileSync(tokenFile(), 'short');
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('already exists'), { code: 'EEXIST' });
+    });
+    try {
+      expect(() => loadGatewayConfig(validEnv())).toThrow(/could not verify the stored gateway token/);
+      expect(rename).toHaveBeenCalledOnce();
+      expect(fs.readdirSync(path.dirname(tokenFile()))).toEqual(['gateway-token']);
+    } finally { rename.mockRestore(); }
+  });
+
   it('replaces a stored token that fails the rules', { timeout: 20_000 }, () => {
     fs.mkdirSync(path.dirname(tokenFile()), { recursive: true });
     for (const stale of ['', 'short', 'change-me-to-a-strong-random-secret-min-32-chars']) {
