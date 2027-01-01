@@ -75,6 +75,18 @@ describe('resolveGatewayConnection', () => {
     }
   );
 
+  it('distinguishes a missing token from a failed privacy check without printing credentials', { timeout: TIMEOUT_MS }, () => {
+    const dir = tmp('connect-advice-');
+    const env = { D365_GATEWAY_URL: 'http://127.0.0.1:3101/mcp', D365_LOCAL_INDEX_DB_PATH: path.join(dir, 'index.db') };
+    const file = path.join(dir, 'gateway-token');
+    const connect = () => resolveGatewayConnection(env, dir);
+    expect(connect).toThrow(/ENOENT.*Start the gateway/);
+    stagePrivateFile(file, TOKEN);
+    fs.linkSync(file, path.join(dir, 'alias'));
+    expect(connect).toThrow(/regular private file.*no links/);
+    expect(connect).not.toThrow(new RegExp(TOKEN));
+  });
+
   it('rejects hard links and non-regular gateway files', { timeout: TIMEOUT_MS }, () => {
     const dir = tmp('connect-private-');
     const file = path.join(dir, 'token');

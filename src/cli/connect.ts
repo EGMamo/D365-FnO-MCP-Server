@@ -1,4 +1,4 @@
-import { readPrivateFile } from '../utils/ownerOnly.js';
+import { PrivateFileError, readPrivateFile } from '../utils/ownerOnly.js';
 import path from 'node:path';
 import { StreamableHTTPClientTransport, SdkHttpError, isInitializeRequest, isJSONRPCRequest } from '@modelcontextprotocol/client';
 import type { JSONRPCMessage, JSONRPCRequest, Transport } from '@modelcontextprotocol/client';
@@ -37,6 +37,12 @@ function readToken(file: string, bin: GatewayBin): string {
   try {
     token = readPrivateFile(file).trim();
   } catch (error) {
+    if (error instanceof PrivateFileError) {
+      throw new ConnectSetupError(
+        `cannot use the gateway token file ${file}. ${error.message}. ` +
+        'Verify that the file has no links, belongs to your account and is private. Check its parent directories too.'
+      );
+    }
     throw new ConnectSetupError(
       `cannot read the gateway token file ${file} (${(error as NodeJS.ErrnoException).code ?? 'unknown error'}). ` +
         `Start the gateway once (${bin} gateway) so it creates it, or set D365_GATEWAY_TOKEN.`

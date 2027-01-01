@@ -67,6 +67,9 @@ export function restrictToOwner(file: string, options: OwnerOnlyOptions = {}): b
   }
 }
 
+// Only fixed, non-secret validation messages may be included in connection diagnostics.
+export class PrivateFileError extends Error {}
+
 // macOS ACLs can grant rights independently of mode bits. Reject inherited grants
 // on the directory before creating a staging file, and inspect the file before use.
 function checkMacAcl(entry: string): void {
@@ -77,7 +80,7 @@ function checkMacAcl(entry: string): void {
   const [summary, ...rules] = output.trimEnd().split('\n');
   if (!/^[d-][rwxstST-]{9}[+@]?\s/.test(summary) || (summary[10] === '+' && !rules.length)
       || rules.some(rule => !/^\s*\d+:\s+.+\sdeny\s+\S/.test(rule) || /\ballow\b/.test(rule))) {
-    throw new Error('Cannot verify a private gateway ACL');
+    throw new PrivateFileError('Cannot verify a private gateway ACL');
   }
 }
 
@@ -103,7 +106,7 @@ function privateParent(file: string, create: boolean): void {
     if (!info.isDirectory() || (info.uid !== uid && info.uid !== 0)
         || (current === parent && info.uid !== uid)
         || ((info.mode & 0o022) && (current === parent || !(info.mode & 0o1000)))) {
-      throw new Error('Unsafe gateway directory permissions');
+      throw new PrivateFileError('Unsafe gateway directory permissions');
     }
     checkMacAcl(checked);
   }
@@ -160,19 +163,22 @@ function windowsFile(file: string, create: boolean): void {
 
 function verifiedHandle(file: string, flags: number, created = false): number {
   const entry = fs.lstatSync(file, { bigint: true });
-  if (!entry.isFile() || entry.nlink !== 1n || entry.size > 65536n) throw new Error('Expected a regular private file');
+  if (!entry.isFile() || entry.nlink !== 1n || entry.size > 65536n) throw new PrivateFileError('Expected a regular private file');
   if (process.platform === 'win32') {
-    if (!created) windowsFile(file, false);
+    if (!created) {
+      try { windowsFile(file, false); }
+      catch { throw new PrivateFileError('Cannot verify Windows gateway ownership and access rules'); }
+    }
   } else {
     privateParent(file, false);
     checkMacAcl(file);
-    if (Number(entry.uid) !== process.getuid?.() || (entry.mode & 0o077n)) throw new Error('Unsafe gateway file permissions');
+    if (Number(entry.uid) !== process.getuid?.() || (entry.mode & 0o077n)) throw new PrivateFileError('Unsafe gateway file permissions');
   }
   const fd = fs.openSync(file, flags | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
   try {
     const actual = fs.fstatSync(fd, { bigint: true });
     if (entry.dev !== actual.dev || entry.ino !== actual.ino || actual.nlink !== 1n || actual.size > 65536n
-        || entry.uid !== actual.uid || entry.mode !== actual.mode) throw new Error('Gateway file changed during verification');
+        || entry.uid !== actual.uid || entry.mode !== actual.mode) throw new PrivateFileError('Gateway file changed during verification');
     return fd;
   } catch (error) {
     fs.closeSync(fd);
