@@ -78,14 +78,15 @@ export interface RegistryStore {
 
 export interface KeyRegistry extends RegistryKeys {
   readonly kind: RegistryKind;
+  isFresh(): boolean;
   adminDigest(): string | null;
   /** When the document was last read from the store, ISO; null before the first read. */
   loadedAt(): string | null;
   list(): Array<{ name: string; createdAt: string }>;
   /** Creates a developer key and returns it; it is not stored, only its digest. */
-  createKey(name: string): Promise<string>;
+  createKey(name: string, expectedAdmin?: string): Promise<string>;
   /** True when a key of that name was there. */
-  revokeKey(name: string): Promise<boolean>;
+  revokeKey(name: string, expectedAdmin?: string): Promise<boolean>;
   /** Replaces the admin key (creating the document when missing), keeps the developer keys, returns the new key. */
   resetAdmin(): Promise<string>;
   /** Re-reads the store now; the timer calls it every `pollMs`. Never throws. */
@@ -96,6 +97,7 @@ export interface KeyRegistry extends RegistryKeys {
 export interface KeyRegistryOptions {
   /** How often to look for changes; 0 turns the timer off (tests call `checkNow`). Default 5000. */
   pollMs?: number;
+  maxStaleMs?: number;
   now?: () => Date;
 }
 
@@ -128,9 +130,34 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     }
   };
 
+  const maxStaleMs = options.maxStaleMs ?? 60_000;
+  let expires = 0;
+  let expiry: NodeJS.Timeout | undefined;
+  let generation = 0;
+  let stopped = false;
+  const isFresh = () => now().getTime() < expires;
+  const expire = () => {
+    if (isFresh() || stopped || !expires) return;
+    expires = 0;
+    logger.error('Key registry refresh overdue. Suspending registry access.', { kind: store.kind, loadedAt });
+    // Use the ordinary revocation path to tear down sessions and streams.
+    apply(emptyRegistryDocument(), null);
+  };
+
   const load = async (): Promise<void> => {
+    const started = now();
+    const previous = generation;
     const read = await store.read();
-    loadedAt = now().toISOString();
+    // Discard reads superseded by a newer snapshot or by a successful write.
+    if (previous !== generation || stopped) return;
+    const remaining = started.getTime() + maxStaleMs - now().getTime();
+    if (remaining <= 0) throw new KeyRegistryError('Key registry read took too long.');
+    generation++;
+    loadedAt = started.toISOString();
+    expires = started.getTime() + maxStaleMs;
+    clearTimeout(expiry);
+    expiry = setTimeout(expire, remaining);
+    expiry.unref();
     if (read.version !== null && read.version === version) return;
     apply(read.document ?? emptyRegistryDocument(), read.version);
   };
@@ -147,7 +174,8 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
       const { next, result } = change(structuredClone(document));
       try {
         const written = await store.write(next, version);
-        apply(next, written);
+        generation++;
+        if (isFresh()) apply(next, written);
         return result;
       } catch (error) {
         if (!(error instanceof KeyRegistryConflictError) || attempt >= 2) throw error;
@@ -181,8 +209,9 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
 
   return {
     kind: store.kind,
-    developerKeys: () => developerKeys,
-    adminDigest: () => document.admin?.digest ?? null,
+    isFresh,
+    developerKeys: () => isFresh() ? developerKeys : new Map<string, string>(),
+    adminDigest: () => isFresh() ? document.admin?.digest ?? null : null,
     loadedAt: () => loadedAt,
     list: () => document.keys.map(({ name, createdAt }) => ({ name, createdAt })),
     onChange(listener) {
@@ -191,12 +220,15 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
         listeners.delete(listener);
       };
     },
-    async createKey(name) {
+    async createKey(name, expectedAdmin) {
       if (!KEY_NAME_PATTERN.test(name)) {
         throw new KeyRegistryError("A key name must be 1-64 characters of letters, digits, '.', '_', '@' or '-'.");
       }
       const key = generateApiKey();
       return update((doc) => {
+        if (expectedAdmin !== undefined && (doc.admin?.digest !== expectedAdmin || !isFresh())) {
+          throw new KeyRegistryError('Key administration changed. Authenticate again.');
+        }
         if (doc.keys.some((entry) => entry.name === name)) {
           throw new KeyRegistryError(`${name} already has a key; revoke it first to issue a new one.`);
         }
@@ -204,8 +236,11 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
         return { next: doc, result: key };
       });
     },
-    async revokeKey(name) {
+    async revokeKey(name, expectedAdmin) {
       return update((doc) => {
+        if (expectedAdmin !== undefined && (doc.admin?.digest !== expectedAdmin || !isFresh())) {
+          throw new KeyRegistryError('Key administration changed. Authenticate again.');
+        }
         const kept = doc.keys.filter((entry) => entry.name !== name);
         return { next: { ...doc, keys: kept }, result: kept.length !== doc.keys.length };
       });
@@ -216,6 +251,8 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     },
     checkNow,
     stop() {
+      stopped = true;
+      clearTimeout(expiry);
       if (timer) clearInterval(timer);
       timer = null;
     },

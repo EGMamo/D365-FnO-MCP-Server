@@ -223,6 +223,10 @@ Developers never create keys. The operator does, on the server itself, with the 
 Microsoft sign-in for it. The server keeps only a SHA-256 fingerprint of each key, in `key-registry.json` in the
 `d365-keys` container, which its managed identity can read and write and nothing else of its can change.
 
+A replica that cannot refresh the registry for 60 seconds reports unready, drops registry sessions and
+refuses registry credentials until a fresh read succeeds. After an admin reset, retry pending key changes
+with the new admin key.
+
 1. Make the admin key once, with your own Azure access to that container (the deploy walkthrough does this):
 
    ```bash

@@ -221,6 +221,44 @@ describe('createKeyRegistry', () => {
     expect([...one.developerKeys().values()].sort()).toEqual(['first', 'second']);
   });
 
+  it('rechecks the admin on both kinds of write after a conflict', async () => {
+    const store = memoryStore();
+    const one = await createKeyRegistry(store, { pollMs: 0 });
+    const digest = digestKey(await one.resetAdmin());
+    await one.createKey('existing', digest);
+    const two = await createKeyRegistry(store, { pollMs: 0 });
+    const three = await createKeyRegistry(store, { pollMs: 0 });
+    await one.resetAdmin();
+    await expect(two.createKey('new', digest)).rejects.toThrow(/Authenticate again/);
+    await expect(three.revokeKey('existing', digest)).rejects.toThrow(/Authenticate again/);
+    await one.checkNow();
+    expect([...one.developerKeys().values()]).toEqual(['existing']);
+    for (const registry of [one, two, three]) registry.stop();
+  });
+
+  it('expires credentials even without a completed poll, then recovers on an unchanged read', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const registry = await createKeyRegistry(store, { pollMs: 0, maxStaleMs: 100 });
+      await registry.resetAdmin();
+      await registry.createKey('existing');
+      const changed = vi.fn();
+      registry.onChange(changed);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(registry.isFresh()).toBe(false);
+      expect(registry.adminDigest()).toBeNull();
+      expect(registry.developerKeys().size).toBe(0);
+      expect(changed).toHaveBeenCalledOnce();
+      await registry.checkNow();
+      expect(registry.isFresh()).toBe(true);
+      expect(registry.developerKeys().size).toBe(1);
+      registry.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the previous keys when a reload fails, with one warning that names no key', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const store = memoryStore();

@@ -292,7 +292,7 @@ export async function startServer(): Promise<void> {
     sessionIdleTimeoutMs: config.sessionIdleTimeoutMs,
     maxOpenRequests: config.maxOpenRequests,
     maxOpenRequestsPerApiKey: config.maxOpenRequestsPerApiKey,
-    readiness: { isReady: () => db !== null },
+    readiness: { isReady: () => db !== null && (keyRegistry?.isFresh() ?? true) },
     status: createStatusProvider({
       version: VERSION,
       database: () => db,
