@@ -390,6 +390,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The gateway replaces insecure token files and skips automatic discovery when file or folder permissions cannot be verified.
+
 - Three calls no longer hold up every other caller of `serve` for seconds. Timed on a hosted B1 core with the
   standard application of 10.0.2919.42 indexed, a status request from another connection waited as long as the call:
   - `search_symbols` for a word that starts a package or type name (`a` 12 to 19 s, `App` 4 to 8 s, `Table` 3 s):

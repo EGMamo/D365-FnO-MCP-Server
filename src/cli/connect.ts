@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { PrivateFileError, readPrivateFile } from '../utils/ownerOnly.js';
 import path from 'node:path';
 import { StreamableHTTPClientTransport, SdkHttpError, isInitializeRequest, isJSONRPCRequest } from '@modelcontextprotocol/client';
 import type { JSONRPCMessage, JSONRPCRequest, Transport } from '@modelcontextprotocol/client';
@@ -35,12 +35,20 @@ export type GatewayBin = 'd365-fno-mcp' | 'd365-fno-mcp-server';
 function readToken(file: string, bin: GatewayBin): string {
   let token: string;
   try {
-    token = fs.readFileSync(file, 'utf8').trim();
+    token = readPrivateFile(file).trim();
   } catch (error) {
-    throw new ConnectSetupError(
-      `cannot read the gateway token file ${file} (${(error as NodeJS.ErrnoException).code ?? 'unknown error'}). ` +
-        `Start the gateway once (${bin} gateway) so it creates it, or set D365_GATEWAY_TOKEN.`
-    );
+    if (error instanceof PrivateFileError) {
+      throw new ConnectSetupError(
+        `cannot use the gateway token file ${file}. ${error.message}. ` +
+        'Verify that the file has no links, belongs to your account and is private. Check its parent directories too.'
+      );
+    }
+    const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+    const advice = code === 'ENOENT'
+      ? `Start the gateway once (${bin} gateway) so it creates it, or set D365_GATEWAY_TOKEN.`
+      : 'Check the token path and your access to the file and its parent directories. ' +
+        'Use the same private D365_LOCAL_INDEX_DB_PATH as the gateway, or set D365_GATEWAY_TOKEN.';
+    throw new ConnectSetupError(`cannot read the gateway token file ${file} (${code}). ${advice}`);
   }
   if (!token) throw new ConnectSetupError(`the gateway token file ${file} is empty`);
   return token;
@@ -86,6 +94,10 @@ export function resolveGatewayConnection(
   }
   const state = readGatewayState(env);
   if (state && processIsAlive(state.pid)) {
+    const endpoint = new URL(checkedUrl(state.url, 'the gateway state file URL'));
+    if (!LOOPBACK_HOSTS.has(endpoint.hostname) || endpoint.pathname !== '/mcp' || endpoint.username || endpoint.password) {
+      throw new ConnectSetupError('Use D365_GATEWAY_URL to explicitly select a non-local endpoint');
+    }
     return {
       url: checkedUrl(state.url, 'the gateway state file URL'),
       token: envToken ?? readToken(state.tokenFile, bin),

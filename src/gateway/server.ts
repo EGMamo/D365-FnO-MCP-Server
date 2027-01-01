@@ -5,6 +5,7 @@ import net from 'node:net';
 import { startHttpServer, type RunningHttpServer, type SessionContext } from '../server/httpTransport.js';
 import { CLIENT_ENTRY_NAME, buildClientEntry, printClientEntry as printSharedClientEntry } from '../utils/clientEntry.js';
 import { logger } from '../utils/logger.js';
+import { PrivateFileError } from '../utils/ownerOnly.js';
 import {
   isSkillUri,
   loadShippedSkills,
@@ -1026,18 +1027,18 @@ function announceGateway(gateway: RunningGateway, env: NodeJS.ProcessEnv): () =>
   const tokenFile = gateway.config.tokenFile;
   if (!tokenFile) return () => {};
   try {
-    const { file, ownerOnly } = writeGatewayState(
+    const { file } = writeGatewayState(
       { url: gateway.url, tokenFile, pid: process.pid, startedAt: new Date().toISOString(), version: VERSION },
       env
     );
     logger.info('Gateway state written for d365-fno-mcp connect', { file });
-    if (!ownerOnly) {
-      logger.warn('The gateway state file could not be limited to your user: check who can change files in that folder', { file });
-    }
   } catch (error) {
-    logger.warn('Could not write the gateway state file; connect then needs D365_GATEWAY_URL', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger.warn(
+      'Could not publish gateway discovery. Check that D365_GATEWAY_STATE_FILE points to a file in a private folder ' +
+      'you own and can write to. For manual setup, configure connect with D365_GATEWAY_URL and the matching ' +
+      'D365_LOCAL_INDEX_DB_PATH or D365_GATEWAY_TOKEN.',
+      { reason: error instanceof PrivateFileError ? error.message : (error as NodeJS.ErrnoException)?.code ?? 'state write failed' }
+    );
     return () => {};
   }
   return () => removeGatewayState(process.pid, env);

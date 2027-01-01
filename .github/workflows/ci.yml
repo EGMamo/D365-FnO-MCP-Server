@@ -71,6 +71,20 @@ jobs:
           out docker "$(has '^(Dockerfile(\.worker)?|\.dockerignore|package(-lock)?\.json|tsconfig(\.build)?\.json|scripts/acquire-ude-assets\.ps1)$|^(src|d365-fno-assistant-knowledge|scripts/ci|scripts/worker)/')"
           out deps "$(has '^package(-lock)?\.json$')"
 
+  macos-gateway-acl:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.15'
+      - run: npm ci
+      - name: Check native file and directory ACL enforcement
+        run: npm test -- tests/connect.test.ts -t 'refuses extended allow rules|trusted directory alias'
+
   build:
     needs: changes
     if: needs.changes.outputs.server == 'true'
