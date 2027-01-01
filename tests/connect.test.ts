@@ -1,4 +1,4 @@
-import { readPrivateFile, restrictToOwner, stagePrivateFile, windowsAclChecks } from '../src/utils/ownerOnly.js';
+import { directoryTarget, readPrivateFile, restrictToOwner, stagePrivateFile, windowsAclChecks } from '../src/utils/ownerOnly.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -95,6 +95,14 @@ describe('resolveGatewayConnection', () => {
     fs.linkSync(file, path.join(dir, 'alias'));
     expect(() => readPrivateFile(file)).toThrow(/regular private file/);
     expect(() => readPrivateFile(dir)).toThrow(/regular private file/);
+  });
+
+  it('visits every nested link in mixed Windows paths without folding parent segments', () => {
+    expect(directoryTarget('C:/users\\one/nested/link/../vault', path.win32)).toEqual({
+      root: 'C:\\', parts: ['users', 'one', 'nested', 'link', '..', 'vault'],
+    });
+    expect(directoryTarget('relative/path\\alias/subdir', path.win32).parts).toEqual(['relative', 'path', 'alias', 'subdir']);
+    expect(directoryTarget('/home/one\\two/private', path.posix).parts).toEqual(['home', 'one\\two', 'private']);
   });
 
   it('allows a trusted directory alias and rejects unsafe permissions on its target', { timeout: TIMEOUT_MS }, () => {

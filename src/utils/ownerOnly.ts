@@ -84,6 +84,14 @@ function checkMacAcl(entry: string): void {
   }
 }
 
+// Split without normalizing away "..". Each directory must be inspected before
+// moving to its parent, including when Windows links mix both separators.
+export function directoryTarget(target: string, syntax: Pick<typeof path, 'sep' | 'parse'> = path) {
+  const value = syntax.sep === '\\' ? target.replaceAll('/', '\\') : target;
+  const root = syntax.parse(value).root;
+  return { root, parts: value.slice(root.length).split(syntax.sep).filter(Boolean) };
+}
+
 // Walk links one component at a time. Check both the path to each alias and the
 // path to its target. Never resolve the final file (a linked token is not private).
 function privatePath(name: string, create: boolean): { file: string; aliases: string[] } {
@@ -92,8 +100,8 @@ function privatePath(name: string, create: boolean): { file: string; aliases: st
   const windows = process.platform === 'win32';
   const uid = process.getuid?.();
   const aliases: string[] = [];
-  let current = path.parse(parent).root;
-  const pending = parent.slice(current.length).split(path.sep).filter(Boolean);
+  const { root: start, parts: pending } = directoryTarget(parent);
+  let current = start;
   let links = 0;
   while (pending.length) {
     const part = pending.shift()!;
@@ -104,6 +112,7 @@ function privatePath(name: string, create: boolean): { file: string; aliases: st
     if (!info && create) {
       // Windows creates missing folders during its ACL walk, after checking each parent.
       if (windows) {
+        if (pending.includes('..')) throw new PrivateFileError('Unresolved gateway directory link');
         current = path.join(entry, ...pending);
         break;
       }
@@ -115,10 +124,12 @@ function privatePath(name: string, create: boolean): { file: string; aliases: st
     if (info.isSymbolicLink()) {
       if (++links > 40) throw new PrivateFileError('Too many gateway directory links');
       if (windows) aliases.push(current);
-      const target = fs.readlinkSync(entry);
-      const root = path.parse(target).root;
-      if (root) current = root;
-      pending.unshift(...target.slice(root.length).split(path.sep).filter(Boolean));
+      const { root, parts } = directoryTarget(fs.readlinkSync(entry));
+      if (root) {
+        if (windows && !path.isAbsolute(root)) throw new PrivateFileError('Drive-relative gateway directory link');
+        current = windows && root === '\\' ? path.parse(current).root : root;
+      }
+      pending.unshift(...parts);
       continue;
     }
     if (!info.isDirectory()) throw new PrivateFileError('Unsafe gateway directory');
