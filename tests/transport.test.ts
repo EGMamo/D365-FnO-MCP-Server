@@ -1192,6 +1192,19 @@ describe('rate limiting', () => {
     for (const route of ['/health', '/live']) expect((await fetch(url + route)).status).toBe(200);
   });
 
+  it('accounts for clients sharing a proxy address separately from those sharing a gateway token', async () => {
+    const options = { rateLimitMaxRequests: 1, trustProxyHops: 1 };
+    const hosted = await listen(makeApp(undefined, options).app);
+    const gateway = await listen(makeApp(undefined, { ...options, gatewayQuota: true }).app);
+    const send = (url: string, ip: string, key: string) => post(url, '{}', { 'X-Forwarded-For': ip, 'X-API-Key': key });
+    // An empty JSON object is rejected by the protocol only after admission.
+    for (const url of [hosted, gateway]) expect((await send(url, '203.0.113.1', API_KEY)).status).toBe(400);
+    expect((await send(hosted, '203.0.113.1', SECOND_KEY)).status).toBe(429);
+    expect((await send(hosted, '203.0.113.2', API_KEY)).status).toBe(400);
+    expect((await send(gateway, '203.0.113.1', SECOND_KEY)).status).toBe(400);
+    expect((await send(gateway, '203.0.113.2', API_KEY)).status).toBe(429);
+  });
+
   it('answers 429 with a JSON-RPC error once the budget is spent, and never throttles the health probes', async () => {
     const { app } = makeApp(undefined, { rateLimitMaxRequests: 2 });
     const url = await listen(app);
