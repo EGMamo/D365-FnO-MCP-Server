@@ -43,10 +43,12 @@ function readToken(file: string, bin: GatewayBin): string {
         'Verify that the file has no links, belongs to your account and is private. Check its parent directories too.'
       );
     }
-    throw new ConnectSetupError(
-      `cannot read the gateway token file ${file} (${(error as NodeJS.ErrnoException).code ?? 'unknown error'}). ` +
-        `Start the gateway once (${bin} gateway) so it creates it, or set D365_GATEWAY_TOKEN.`
-    );
+    const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+    const advice = code === 'ENOENT'
+      ? `Start the gateway once (${bin} gateway) so it creates it, or set D365_GATEWAY_TOKEN.`
+      : 'Check the token path and your access to the file and its parent directories. ' +
+        'Use the same private D365_LOCAL_INDEX_DB_PATH as the gateway, or set D365_GATEWAY_TOKEN.';
+    throw new ConnectSetupError(`cannot read the gateway token file ${file} (${code}). ${advice}`);
   }
   if (!token) throw new ConnectSetupError(`the gateway token file ${file} is empty`);
   return token;

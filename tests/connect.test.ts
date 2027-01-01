@@ -1,5 +1,5 @@
 import { directoryTarget, readPrivateFile, restrictToOwner, stagePrivateFile, windowsAclChecks } from '../src/utils/ownerOnly.js';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -87,6 +87,23 @@ describe('resolveGatewayConnection', () => {
     expect(connect).not.toThrow(new RegExp(TOKEN));
   });
 
+  it('gives access guidance instead of first-run advice when directory inspection fails', () => {
+    const dir = tmp('connect-denied-');
+    const env = { D365_GATEWAY_URL: 'http://127.0.0.1:3101/mcp' };
+    const inspect = vi.spyOn(fs, 'lstatSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error(TOKEN), { code: 'EACCES' });
+    });
+    let failure: unknown;
+    try { resolveGatewayConnection(env, dir); }
+    catch (error) { failure = error; }
+    finally { inspect.mockRestore(); }
+    expect(failure).toBeInstanceOf(ConnectSetupError);
+    const message = (failure as Error).message;
+    expect(message).toMatch(/EACCES.*parent directories/);
+    expect(message).not.toContain('Start the gateway');
+    expect(message).not.toContain(TOKEN);
+  });
+
   it('rejects hard links and non-regular gateway files', { timeout: TIMEOUT_MS }, () => {
     const dir = tmp('connect-private-');
     const file = path.join(dir, 'token');
@@ -147,6 +164,19 @@ describe('resolveGatewayConnection', () => {
       }
     `;
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  });
+
+  it.runIf(process.platform === 'win32')('excludes inherited readers before writing the staged token', { timeout: TIMEOUT_MS }, () => {
+    const dir = tmp('connect-inherited-');
+    execFileSync('icacls', [dir, '/grant', '*S-1-1-0:(OI)(IO)R']);
+    const ordinary = path.join(dir, 'ordinary');
+    fs.writeFileSync(ordinary, '');
+    expect(() => readPrivateFile(ordinary)).toThrow(/ownership and access rules/);
+    const file = path.join(dir, 'token');
+    const beforeWrite = vi.fn((staged: string) => readPrivateFile(staged) === '');
+    stagePrivateFile(file, TOKEN, beforeWrite);
+    expect(beforeWrite).toHaveBeenCalledOnce();
+    expect(readPrivateFile(file)).toBe(TOKEN);
   });
 
   it.runIf(process.platform === 'win32')('rejects extra read grants on a private file and write grants on its parent', { timeout: TIMEOUT_MS }, () => {
@@ -251,7 +281,7 @@ describe('gateway state file', () => {
     const plain = path.join(dir, 'plain.txt');
     fs.writeFileSync(plain, 'x');
     expect(entries(plain).length).toBeGreaterThan(1);
-    expect(() => writeGatewayState({ url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1, startedAt: 'now' }, env)).toThrow();
+    expect(() => writeGatewayState({ url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1, startedAt: 'now' }, env)).toThrow(/Windows directory permissions/);
     expect(readGatewayState(env)).toBeNull();
   });
 

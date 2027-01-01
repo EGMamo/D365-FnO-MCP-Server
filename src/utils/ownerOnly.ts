@@ -74,9 +74,14 @@ export class PrivateFileError extends Error {}
 // on the directory before creating a staging file, and inspect the file before use.
 function checkMacAcl(entry: string): void {
   if (process.platform !== 'darwin') return;
-  const output = execFileSync('/bin/ls', ['-ldebn', entry], {
-    encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  let output: string;
+  try {
+    output = execFileSync('/bin/ls', ['-ldebn', entry], {
+      encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch {
+    throw new PrivateFileError('Cannot verify a private gateway ACL');
+  }
   const [summary, ...rules] = output.trimEnd().split('\n');
   if (!/^[d-][rwxstST-]{9}[+@]?\s/.test(summary) || (summary[10] === '+' && !rules.length)
       || rules.some(rule => !/^\s*\d+:\s+.+\sdeny\s+\S/.test(rule) || /\ballow\b/.test(rule))) {
@@ -214,7 +219,10 @@ function windowsFile(file: string, create: boolean, aliases: string[]): void {
       $security.SetAccessRuleProtection($true,$false)
       $rights = [Security.AccessControl.FileSystemRights]::FullControl
       $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User,$rights,'Allow'))
-      $stream = [IO.FileStream]::new($env:MCP_CHECK_FILE,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$security)
+      # The seven-argument .NET Framework overload takes FileSystemRights alongside FileSecurity.
+      # The creation handle only needs write access. The owner retains full control on disk.
+      $write = [Security.AccessControl.FileSystemRights]::Write
+      $stream = [IO.FileStream]::new($env:MCP_CHECK_FILE,[IO.FileMode]::CreateNew,$write,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$security)
       $stream.Dispose()
     } else {
       $owners = @($me)
@@ -267,7 +275,10 @@ export function readPrivateFile(name: string): string {
 
 export function stagePrivateFile(name: string, data: string, check?: (file: string) => boolean): string {
   const { file, aliases } = privatePath(name, true);
-  if (process.platform === 'win32') windowsFile(file, true, aliases);
+  if (process.platform === 'win32') {
+    try { windowsFile(file, true, aliases); }
+    catch { throw new PrivateFileError('Cannot verify Windows directory permissions or create an owner-only gateway file'); }
+  }
   const fd = process.platform === 'win32'
     ? verifiedHandle(file, fs.constants.O_WRONLY, aliases, true)
     : fs.openSync(file, 'wx', 0o600);
