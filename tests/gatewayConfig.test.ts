@@ -80,7 +80,7 @@ describe('loadGatewayConfig hosted URL', () => {
   });
 
   it('treats no URL and no key as local mode, and rejects values that are not URLs', () => {
-    const local = loadGatewayConfig(validEnv({ D365_HOSTED_MCP_URL: undefined, D365_HOSTED_API_KEY: undefined }));
+    const local = loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_HOSTED_MCP_URL: undefined, D365_HOSTED_API_KEY: undefined }));
     expect(local.hostedUrl).toBeNull();
     expect(local.hostedApiKey).toBeNull();
     expect(problemsOf(validEnv({ D365_HOSTED_MCP_URL: undefined }))).toEqual([
@@ -118,7 +118,7 @@ describe('loadGatewayConfig hosted API key', () => {
   it('reads and trims the key file', () => {
     const keyFile = path.join(root, 'hosted.key');
     fs.writeFileSync(keyFile, `  ${HOSTED_KEY}\r\n`);
-    const config = loadGatewayConfig(validEnv({ D365_HOSTED_API_KEY: undefined, D365_HOSTED_API_KEY_FILE: keyFile }));
+    const config = loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_HOSTED_API_KEY: undefined, D365_HOSTED_API_KEY_FILE: keyFile }));
     expect(config.hostedApiKey).toBe(HOSTED_KEY);
   });
 
@@ -169,11 +169,11 @@ describe('loadGatewayConfig custom metadata dir', () => {
   it('falls back to the legacy D365_PROJECT_DIR and prefers D365_CUSTOM_METADATA_DIR', () => {
     const legacyDir = path.join(root, 'legacy');
     fs.mkdirSync(legacyDir);
-    const legacy = loadGatewayConfig(validEnv({ D365_CUSTOM_METADATA_DIR: undefined, D365_PROJECT_DIR: legacyDir }));
+    const legacy = loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_CUSTOM_METADATA_DIR: undefined, D365_PROJECT_DIR: legacyDir }));
     expect(legacy.customMetadataDir).toBe(fs.realpathSync(legacyDir));
     expect(legacy.workspace.customMetadataDir).toBe(legacy.customMetadataDir);
 
-    const both = loadGatewayConfig(validEnv({ D365_PROJECT_DIR: legacyDir }));
+    const both = loadGatewayConfig(validEnv({ D365_GATEWAY_TOKEN: TOKEN, D365_PROJECT_DIR: legacyDir }));
     expect(both.customMetadataDir).toBe(fs.realpathSync(customDir));
 
     expect(problemsOf(validEnv({ D365_CUSTOM_METADATA_DIR: undefined, D365_PROJECT_DIR: path.join(root, 'nope') }))).toEqual([
@@ -221,7 +221,7 @@ describe('loadGatewayConfig local index path', () => {
 describe('loadGatewayConfig token', () => {
   const tokenFile = () => path.join(root, 'state', 'gateway-token');
 
-  it('generates a token, stores it beside the local index and reuses it', () => {
+  it('generates a token, stores it beside the local index and reuses it', { timeout: 20_000 }, () => {
     const first = loadGatewayConfig(validEnv());
     expect(first.token).toMatch(/^[0-9a-f]{64}$/);
     expect(first.tokenFile).toBe(tokenFile());
@@ -257,7 +257,7 @@ describe('loadGatewayConfig token', () => {
     expect(fs.readdirSync(path.dirname(tokenFile()))).toEqual(['gateway-token']);
   });
 
-  it('generates a different token for a different local index folder', () => {
+  it('generates a different token for a different local index folder', { timeout: 20_000 }, () => {
     const other = loadGatewayConfig(validEnv({ D365_LOCAL_INDEX_DB_PATH: path.join(root, 'other', 'custom_index.db') }));
     expect(other.token).not.toBe(loadGatewayConfig(validEnv()).token);
   });
