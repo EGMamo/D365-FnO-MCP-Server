@@ -93,18 +93,22 @@ export function requirePrivateFile(file: string): void {
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $owners += 'S-1-5-32-544' }
     $sid = [System.Security.Principal.SecurityIdentifier]
     foreach ($item in @($env:MCP_CHECK_FILE, $env:MCP_CHECK_PARENT)) {
-      $acl = Get-Acl -LiteralPath $item
+      if ($item -eq $env:MCP_CHECK_FILE) {
+        $acl = [System.IO.File]::GetAccessControl($item)
+      } else {
+        $acl = [System.IO.Directory]::GetAccessControl($item)
+      }
       if ($acl.GetOwner($sid).Value -notin $owners) { throw 'Unexpected owner on gateway file or parent folder' }
       foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
         if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -eq $me) { continue }
         if ($item -eq $env:MCP_CHECK_FILE) { throw 'Unexpected access grant on gateway file' }
-        if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        if (([int]$rule.PropagationFlags -band 2) -ne 0) { continue }
         if ($rule.IdentityReference.Value -in @('S-1-5-18','S-1-5-32-544')) { continue }
-        if ($rule.FileSystemRights -band 0xD0156) { throw 'Untrusted write access to gateway folder' }
+        if (([int]$rule.FileSystemRights -band 0xD0156) -ne 0) { throw 'Untrusted write access to gateway folder' }
       }
     }
   `;
   execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', check],
-    { env: { ...process.env, MCP_CHECK_FILE: path.resolve(file), MCP_CHECK_PARENT: parent }, windowsHide: true, timeout: 10_000, stdio: 'ignore' });
+    { env: { ...process.env, MCP_CHECK_FILE: path.resolve(file), MCP_CHECK_PARENT: parent }, windowsHide: true, timeout: 10_000, stdio: ['ignore', 'ignore', 'pipe'] });
 }
