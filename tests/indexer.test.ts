@@ -698,7 +698,7 @@ describe('index lifecycle: pruning, renames and collisions', () => {
     fs.writeFileSync(second, '@SYS1=Second\n');
     const retryDb = openDb(':memory:');
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    const realReadFile = fsp.readFile;
+    const realOpen = fsp.open;
 
     try {
       await buildIndex(retryDb, duplicateRoot, true);
@@ -711,17 +711,18 @@ describe('index lifecycle: pruning, renames and collisions', () => {
       // Fail reads of the survivor so the post-prune recovery pass fails. A
       // chmod 0o000 cannot do this portably: Windows ignores POSIX permission
       // bits and root bypasses them, so the file would stay readable.
-      const readFile = vi.spyOn(fsp, 'readFile').mockImplementation((async (file: unknown, ...rest: unknown[]) => {
+      const open = vi.spyOn(fsp, 'open').mockImplementation((async (file: unknown, ...rest: unknown[]) => {
         if (file === survivor) {
           throw Object.assign(new Error(`EACCES: permission denied, open '${survivor}'`), { code: 'EACCES' });
         }
-        return (realReadFile as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
-      }) as typeof fsp.readFile);
+        return (realOpen as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
+      }) as typeof fsp.open);
       try {
-        await buildIndex(retryDb, duplicateRoot, false);
-        expect(readFile).toHaveBeenCalledWith(survivor, 'utf-8');
+        // Small recovery work stays inline under the usual worker threshold.
+        await buildIndex(retryDb, duplicateRoot, false, { indexWorkers: 2 });
+        expect(open).toHaveBeenCalledWith(survivor, 'r');
       } finally {
-        readFile.mockRestore();
+        open.mockRestore();
       }
 
       expect(warn).toHaveBeenCalledWith(
@@ -1231,6 +1232,23 @@ describe('Incremental runs', () => {
     expect(getObjectByName(incDb, 'Good4', 'Class')).not.toBeNull();
     expect(getObjectByName(incDb, 'Broken', 'Class')).toBeNull();
     expect(incDb.isTransaction).toBe(false);
+  });
+
+  it('retries an unchanged XML file after a failed forced read and keeps its previous rows', async () => {
+    const options = { indexWorkers: 0 };
+    await buildIndex(incDb, incRoot, true, options);
+    const open = vi.spyOn(fsp, 'open').mockRejectedValueOnce(new Error('temporary read failure'));
+    try {
+      const failed = await buildIndex(incDb, incRoot, true, options);
+      expect(failed.errors).toBe(1);
+      expect(incDb.prepare("SELECT file_mtime FROM ax_objects WHERE name = 'SampleClass'").get()).toEqual({ file_mtime: -1 });
+    } finally {
+      open.mockRestore();
+    }
+    const retried = await buildIndex(incDb, incRoot, false, options);
+    expect(retried.updated).toBe(1);
+    expect(retried.errors).toBe(0);
+    expect((await buildIndex(incDb, incRoot, false, options)).skipped).toBe(1);
   });
 
   it('re-reads a file restored with an older modification time', async () => {

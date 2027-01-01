@@ -27,7 +27,26 @@ export type ParseOutcome =
 export async function runParseJob(job: ParseJob, wantContent: boolean): Promise<ParseOutcome> {
   let content: string;
   try {
-    content = await fs.readFile(job.filePath, 'utf-8');
+    const limit = (job.type === 'Label' ? 32 : 16) * 1024 * 1024;
+    const handle = await fs.open(job.filePath, 'r');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > limit) throw new Error(`Invalid or oversized metadata file (limit ${limit} bytes): ${job.filePath}`);
+      // Read the size we checked plus a single sentinel, even when a producer is still appending.
+      const bytes = Buffer.allocUnsafe(info.size + 1);
+      let offset = 0;
+      // The final stat checks for late growth. Once all expected bytes arrive,
+      // a separate read just to observe EOF adds a system call for every file.
+      while (offset < info.size) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      if (offset !== info.size || (await handle.stat()).size !== info.size) throw new Error(`Metadata file changed during indexing: ${job.filePath}`);
+      content = bytes.toString('utf8', 0, offset);
+    } finally {
+      await handle.close();
+    }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -88,6 +107,33 @@ export function createParsePool(options: ParsePoolOptions): ParsePool {
   const wantContent = options.storeRawXml;
   const workers: PoolWorker[] = [];
   const waiting: Pending[] = [];
+  // Reserve the worst-case input bytes before dispatch, including inline work and worker startup.
+  const admissions: Pending[] = [];
+  let available = 128;
+  function admit(): void {
+    while (admissions.length) {
+      const next = admissions[0];
+      const cost = next.job.type === 'Label' ? 32 : 16;
+      if (cost > available) return;
+      admissions.shift();
+      available -= cost;
+      const pending: Pending = {
+        job: next.job,
+        resolve(outcome) {
+          available += cost;
+          next.resolve(outcome);
+          admit();
+        },
+      };
+      seen++;
+      if (closed || maxWorkers === 0 || (!started && seen <= startAfter)) inline(pending);
+      else {
+        if (!started) start();
+        waiting.push(pending);
+        dispatch();
+      }
+    }
+  }
   let seen = 0;
   let nextId = 0;
   let started = false;
@@ -114,13 +160,13 @@ export function createParsePool(options: ParsePoolOptions): ParsePool {
     }
   };
 
-  /** A worker that fails hands its files back: they are parsed on the main thread, none is lost. */
+  /** A fatal parse must never be repeated in the process that owns the database. */
   const retire = (entry: PoolWorker, reason: string) => {
     const index = workers.indexOf(entry);
     if (index < 0) return;
     workers.splice(index, 1);
-    if (!closed) logger.warn('Index worker stopped; its files are parsed on the main thread', { reason });
-    for (const pending of entry.inFlight.values()) inline(pending);
+    if (!closed) logger.warn('Index worker stopped while parsing metadata', { reason });
+    for (const pending of entry.inFlight.values()) pending.resolve({ ok: false, error: `Index worker failed: ${reason}` });
     entry.inFlight.clear();
     void entry.worker.terminate();
     dispatch();
@@ -160,15 +206,8 @@ export function createParsePool(options: ParsePoolOptions): ParsePool {
     },
     parse(job) {
       return new Promise<ParseOutcome>((resolve) => {
-        const pending = { job, resolve };
-        seen++;
-        if (closed || maxWorkers === 0 || (!started && seen <= startAfter)) {
-          inline(pending);
-          return;
-        }
-        if (!started) start();
-        waiting.push(pending);
-        dispatch();
+        admissions.push({ job, resolve });
+        admit();
       });
     },
     async close() {
@@ -176,8 +215,14 @@ export function createParsePool(options: ParsePoolOptions): ParsePool {
       // Whatever is still queued is parsed here; nothing is dropped.
       while (waiting.length > 0) inline(waiting.shift()!);
       const all = workers.splice(0);
-      for (const entry of all) for (const pending of entry.inFlight.values()) inline(pending);
+      // Detach before terminating. A late message must never release a reservation twice.
+      const unfinished = all.flatMap(entry => {
+        const pending = [...entry.inFlight.values()];
+        entry.inFlight.clear();
+        return pending;
+      });
       await Promise.all(all.map((entry) => entry.worker.terminate()));
+      for (const pending of unfinished) inline(pending);
     },
   };
 }
