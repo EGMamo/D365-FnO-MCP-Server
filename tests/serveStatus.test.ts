@@ -184,7 +184,7 @@ describe('a server tells what it is serving', () => {
       objects: 1,
       labels: 0,
     });
-    expect(document.sessions).toEqual({ active: 0, max: 100, maxPerKey: 0 });
+    expect(document.sessions).toEqual({ active: 0, max: 100, maxPerKey: 10 });
     expect(text).not.toContain(aliceKey);
     expect(text).not.toContain(defaultKey);
     expect(text).not.toContain(root);
