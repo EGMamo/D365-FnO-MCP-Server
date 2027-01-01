@@ -13,16 +13,27 @@ public class McpJsonFileTests
         {
             string path = McpJsonFile.SolutionFilePath(dir);
             McpJsonFile.Write(path, "test", GatewayA, "local");
+            AssertOwnerOnlyAccess(path);
             McpJsonFile.Write(path, "test", GatewayB, "rotated");
-            if (OperatingSystem.IsWindows())
+            AssertOwnerOnlyAccess(path);
+            AssertOwnerOnlyAccess(path + ".bak");
+
+            static void AssertOwnerOnlyAccess(string filePath)
             {
-                var acl = new FileInfo(path).GetAccessControl();
-                Assert.True(acl.AreAccessRulesProtected);
-                Assert.Single(acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Cast<object>());
-            }
-            else
-            {
-                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+                if (OperatingSystem.IsWindows())
+                {
+                    var acl = new FileInfo(filePath).GetAccessControl();
+                    Assert.True(acl.AreAccessRulesProtected);
+                    var rule = Assert.Single(acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Cast<System.Security.AccessControl.FileSystemAccessRule>());
+                    using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                    Assert.Equal(identity.User, rule.IdentityReference);
+                    Assert.Equal(System.Security.AccessControl.AccessControlType.Allow, rule.AccessControlType);
+                    Assert.Equal(System.Security.AccessControl.FileSystemRights.FullControl, rule.FileSystemRights);
+                }
+                else
+                {
+                    Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(filePath));
+                }
             }
         }
         finally
