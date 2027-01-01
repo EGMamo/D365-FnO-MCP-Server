@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { parseApiKeys } from '../server/apiKeys.js';
 import { canonicalRoot, errorMessage, isMissing, safeSegment } from '../workspace/safety.js';
-import { restrictToOwner } from '../utils/ownerOnly.js';
+import { requirePrivateFile, restrictToOwner } from '../utils/ownerOnly.js';
 import type { ForwardPolicy, GatewayConfig } from './types.js';
 import { TOOL_PROFILES, type ToolProfile } from '../tools/profiles.js';
 
@@ -433,10 +433,10 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
 
   const tokenFile = path.join(path.dirname(localIndexDbPath), TOKEN_FILE_NAME);
   try {
+    requirePrivateFile(tokenFile);
     const stored = fs.readFileSync(tokenFile, 'utf8').trim();
     if (tokenProblems(stored).length === 0) {
-      // A file created by hand or by an older tool may be readable by others.
-      return { token: stored, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
+      return { token: stored, tokenFile, tokenFileOwnerOnly: true };
     }
   } catch {
     // Missing or unreadable: fall through and write a fresh token.
@@ -447,7 +447,10 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
   const staging = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
-    fs.writeFileSync(staging, `${token}\n`, { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(staging, '', { flag: 'wx', mode: 0o600 });
+    if (!restrictToOwner(staging)) throw new Error('Cannot protect gateway token');
+    requirePrivateFile(staging);
+    fs.writeFileSync(staging, `${token}\n`);
     try {
       fs.renameSync(staging, tokenFile);
     } catch (renameError) {
@@ -458,9 +461,11 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
     // A concurrent first start may have won the race (or written after us); serving the file's
     // token keeps every printed client entry valid after a restart. The window that remains is
     // the instant between this read and a competing rename — far smaller than a whole startup.
+    requirePrivateFile(tokenFile);
     const winner = fs.readFileSync(tokenFile, 'utf8').trim();
     if (winner.length > 0 && tokenProblems(winner).length === 0) {
-      return { token: winner, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
+      fs.rmSync(staging, { force: true });
+      return { token: winner, tokenFile, tokenFileOwnerOnly: true };
     }
   } catch (err) {
     try {
@@ -473,7 +478,7 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
         'make that folder writable or set D365_GATEWAY_TOKEN',
     ]);
   }
-  return { token, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
+  throw new GatewayConfigError(['D365_GATEWAY_TOKEN: could not verify the stored gateway token']);
 }
 
 /**

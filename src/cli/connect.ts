@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { requirePrivateFile } from '../utils/ownerOnly.js';
 import path from 'node:path';
 import { StreamableHTTPClientTransport, SdkHttpError, isInitializeRequest, isJSONRPCRequest } from '@modelcontextprotocol/client';
 import type { JSONRPCMessage, JSONRPCRequest, Transport } from '@modelcontextprotocol/client';
@@ -35,6 +36,7 @@ export type GatewayBin = 'd365-fno-mcp' | 'd365-fno-mcp-server';
 function readToken(file: string, bin: GatewayBin): string {
   let token: string;
   try {
+    requirePrivateFile(file);
     token = fs.readFileSync(file, 'utf8').trim();
   } catch (error) {
     throw new ConnectSetupError(
@@ -86,6 +88,10 @@ export function resolveGatewayConnection(
   }
   const state = readGatewayState(env);
   if (state && processIsAlive(state.pid)) {
+    const endpoint = new URL(checkedUrl(state.url, 'the gateway state file URL'));
+    if (!LOOPBACK_HOSTS.has(endpoint.hostname) || endpoint.pathname !== '/mcp' || endpoint.username || endpoint.password) {
+      throw new ConnectSetupError('Use D365_GATEWAY_URL to explicitly select a non-local endpoint');
+    }
     return {
       url: checkedUrl(state.url, 'the gateway state file URL'),
       token: envToken ?? readToken(state.tokenFile, bin),

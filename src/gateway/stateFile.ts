@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { restrictToOwner } from '../utils/ownerOnly.js';
+import { requirePrivateFile, restrictToOwner } from '../utils/ownerOnly.js';
 
 /**
  * The gateway's state file: where a running gateway listens and which file holds its token. `connect` (the stdio
@@ -28,7 +29,7 @@ export function gatewayStateFilePath(env: NodeJS.ProcessEnv = process.env): stri
  *
  * It holds no secret, but `connect` sends the gateway token to the URL in it, so nobody else may change it. The
  * temporary file is therefore limited before anything is written to it; the rename keeps its access rules.
- * `ownerOnly` is false when the limit could not be set: the file is still written, and the caller warns.
+ * Refuse publication when the access policy cannot be enforced.
  */
 export function writeGatewayState(
   state: GatewayState,
@@ -37,14 +38,17 @@ export function writeGatewayState(
 ): { file: string; ownerOnly: boolean } {
   const file = gatewayStateFilePath(env);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const staging = `${file}.${process.pid}.tmp`;
-  // Always a new file: one that is already there could belong to another account.
-  fs.rmSync(staging, { force: true });
+  const staging = `${file}.${randomUUID()}.tmp`;
   fs.writeFileSync(staging, '', { mode: 0o600, flag: 'wx' });
-  const ownerOnly = restrict(staging);
-  fs.writeFileSync(staging, `${JSON.stringify(state, null, 2)}\n`);
-  fs.renameSync(staging, file);
-  return { file, ownerOnly };
+  try {
+    if (!restrict(staging)) throw new Error('Cannot protect gateway state');
+    requirePrivateFile(staging);
+    fs.writeFileSync(staging, `${JSON.stringify(state, null, 2)}\n`);
+    fs.renameSync(staging, file);
+    return { file, ownerOnly: true };
+  } finally {
+    fs.rmSync(staging, { force: true });
+  }
 }
 
 /** Removes the state file if it still describes the process `pid` (a newer gateway may have replaced it). */
@@ -73,7 +77,9 @@ export function processIsAlive(pid: number): boolean {
 export function readGatewayState(env: NodeJS.ProcessEnv = process.env): GatewayState | null {
   let raw: string;
   try {
-    raw = fs.readFileSync(gatewayStateFilePath(env), 'utf8');
+    const file = gatewayStateFilePath(env);
+    requirePrivateFile(file);
+    raw = fs.readFileSync(file, 'utf8');
   } catch {
     return null;
   }

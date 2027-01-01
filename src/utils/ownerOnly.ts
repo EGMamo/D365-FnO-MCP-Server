@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 /**
  * Makes a file that holds a secret readable by its owner alone.
@@ -64,4 +65,40 @@ export function restrictToOwner(file: string, options: OwnerOnlyOptions = {}): b
   } catch {
     return false;
   }
+}
+
+/** Check ownership before trusting existing bytes. Restricting an existing file cannot restore secrecy. */
+export function requirePrivateFile(file: string): void {
+  const parent = path.dirname(path.resolve(file));
+  const folder = fs.lstatSync(parent);
+  const entry = fs.lstatSync(file);
+  if (!folder.isDirectory() || !entry.isFile() || entry.nlink !== 1 || entry.size > 64 * 1024) {
+    throw new Error('Expected a regular private file in a trusted directory');
+  }
+  if (process.platform !== 'win32') {
+    const uid = process.getuid?.();
+    if (folder.uid !== uid || (folder.mode & 0o022) || entry.uid !== uid || (entry.mode & 0o077)) {
+      throw new Error('Unsafe gateway file permissions');
+    }
+    return;
+  }
+  // Pass paths as data. Inspect both the file and grants that allow replacing its directory entries.
+  const check = `
+    $ErrorActionPreference = 'Stop'
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sid = [System.Security.Principal.SecurityIdentifier]
+    foreach ($item in @($env:MCP_CHECK_FILE, $env:MCP_CHECK_PARENT)) {
+      $acl = Get-Acl -LiteralPath $item
+      if ($acl.GetOwner($sid).Value -ne $me) { exit 1 }
+      foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
+        if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -eq $me) { continue }
+        if ($item -eq $env:MCP_CHECK_FILE) { exit 1 }
+        if ($rule.IdentityReference.Value -in @('S-1-5-18','S-1-5-32-544')) { continue }
+        if ($rule.FileSystemRights -band 0xD0156) { exit 1 }
+      }
+    }
+  `;
+  execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-Command', check],
+    { env: { ...process.env, MCP_CHECK_FILE: path.resolve(file), MCP_CHECK_PARENT: parent }, windowsHide: true, timeout: 10_000, stdio: 'ignore' });
 }

@@ -237,11 +237,11 @@ describe('loadGatewayConfig token', () => {
     expect(fs.statSync(tokenFile()).mode & 0o777).toBe(0o600);
   });
 
-  it.skipIf(process.platform === 'win32')('tightens an existing token file that others can read', () => {
+  it.skipIf(process.platform === 'win32')('rotates an existing token that others could read', () => {
     fs.mkdirSync(path.dirname(tokenFile()), { recursive: true });
     fs.writeFileSync(tokenFile(), `${TOKEN}\n`, { mode: 0o644 });
     fs.chmodSync(tokenFile(), 0o644);
-    expect(loadGatewayConfig(validEnv()).token).toBe(TOKEN);
+    expect(loadGatewayConfig(validEnv()).token).not.toBe(TOKEN);
     expect(fs.statSync(tokenFile()).mode & 0o777).toBe(0o600);
   });
 
