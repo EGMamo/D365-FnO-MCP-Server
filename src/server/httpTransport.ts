@@ -46,6 +46,8 @@ export interface HttpTransportOptions {
    */
   registryKeys?: RegistryKeys;
   version: string;
+  /** Single-user loopback gateway: charge the operational quota only to authenticated requests. */
+  gatewayQuota?: boolean;
   rateLimitMaxRequests: number;
   rateLimitWindowMs: number;
   requestTimeoutMs: number;
@@ -261,8 +263,8 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   app.use(
     rateLimit({
       windowMs: options.rateLimitWindowMs,
-      max: options.rateLimitMaxRequests,
-      standardHeaders: true,
+      max: options.gatewayQuota ? options.rateLimitMaxRequests * 10 : options.rateLimitMaxRequests,
+      standardHeaders: !options.gatewayQuota,
       legacyHeaders: false,
       skip: (req) => req.path === '/health' || req.path === '/live',
       // Key on the client IP alone. The rate limiter runs before authentication,
@@ -341,9 +343,59 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
     next();
   });
 
-  // ── JSON body parser ──────────────────────────────────────────────────────
-  // After authentication, so only a caller with a valid key can make the server read a large body.
-  app.use(express.json({ limit: MAX_BODY_BYTES }));
+  if (options.gatewayQuota) {
+    app.use(rateLimit({
+      windowMs: options.rateLimitWindowMs,
+      max: options.rateLimitMaxRequests,
+      keyGenerator: (_req, res) => res.locals.apiKeyDigest as string,
+      standardHeaders: true,
+      legacyHeaders: false,
+      handler: (_req, res) => {
+        res.status(429).json(jsonRpcError(-32029, 'Too many requests for this key. Retry later.'));
+      },
+    }));
+  }
+
+  // Bound the cost of buffering before express.json starts reading, across both protocol generations.
+  const parseBody = express.json({ limit: MAX_BODY_BYTES });
+  const readers = new Map<string, number>();
+  let reading = 0;
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (!req.is('application/json')) return next();
+    const digest = res.locals.apiKeyDigest as string;
+    const held = readers.get(digest) ?? 0;
+    if (reading >= 8 || held >= 2) {
+      res.status(reading >= 8 ? 503 : 429).set('Retry-After', '1').set('Connection', 'close')
+        .json(jsonRpcError(-32000, 'Too many concurrent uploads. Retry shortly.'));
+      return;
+    }
+    reading++;
+    readers.set(digest, held + 1);
+    let active = true;
+    const release = () => {
+      if (!active) return false;
+      active = false;
+      clearTimeout(timer);
+      res.off('close', release);
+      req.off('aborted', release);
+      reading--;
+      const left = (readers.get(digest) ?? 1) - 1;
+      if (left) readers.set(digest, left);
+      else readers.delete(digest);
+      return true;
+    };
+    const timer = setTimeout(() => {
+      if (!release()) return;
+      res.status(408).set('Connection', 'close').json(jsonRpcError(-32000, 'Request body timed out'));
+      req.destroy();
+    }, Math.min(30_000, options.requestTimeoutMs));
+    timer.unref();
+    res.once('close', release);
+    req.once('aborted', release);
+    parseBody(req, res, (error?: unknown) => {
+      if (release()) next(error);
+    });
+  });
 
   // ── What this server is serving ───────────────────────────────────────────
   // After authentication, so an unauthenticated caller learns nothing; before the readiness gate, so it answers
@@ -652,7 +704,7 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
       if (maxSessionsPerApiKey > 0) {
         let held = 0;
         for (const s of sessions.values()) if (s.apiKeyDigest === apiKeyDigest) held++;
-        if (held >= maxSessionsPerApiKey) {
+        if (held >= maxSessionsPerApiKey && !evictIdleSession(apiKeyDigest)) {
           logger.warn('Per-key session limit reached', { apiKey: apiKeyName, active: held, max: maxSessionsPerApiKey });
           res.status(429).set('Retry-After', String(SESSION_RETRY_AFTER_SECONDS)).json(jsonRpcError(-32000, keyAtCap, firstId(req.body)));
           return;

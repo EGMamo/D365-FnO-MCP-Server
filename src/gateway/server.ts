@@ -912,6 +912,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
       host: config.host,
       apiKeys: [{ name: TOKEN_KEY_NAME, key: config.token }],
       version: VERSION,
+      gatewayQuota: true,
       rateLimitMaxRequests: RATE_LIMIT_MAX_REQUESTS,
       rateLimitWindowMs: RATE_LIMIT_WINDOW_MS,
       requestTimeoutMs: Math.max(MIN_REQUEST_TIMEOUT_MS, config.upstreamTimeoutMs * REQUEST_TIMEOUT_FACTOR),
