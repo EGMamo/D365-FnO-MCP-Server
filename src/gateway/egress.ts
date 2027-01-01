@@ -1,3 +1,6 @@
+import { ELEMENT_TYPES, NAME_REF_KINDS } from '../xpp/nameRefs.js';
+import { SOD_PRESET_IDS } from '../security/sodPresets.js';
+
 // Explicitly reviewed hosted fields. New server options stay local until classified.
 const routes = new Map<string, string[]>([
   ['analyze_batch_class', ['className']],
@@ -63,11 +66,53 @@ const routes = new Map<string, string[]>([
 const identifier = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const slug = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/;
 
+const flags = new Set(['acknowledgeOfflineProject', 'includeBusinessTerms', 'includeDependencies', 'readOnly',
+  'instance', 'isAbstract', 'includeRelationships', 'includeIncoming', 'flatten', 'regex', 'explain']);
+const counts = new Set(['limit', 'maxDepth', 'maxConflicts', 'maxFiles', 'maxItems', 'maxObjects', 'maxResults',
+  'usageLimit', 'maxPaths', 'childLimit', 'maxChars', 'depth', 'maxScan', 'xrefLimit', 'offset']);
+const qualified = (value: string) => value.length <= 256 && value.split('.').every(part => identifier.test(part));
+
+function record(value: unknown, keys: string[]): value is Record<string, string> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => keys.includes(key) && typeof item === 'string' && identifier.test(item));
+}
+
+function reference(value: unknown): boolean {
+  if (!record(value, ['kind', 'owner', 'member', 'elementType']) || !value.owner || !NAME_REF_KINDS.some(kind => kind === value.kind)) return false;
+  if (value.elementType && !ELEMENT_TYPES.some(type => type === value.elementType)) return false;
+  if (value.kind === 'element' && !value.elementType) return false;
+  return ['type', 'new', 'element'].includes(value.kind) === (value.member === undefined);
+}
+
+type ListRule = [number, (item: unknown) => boolean, number?];
+const id = (item: unknown) => typeof item === 'string' && identifier.test(item);
+const lists = new Map<string, ListRule>([
+  ['analyze_sod_conflicts.presets', [SOD_PRESET_IDS.length + 1, item => item === 'all' || SOD_PRESET_IDS.some(p => p === item), 1]],
+  ['analyze_sod_conflicts.roles', [256, id]],
+  ['check_xpp_best_practices.methods', [50, id]],
+  ['check_xpp_best_practices.rules', [20, id]],
+  ['convert_security_customizations.include', [200, id]],
+  ['create_data_entity.keyFields', [50, id]],
+  ['create_readonly_role_for_entities.entities', [256, id, 1]],
+  ['generate_xpp_class.implements', [50, id]],
+  ['get_table_schema.include', [2, item => item === 'methods' || item === 'references']],
+  ['get_method_source.methods', [12, item => typeof item === 'string' && item.includes('.') && qualified(item), 1]],
+  ['create_coc_extension.methods', [200, item => record(item, ['name']) && Boolean(item.name), 1]],
+  ['create_table_extension.fields', [256, item => record(item, ['name', 'edt']) && Boolean(item.name && item.edt)]],
+  ['verify_xpp_names.references', [4096, reference, 1]],
+]);
+
 function allowed(name: string, key: string, value: unknown): boolean {
-  if (typeof value === 'boolean' || typeof value === 'number') return true;
+  if (flags.has(key)) return typeof value === 'boolean';
+  if (counts.has(key)) return typeof value === 'number' && Number.isSafeInteger(value) && value >= (key === 'offset' ? 0 : 1);
+  const list = lists.get(name + '.' + key);
+  if (list) {
+    const [max, check, min = 0] = list;
+    return Array.isArray(value) && value.length >= min && value.length <= max && value.every(check);
+  }
   if (typeof value === 'string') {
     if (name === 'get_method_source' && (key === 'methodName' || key === 'owner')) {
-      return value.length <= 256 && value.split('.').every(part => identifier.test(part));
+      return qualified(value);
     }
     if (name === 'generate_kql_query') {
       if (key === 'timespan') return /^\d{1,4}[dhm]$/.test(value);
@@ -84,17 +129,7 @@ function allowed(name: string, key: string, value: unknown): boolean {
     }
     return identifier.test(value);
   }
-  if (!Array.isArray(value) || value.length > (name === 'verify_xpp_names' ? 4096 : 256)) return false;
-  const nested = name === 'verify_xpp_names' && key === 'references' ? ['kind', 'owner', 'member', 'elementType']
-    : name === 'create_table_extension' && key === 'fields' ? ['name', 'edt']
-    : name === 'create_coc_extension' && key === 'methods' ? ['name'] : [];
-  return value.every((item: unknown) => {
-    if (typeof item === 'string') {
-      return name === 'analyze_sod_conflicts' && key === 'presets' ? slug.test(item) : identifier.test(item);
-    }
-    return nested.length > 0 && typeof item === 'object' && item !== null && !Array.isArray(item)
-      && Object.entries(item).every(([field, text]) => nested.includes(field) && typeof text === 'string' && identifier.test(text));
-  });
+  return false;
 }
 
 export function canForward(name: string, args: Record<string, unknown>): boolean {

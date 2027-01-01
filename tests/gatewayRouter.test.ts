@@ -749,6 +749,15 @@ describe('merge tools', () => {
   });
 
   describe('version skew', () => {
+    it('does not label a local fallback as forwarded when the hosted schema differs', async () => {
+      const { ctx, upstream, localCall } = setup({ skewedTools: new Set(['search_symbols']) });
+      const result = await executeToolCall('search_symbols', { query: 'Cust', newHostedOnlyOption: true }, ctx);
+      expect(result.isError).not.toBe(true);
+      expect(localCall).toHaveBeenCalled();
+      expect(upstream.callTool).not.toHaveBeenCalled();
+      expect(warningsOf(result).join(' ')).not.toContain('forwarded without merging');
+    });
+
     it('forwards a skewed merge tool as received and adds a warning', async () => {
       const { ctx, upstream, localCall } = setup({ skewedTools: new Set(['search_symbols']) });
       const raw = { query: 'Cust', explain: true };
@@ -1180,4 +1189,18 @@ it('limits reviewed hosted options to bounded names and time windows', () => {
   expect(canForward('get_method_source', { methodName: 'WorkItem.modified()' })).toBe(false);
   expect(canForward('analyze_sod_conflicts', { presets: ['private text'] })).toBe(false);
   expect(canForward('check_xpp_best_practices', { rules: ['rule()'] })).toBe(false);
+});
+
+it('requires the declared type of each reviewed field before dispatch', () => {
+  expect(canForward('generate_xpp_class', { className: ['Customer', 'salary', 'details'] })).toBe(false);
+  expect(canForward('generate_xpp_class', { className: true })).toBe(false);
+  expect(canForward('generate_xpp_class', { isAbstract: 1 })).toBe(false);
+  expect(canForward('search_symbols', { limit: 'ten' })).toBe(false);
+  expect(canForward('search_symbols', { query: 'CustTable', limit: 10, explain: true })).toBe(true);
+  expect(canForward('create_coc_extension', { methods: ['run'] })).toBe(false);
+  expect(canForward('create_coc_extension', { methods: [{ name: 'run' }] })).toBe(true);
+  expect(canForward('create_table_extension', { fields: [{ name: 'Id' }] })).toBe(false);
+  expect(canForward('get_table_schema', { include: 'methods' })).toBe(false);
+  expect(canForward('get_method_source', { methods: ['CustTable.find'] })).toBe(true);
+  expect(canForward('verify_xpp_names', { references: ['CustTable'] })).toBe(false);
 });

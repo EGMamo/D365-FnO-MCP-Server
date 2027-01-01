@@ -826,7 +826,7 @@ async function runLayered(name: string, args: Record<string, unknown>, layered: 
 async function runSkewed(name: string, args: Record<string, unknown>, ctx: RouteContext): Promise<CallToolResult> {
   // Only reached for a call without custom content (see executeToolCall).
   const result = await forwardOnly(name, args, ctx, null);
-  if (result.isError) return result;
+  if (result.isError || !canForward(name, args)) return result;
   return withWarnings(result, [
     `${name} takes different arguments on the hosted server than in this gateway; the call was forwarded without merging local results`,
   ]);
