@@ -349,8 +349,8 @@ const isLocalMode = (ctx: RouteContext): boolean => ctx.upstream.configured === 
 /** Sends a call to the hosted server alone. Privacy and availability are checked before anything is sent. */
 async function forwardOnly(name: string, args: Record<string, unknown>, ctx: RouteContext, payload: PayloadVerdict): Promise<CallToolResult> {
   if (isLocalMode(ctx)) return errorResult(localModeToolError(name));
-  if (containsPrivateName(args, ctx.privatePrefixes)) return errorResult(PRIVATE_NAME_ERROR);
   if (payload !== null) return runPayloadLocally(name, args, ctx, payload);
+  if (containsPrivateName(args, ctx.privatePrefixes)) return errorResult(PRIVATE_NAME_ERROR);
   if (hasUnlistedName(name, args, ctx)) return errorResult(UNLISTED_NAME_ERROR);
   if (!canForward(name, args)) return runPayloadLocally(name, args, ctx, 'source');
   if (!ctx.upstream.isAvailable()) return errorResult(`hosted server unavailable: ${NOT_CONNECTED}.`);

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { ProtocolError, ProtocolErrorCode, SdkErrorCode, SdkError } from '@modelcontextprotocol/server';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
+import { canForward } from '../src/gateway/egress.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { errorResult, jsonResult, parsePayload, warningsOf } from '../src/gateway/merge.js';
 import {
@@ -1167,4 +1168,16 @@ void run()
     expect(upstream.callTool).not.toHaveBeenCalled();
     expect(JSON.parse(textOf(result))).toMatchObject({ checked: 2, verified: 2, missing: [] });
   });
+});
+
+it('limits reviewed hosted options to bounded names and time windows', () => {
+  expect(canForward('get_method_source', { owner: 'WorkItem.Subject', methodName: 'WorkItem.Subject.modified' })).toBe(true);
+  expect(canForward('check_xpp_best_practices', { rules: ['WhereNotIndexed'] })).toBe(true);
+  expect(canForward('analyze_sod_conflicts', { presets: ['vendor-master-vs-payment'] })).toBe(true);
+  expect(canForward('generate_kql_query', { timespan: '7d', startTime: '2026-01-01T00:00:00Z', endTime: '2026-01-02T00:00:00+01:00' })).toBe(true);
+  expect(canForward('generate_kql_query', { timespan: '12345d' })).toBe(false);
+  expect(canForward('generate_kql_query', { startTime: '2026-01-01 | take 1' })).toBe(false);
+  expect(canForward('get_method_source', { methodName: 'WorkItem.modified()' })).toBe(false);
+  expect(canForward('analyze_sod_conflicts', { presets: ['private text'] })).toBe(false);
+  expect(canForward('check_xpp_best_practices', { rules: ['rule()'] })).toBe(false);
 });

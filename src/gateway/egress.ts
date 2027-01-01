@@ -5,7 +5,7 @@ const routes = new Map<string, string[]>([
   ['analyze_sod_conflicts', ['maxConflicts', 'presets', 'roles']],
   ['apply_table_extension_change', ['acknowledgeOfflineProject', 'changeId']],
   ['check_entity_odata_readiness', ['entityName', 'includeBusinessTerms', 'includeRelationships']],
-  ['check_xpp_best_practices', ['methods', 'minSeverity', 'objectName', 'objectType']],
+  ['check_xpp_best_practices', ['methods', 'rules', 'minSeverity', 'objectName', 'objectType']],
   ['convert_security_customizations', ['include', 'includeDependencies', 'maxFiles', 'prefix']],
   ['create_class_extension', ['extensionName', 'targetClass']],
   ['create_coc_extension', ['extensionName', 'methods', 'targetClass']],
@@ -66,6 +66,16 @@ const slug = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/;
 function allowed(name: string, key: string, value: unknown): boolean {
   if (typeof value === 'boolean' || typeof value === 'number') return true;
   if (typeof value === 'string') {
+    if (name === 'get_method_source' && (key === 'methodName' || key === 'owner')) {
+      return value.length <= 256 && value.split('.').every(part => identifier.test(part));
+    }
+    if (name === 'generate_kql_query') {
+      if (key === 'timespan') return /^\d{1,4}[dhm]$/.test(value);
+      if (key === 'startTime' || key === 'endTime') {
+        return /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d)?)?$/.test(value)
+          && Number.isFinite(Date.parse(value));
+      }
+    }
     if (key === 'labelId') return /^@?[A-Za-z0-9_]{1,128}(?::[A-Za-z0-9_]{1,128})?$/.test(value);
     if (key === 'language' || key === 'slug' || key === 'task' || key === 'scenario') return slug.test(value);
     if (key === 'query' || key === 'name') {
@@ -79,7 +89,9 @@ function allowed(name: string, key: string, value: unknown): boolean {
     : name === 'create_table_extension' && key === 'fields' ? ['name', 'edt']
     : name === 'create_coc_extension' && key === 'methods' ? ['name'] : [];
   return value.every((item: unknown) => {
-    if (typeof item === 'string') return identifier.test(item);
+    if (typeof item === 'string') {
+      return name === 'analyze_sod_conflicts' && key === 'presets' ? slug.test(item) : identifier.test(item);
+    }
     return nested.length > 0 && typeof item === 'object' && item !== null && !Array.isArray(item)
       && Object.entries(item).every(([field, text]) => nested.includes(field) && typeof text === 'string' && identifier.test(text));
   });

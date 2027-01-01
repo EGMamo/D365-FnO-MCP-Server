@@ -267,8 +267,8 @@ describe('looksLikeSource', () => {
 describe('gateway routing of private payloads (hybrid mode)', () => {
   it('converts a pasted security export locally and sends nothing upstream', async () => {
     const upstream = hosted();
-    const client = await connect(upstream);
-    const result = (await client.callTool({ name: 'convert_security_customizations', arguments: { xml: SECURITY_EXPORT } })) as CallToolResult;
+    const client = await connect(upstream, { privatePrefixes: ['Contoso'] });
+    const result = (await client.callTool({ name: 'convert_security_customizations', arguments: { xml: SECURITY_EXPORT, prefix: 'Contoso' } })) as CallToolResult;
     expect(result.isError).not.toBe(true);
     const payload = JSON.parse(texts(result)[0]!) as { summary: { roles: number; duties: number } };
     expect(payload.summary).toEqual({ roles: 1, duties: 1, privileges: 0 });
