@@ -6,7 +6,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 - Node.js 24 or newer, `npm install` and `npm run build` already done in the repo root.
 - `PATH` includes `.cursor/skills/verify-d365-fno/bin`, and `D365_VERIFY_RUN_ID` is set to a unique id.
-- `control-d365 init` has copied `tests/fixtures/golden` into the run work dir. That fixture holds packages `GoldenApp` and `GoldenExt`, table `GoldCustTable`, and the en-US label `Gold customers`.
+- `control-d365 init` has copied `tests/fixtures/golden` into the run work dir. That fixture holds packages `GoldenApp` and `GoldenExt`, table `GoldCustTable`, and the en-US label `Gold customers`. A second `init` for the same run id fails until `cleanup`.
 - Gateway and serve ports are the free loopback ports `init` chose, not the product defaults `3101` and `3000`.
 - `D365_ENABLE_WRITE_TOOLS` stays `0`.
 - Never drive an instance that was not started by this verification run.

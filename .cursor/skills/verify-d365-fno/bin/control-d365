@@ -35,17 +35,34 @@ rand_secret() {
 
 load_state() {
   [[ -f "$STATE" ]] || die "No run state at $STATE. Run: control-d365 init"
+  # Values are written with printf %q so paths with spaces survive source.
   # shellcheck disable=SC1090
   source "$STATE"
 }
 
+write_state() {
+  umask 077
+  {
+    printf 'RUN_ID=%q\n' "$RUN_ID"
+    printf 'WORK=%q\n' "$WORK"
+    printf 'EVIDENCE=%q\n' "$EVIDENCE"
+    printf 'REPO_ROOT=%q\n' "$REPO_ROOT"
+    printf 'GATEWAY_PORT=%q\n' "$GATEWAY_PORT"
+    printf 'SERVE_PORT=%q\n' "$SERVE_PORT"
+    printf 'GATEWAY_TOKEN_FILE=%q\n' "$GATEWAY_TOKEN_FILE"
+    printf 'SERVE_KEY_FILE=%q\n' "$SERVE_KEY_FILE"
+    printf 'GATEWAY_PID=%q\n' "${GATEWAY_PID:-}"
+    printf 'SERVE_PID=%q\n' "${SERVE_PID:-}"
+    printf 'GATEWAY_URL=%q\n' "$GATEWAY_URL"
+    printf 'SERVE_URL=%q\n' "$SERVE_URL"
+  } > "$STATE"
+}
+
 save_kv() {
   local key="$1" value="$2"
-  if grep -q "^${key}=" "$STATE" 2>/dev/null; then
-    sed -i "s|^${key}=.*|${key}=${value}|" "$STATE"
-  else
-    printf '%s=%s\n' "$key" "$value" >> "$STATE"
-  fi
+  load_state
+  printf -v "$key" '%s' "$value"
+  write_state
 }
 
 pid_alive() {
@@ -89,6 +106,9 @@ clean_cli_env() {
 
 cmd_init() {
   need_build
+  if [[ -f "$STATE" ]]; then
+    die "Run state already exists at $STATE. Run control-d365 cleanup before init so a live gateway or serve is not orphaned."
+  fi
   mkdir -p "$WORK/meta" "$WORK/gateway-index" "$WORK/serve-index" "$WORK/store" "$EVIDENCE"
   if [[ ! -d "$GOLDEN/GoldenApp" ]]; then
     die "Golden fixtures missing at $GOLDEN"
@@ -104,20 +124,15 @@ cmd_init() {
   umask 077
   printf '%s\n' "$gateway_token" > "$WORK/gateway.token"
   printf '%s\n' "$serve_key" > "$WORK/serve.key"
-  cat > "$STATE" <<EOF
-RUN_ID=$RUN_ID
-WORK=$WORK
-EVIDENCE=$EVIDENCE
-REPO_ROOT=$REPO_ROOT
-GATEWAY_PORT=$gateway_port
-SERVE_PORT=$serve_port
-GATEWAY_TOKEN_FILE=$WORK/gateway.token
-SERVE_KEY_FILE=$WORK/serve.key
-GATEWAY_PID=
-SERVE_PID=
-GATEWAY_URL=http://127.0.0.1:${gateway_port}/mcp
-SERVE_URL=http://127.0.0.1:${serve_port}/mcp
-EOF
+  GATEWAY_PORT="$gateway_port"
+  SERVE_PORT="$serve_port"
+  GATEWAY_TOKEN_FILE="$WORK/gateway.token"
+  SERVE_KEY_FILE="$WORK/serve.key"
+  GATEWAY_PID=""
+  SERVE_PID=""
+  GATEWAY_URL="http://127.0.0.1:${gateway_port}/mcp"
+  SERVE_URL="http://127.0.0.1:${serve_port}/mcp"
+  write_state
   {
     echo "run_id=$RUN_ID"
     echo "work=$WORK"

@@ -31,7 +31,7 @@ npm run build
 control-d365 init
 ```
 
-`init` creates a disposable work dir (default `/tmp/d365-fno-verify/$D365_VERIFY_RUN_ID`), copies `tests/fixtures/golden` into it (`GoldenApp` / `GoldenExt`, table `GoldCustTable`, label `Gold customers`), picks two free loopback ports, and writes secrets into that work dir. Evidence goes to `/tmp/d365-fno-verify-evidence/$D365_VERIFY_RUN_ID` (override with `D365_VERIFY_EVIDENCE`).
+`init` creates a disposable work dir (default `/tmp/d365-fno-verify/$D365_VERIFY_RUN_ID`), copies `tests/fixtures/golden` into it (`GoldenApp` / `GoldenExt`, table `GoldCustTable`, label `Gold customers`), picks two free loopback ports, and writes secrets into that work dir. Evidence goes to `/tmp/d365-fno-verify-evidence/$D365_VERIFY_RUN_ID` (override with `D365_VERIFY_EVIDENCE`). If that run already has state (`$WORK/run.env`), `init` refuses: run `control-d365 cleanup` first so a live gateway or `serve` is not orphaned.
 
 Launch only an instance this run started. Never attach to port `3101` or `3000`, or to any process you did not start: a developer's Visual Studio gateway or a shared `serve` may already own them. Two verification runs can sit side by side if each has its own `D365_VERIFY_RUN_ID` (own ports, index files, and state file). Gateway and `serve` from the same run can run together.
 
