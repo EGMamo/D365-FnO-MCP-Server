@@ -267,8 +267,8 @@ describe('looksLikeSource', () => {
 describe('gateway routing of private payloads (hybrid mode)', () => {
   it('converts a pasted security export locally and sends nothing upstream', async () => {
     const upstream = hosted();
-    const client = await connect(upstream);
-    const result = (await client.callTool({ name: 'convert_security_customizations', arguments: { xml: SECURITY_EXPORT } })) as CallToolResult;
+    const client = await connect(upstream, { privatePrefixes: ['Contoso'] });
+    const result = (await client.callTool({ name: 'convert_security_customizations', arguments: { xml: SECURITY_EXPORT, prefix: 'Contoso' } })) as CallToolResult;
     expect(result.isError).not.toBe(true);
     const payload = JSON.parse(texts(result)[0]!) as { summary: { roles: number; duties: number } };
     expect(payload.summary).toEqual({ roles: 1, duties: 1, privileges: 0 });
@@ -368,11 +368,20 @@ describe('gateway routing of private payloads (hybrid mode)', () => {
   });
 
   it.each([
-    ['search_symbols', { query: 'CustTable' }],
     ['search_symbols', { query: 'System.Collections.Generic.List<String>' }],
-    ['get_enum_values', { enumName: 'NoYes' }],
     ['hosted_only_tool', { name: 'CustTable', note: 'Customer is blocked; posting stopped.' }],
     ['find_message_source', { text: 'Customer is blocked; posting stopped.' }],
+  ])('withholds unreviewed shapes for %s', async (name, args) => {
+    const upstream = hosted();
+    const client = await connect(upstream);
+    await client.callTool({ name, arguments: args });
+    expect(upstream.callTool).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['search_symbols', { query: 'CustTable' }],
+    ['get_enum_values', { enumName: 'NoYes' }],
+    ['find_message_source', { text: 'Customer' }],
   ])('still sends %s %j upstream with the same arguments', async (name, args) => {
     const upstream = hosted();
     const client = await connect(upstream);
@@ -458,9 +467,9 @@ describe('scanning a call for custom content', () => {
   });
 
   it.each([
-    ['a merge tool', 'find_message_source', { text: 'Customer is blocked' }],
+    ['a merge tool', 'find_message_source', { text: 'Customer' }],
     ['a merge tool keyed by object (get_table_schema)', 'get_table_schema', { tableName: 'CustTable' }],
-    ['a forwarded tool', 'hosted_only_tool', { name: 'CustTable' }],
+    ['a forwarded tool', 'get_index_staleness', { limit: 1 }],
     ['an owner-routed tool that misses locally', 'get_enum_values', { enumName: 'NoYes' }],
   ])('scans the arguments of %s once', async (_label, name, args) => {
     const upstream = hosted();
@@ -471,7 +480,7 @@ describe('scanning a call for custom content', () => {
     expect(scansOf(args)).toBe(1);
   });
 
-  it('scans the arguments of a skewed merge tool once, and still forwards them', async () => {
+  it('scans a skewed merge tool once and holds unreviewed fields locally', async () => {
     const upstream = hosted();
     upstream.listTools.mockResolvedValue([
       { name: 'find_message_source', inputSchema: { type: 'object', properties: { message: { type: 'string' } } } },
@@ -482,7 +491,7 @@ describe('scanning a call for custom content', () => {
     scan.mockClear();
     const args = { message: 'Customer is blocked' };
     await client.callTool({ name: 'find_message_source', arguments: args });
-    expect(upstream.callTool).toHaveBeenCalledWith('find_message_source', args);
+    expect(upstream.callTool).not.toHaveBeenCalled();
     expect(scansOf(args)).toBe(1);
   });
 });
