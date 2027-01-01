@@ -121,19 +121,29 @@ function privatePath(name: string, create: boolean): { file: string; aliases: st
       pending.unshift(...target.slice(root.length).split(path.sep).filter(Boolean));
       continue;
     }
-    // A cloud placeholder is fine when it still names the same directory.
-    // Refuse unrecognized redirects instead of trusting the apparent parent chain.
-    if (windows && path.relative(entry, fs.realpathSync.native(entry)) !== '') {
-      throw new PrivateFileError('Unexpected gateway directory redirection');
-    }
     if (!info.isDirectory()) throw new PrivateFileError('Unsafe gateway directory');
-    if (!windows) {
+    if (windows) {
+      // A short Windows name or cloud placeholder can have a different spelling.
+      // Resolve it and require the same directory identity under the checked parent.
+      const canonical = fs.realpathSync.native(entry);
+      if (path.relative(entry, canonical)) {
+        const actual = fs.lstatSync(canonical, { bigint: true });
+        const source = fs.lstatSync(entry, { bigint: true });
+        if (actual.dev !== source.dev || actual.ino !== source.ino || path.relative(current, path.dirname(canonical))) {
+          throw new PrivateFileError('Unexpected gateway directory redirection');
+        }
+      }
+      current = canonical;
+    } else {
       if ((info.mode & 0o022) && !(info.mode & 0o1000)) throw new PrivateFileError('Unsafe gateway directory permissions');
       checkMacAcl(entry);
+      current = entry;
     }
-    current = entry;
   }
   if (!windows) {
+    if (!create && !fs.lstatSync(path.join(current, path.basename(file))).isFile()) {
+      throw new PrivateFileError('Expected a regular private file');
+    }
     const leaf = fs.lstatSync(current);
     if (leaf.uid !== uid || (leaf.mode & 0o022)) throw new PrivateFileError('Unsafe gateway directory permissions');
   }
