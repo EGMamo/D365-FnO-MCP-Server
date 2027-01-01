@@ -672,6 +672,9 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     // The gateway serves its own skills: they describe the tools it offers, and it has them in local mode too.
     if (isSkillUri(request.params.uri)) return readSkillResource(runtime.skills ?? null, request.params.uri);
     refusePrivatePayload(request.params.uri);
+    if (!/^d365kb:\/\/[a-zA-Z0-9_-]{1,128}(?:\/[a-zA-Z0-9_-]{1,128}){0,4}$/.test(request.params.uri)) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This resource has no approved hosted route.');
+    }
     return relay(() => upstream().readResource({ uri: request.params.uri }));
   });
 
@@ -681,6 +684,11 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
   });
   server.setRequestHandler('prompts/get', async (request) => {
     refusePrivatePayload([request.params.name, request.params.arguments ?? {}]);
+    const slug = /^[a-zA-Z0-9_-]{1,128}$/;
+    if (!slug.test(request.params.name) || !Object.entries(request.params.arguments ?? {}).every(([key, value]) =>
+      ['slug', 'topic', 'task', 'entity', 'table', 'className', 'name'].includes(key) && typeof value === 'string' && slug.test(value))) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This prompt needs a reviewed name and identifier arguments.');
+    }
     return relay(() => upstream().getPrompt({ name: request.params.name, arguments: request.params.arguments }));
   });
 

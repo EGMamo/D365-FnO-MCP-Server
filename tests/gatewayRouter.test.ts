@@ -345,10 +345,10 @@ describe('owner-routed tools', () => {
     expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
-  it('does not send defaults upstream: it forwards the arguments as the caller wrote them', async () => {
+  it('keeps unknown fields local even for a recognized owner route', async () => {
     const { ctx, upstream } = setup();
     await executeToolCall('get_enum_values', { enumName: 'NoYes', unknownKey: 1 }, ctx);
-    expect(upstream.callTool).toHaveBeenCalledWith('get_enum_values', { enumName: 'NoYes', unknownKey: 1 });
+    expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
   it('answers a method source locally when the asked-for type is wrong but the name is local', async () => {
@@ -750,7 +750,7 @@ describe('merge tools', () => {
   describe('version skew', () => {
     it('forwards a skewed merge tool as received and adds a warning', async () => {
       const { ctx, upstream, localCall } = setup({ skewedTools: new Set(['search_symbols']) });
-      const raw = { query: 'Cust', newHostedOnlyOption: true };
+      const raw = { query: 'Cust', explain: true };
       const result = await executeToolCall('search_symbols', raw, ctx);
       expect(upstream.callTool).toHaveBeenCalledWith('search_symbols', raw);
       expect(strategies.search_symbols).not.toHaveBeenCalled();
@@ -785,7 +785,7 @@ describe('merge tools', () => {
 describe('forward-only tools', () => {
   it('forwards unchanged and returns the hosted result as it is', async () => {
     const { ctx, upstream, ensureFresh, localCall } = setup();
-    const raw = { anything: ['goes', { here: 1 }] };
+    const raw = {};
     const result = await executeToolCall('get_index_stats', raw, ctx);
     expect(upstream.callTool).toHaveBeenCalledWith('get_index_stats', raw);
     expect(result).toBe(HOSTED_ANSWER);
@@ -799,13 +799,15 @@ describe('forward-only tools', () => {
     expect(upstream.callTool).toHaveBeenCalledWith('get_index_stats', {});
   });
 
-  it('forwards tools nobody here knows, even ones named like Object members', async () => {
+  it('keeps unknown routes and unreviewed content off the hosted connection', async () => {
     const { ctx, upstream } = setup();
-    for (const name of ['generate_kql_query', 'constructor', '__proto__', 'toString']) {
-      await executeToolCall(name, {}, ctx);
-      expect(upstream.callTool).toHaveBeenLastCalledWith(name, {});
+    for (const name of ['future_tool', 'constructor', '__proto__', 'toString']) {
+      expect((await executeToolCall(name, {}, ctx)).isError).toBe(true);
     }
-    expect(upstream.callTool).toHaveBeenCalledTimes(4);
+    for (const args of [{ description: 'a message' }, { className: 'value = 1;' }, { className: 'a%20b' }, { extra: 'name' }]) {
+      await executeToolCall('generate_xpp_class', args, ctx);
+    }
+    expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
   it('refuses to send a private name, in any argument, and says why', async () => {
@@ -841,7 +843,7 @@ describe('forward-only tools', () => {
   it('says a refused call was refused, not that the server is down', async () => {
     const { ctx, upstream } = setup();
     upstream.callTool.mockRejectedValue(new ProtocolError(ProtocolErrorCode.InvalidParams, 'Tool nope not found'));
-    const refused = await executeToolCall('nope', {}, ctx);
+    const refused = await executeToolCall('get_index_stats', {}, ctx);
     expect(refused.isError).toBe(true);
     expect(textOf(refused)).toBe('hosted server rejected the call: Tool nope not found');
 

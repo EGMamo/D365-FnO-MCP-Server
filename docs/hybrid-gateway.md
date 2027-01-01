@@ -544,10 +544,11 @@ the hosted server for most tools, and those arguments can contain custom object 
 | `verify_xpp_names` | Never the source. Only names the custom index could not resolve, as bare identifiers (`Owner`, `member`, kind): a name is unresolved when its owner is not in the custom index. That is usually a standard object, but it can also be a custom name the draft uses and the index does not hold (a new or misspelt helper). Names with a private prefix (`D365_GATEWAY_PRIVATE_PREFIXES`) are never sent, and with a [standard index](#standard-index) nothing is sent at all. |
 | `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source`, `convert_security_customizations`, any call with custom content | Never. |
 
-- Resource reads (the `d365kb://` knowledge base) and prompt requests are relayed to the hosted
-  server with their URI and arguments, without the prefix check or the forward policy below (their
-  values are knowledge-base slugs, not object names). One that carries custom content is refused
-  instead.
+- Only reviewed tool names and fields can go upstream. Identifier queries work remotely.
+  Free-form text, source fragments, unrecognized fields and nested structures without an explicit
+  schema stay local or receive an error. Use a local standard index for full-text searches.
+- Resource reads require a `d365kb://` slug path. Prompt names and arguments are limited to slugs
+  in supported fields. New hosted tools need a gateway update before use.
 
 **Custom content never leaves the machine**
 
