@@ -267,7 +267,12 @@ export async function buildIndex(
 
   const failedLabels = new Set<string>();
   const recordFailure = (file: ScannedFile, err: unknown, existing?: dbUtils.ExistingObjectRow) => {
-    if (file.type === 'Label') failedLabels.add(file.filePath);
+    if (file.type === 'Label') {
+      failedLabels.add(file.filePath);
+      // A failed forced read must be retried even if the file is unchanged.
+      const tracked = writer.getLabelSource(file.filePath);
+      if (tracked) writer.updateLabelSourceMtime(file.filePath, -1, tracked.label_count, tracked.file_size ?? undefined);
+    }
     stats.errors++;
     stats.errorsByType[file.type] = (stats.errorsByType[file.type] ?? 0) + 1;
     logger.error('Failed to index file', { filePath: file.filePath, message: String(err) });
