@@ -35,25 +35,26 @@ export async function collectRegistryBody(
 /** The two operations the store needs from a blob, so tests can stand in for Azure. */
 export interface RegistryBlob {
   /** The body and its ETag, or null when the blob does not exist. */
-  download(): Promise<{ body: string; etag: string } | null>;
+  download(signal?: AbortSignal): Promise<{ body: string; etag: string } | null>;
   /** Uploads under the condition; `'conflict'` when it does not hold (HTTP 409 or 412). */
-  upload(body: string, condition: { ifMatch?: string; ifNoneMatch?: '*' }): Promise<{ etag: string } | 'conflict'>;
+  upload(body: string, condition: { ifMatch?: string; ifNoneMatch?: '*' }, signal?: AbortSignal): Promise<{ etag: string } | 'conflict'>;
 }
 
 /** The key registry in an Azure blob. The version is the blob's ETag; writes are conditional on it. */
 export function createBlobRegistryStore(blob: RegistryBlob): RegistryStore {
   return {
     kind: 'azure-blob',
-    async read() {
-      const downloaded = await blob.download();
+    async read(signal) {
+      const downloaded = await blob.download(signal);
       return downloaded === null
         ? { document: null, version: null }
         : { document: parseRegistryDocument(downloaded.body), version: downloaded.etag };
     },
-    async write(document, expected) {
+    async write(document, expected, signal) {
       const result = await blob.upload(
         `${JSON.stringify(document, null, 2)}\n`,
-        expected === null ? { ifNoneMatch: '*' } : { ifMatch: expected }
+        expected === null ? { ifNoneMatch: '*' } : { ifMatch: expected },
+        signal
       );
       if (result === 'conflict') throw new KeyRegistryConflictError();
       return result.etag;
@@ -74,10 +75,10 @@ export async function azureRegistryBlob(accountUrl: string, container: string, m
   const client = new BlobServiceClient(accountUrl, credential).getContainerClient(container).getBlockBlobClient(REGISTRY_BLOB_NAME);
   const statusOf = (error: unknown): number | undefined => (error instanceof RestError ? error.statusCode : undefined);
   return {
-    async download() {
+    async download(signal) {
       try {
         // One response carries both the body and its ETag, so the two always belong together.
-        const response = await client.download();
+        const response = await client.download(0, undefined, { abortSignal: signal });
         // A size check before reading, so a planted multi-gigabyte blob is refused instead of buffered.
         const body = await collectRegistryBody(
           response.contentLength,
@@ -89,9 +90,10 @@ export async function azureRegistryBlob(accountUrl: string, container: string, m
         throw error;
       }
     },
-    async upload(body, condition) {
+    async upload(body, condition, signal) {
       try {
         const response = await client.upload(body, Buffer.byteLength(body), {
+          abortSignal: signal,
           conditions: condition,
           blobHTTPHeaders: { blobContentType: 'application/json', blobCacheControl: 'no-store' },
         });

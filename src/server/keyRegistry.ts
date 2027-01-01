@@ -71,9 +71,9 @@ export function parseRegistryDocument(text: string): RegistryDocument {
 /** Where the document lives. `version` is an opaque token: an ETag, or a file's modification time and size. */
 export interface RegistryStore {
   readonly kind: RegistryKind;
-  read(): Promise<{ document: RegistryDocument | null; version: string | null }>;
+  read(signal?: AbortSignal): Promise<{ document: RegistryDocument | null; version: string | null }>;
   /** Writes when the stored version still equals `expected` (null: there is none yet); else `KeyRegistryConflictError`. */
-  write(document: RegistryDocument, expected: string | null): Promise<string>;
+  write(document: RegistryDocument, expected: string | null, signal?: AbortSignal): Promise<string>;
 }
 
 export interface KeyRegistry extends RegistryKeys {
@@ -142,6 +142,25 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     return result;
   };
   let stopped = false;
+  let active: AbortController | undefined;
+  // Bound the queue even if a backend ignores cancellation. Only the winning
+  // promise can return a snapshot to load() or a version to update().
+  const bounded = async <T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    if (stopped) throw new KeyRegistryError('Key registry stopped.');
+    const controller = new AbortController();
+    active = controller;
+    const { signal } = controller;
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(new KeyRegistryError('Key registry operation cancelled or timed out.')), { once: true });
+    });
+    const timer = setTimeout(() => controller.abort(), Math.min(10_000, maxStaleMs));
+    try {
+      return await Promise.race([operation(signal), cancelled]);
+    } finally {
+      clearTimeout(timer);
+      active = undefined;
+    }
+  };
   const isFresh = () => now().getTime() < expires;
   const expire = () => {
     if (stopped || !expires) return;
@@ -159,7 +178,7 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
 
   const load = async (): Promise<void> => {
     const started = now();
-    const read = await store.read();
+    const read = await bounded(signal => store.read(signal));
     if (stopped) return;
     const remaining = started.getTime() + maxStaleMs - now().getTime();
     if (remaining <= 0) throw new KeyRegistryError('Key registry read took too long.');
@@ -183,8 +202,8 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     for (let attempt = 1; ; attempt++) {
       const { next, result } = change(structuredClone(document));
       try {
-        const written = await store.write(next, version);
-        if (isFresh()) apply(next, written);
+        const written = await bounded(signal => store.write(next, version, signal));
+        if (!stopped && isFresh()) apply(next, written);
         return result;
       } catch (error) {
         if (!(error instanceof KeyRegistryConflictError) || attempt >= 2) throw error;
@@ -267,6 +286,7 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     checkNow,
     stop() {
       stopped = true;
+      active?.abort();
       clearTimeout(expiry);
       if (timer) clearInterval(timer);
       timer = null;

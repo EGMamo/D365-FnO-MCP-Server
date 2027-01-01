@@ -261,6 +261,49 @@ describe('createKeyRegistry', () => {
     remote.stop();
   });
 
+  it('cancels stalled storage and ignores late reads and writes after recovery', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      const registry = await createKeyRegistry(store, { pollMs: 0, maxStaleMs: 100 });
+      await registry.createKey('alice');
+      const old = await store.read();
+      let finishRead!: () => void;
+      let finishWrite!: () => void;
+      const signals: AbortSignal[] = [];
+      vi.spyOn(store, 'read').mockImplementationOnce(signal => new Promise(resolve => {
+        signals.push(signal!);
+        finishRead = () => resolve(old);
+      }));
+      const stalled = registry.checkNow();
+      await vi.advanceTimersByTimeAsync(101);
+      await stalled;
+      store.text = JSON.stringify(emptyRegistryDocument());
+      store.tag++;
+      await registry.checkNow();
+      expect(registry.isFresh()).toBe(true);
+      finishRead();
+      await Promise.resolve();
+      expect(registry.developerKeys().size).toBe(0);
+      vi.spyOn(store, 'write').mockImplementationOnce((_doc, _version, signal) => new Promise(resolve => {
+        signals.push(signal!);
+        finishWrite = () => resolve('late');
+      }));
+      const write = expect(registry.createKey('bob')).rejects.toThrow(/timed out/);
+      await vi.advanceTimersByTimeAsync(101);
+      await write;
+      await registry.checkNow();
+      finishWrite();
+      await Promise.resolve();
+      expect(signals.map(signal => signal.aborted)).toEqual([true, true]);
+      expect(registry.isFresh()).toBe(true);
+      expect(registry.developerKeys().size).toBe(0);
+      registry.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rearms expiry after a backwards clock adjustment and revokes streams', async () => {
     vi.useFakeTimers();
     try {

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { KeyRegistryConflictError, KeyRegistryError, parseRegistryDocument, type RegistryStore } from './keyRegistry.js';
 
@@ -14,9 +14,9 @@ const MAX_BYTES = 1024 * 1024;
 export function createFileRegistryStore(file: string): RegistryStore {
   const target = path.resolve(file);
 
-  const currentVersion = (): string | null => {
+  const currentVersion = async (): Promise<string | null> => {
     try {
-      const stat = fs.statSync(target);
+      const stat = await fs.stat(target);
       return `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -26,29 +26,30 @@ export function createFileRegistryStore(file: string): RegistryStore {
 
   return {
     kind: 'file',
-    async read() {
-      const version = currentVersion();
+    async read(signal) {
+      const version = await currentVersion();
       if (version === null) return { document: null, version: null };
-      const stat = fs.statSync(target);
+      const stat = await fs.stat(target);
       if (stat.size > MAX_BYTES) throw new KeyRegistryError('The key registry file is larger than 1 MiB.');
-      return { document: parseRegistryDocument(fs.readFileSync(target, 'utf8')), version };
+      return { document: parseRegistryDocument(await fs.readFile(target, { encoding: 'utf8', signal })), version };
     },
-    async write(document, expected) {
-      if (currentVersion() !== expected) throw new KeyRegistryConflictError();
-      fs.mkdirSync(path.dirname(target), { recursive: true });
+    async write(document, expected, signal) {
+      if (await currentVersion() !== expected) throw new KeyRegistryConflictError();
+      await fs.mkdir(path.dirname(target), { recursive: true });
       const staging = `${target}.${randomBytes(4).toString('hex')}.tmp`;
       try {
-        fs.writeFileSync(staging, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+        await fs.writeFile(staging, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600, flag: 'wx', signal });
         // Checked again right before the rename, which narrows the window a second writer could slip into.
         // It does not close it: two concurrent writers both pass this check and the last rename wins.
         // Both writers produce a whole, valid document (write-to-temp + rename), so this is a benign
         // last-writer-wins race, not corruption. The blob registry is strictly better (ETag conditions).
-        if (currentVersion() !== expected) throw new KeyRegistryConflictError();
-        fs.renameSync(staging, target);
+        if (await currentVersion() !== expected) throw new KeyRegistryConflictError();
+        signal?.throwIfAborted();
+        await fs.rename(staging, target);
       } finally {
-        fs.rmSync(staging, { force: true });
+        await fs.rm(staging, { force: true });
       }
-      const written = currentVersion();
+      const written = await currentVersion();
       if (written === null) throw new KeyRegistryError('The key registry file disappeared after it was written.');
       return written;
     },
