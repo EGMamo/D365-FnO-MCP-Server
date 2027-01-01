@@ -214,7 +214,7 @@ function windowsFile(file: string, create: boolean, aliases: string[]): void {
       $security.SetAccessRuleProtection($true,$false)
       $rights = [Security.AccessControl.FileSystemRights]::FullControl
       $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User,$rights,'Allow'))
-      $stream = [IO.FileStream]::new($env:MCP_CHECK_FILE,[IO.FileMode]::CreateNew,$rights,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$security)
+      $stream = [IO.FileStream]::new($env:MCP_CHECK_FILE,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$security)
       $stream.Dispose()
     } else {
       $owners = @($me)
