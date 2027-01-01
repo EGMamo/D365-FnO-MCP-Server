@@ -50,14 +50,21 @@ export function createFileRegistryStore(file: string): RegistryStore {
         await fs.writeFile(staging, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600, flag: 'wx', signal });
         // This version belongs to these bytes even if another writer immediately replaces the target.
         const written = versionOf(await fs.stat(staging));
-        // Checked again right before the rename, which narrows the window a second writer could slip into.
-        // It does not close it: two concurrent writers both pass this check and the last rename wins.
-        // Both writers produce a whole, valid document (write-to-temp + rename), so this is a benign
-        // last-writer-wins race, not corruption. The blob registry is strictly better (ETag conditions).
-        if (await currentVersion() !== expected) throw new KeyRegistryConflictError();
-        signal?.throwIfAborted();
-        await fs.rename(staging, target);
-        return written;
+        // The lock covers the version check and rename across processes and registry instances.
+        // Never remove another writer's lock on conflict, timeout or suspected process death.
+        const lock = target + '.lock';
+        await fs.mkdir(lock, { mode: 0o700 }).catch((error) => {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new KeyRegistryConflictError();
+          throw error;
+        });
+        try {
+          if (await currentVersion() !== expected) throw new KeyRegistryConflictError();
+          signal?.throwIfAborted();
+          await fs.rename(staging, target);
+          return written;
+        } finally {
+          await fs.rmdir(lock);
+        }
       } finally {
         await fs.rm(staging, { force: true });
       }

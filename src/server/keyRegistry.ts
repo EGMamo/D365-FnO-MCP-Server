@@ -161,10 +161,11 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
       active = undefined;
     }
   };
-  const isFresh = () => now().getTime() < expires;
+  // Wall time is for audit timestamps only. A clock adjustment must never extend a key's lifetime.
+  const isFresh = () => performance.now() < expires;
   const expire = () => {
     if (stopped || !expires) return;
-    const remaining = expires - now().getTime();
+    const remaining = expires - performance.now();
     if (remaining > 0) {
       expiry = setTimeout(expire, Math.min(maxStaleMs, remaining));
       expiry.unref();
@@ -177,13 +178,14 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
   };
 
   const load = async (): Promise<void> => {
+    const deadline = performance.now() + maxStaleMs;
     const started = now();
     const read = await bounded(signal => store.read(signal));
     if (stopped) return;
-    const remaining = started.getTime() + maxStaleMs - now().getTime();
+    const remaining = deadline - performance.now();
     if (remaining <= 0) throw new KeyRegistryError('Key registry read took too long.');
     loadedAt = started.toISOString();
-    expires = started.getTime() + maxStaleMs;
+    expires = deadline;
     clearTimeout(expiry);
     expiry = setTimeout(expire, remaining);
     expiry.unref();

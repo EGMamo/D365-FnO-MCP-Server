@@ -65,6 +65,29 @@ describe('file registry store', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('excludes other file writers between the final version check and administrator reset', async () => {
+    const file = path.join(root, 'keys.json');
+    const first = createFileRegistryStore(file);
+    const second = createFileRegistryStore(file);
+    const old = { ...emptyRegistryDocument(), admin: { digest: 'a'.repeat(64), createdAt: NOW } };
+    const expected = await first.write(old, null);
+    const reset = { ...old, admin: { digest: 'b'.repeat(64), createdAt: NOW } };
+    const rename = promises.rename.bind(promises);
+    const spy = vi.spyOn(promises, 'rename').mockImplementationOnce(async (from, to) => {
+      await expect(second.write(old, expected)).rejects.toBeInstanceOf(KeyRegistryConflictError);
+      await rename(from, to);
+    });
+    try {
+      const current = await first.write(reset, expected);
+      expect(spy).toHaveBeenCalledOnce();
+      await expect(second.write(old, expected)).rejects.toBeInstanceOf(KeyRegistryConflictError);
+      expect(await second.read()).toEqual({ document: reset, version: current });
+      expect(fs.readdirSync(root)).toEqual(['keys.json']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('does not cache a later replacement version against the document just written', async () => {
     const file = path.join(root, 'keys.json');
     const store = createFileRegistryStore(file);
@@ -326,7 +349,7 @@ describe('createKeyRegistry', () => {
     }
   });
 
-  it('rearms expiry after a backwards clock adjustment and revokes streams', async () => {
+  it('revokes streams on schedule even if the wall clock moves back an hour', async () => {
     vi.useFakeTimers();
     try {
       let time = 1000;
@@ -334,11 +357,11 @@ describe('createKeyRegistry', () => {
       await registry.createKey('alice');
       const changed = vi.fn();
       registry.onChange(changed);
-      time = 950;
-      await vi.advanceTimersByTimeAsync(100);
+      time -= 3_600_000;
+      await vi.advanceTimersByTimeAsync(99);
       expect(registry.isFresh()).toBe(true);
-      time = 1100;
-      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(registry.developerKeys().size).toBe(0);
       expect(changed).toHaveBeenCalledOnce();
       expect(registry.isFresh()).toBe(false);
       registry.stop();
