@@ -133,13 +133,24 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
   const maxStaleMs = options.maxStaleMs ?? 60_000;
   let expires = 0;
   let expiry: NodeJS.Timeout | undefined;
-  let generation = 0;
-  let issuedRead = 0;
-  let appliedRead = 0;
+  // A write can commit remotely long before its response arrives. Order the complete
+  // operations, including conflict refreshes, so a delayed reply cannot undo a poll.
+  let tail = Promise.resolve();
+  const serial = <T>(operation: () => Promise<T>): Promise<T> => {
+    const result = tail.then(operation);
+    tail = result.then(() => undefined, () => undefined);
+    return result;
+  };
   let stopped = false;
   const isFresh = () => now().getTime() < expires;
   const expire = () => {
-    if (isFresh() || stopped || !expires) return;
+    if (stopped || !expires) return;
+    const remaining = expires - now().getTime();
+    if (remaining > 0) {
+      expiry = setTimeout(expire, Math.min(maxStaleMs, remaining));
+      expiry.unref();
+      return;
+    }
     expires = 0;
     logger.error('Key registry refresh overdue. Suspending registry access.', { kind: store.kind, loadedAt });
     // Use the ordinary revocation path to tear down sessions and streams.
@@ -148,14 +159,10 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
 
   const load = async (): Promise<void> => {
     const started = now();
-    const ticket = ++issuedRead;
-    const previous = generation;
     const read = await store.read();
-    // Discard reads superseded by a newer snapshot or by a successful write.
-    if (previous !== generation || ticket < appliedRead || stopped) return;
+    if (stopped) return;
     const remaining = started.getTime() + maxStaleMs - now().getTime();
     if (remaining <= 0) throw new KeyRegistryError('Key registry read took too long.');
-    appliedRead = ticket;
     loadedAt = started.toISOString();
     expires = started.getTime() + maxStaleMs;
     clearTimeout(expiry);
@@ -172,12 +179,11 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
   }
 
   /** Applies `change` to the current document and writes it; on a conflict re-reads once and tries again. */
-  const update = async <T>(change: (doc: RegistryDocument) => { next: RegistryDocument; result: T }): Promise<T> => {
+  const update = <T>(change: (doc: RegistryDocument) => { next: RegistryDocument; result: T }): Promise<T> => serial(async () => {
     for (let attempt = 1; ; attempt++) {
       const { next, result } = change(structuredClone(document));
       try {
         const written = await store.write(next, version);
-        generation++;
         if (isFresh()) apply(next, written);
         return result;
       } catch (error) {
@@ -185,9 +191,10 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
         await load();
       }
     }
-  };
+  });
 
-  const checkNow = async (): Promise<void> => {
+  const checkNow = (): Promise<void> => serial(async () => {
+    if (stopped) return;
     try {
       await load();
       if (failing) logger.info('The key registry can be read again');
@@ -201,12 +208,17 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
       }
       failing = true;
     }
-  };
+  });
 
   const pollMs = options.pollMs ?? DEFAULT_REGISTRY_POLL_MS;
   let timer: NodeJS.Timeout | null = null;
   if (pollMs > 0) {
-    timer = setInterval(() => void checkNow(), pollMs);
+    let pending = false;
+    timer = setInterval(() => {
+      if (pending) return;
+      pending = true;
+      void checkNow().finally(() => { pending = false; });
+    }, pollMs);
     timer.unref();
   }
 

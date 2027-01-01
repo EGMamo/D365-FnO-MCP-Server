@@ -223,17 +223,62 @@ describe('createKeyRegistry', () => {
     };
     try {
       const poll = local.checkNow();
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
       await remote.revokeKey('alice');
       const newer = operation === 'conflict' ? local.createKey('bob') : local.checkNow();
-      await vi.waitFor(() => expect(pending).toHaveLength(2));
       pending[0]!();
       await poll;
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
       pending[1]!();
       await newer;
       expect([...local.developerKeys().values()]).toEqual(operation === 'conflict' ? ['bob'] : []);
     } finally {
       local.stop();
       remote.stop();
+    }
+  });
+
+  it('applies a remote revocation queued during a delayed write response', async () => {
+    const store = memoryStore();
+    const local = await createKeyRegistry(store, { pollMs: 0 });
+    const write = store.write.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(store, 'write').mockImplementationOnce(async (doc, version) => {
+      const committed = await write(doc, version);
+      await gate;
+      return committed;
+    });
+    const pending = local.createKey('alice');
+    await vi.waitFor(() => expect(store.tag).toBe(1));
+    const remote = await createKeyRegistry(store, { pollMs: 0 });
+    await remote.revokeKey('alice');
+    const poll = local.checkNow();
+    release();
+    await Promise.all([pending, poll]);
+    expect(local.developerKeys().size).toBe(0);
+    local.stop();
+    remote.stop();
+  });
+
+  it('rearms expiry after a backwards clock adjustment and revokes streams', async () => {
+    vi.useFakeTimers();
+    try {
+      let time = 1000;
+      const registry = await createKeyRegistry(memoryStore(), { pollMs: 0, maxStaleMs: 100, now: () => new Date(time) });
+      await registry.createKey('alice');
+      const changed = vi.fn();
+      registry.onChange(changed);
+      time = 950;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(registry.isFresh()).toBe(true);
+      time = 1100;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(changed).toHaveBeenCalledOnce();
+      expect(registry.isFresh()).toBe(false);
+      registry.stop();
+    } finally {
+      vi.useRealTimers();
     }
   });
 
