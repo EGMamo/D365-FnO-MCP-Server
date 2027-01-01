@@ -506,12 +506,12 @@ describe('merge tools', () => {
     find_field_access: { table: 'CustTable', field: 'AccountNum' },
     find_references: { name: 'CustTable' },
     find_extensions: { name: 'CustTable' },
-    find_message_source: { text: 'Customer 1 is blocked' },
+    find_message_source: { text: 'Customer' },
     analyze_impact: { name: 'CustTable', type: 'Table' },
     find_usages: { name: 'CustTable' },
     find_in_client: { query: 'CustTable' },
     find_entities_for_table: { table: 'CustTable' },
-    search_code: { query: 'CustTable::find(' },
+    search_code: { query: 'CustTable' },
   };
 
   it.each(MERGE_TOOL_NAMES.map((name) => [name]))('%s is dispatched to its strategy', async (name) => {
