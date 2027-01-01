@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+# Harness for verifying the D365 FnO MCP Server. See ../SKILL.md.
+set -euo pipefail
+
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$SKILL_DIR/../../.." && pwd)"
+ENTRY="$REPO_ROOT/dist/src/index.js"
+BIN_DIR="$SKILL_DIR/bin"
+
+RUN_ID="${D365_VERIFY_RUN_ID:-}"
+if [[ -z "$RUN_ID" ]]; then
+  echo "Set D365_VERIFY_RUN_ID to a unique id for this verification run." >&2
+  exit 2
+fi
+
+WORK="${D365_VERIFY_WORK:-/tmp/d365-fno-verify/$RUN_ID}"
+EVIDENCE="${D365_VERIFY_EVIDENCE:-/tmp/d365-fno-verify-evidence/$RUN_ID}"
+STATE="$WORK/run.env"
+GOLDEN="$REPO_ROOT/tests/fixtures/golden"
+
+die() { echo "$*" >&2; exit 1; }
+
+need_build() {
+  [[ -f "$ENTRY" ]] || die "Missing $ENTRY. From $REPO_ROOT run: npm install && npm run build"
+  [[ -d "$REPO_ROOT/node_modules/@modelcontextprotocol/client" ]] || die "Missing node_modules. From $REPO_ROOT run: npm install"
+}
+
+free_port() {
+  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+}
+
+rand_secret() {
+  openssl rand -hex 32
+}
+
+load_state() {
+  [[ -f "$STATE" ]] || die "No run state at $STATE. Run: control-d365 init"
+  # Values are written with printf %q so paths with spaces survive source.
+  # shellcheck disable=SC1090
+  source "$STATE"
+}
+
+write_state() {
+  umask 077
+  {
+    printf 'RUN_ID=%q\n' "$RUN_ID"
+    printf 'WORK=%q\n' "$WORK"
+    printf 'EVIDENCE=%q\n' "$EVIDENCE"
+    printf 'REPO_ROOT=%q\n' "$REPO_ROOT"
+    printf 'GATEWAY_PORT=%q\n' "$GATEWAY_PORT"
+    printf 'SERVE_PORT=%q\n' "$SERVE_PORT"
+    printf 'GATEWAY_TOKEN_FILE=%q\n' "$GATEWAY_TOKEN_FILE"
+    printf 'SERVE_KEY_FILE=%q\n' "$SERVE_KEY_FILE"
+    printf 'GATEWAY_PID=%q\n' "${GATEWAY_PID:-}"
+    printf 'SERVE_PID=%q\n' "${SERVE_PID:-}"
+    printf 'GATEWAY_URL=%q\n' "$GATEWAY_URL"
+    printf 'SERVE_URL=%q\n' "$SERVE_URL"
+  } > "$STATE"
+}
+
+save_kv() {
+  local key="$1" value="$2"
+  load_state
+  printf -v "$key" '%s' "$value"
+  write_state
+}
+
+pid_alive() {
+  local pid="${1:-}"
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+port_owner_pid() {
+  local port="$1"
+  lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -n 1 || true
+}
+
+wait_health() {
+  local port="$1" pid="$2" label="$3"
+  local i
+  for i in $(seq 1 80); do
+    if ! pid_alive "$pid"; then
+      die "$label process $pid exited before /health became ok. See $WORK/${label}.stderr"
+    fi
+    if curl -sf "http://127.0.0.1:${port}/health" | grep -q '"status":"ok"'; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  die "$label /health did not become ok on port $port. /live is not readiness."
+}
+
+clean_cli_env() {
+  # Drop inherited D365_/MCP_ so a developer's .env or shell cannot steer this run.
+  # dotenv still loads .env from cwd; launch and doctor use $WORK, which has no .env.
+  local line key
+  while IFS= read -r line; do
+    key="${line%%=*}"
+    case "$key" in
+      D365_*|MCP_*|DOTENV_*|RATE_LIMIT_*|MAX_CONCURRENT_SESSIONS|MAX_SESSIONS_PER_API_KEY|MAX_OPEN_REQUESTS|MAX_OPEN_REQUESTS_PER_API_KEY|SESSION_IDLE_TIMEOUT_MS|TRUST_PROXY_HOPS)
+        unset "$key" || true
+        ;;
+    esac
+  done < <(env)
+}
+
+cmd_init() {
+  need_build
+  if [[ -f "$STATE" ]]; then
+    die "Run state already exists at $STATE. Run control-d365 cleanup before init so a live gateway or serve is not orphaned."
+  fi
+  mkdir -p "$WORK/meta" "$WORK/gateway-index" "$WORK/serve-index" "$WORK/store" "$EVIDENCE"
+  if [[ ! -d "$GOLDEN/GoldenApp" ]]; then
+    die "Golden fixtures missing at $GOLDEN"
+  fi
+  rm -rf "$WORK/meta"
+  mkdir -p "$WORK/meta"
+  cp -a "$GOLDEN/." "$WORK/meta/"
+  local gateway_port serve_port gateway_token serve_key
+  gateway_port="$(free_port)"
+  serve_port="$(free_port)"
+  gateway_token="$(rand_secret)"
+  serve_key="$(rand_secret)"
+  umask 077
+  printf '%s\n' "$gateway_token" > "$WORK/gateway.token"
+  printf '%s\n' "$serve_key" > "$WORK/serve.key"
+  GATEWAY_PORT="$gateway_port"
+  SERVE_PORT="$serve_port"
+  GATEWAY_TOKEN_FILE="$WORK/gateway.token"
+  SERVE_KEY_FILE="$WORK/serve.key"
+  GATEWAY_PID=""
+  SERVE_PID=""
+  GATEWAY_URL="http://127.0.0.1:${gateway_port}/mcp"
+  SERVE_URL="http://127.0.0.1:${serve_port}/mcp"
+  write_state
+  {
+    echo "run_id=$RUN_ID"
+    echo "work=$WORK"
+    echo "evidence=$EVIDENCE"
+    echo "gateway_port=$gateway_port"
+    echo "serve_port=$serve_port"
+    echo "fixture=tests/fixtures/golden (GoldenApp, GoldenExt; table GoldCustTable)"
+  } > "$EVIDENCE/init.txt"
+  echo "Initialized run $RUN_ID"
+  echo "  work:     $WORK"
+  echo "  evidence: $EVIDENCE"
+  echo "  gateway:  127.0.0.1:$gateway_port"
+  echo "  serve:    127.0.0.1:$serve_port"
+}
+
+cmd_prepare_serve() {
+  need_build
+  load_state
+  node "$BIN_DIR/prepare-serve-store.mjs" "$REPO_ROOT" "$WORK/meta" "$WORK/store" "$WORK/serve-source.db" \
+    | tee "$EVIDENCE/serve-bundle-id.txt"
+}
+
+start_logged() {
+  local label="$1"
+  shift
+  : > "$WORK/${label}.stdout"
+  : > "$WORK/${label}.stderr"
+  # cwd is WORK so a repo-root .env is not loaded.
+  (
+    cd "$WORK"
+    exec "$@"
+  ) > "$WORK/${label}.stdout" 2> "$WORK/${label}.stderr" &
+  echo $!
+}
+
+cmd_launch() {
+  local target="${1:-}"
+  need_build
+  load_state
+  clean_cli_env
+  case "$target" in
+    gateway)
+      if pid_alive "${GATEWAY_PID:-}"; then
+        die "This run already has gateway pid $GATEWAY_PID. Do not double-drive it."
+      fi
+      local owner
+      owner="$(port_owner_pid "$GATEWAY_PORT")"
+      [[ -z "$owner" ]] || die "Port $GATEWAY_PORT is already owned by pid $owner. Pick a new D365_VERIFY_RUN_ID."
+      GATEWAY_PID="$(
+        start_logged gateway \
+          env \
+            D365_CUSTOM_METADATA_DIR="$WORK/meta" \
+            D365_LOCAL_INDEX_DB_PATH="$WORK/gateway-index/custom_index.db" \
+            D365_GATEWAY_PORT="$GATEWAY_PORT" \
+            D365_GATEWAY_TOKEN="$(cat "$GATEWAY_TOKEN_FILE")" \
+            D365_GATEWAY_STATE_FILE="$WORK/gateway-state.json" \
+            D365_ENABLE_WRITE_TOOLS=0 \
+            MCP_LOG_LEVEL=INFO \
+            node "$ENTRY" gateway
+      )"
+      save_kv GATEWAY_PID "$GATEWAY_PID"
+      wait_health "$GATEWAY_PORT" "$GATEWAY_PID" gateway
+      grep -q 'Custom model index ready' "$WORK/gateway.stderr" || die "Gateway never logged Custom model index ready"
+      grep -q 'local mode: custom models only' "$WORK/gateway.stdout" || die "Gateway stdout did not announce local mode"
+      cp "$WORK/gateway.stdout" "$EVIDENCE/gateway-launch.stdout"
+      cp "$WORK/gateway.stderr" "$EVIDENCE/gateway-launch.stderr"
+      echo "gateway ready pid=$GATEWAY_PID url=$GATEWAY_URL"
+      ;;
+    serve)
+      if pid_alive "${SERVE_PID:-}"; then
+        die "This run already has serve pid $SERVE_PID. Do not double-drive it."
+      fi
+      [[ -f "$WORK/store/deployment-pointers.json" ]] || cmd_prepare_serve
+      local owner
+      owner="$(port_owner_pid "$SERVE_PORT")"
+      [[ -z "$owner" ]] || die "Port $SERVE_PORT is already owned by pid $owner. Pick a new D365_VERIFY_RUN_ID."
+      SERVE_PID="$(
+        start_logged serve \
+          env \
+            MCP_HOST=127.0.0.1 \
+            MCP_PORT="$SERVE_PORT" \
+            MCP_API_KEY="$(cat "$SERVE_KEY_FILE")" \
+            D365_ARTIFACT_STORE_PATH="$WORK/store" \
+            D365_ARTIFACT_SOURCE=local \
+            D365_INDEX_DB_PATH="$WORK/serve-index/d365_index.db" \
+            D365_ENABLE_WRITE_TOOLS=0 \
+            MCP_LOG_LEVEL=INFO \
+            node "$ENTRY" serve
+      )"
+      save_kv SERVE_PID "$SERVE_PID"
+      wait_health "$SERVE_PORT" "$SERVE_PID" serve
+      grep -q 'MCP server ready' "$WORK/serve.stderr" || die "serve never logged MCP server ready"
+      cp "$WORK/serve.stderr" "$EVIDENCE/serve-launch.stderr"
+      echo "serve ready pid=$SERVE_PID url=$SERVE_URL"
+      ;;
+    *)
+      die "Usage: control-d365 launch gateway|serve"
+      ;;
+  esac
+}
+
+cmd_cli_doctor() {
+  local target="${1:-}"
+  need_build
+  load_state
+  clean_cli_env
+  local out="$EVIDENCE/cli-doctor-${target}.txt"
+  set +e
+  case "$target" in
+    gateway)
+      (
+        cd "$WORK"
+        env \
+          D365_CUSTOM_METADATA_DIR="$WORK/meta" \
+          D365_LOCAL_INDEX_DB_PATH="$WORK/gateway-index/custom_index.db" \
+          D365_GATEWAY_PORT="$GATEWAY_PORT" \
+          D365_GATEWAY_TOKEN="$(cat "$GATEWAY_TOKEN_FILE")" \
+          D365_GATEWAY_STATE_FILE="$WORK/gateway-state.json" \
+          node "$ENTRY" doctor
+      ) > "$out" 2>&1
+      ;;
+    serve)
+      [[ -f "$WORK/store/deployment-pointers.json" ]] || cmd_prepare_serve
+      (
+        cd "$WORK"
+        env \
+          MCP_API_KEY="$(cat "$SERVE_KEY_FILE")" \
+          D365_ARTIFACT_STORE_PATH="$WORK/store" \
+          D365_ARTIFACT_SOURCE=local \
+          D365_INDEX_DB_PATH="$WORK/serve-index/d365_index.db" \
+          node "$ENTRY" doctor
+      ) > "$out" 2>&1
+      ;;
+    *)
+      die "Usage: control-d365 cli-doctor gateway|serve"
+      ;;
+  esac
+  local code=$?
+  set -e
+  cat "$out"
+  return "$code"
+}
+
+require_ours() {
+  local label="$1" pid="$2" port="$3"
+  pid_alive "$pid" || die "$label pid $pid is not running"
+  local owner
+  owner="$(port_owner_pid "$port")"
+  [[ "$owner" == "$pid" ]] || die "$label port $port is owned by pid ${owner:-none}, not this run's pid $pid. Refusing to drive a shared instance."
+  curl -sf "http://127.0.0.1:${port}/health" | tee "$EVIDENCE/${label}-health.json" | grep -q '"status":"ok"' \
+    || die "$label /health is not ok"
+}
+
+cmd_doctor() {
+  local target="${1:-}"
+  load_state
+  case "$target" in
+    gateway)
+      require_ours gateway "${GATEWAY_PID:-}" "$GATEWAY_PORT"
+      local unauth
+      unauth="$(curl -sS -o "$EVIDENCE/gateway-unauth.json" -w '%{http_code}' -X POST "$GATEWAY_URL" -H 'content-type: application/json' -d '{}')"
+      [[ "$unauth" == "401" ]] || die "gateway /mcp without a token returned HTTP $unauth, expected 401"
+      (cd "$REPO_ROOT" && node "$BIN_DIR/mcp.mjs" --url "$GATEWAY_URL" --auth bearer \
+        --secret-file "$GATEWAY_TOKEN_FILE" --out "$EVIDENCE/gateway-tools.json" list >/dev/null)
+      grep -q 'local_index_status' "$EVIDENCE/gateway-tools.json" || die "gateway tool list lacks local_index_status"
+      echo "gateway doctor ok pid=$GATEWAY_PID port=$GATEWAY_PORT"
+      ;;
+    serve)
+      require_ours serve "${SERVE_PID:-}" "$SERVE_PORT"
+      local unauth
+      unauth="$(curl -sS -o "$EVIDENCE/serve-unauth.json" -w '%{http_code}' -X POST "$SERVE_URL" -H 'content-type: application/json' -d '{}')"
+      [[ "$unauth" == "401" ]] || die "serve /mcp without a key returned HTTP $unauth, expected 401"
+      curl -sf -H "X-API-Key: $(cat "$SERVE_KEY_FILE")" "http://127.0.0.1:${SERVE_PORT}/status" \
+        | tee "$EVIDENCE/serve-status.json" | grep -q '"status":"ok"' \
+        || die "serve /status failed with this run's API key"
+      (cd "$REPO_ROOT" && node "$BIN_DIR/mcp.mjs" --url "$SERVE_URL" --auth api-key \
+        --secret-file "$SERVE_KEY_FILE" --out "$EVIDENCE/serve-tools.json" list >/dev/null)
+      grep -q 'get_index_stats' "$EVIDENCE/serve-tools.json" || die "serve tool list lacks get_index_stats"
+      if grep -q 'write_table_extension' "$EVIDENCE/serve-tools.json"; then
+        die "write_table_extension is listed; D365_ENABLE_WRITE_TOOLS must stay off"
+      fi
+      echo "serve doctor ok pid=$SERVE_PID port=$SERVE_PORT"
+      ;;
+    *)
+      die "Usage: control-d365 doctor gateway|serve"
+      ;;
+  esac
+}
+
+cmd_mcp() {
+  local target="${1:-}"
+  shift || true
+  load_state
+  local url auth secret out
+  case "$target" in
+    gateway)
+      cmd_doctor gateway >/dev/null
+      url="$GATEWAY_URL"
+      auth=bearer
+      secret="$GATEWAY_TOKEN_FILE"
+      ;;
+    serve)
+      cmd_doctor serve >/dev/null
+      url="$SERVE_URL"
+      auth=api-key
+      secret="$SERVE_KEY_FILE"
+      ;;
+    *)
+      die "Usage: control-d365 mcp gateway|serve list|call <tool> <json>"
+      ;;
+  esac
+  local stamp tool_slug
+  stamp="$(date -u +%Y%m%dT%H%M%S%NZ)"
+  tool_slug="${2:-list}"
+  tool_slug="${tool_slug//[^A-Za-z0-9._-]/_}"
+  out="$EVIDENCE/${target}-mcp-${stamp}-${tool_slug}.json"
+  (cd "$REPO_ROOT" && node "$BIN_DIR/mcp.mjs" --url "$url" --auth "$auth" \
+    --secret-file "$secret" --out "$out" "$@")
+}
+
+stop_pid() {
+  local pid="${1:-}"
+  if pid_alive "$pid"; then
+    kill -TERM "$pid" 2>/dev/null || true
+    local i
+    for i in $(seq 1 40); do
+      pid_alive "$pid" || return 0
+      sleep 0.25
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+}
+
+cmd_cleanup() {
+  if [[ -f "$STATE" ]]; then
+    load_state
+    stop_pid "${GATEWAY_PID:-}"
+    stop_pid "${SERVE_PID:-}"
+  fi
+  # Scratch state goes; evidence stays.
+  if [[ -d "$WORK" ]]; then
+    rm -rf "$WORK"
+  fi
+  if [[ -d "$EVIDENCE" ]]; then
+    echo "cleanup done; evidence kept at $EVIDENCE"
+    ls -1 "$EVIDENCE"
+  else
+    echo "cleanup done; no evidence directory at $EVIDENCE"
+  fi
+}
+
+cmd_paths() {
+  load_state
+  echo "WORK=$WORK"
+  echo "EVIDENCE=$EVIDENCE"
+  echo "GATEWAY_URL=$GATEWAY_URL"
+  echo "SERVE_URL=$SERVE_URL"
+  echo "GATEWAY_PID=${GATEWAY_PID:-}"
+  echo "SERVE_PID=${SERVE_PID:-}"
+}
+
+usage() {
+  cat <<'EOF'
+control-d365 <command>
+
+  init                         Create an isolated work dir, copy golden fixtures, pick ports
+  prepare-serve                Build a disposable bundle store from those fixtures
+  cli-doctor gateway|serve     Run the product doctor CLI against this run's env
+  launch gateway|serve         Start that process for this run and wait until /health is ok
+  doctor gateway|serve         Read-only: our pid owns the port, /health ok, auth works
+  mcp gateway|serve list
+  mcp gateway|serve call <tool> '<json>'
+  paths                        Print work, evidence, URLs, pids
+  cleanup                      Stop pids this run started; keep evidence
+
+Requires D365_VERIFY_RUN_ID. Optional: D365_VERIFY_WORK, D365_VERIFY_EVIDENCE.
+EOF
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    init) cmd_init "$@" ;;
+    prepare-serve) cmd_prepare_serve "$@" ;;
+    cli-doctor) cmd_cli_doctor "$@" ;;
+    launch) cmd_launch "$@" ;;
+    doctor) cmd_doctor "$@" ;;
+    mcp) cmd_mcp "$@" ;;
+    paths) cmd_paths "$@" ;;
+    cleanup) cmd_cleanup "$@" ;;
+    -h|--help|help|"") usage ;;
+    *) usage; exit 2 ;;
+  esac
+}
+
+main "$@"
