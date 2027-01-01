@@ -85,16 +85,22 @@ export function requirePrivateFile(file: string): void {
   // Pass paths as data. Inspect both the file and grants that allow replacing its directory entries.
   const check = `
     $ErrorActionPreference = 'Stop'
-    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $me = $identity.User.Value
+    $owners = @($me)
+    # Elevated processes can create objects owned by the local Administrators group.
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $owners += 'S-1-5-32-544' }
     $sid = [System.Security.Principal.SecurityIdentifier]
     foreach ($item in @($env:MCP_CHECK_FILE, $env:MCP_CHECK_PARENT)) {
       $acl = Get-Acl -LiteralPath $item
-      if ($acl.GetOwner($sid).Value -ne $me) { exit 1 }
+      if ($acl.GetOwner($sid).Value -notin $owners) { throw 'Unexpected owner on gateway file or parent folder' }
       foreach ($rule in $acl.GetAccessRules($true,$true,$sid)) {
         if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -eq $me) { continue }
-        if ($item -eq $env:MCP_CHECK_FILE) { exit 1 }
+        if ($item -eq $env:MCP_CHECK_FILE) { throw 'Unexpected access grant on gateway file' }
+        if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
         if ($rule.IdentityReference.Value -in @('S-1-5-18','S-1-5-32-544')) { continue }
-        if ($rule.FileSystemRights -band 0xD0156) { exit 1 }
+        if ($rule.FileSystemRights -band 0xD0156) { throw 'Untrusted write access to gateway folder' }
       }
     }
   `;
