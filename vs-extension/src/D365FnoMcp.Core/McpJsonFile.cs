@@ -96,6 +96,10 @@ public static class McpJsonFile
                 {
                     ApplyOwnerAccess(fullPath);
                 }
+                else
+                {
+                    File.SetUnixFileMode(fullPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                }
 
                 return;
             }
