@@ -884,6 +884,35 @@ describe('evicting idle sessions at the cap (opt-in)', () => {
     return res.status;
   }
 
+  it('replaces only the same key’s idle session below the global cap and protects an open stream', async () => {
+    const { app, sessions } = makeApp(undefined, {
+      maxConcurrentSessions: 4, maxSessionsPerApiKey: 1, evictIdleSessionsAtCapAfterMs: 30,
+    });
+    const url = await listen(app);
+    const other = await open(url, SECOND_KEY);
+    const first = await open(url);
+    await sleep(80);
+    const replacement = await open(url);
+    expect(replacement.status).toBe(200);
+    expect(sessions.has(first.sid!)).toBe(false);
+    expect(sessions.has(other.sid!)).toBe(true);
+    const stream = new AbortController();
+    try {
+      const response = await fetch(url + '/mcp', {
+        headers: { 'X-API-Key': API_KEY, Accept: 'text/event-stream', 'mcp-session-id': replacement.sid!, 'mcp-protocol-version': '2024-11-05' },
+        signal: stream.signal,
+      });
+      expect(response.status).toBe(200);
+      await sleep(80);
+      expect((await open(url)).status).toBe(429);
+      expect(sessions.has(replacement.sid!)).toBe(true);
+      expect(sessions.has(other.sid!)).toBe(true);
+      expect(sessions.size).toBe(2);
+    } finally {
+      stream.abort();
+    }
+  });
+
   it('lets a new client in by closing the least recently used idle session', async () => {
     const { app, sessions } = makeApp(undefined, { maxConcurrentSessions: 2, evictIdleSessionsAtCapAfterMs: 30 });
     const url = await listen(app);
