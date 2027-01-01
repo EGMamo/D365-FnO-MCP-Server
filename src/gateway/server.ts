@@ -686,7 +686,7 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     refusePrivatePayload([request.params.name, request.params.arguments ?? {}]);
     const slug = /^[a-zA-Z0-9_-]{1,128}$/;
     if (!slug.test(request.params.name) || !Object.entries(request.params.arguments ?? {}).every(([key, value]) =>
-      ['slug', 'topic', 'task', 'entity', 'table', 'className', 'name'].includes(key) && typeof value === 'string' && slug.test(value))) {
+      ['slug', 'topic', 'task', 'entity', 'table', 'className', 'objectName', 'name'].includes(key) && typeof value === 'string' && slug.test(value))) {
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This prompt needs a reviewed name and identifier arguments.');
     }
     return relay(() => upstream().getPrompt({ name: request.params.name, arguments: request.params.arguments }));

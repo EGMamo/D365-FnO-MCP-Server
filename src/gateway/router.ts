@@ -318,7 +318,7 @@ export function payloadVerdict(name: string, args: Record<string, unknown>): Pay
       if (value !== undefined && payloadKeys.has(key.toLowerCase())) return key.toLowerCase() === 'xml' ? 'xml' : 'source';
     }
   }
-  return privatePayloadReason(args) ?? (canForward(name, args) ? null : 'source');
+  return privatePayloadReason(args);
 }
 
 const unavailableWarning = (reason: string) => `${HOSTED_UNAVAILABLE}: ${reason}`;
@@ -352,6 +352,7 @@ async function forwardOnly(name: string, args: Record<string, unknown>, ctx: Rou
   if (containsPrivateName(args, ctx.privatePrefixes)) return errorResult(PRIVATE_NAME_ERROR);
   if (payload !== null) return runPayloadLocally(name, args, ctx, payload);
   if (hasUnlistedName(name, args, ctx)) return errorResult(UNLISTED_NAME_ERROR);
+  if (!canForward(name, args)) return runPayloadLocally(name, args, ctx, 'source');
   if (!ctx.upstream.isAvailable()) return errorResult(`hosted server unavailable: ${NOT_CONNECTED}.`);
   try {
     return await ctx.upstream.callTool(name, args);
@@ -478,6 +479,7 @@ async function runOwner(name: string, args: Record<string, unknown>, ctx: RouteC
   if (payload !== null) return kept(payloadWarning(payload));
   if (containsPrivateName(args, ctx.privatePrefixes)) return kept(PRIVATE_NAME_WARNING);
   if (hasUnlistedName(name, args, ctx)) return kept(UNLISTED_NAME_WARNING);
+  if (!canForward(name, args)) return kept(PRIVATE_PAYLOAD_WARNING);
   if (!ctx.upstream.isAvailable()) return down(unavailableWarning(NOT_CONNECTED));
   try {
     return await ctx.upstream.callTool(name, args);
@@ -508,7 +510,7 @@ function guardUpstream(
       ? PRIVATE_NAME_WARNING
       : hasUnlistedName(toolName, args, ctx)
         ? UNLISTED_NAME_WARNING
-        : null;
+        : canForward(toolName, args) ? null : PRIVATE_PAYLOAD_WARNING;
   const everythingPrivate = withheldAll !== null;
   let failure = !everythingPrivate && !ctx.upstream.isAvailable() ? unavailableWarning(NOT_CONNECTED) : null;
   let withheld: string | null = withheldAll;
@@ -524,6 +526,10 @@ function guardUpstream(
       if (failure !== null) throw new HostedLegError(failure);
       // The call's own arguments were checked once already; only arguments the strategy built are scanned here.
       const legPayload = callArgs === args && name === toolName ? null : payloadVerdict(name, callArgs);
+      if (!canForward(name, callArgs)) {
+        withheld ??= PRIVATE_PAYLOAD_WARNING;
+        throw new HostedLegError(PRIVATE_PAYLOAD_WARNING);
+      }
       if (legPayload !== null) {
         withheld ??= payloadWarning(legPayload);
         throw new HostedLegError(payloadWarning(legPayload));
@@ -860,7 +866,10 @@ export async function executeToolCall(
         if (ctx.layered?.has(name) && !HOSTED_INDEX_TOOLS.has(name) && !ctx.skewedTools.has(name)) {
           return await runLayered(name, args, ctx.layered, ctx);
         }
-        if (!KNOWN_HOSTED_TOOLS.has(name)) return errorResult('No reviewed hosted route for this tool. Update the gateway.');
+        if (!KNOWN_HOSTED_TOOLS.has(name)) {
+          const reason = privatePayloadReason(args);
+          return errorResult(reason ? payloadError(reason) : 'No reviewed hosted route for this tool. Update the gateway.');
+        }
         return await forwardOnly(name, args, ctx, payloadVerdict(name, args));
     }
   } catch (error) {

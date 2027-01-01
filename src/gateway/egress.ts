@@ -17,13 +17,13 @@ const routes = new Map<string, string[]>([
   ['create_runbase_batch', ['className', 'menuItemName']],
   ['create_security_privilege', ['name']],
   ['create_sys_operation', ['baseName', 'menuItemName']],
-  ['create_table_extension', ['extensionName', 'targetTable']],
+  ['create_table_extension', ['extensionName', 'targetTable', 'fields']],
   ['diff_roles', ['maxItems', 'roleA', 'roleB']],
   ['find_entities_for_table', ['field', 'language', 'limit', 'table']],
   ['find_extensions', ['element', 'limit', 'member', 'name', 'type']],
   ['find_field_access', ['access', 'field', 'maxObjects', 'objectType', 'table']],
   ['find_in_client', ['language', 'maxResults', 'query']],
-  ['find_message_source', ['language', 'limit', 'usageLimit']],
+  ['find_message_source', ['language', 'limit', 'usageLimit', 'text']],
   ['find_references', ['limit', 'name', 'type']],
   ['find_security_path', ['maxPaths', 'objectName', 'objectType']],
   ['find_usages', ['enumValue', 'field', 'limit', 'method', 'name', 'type']],
@@ -67,11 +67,16 @@ function allowed(name: string, key: string, value: unknown): boolean {
   if (typeof value === 'boolean' || typeof value === 'number') return true;
   if (typeof value === 'string') {
     if (key === 'labelId') return /^@?[A-Za-z0-9_]{1,128}(?::[A-Za-z0-9_]{1,128})?$/.test(value);
-    if (key === 'language' || key === 'slug' || key === 'task') return slug.test(value);
+    if (key === 'language' || key === 'slug' || key === 'task' || key === 'scenario') return slug.test(value);
+    if (key === 'query' || key === 'name') {
+      // AOT qualified names, including Type:Owner.Member and Enum::Value.
+      return value.length <= 256 && value.split(/::|[.:]/).every(part => identifier.test(part));
+    }
     return identifier.test(value);
   }
-  if (!Array.isArray(value) || value.length > 256) return false;
+  if (!Array.isArray(value) || value.length > (name === 'verify_xpp_names' ? 4096 : 256)) return false;
   const nested = name === 'verify_xpp_names' && key === 'references' ? ['kind', 'owner', 'member', 'elementType']
+    : name === 'create_table_extension' && key === 'fields' ? ['name', 'edt']
     : name === 'create_coc_extension' && key === 'methods' ? ['name'] : [];
   return value.every((item: unknown) => {
     if (typeof item === 'string') return identifier.test(item);

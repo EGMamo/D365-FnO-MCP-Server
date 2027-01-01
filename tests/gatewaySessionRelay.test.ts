@@ -53,7 +53,7 @@ function fakeUpstream() {
     lastError: null,
     listTools: vi.fn(async (): Promise<Tool[]> => []),
     callTool: vi.fn(),
-    listResources: vi.fn(async (_params?: { cursor?: string }) => ({ resources: [{ uri: 'kb://hosted/a', name: 'a' }] })),
+    listResources: vi.fn(async (_params?: { cursor?: string }) => ({ resources: [{ uri: 'd365kb://hosted/a', name: 'a' }] })),
     readResource: vi.fn(async ({ uri }: { uri: string }) => ({ contents: [{ uri, text: 'hosted text' }] })),
     listPrompts: vi.fn(async (_params?: { cursor?: string }) => ({ prompts: [{ name: 'review' }] })),
     getPrompt: vi.fn(async ({ name }: { name: string }) => ({
@@ -123,12 +123,12 @@ describe('gateway resource and prompt relay', () => {
     const upstream = fakeUpstream();
     const client = await connect(fakeRuntime(upstream));
 
-    expect((await client.listResources()).resources).toEqual([{ uri: 'kb://hosted/a', name: 'a' }]);
+    expect((await client.listResources()).resources).toEqual([{ uri: 'd365kb://hosted/a', name: 'a' }]);
     await client.listResources({ cursor: 'page-2' });
     expect(upstream.listResources.mock.calls).toEqual([[undefined], [{ cursor: 'page-2' }]]);
 
-    const read = await client.readResource({ uri: 'kb://hosted/a' });
-    expect(read.contents).toEqual([{ uri: 'kb://hosted/a', text: 'hosted text' }]);
+    const read = await client.readResource({ uri: 'd365kb://hosted/a' });
+    expect(read.contents).toEqual([{ uri: 'd365kb://hosted/a', text: 'hosted text' }]);
 
     expect((await client.listPrompts()).prompts).toEqual([{ name: 'review' }]);
     await client.listPrompts({ cursor: 'p2' });
@@ -162,7 +162,7 @@ describe('gateway resource and prompt relay', () => {
     upstream.getPrompt.mockRejectedValue(down);
     const client = await connect(fakeRuntime(upstream));
 
-    await expect(client.readResource({ uri: 'kb://hosted/a' })).rejects.toMatchObject({
+    await expect(client.readResource({ uri: 'd365kb://hosted/a' })).rejects.toMatchObject({
       code: ProtocolErrorCode.InternalError,
       message: down.message,
     });
@@ -171,15 +171,15 @@ describe('gateway resource and prompt relay', () => {
 
   it('keeps the code and the message of a hosted protocol error', async () => {
     const upstream = fakeUpstream();
-    upstream.readResource.mockRejectedValue(new ProtocolError(ProtocolErrorCode.InvalidParams, 'Resource kb://nope not found'));
+    upstream.readResource.mockRejectedValue(new ProtocolError(ProtocolErrorCode.InvalidParams, 'Resource d365kb://nope not found'));
     upstream.listResources.mockRejectedValue(new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Method not found'));
     const client = await connect(fakeRuntime(upstream));
 
-    const error = await client.readResource({ uri: 'kb://nope' }).catch((caught: unknown) => caught);
+    const error = await client.readResource({ uri: 'd365kb://nope' }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ProtocolError);
     expect((error as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
     // SDK v2 relays the message verbatim on every hop; v1 added an "MCP error <code>: " prefix on each.
-    expect((error as ProtocolError).message).toBe('Resource kb://nope not found');
+    expect((error as ProtocolError).message).toBe('Resource d365kb://nope not found');
 
     // A list relays a protocol error too: only an unreachable hosted server becomes an empty list.
     await expect(client.listResources()).rejects.toMatchObject({ code: ProtocolErrorCode.MethodNotFound });
