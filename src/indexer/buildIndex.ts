@@ -4,11 +4,10 @@ import * as dbUtils from './db.js';
 import * as trigram from './trigram.js';
 import * as methodSource from './methodSource.js';
 import * as objectRank from './objectRank.js';
-import { ENTITY_TYPES, parseLabelFile, LABEL_REF_TYPES, LAYOUT_TYPES, MENU_TYPES, SIGNATURE_TYPES, type ParsedObject } from './parseFile.js';
+import { ENTITY_TYPES, LABEL_REF_TYPES, LAYOUT_TYPES, MENU_TYPES, SIGNATURE_TYPES, type ParsedObject } from './parseFile.js';
 import { createParsePool, type ParseJob, type ParseOutcome } from './parsePool.js';
 import { runtimeTuning } from '../runtimeTuning.js';
 import { getUsageSnapshotStatus } from './xrefUsage.js';
-import fs from 'fs/promises';
 import path from 'path';
 import { createHash } from 'crypto';
 import { logger } from '../utils/logger.js';
@@ -108,17 +107,21 @@ function shouldStoreRawXml(env: NodeJS.ProcessEnv = process.env): boolean {
 async function recoverUnderContributingLabelSources(
   writer: ReturnType<typeof dbUtils.createIndexWriter>,
   seenLabelFiles: Set<string>,
+  failedLabels: Set<string>,
+  pool: ReturnType<typeof createParsePool>,
   stats: IndexStats
 ): Promise<number> {
   let recovered = 0;
   for (const filePath of seenLabelFiles) {
+    if (failedLabels.has(filePath)) continue;
     const source = writer.getLabelSource(filePath);
     if (!source || source.label_count === 0) continue;
     if (writer.countLabelsFromSource(filePath) >= source.label_count) continue;
 
     try {
-      const content = await fs.readFile(filePath, 'utf-8');
-      const labels = parseLabelFile(filePath, content);
+      const outcome = await pool.parse({ type: 'Label', filePath, name: path.basename(filePath), package: '' });
+      if (!outcome.ok) throw new Error(outcome.error);
+      const labels = outcome.labels ?? [];
       const added = writer.runInTransaction(() => {
         const count = writer.fillMissingLabels(labels, filePath);
         writer.updateLabelSourceMtime(filePath, source.file_mtime, labels.length);
@@ -262,7 +265,9 @@ export async function buildIndex(
     }
   }
 
+  const failedLabels = new Set<string>();
   const recordFailure = (file: ScannedFile, err: unknown, existing?: dbUtils.ExistingObjectRow) => {
+    if (file.type === 'Label') failedLabels.add(file.filePath);
     stats.errors++;
     stats.errorsByType[file.type] = (stats.errorsByType[file.type] ?? 0) + 1;
     logger.error('Failed to index file', { filePath: file.filePath, message: String(err) });
@@ -505,7 +510,10 @@ export async function buildIndex(
 
   // Deleting or re-reading a label file can drop a row another file still declares.
   if (labelsChanged) {
-    const recovered = await recoverUnderContributingLabelSources(writer, seenLabelFiles, stats);
+    // The scan pool is already closed. Apply the same input budget and worker policy to recovery.
+    const recovery = createParsePool({ workers: options.indexWorkers, startAfter: 0, storeRawXml: false });
+    const recovered = await recoverUnderContributingLabelSources(writer, seenLabelFiles, failedLabels, recovery, stats)
+      .finally(() => recovery.close());
     if (recovered > 0) {
       stats.updated += recovered;
       logger.info('Re-applied duplicate labels from other label files', { sources: recovered });

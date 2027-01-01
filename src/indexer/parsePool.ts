@@ -40,7 +40,7 @@ export async function runParseJob(job: ParseJob, wantContent: boolean): Promise<
         if (!bytesRead) break;
         offset += bytesRead;
       }
-      if (offset !== info.size) throw new Error(`Metadata file changed during indexing: ${job.filePath}`);
+      if (offset !== info.size || (await handle.stat()).size !== info.size) throw new Error(`Metadata file changed during indexing: ${job.filePath}`);
       content = bytes.toString('utf8', 0, offset);
     } finally {
       await handle.close();
@@ -213,8 +213,14 @@ export function createParsePool(options: ParsePoolOptions): ParsePool {
       // Whatever is still queued is parsed here; nothing is dropped.
       while (waiting.length > 0) inline(waiting.shift()!);
       const all = workers.splice(0);
-      for (const entry of all) for (const pending of entry.inFlight.values()) inline(pending);
+      // Detach before terminating. A late message must never release a reservation twice.
+      const unfinished = all.flatMap(entry => {
+        const pending = [...entry.inFlight.values()];
+        entry.inFlight.clear();
+        return pending;
+      });
       await Promise.all(all.map((entry) => entry.worker.terminate()));
+      for (const pending of unfinished) inline(pending);
     },
   };
 }

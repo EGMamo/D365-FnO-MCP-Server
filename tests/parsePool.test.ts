@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -141,5 +142,35 @@ it('reports oversized metadata as a file error with or without a worker', async 
     } finally {
       await pool.close();
     }
+  }
+});
+
+it('reserves at most 128 MiB across labels and XML and releases capacity on success and failure', async () => {
+  const sent: Array<{ worker: Worker; id: number }> = [];
+  const post = vi.spyOn(Worker.prototype, 'postMessage').mockImplementation(function (this: Worker, message: { id: number }) {
+    sent.push({ worker: this, id: message.id });
+  });
+  const pool = createParsePool({ workers: 2, startAfter: 0, storeRawXml: false });
+  try {
+    const jobs = ['Label', 'Label', 'Label', 'Table', 'Table', 'Label', 'Table', 'Table'].map((type, index) =>
+      pool.parse({ type, filePath: String(index), name: 'Test', package: 'Test' }));
+    const finish = (i: number, ok: boolean) =>
+      sent[i].worker.emit('message', { id: sent[i].id, outcome: ok ? { ok } : { ok, error: 'file error' } });
+    expect(sent).toHaveLength(5); // 3 * 32 + 2 * 16
+    finish(3, true);
+    expect(sent).toHaveLength(5); // next label requires two XML slots
+    finish(4, false);
+    expect(sent).toHaveLength(6);
+    const failed = sent[0].worker;
+    failed.emit('error', new Error('worker stopped'));
+    expect(sent).toHaveLength(8);
+    for (let i = 1; i < sent.length; i++) if (sent[i].worker !== failed && i !== 3 && i !== 4) finish(i, true);
+    const results = await Promise.all(jobs);
+    expect(results[0]).toMatchObject({ ok: false, error: expect.stringContaining('worker stopped') });
+    expect(results[4]).toMatchObject({ ok: false, error: 'file error' });
+    expect(results.slice(-2)).toEqual([{ ok: true }, { ok: true }]);
+  } finally {
+    post.mockRestore();
+    await pool.close();
   }
 });
