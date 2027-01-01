@@ -718,8 +718,8 @@ describe('index lifecycle: pruning, renames and collisions', () => {
         return (realOpen as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
       }) as typeof fsp.open);
       try {
-        // Inject the failure in this process while still using the bounded parser.
-        await buildIndex(retryDb, duplicateRoot, false, { indexWorkers: 0 });
+        // Small recovery work stays inline under the usual worker threshold.
+        await buildIndex(retryDb, duplicateRoot, false, { indexWorkers: 2 });
         expect(open).toHaveBeenCalledWith(survivor, 'r');
       } finally {
         open.mockRestore();
@@ -1232,6 +1232,23 @@ describe('Incremental runs', () => {
     expect(getObjectByName(incDb, 'Good4', 'Class')).not.toBeNull();
     expect(getObjectByName(incDb, 'Broken', 'Class')).toBeNull();
     expect(incDb.isTransaction).toBe(false);
+  });
+
+  it('retries an unchanged XML file after a failed forced read and keeps its previous rows', async () => {
+    const options = { indexWorkers: 0 };
+    await buildIndex(incDb, incRoot, true, options);
+    const open = vi.spyOn(fsp, 'open').mockRejectedValueOnce(new Error('temporary read failure'));
+    try {
+      const failed = await buildIndex(incDb, incRoot, true, options);
+      expect(failed.errors).toBe(1);
+      expect(incDb.prepare("SELECT file_mtime FROM ax_objects WHERE name = 'SampleClass'").get()).toEqual({ file_mtime: -1 });
+    } finally {
+      open.mockRestore();
+    }
+    const retried = await buildIndex(incDb, incRoot, false, options);
+    expect(retried.updated).toBe(1);
+    expect(retried.errors).toBe(0);
+    expect((await buildIndex(incDb, incRoot, false, options)).skipped).toBe(1);
   });
 
   it('re-reads a file restored with an older modification time', async () => {

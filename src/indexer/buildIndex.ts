@@ -276,11 +276,9 @@ export async function buildIndex(
     stats.errors++;
     stats.errorsByType[file.type] = (stats.errorsByType[file.type] ?? 0) + 1;
     logger.error('Failed to index file', { filePath: file.filePath, message: String(err) });
-    // A re-read for a new version that failed keeps the old rows; clear the row's mtime so the next run reads it again,
-    // although the version is recorded at the end of this one.
-    const reread =
-      (rereadMethods && SIGNATURE_TYPES.has(file.type)) || (rereadMenus && MENU_TYPES.has(file.type)) || (rereadLayout && LAYOUT_TYPES.has(file.type)) || (rereadEnums && file.type === 'Enum') || (rereadEntities && ENTITY_TYPES.has(file.type)) || (rereadMaps && file.type === 'Map');
-    if (reread && existing) {
+    // Any failed re-read, including an explicit rebuild or a schema upgrade, must
+    // be retried even when the old object has the same timestamp and size.
+    if (existing) {
       db.prepare(`UPDATE ax_objects SET file_mtime = -1 WHERE id = ?`).run(existing.id);
     }
   };
@@ -422,8 +420,8 @@ export async function buildIndex(
         seenKeys.set(key, claim);
       }
 
+      let existing: dbUtils.ExistingObjectRow | undefined;
       try {
-        let existing: dbUtils.ExistingObjectRow | undefined;
         if (file.type === 'Label') {
           // Mirrors the object mtime skip. Cases where another source currently
           // owns some of this file's labels are repaired by the recovery pass
@@ -458,7 +456,7 @@ export async function buildIndex(
         if (claim) claim.queued = true;
         queue.push({ file, existing, outcome: pool.parse(parseJob(file)) });
       } catch (err) {
-        recordFailure(file, err);
+        recordFailure(file, err, existing);
         continue;
       }
 
@@ -516,7 +514,7 @@ export async function buildIndex(
   // Deleting or re-reading a label file can drop a row another file still declares.
   if (labelsChanged) {
     // The scan pool is already closed. Apply the same input budget and worker policy to recovery.
-    const recovery = createParsePool({ workers: options.indexWorkers, startAfter: 0, storeRawXml: false });
+    const recovery = createParsePool({ workers: options.indexWorkers, startAfter: options.indexWorkerStartAfter, storeRawXml: false });
     const recovered = await recoverUnderContributingLabelSources(writer, seenLabelFiles, failedLabels, recovery, stats)
       .finally(() => recovery.close());
     if (recovered > 0) {
