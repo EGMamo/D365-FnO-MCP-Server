@@ -71,21 +71,22 @@ export function parseRegistryDocument(text: string): RegistryDocument {
 /** Where the document lives. `version` is an opaque token: an ETag, or a file's modification time and size. */
 export interface RegistryStore {
   readonly kind: RegistryKind;
-  read(): Promise<{ document: RegistryDocument | null; version: string | null }>;
+  read(signal?: AbortSignal): Promise<{ document: RegistryDocument | null; version: string | null }>;
   /** Writes when the stored version still equals `expected` (null: there is none yet); else `KeyRegistryConflictError`. */
-  write(document: RegistryDocument, expected: string | null): Promise<string>;
+  write(document: RegistryDocument, expected: string | null, signal?: AbortSignal): Promise<string>;
 }
 
 export interface KeyRegistry extends RegistryKeys {
   readonly kind: RegistryKind;
+  isFresh(): boolean;
   adminDigest(): string | null;
   /** When the document was last read from the store, ISO; null before the first read. */
   loadedAt(): string | null;
   list(): Array<{ name: string; createdAt: string }>;
   /** Creates a developer key and returns it; it is not stored, only its digest. */
-  createKey(name: string): Promise<string>;
+  createKey(name: string, expectedAdmin?: string): Promise<string>;
   /** True when a key of that name was there. */
-  revokeKey(name: string): Promise<boolean>;
+  revokeKey(name: string, expectedAdmin?: string): Promise<boolean>;
   /** Replaces the admin key (creating the document when missing), keeps the developer keys, returns the new key. */
   resetAdmin(): Promise<string>;
   /** Re-reads the store now; the timer calls it every `pollMs`. Never throws. */
@@ -96,6 +97,7 @@ export interface KeyRegistry extends RegistryKeys {
 export interface KeyRegistryOptions {
   /** How often to look for changes; 0 turns the timer off (tests call `checkNow`). Default 5000. */
   pollMs?: number;
+  maxStaleMs?: number;
   now?: () => Date;
 }
 
@@ -128,35 +130,117 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
     }
   };
 
-  const load = async (): Promise<void> => {
-    const read = await store.read();
-    loadedAt = now().toISOString();
+  const maxStaleMs = options.maxStaleMs ?? 60_000;
+  let expires = 0;
+  let expiry: NodeJS.Timeout | undefined;
+  // A write can commit remotely long before its response arrives. Order the complete
+  // operations, including conflict refreshes, so a delayed reply cannot undo a poll.
+  let tail = Promise.resolve();
+  const serial = <T>(operation: () => Promise<T>): Promise<T> => {
+    const result = tail.then(operation);
+    tail = result.then(() => undefined, () => undefined);
+    return result;
+  };
+  let stopped = false;
+  let active: AbortController | undefined;
+  // Bound the queue even if a backend ignores cancellation. Only the winning
+  // promise can return a snapshot to load() or a version to update().
+  const bounded = async <T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs = Math.min(10_000, maxStaleMs)): Promise<T> => {
+    if (stopped) throw new KeyRegistryError('Key registry stopped.');
+    const controller = new AbortController();
+    active = controller;
+    const { signal } = controller;
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(new KeyRegistryError('Key registry operation cancelled or timed out.')), { once: true });
+    });
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await Promise.race([operation(signal), cancelled]);
+    } finally {
+      clearTimeout(timer);
+      active = undefined;
+    }
+  };
+  // Wall time is for audit timestamps only. A clock adjustment must never extend a key's lifetime.
+  const isFresh = () => performance.now() < expires;
+  const expire = () => {
+    if (stopped || !expires) return;
+    const remaining = expires - performance.now();
+    if (remaining > 0) {
+      expiry = setTimeout(expire, Math.min(maxStaleMs, remaining));
+      expiry.unref();
+      return;
+    }
+    expires = 0;
+    logger.error('Key registry refresh overdue. Suspending registry access.', { kind: store.kind, loadedAt });
+    // Use the ordinary revocation path to tear down sessions and streams.
+    apply(emptyRegistryDocument(), null);
+  };
+
+  const load = async (startup = false): Promise<void> => {
+    const deadline = performance.now() + maxStaleMs;
+    const started = now();
+    // Startup has no live sessions. Allow storage retries without relaxing the age
+    // limit on any credential or the short deadlines for ongoing refreshes.
+    const read = await bounded(signal => store.read(signal), startup ? 120_000 : undefined);
+    if (stopped) return;
+    // A read can finish after the old deadline but before the event loop runs
+    // its timer. Revoke existing streams before even an unchanged snapshot renews access.
+    if (expires && !isFresh()) {
+      clearTimeout(expiry);
+      expire();
+      if (stopped) return;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0 && startup) return load();
+    if (remaining <= 0) throw new KeyRegistryError('Key registry read took too long.');
+    loadedAt = started.toISOString();
+    expires = deadline;
+    clearTimeout(expiry);
+    expiry = setTimeout(expire, remaining);
+    expiry.unref();
     if (read.version !== null && read.version === version) return;
     apply(read.document ?? emptyRegistryDocument(), read.version);
   };
 
   try {
-    await load();
+    await load(true);
   } catch (error) {
     throw new KeyRegistryError(`The key registry cannot be read: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   /** Applies `change` to the current document and writes it; on a conflict re-reads once and tries again. */
-  const update = async <T>(change: (doc: RegistryDocument) => { next: RegistryDocument; result: T }): Promise<T> => {
+  const update = <T>(
+    change: (doc: RegistryDocument) => { next: RegistryDocument; result: T },
+    confirmed?: (current: RegistryDocument) => boolean,
+  ): Promise<T> => serial(async () => {
     for (let attempt = 1; ; attempt++) {
       const { next, result } = change(structuredClone(document));
       try {
-        const written = await store.write(next, version);
-        apply(next, written);
+        const written = await bounded(signal => store.write(next, version, signal));
+        if (!stopped && isFresh()) apply(next, written);
         return result;
       } catch (error) {
-        if (!(error instanceof KeyRegistryConflictError) || attempt >= 2) throw error;
-        await load();
+        if (stopped) throw error;
+        const conflict = error instanceof KeyRegistryConflictError;
+        if (!confirmed && (!conflict || attempt >= 2)) throw error;
+        // A lost acknowledgement (including a conditional retry returning 412) does
+        // not prove the write failed. Reconcile inside the serial queue, using the
+        // exact digest generated for this request, never the name alone.
+        try {
+          await load();
+        } catch (readError) {
+          if (conflict) throw readError;
+          throw new KeyRegistryError('Could not confirm the key change. Check the registry before retrying.');
+        }
+        if (!stopped && isFresh() && confirmed?.(document)) return result;
+        if (!conflict || attempt >= 2) throw error;
       }
     }
-  };
+  });
 
-  const checkNow = async (): Promise<void> => {
+  const checkNow = (): Promise<void> => serial(async () => {
+    if (stopped) return;
     try {
       await load();
       if (failing) logger.info('The key registry can be read again');
@@ -170,19 +254,25 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
       }
       failing = true;
     }
-  };
+  });
 
   const pollMs = options.pollMs ?? DEFAULT_REGISTRY_POLL_MS;
   let timer: NodeJS.Timeout | null = null;
   if (pollMs > 0) {
-    timer = setInterval(() => void checkNow(), pollMs);
+    let pending = false;
+    timer = setInterval(() => {
+      if (pending) return;
+      pending = true;
+      void checkNow().finally(() => { pending = false; });
+    }, pollMs);
     timer.unref();
   }
 
   return {
     kind: store.kind,
-    developerKeys: () => developerKeys,
-    adminDigest: () => document.admin?.digest ?? null,
+    isFresh,
+    developerKeys: () => isFresh() ? developerKeys : new Map<string, string>(),
+    adminDigest: () => isFresh() ? document.admin?.digest ?? null : null,
     loadedAt: () => loadedAt,
     list: () => document.keys.map(({ name, createdAt }) => ({ name, createdAt })),
     onChange(listener) {
@@ -191,31 +281,45 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
         listeners.delete(listener);
       };
     },
-    async createKey(name) {
+    async createKey(name, expectedAdmin) {
       if (!KEY_NAME_PATTERN.test(name)) {
         throw new KeyRegistryError("A key name must be 1-64 characters of letters, digits, '.', '_', '@' or '-'.");
       }
       const key = generateApiKey();
+      const digest = digestKey(key);
       return update((doc) => {
+        if (expectedAdmin !== undefined && (doc.admin?.digest !== expectedAdmin || !isFresh())) {
+          throw new KeyRegistryError('Key administration changed. Authenticate again.');
+        }
         if (doc.keys.some((entry) => entry.name === name)) {
           throw new KeyRegistryError(`${name} already has a key; revoke it first to issue a new one.`);
         }
-        doc.keys.push({ name, digest: digestKey(key), createdAt: now().toISOString() });
+        doc.keys.push({ name, digest, createdAt: now().toISOString() });
         return { next: doc, result: key };
-      });
+      }, current => current.keys.some(entry => entry.name === name && entry.digest === digest));
     },
-    async revokeKey(name) {
+    async revokeKey(name, expectedAdmin) {
       return update((doc) => {
+        if (expectedAdmin !== undefined && (doc.admin?.digest !== expectedAdmin || !isFresh())) {
+          throw new KeyRegistryError('Key administration changed. Authenticate again.');
+        }
         const kept = doc.keys.filter((entry) => entry.name !== name);
         return { next: { ...doc, keys: kept }, result: kept.length !== doc.keys.length };
       });
     },
     async resetAdmin() {
       const key = generateAdminKey();
-      return update((doc) => ({ next: { ...doc, admin: { digest: digestKey(key), createdAt: now().toISOString() } }, result: key }));
+      const digest = digestKey(key);
+      return update(
+        doc => ({ next: { ...doc, admin: { digest, createdAt: now().toISOString() } }, result: key }),
+        current => current.admin?.digest === digest,
+      );
     },
     checkNow,
     stop() {
+      stopped = true;
+      active?.abort();
+      clearTimeout(expiry);
       if (timer) clearInterval(timer);
       timer = null;
     },

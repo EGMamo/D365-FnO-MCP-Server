@@ -79,12 +79,12 @@ internal sealed class ConfigureConnectionCommand : Command
             DismissedReturns = TargetChoice.Cancel,
             DefaultChoiceIndex = 0,
         };
+        choices.Choices.Add("My user profile", TargetChoice.UserPrompt);
         if (solutionDirectory is not null)
         {
             choices.Choices.Add("This solution (.mcp.json next to the .sln)", TargetChoice.Solution);
         }
 
-        choices.Choices.Add("My user profile", TargetChoice.UserPrompt);
         TargetChoice choice = await shell.ShowPromptAsync(
             $"Write the local '{settings.McpServerName}' gateway into which .mcp.json?{Environment.NewLine}{Environment.NewLine}" +
             "The hosted API key stays in Windows Credential Manager. The file contains only an ephemeral loopback bearer token.",
@@ -93,6 +93,14 @@ internal sealed class ConfigureConnectionCommand : Command
         switch (choice)
         {
             case TargetChoice.Solution:
+                if (!await shell.ShowPromptAsync(
+                    "This places a live gateway token in the solution folder. Keep .mcp.json out of source control and shared folders. Continue?",
+                    PromptOptions.OKCancel.WithCancelAsDefault(),
+                    cancellationToken))
+                {
+                    return;
+                }
+
                 break;
             case TargetChoice.UserPrompt:
                 break;

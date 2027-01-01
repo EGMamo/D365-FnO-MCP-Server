@@ -79,7 +79,10 @@ const configSchema = z.object({
       .filter((entry) => entry.length > 0)
   ),
   MAX_CONCURRENT_SESSIONS: z.coerce.number().int().positive().default(100),
-  MAX_SESSIONS_PER_API_KEY: z.coerce.number().int().min(0).default(0),
+  MAX_SESSIONS_PER_API_KEY: z.preprocess(
+    value => typeof value === 'string' && !value.trim() ? undefined : value,
+    z.coerce.number().int().min(0).optional(),
+  ),
   SESSION_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(30 * 60 * 1000),
   /** Requests of 2026-era clients (which have no session) open at once, event streams included; further ones get 503. */
   MAX_OPEN_REQUESTS: z.coerce.number().int().positive().default(200),
@@ -237,7 +240,7 @@ function buildConfig(env: ParsedEnv) {
     trustProxyHops: env.TRUST_PROXY_HOPS,
     allowedHosts: env.D365_ALLOWED_HOSTS,
     maxConcurrentSessions: env.MAX_CONCURRENT_SESSIONS,
-    maxSessionsPerApiKey: env.MAX_SESSIONS_PER_API_KEY,
+    maxSessionsPerApiKey: env.MAX_SESSIONS_PER_API_KEY ?? Math.max(1, Math.min(10, Math.floor(env.MAX_CONCURRENT_SESSIONS / 2))),
     sessionIdleTimeoutMs: env.SESSION_IDLE_TIMEOUT_MS,
     maxOpenRequests: env.MAX_OPEN_REQUESTS,
     maxOpenRequestsPerApiKey: env.MAX_OPEN_REQUESTS_PER_API_KEY,

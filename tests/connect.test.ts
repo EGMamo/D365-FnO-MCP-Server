@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { directoryTarget, readPrivateFile, restrictToOwner, stagePrivateFile, windowsAclChecks } from '../src/utils/ownerOnly.js';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,10 +63,150 @@ describe('resolveGatewayConnection', () => {
     expect(resolveGatewayConnection({ D365_GATEWAY_URL: 'https://example.com/mcp', D365_GATEWAY_TOKEN: TOKEN }).url).toBe('https://example.com/mcp');
   });
 
-  it('follows the state file of a running gateway to its token file', () => {
+  it.each(['https://example.com/mcp', 'http://user:pass@localhost:3101/mcp', 'http://127.0.0.1:3101/other'])(
+    'rejects an untrusted discovery URL before trying to read its token: %s', { timeout: TIMEOUT_MS }, (url) => {
+      const dir = tmp('connect-discovery-');
+      const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
+      writeGatewayState({ url, tokenFile: path.join(dir, 'missing'), pid: process.pid, startedAt: 'now' }, env);
+      expect(readGatewayState(env)?.url).toBe(url);
+      expect(() => resolveGatewayConnection(env, dir)).toThrow(/explicitly select/);
+      expect(resolveGatewayConnection({ ...env, D365_GATEWAY_URL: 'https://example.com/mcp', D365_GATEWAY_TOKEN: TOKEN }, dir).source)
+        .toBe('D365_GATEWAY_URL');
+    }
+  );
+
+  it('distinguishes a missing token from a failed privacy check without printing credentials', { timeout: TIMEOUT_MS }, () => {
+    const dir = tmp('connect-advice-');
+    const env = { D365_GATEWAY_URL: 'http://127.0.0.1:3101/mcp', D365_LOCAL_INDEX_DB_PATH: path.join(dir, 'index.db') };
+    const file = path.join(dir, 'gateway-token');
+    const connect = () => resolveGatewayConnection(env, dir);
+    expect(connect).toThrow(/ENOENT.*Start the gateway/);
+    stagePrivateFile(file, TOKEN);
+    fs.linkSync(file, path.join(dir, 'alias'));
+    expect(connect).toThrow(/regular private file.*no links/);
+    expect(connect).not.toThrow(new RegExp(TOKEN));
+  });
+
+  it('gives access guidance instead of first-run advice when directory inspection fails', () => {
+    const dir = tmp('connect-denied-');
+    const env = { D365_GATEWAY_URL: 'http://127.0.0.1:3101/mcp' };
+    const inspect = vi.spyOn(fs, 'lstatSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error(TOKEN), { code: 'EACCES' });
+    });
+    let failure: unknown;
+    try { resolveGatewayConnection(env, dir); }
+    catch (error) { failure = error; }
+    finally { inspect.mockRestore(); }
+    expect(failure).toBeInstanceOf(ConnectSetupError);
+    const message = (failure as Error).message;
+    expect(message).toMatch(/EACCES.*parent directories/);
+    expect(message).not.toContain('Start the gateway');
+    expect(message).not.toContain(TOKEN);
+  });
+
+  it('rejects hard links and non-regular gateway files', { timeout: TIMEOUT_MS }, () => {
+    const dir = tmp('connect-private-');
+    const file = path.join(dir, 'token');
+    stagePrivateFile(file, TOKEN);
+    expect(readPrivateFile(file)).toBe(TOKEN);
+    fs.linkSync(file, path.join(dir, 'alias'));
+    expect(() => readPrivateFile(file)).toThrow(/regular private file/);
+    expect(() => readPrivateFile(dir)).toThrow(/regular private file/);
+  });
+
+  it('visits every nested link in mixed Windows paths without folding parent segments', () => {
+    expect(directoryTarget('C:/users\\one/nested/link/../vault', path.win32)).toEqual({
+      root: 'C:\\', parts: ['users', 'one', 'nested', 'link', '..', 'vault'],
+    });
+    expect(directoryTarget('relative/path\\alias/subdir', path.win32).parts).toEqual(['relative', 'path', 'alias', 'subdir']);
+    expect(directoryTarget('/home/one\\two/private', path.posix).parts).toEqual(['home', 'one\\two', 'private']);
+  });
+
+  it('allows a trusted directory alias and rejects unsafe permissions on its target', { timeout: TIMEOUT_MS }, () => {
+    const root = tmp('connect-alias-');
+    const dir = path.join(root, 'private');
+    const alias = path.join(root, 'alias');
+    fs.mkdirSync(dir, { mode: 0o700 });
+    fs.symlinkSync(dir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const file = path.join(alias, 'token');
+    stagePrivateFile(file, TOKEN);
+    expect(readPrivateFile(file)).toBe(TOKEN);
+    expect(readPrivateFile(path.join(dir, 'token'))).toBe(TOKEN);
+    if (process.platform === 'win32') execFileSync('icacls', [dir, '/grant', '*S-1-1-0:W']);
+    else fs.chmodSync(dir, 0o777);
+    expect(() => readPrivateFile(file)).toThrow();
+    expect(() => stagePrivateFile(path.join(alias, 'unsafe'), TOKEN)).toThrow();
+    expect(fs.existsSync(path.join(dir, 'unsafe'))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('rejects null access lists and generic directory grants in memory', { timeout: TIMEOUT_MS }, () => {
+    const script = `
+      $ErrorActionPreference = 'Stop'
+      ${windowsAclChecks}
+      $sid = [Security.Principal.SecurityIdentifier]
+      $trusted = @()
+      $empty = [Security.AccessControl.RawSecurityDescriptor]::new('O:SYG:SY')
+      $empty.SetFlags([Security.AccessControl.ControlFlags]::DiscretionaryAclPresent)
+      $descriptor = New-Object PSObject
+      $descriptor | Add-Member ScriptMethod GetSecurityDescriptorBinaryForm {
+        $bytes = [byte[]]::new($empty.BinaryLength)
+        $empty.GetBinaryForm($bytes, 0)
+        return ,$bytes
+      }
+      try { Assert-Dacl $descriptor; throw 'Null DACL accepted' }
+      catch { if ($_.Exception.Message -ne 'No verifiable access list') { throw } }
+      foreach ($rights in @('GW', 'GA', 'GR')) {
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetSecurityDescriptorSddlForm('D:(A;;' + $rights + ';;;WD)')
+        Assert-Dacl $acl
+        try { Assert-DirectoryRules $acl $false; if ($rights -ne 'GR') { throw 'Unsafe access accepted' } }
+        catch { if ($rights -eq 'GR' -or $_.Exception.Message -ne 'Untrusted directory access') { throw } }
+      }
+    `;
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+  });
+
+  it.runIf(process.platform === 'win32')('excludes inherited readers before writing the staged token', { timeout: TIMEOUT_MS }, () => {
+    const dir = tmp('connect-inherited-');
+    execFileSync('icacls', [dir, '/grant', '*S-1-1-0:(OI)(IO)R']);
+    const ordinary = path.join(dir, 'ordinary');
+    fs.writeFileSync(ordinary, '');
+    expect(() => readPrivateFile(ordinary)).toThrow(/ownership and access rules/);
+    const file = path.join(dir, 'token');
+    const beforeWrite = vi.fn((staged: string) => readPrivateFile(staged) === '');
+    stagePrivateFile(file, TOKEN, beforeWrite);
+    expect(beforeWrite).toHaveBeenCalledOnce();
+    expect(readPrivateFile(file)).toBe(TOKEN);
+  });
+
+  it.runIf(process.platform === 'win32')('rejects extra read grants on a private file and write grants on its parent', { timeout: TIMEOUT_MS }, () => {
+    const dir = tmp('connect-acl-');
+    const file = path.join(dir, 'token');
+    stagePrivateFile(file, TOKEN);
+    expect(readPrivateFile(file)).toBe(TOKEN);
+    execFileSync('icacls', [file, '/grant', '*S-1-1-0:R']);
+    expect(() => readPrivateFile(file)).toThrow(/ownership and access rules/);
+    execFileSync('icacls', [dir, '/grant', '*S-1-1-0:W']);
+    const other = path.join(dir, 'another');
+    expect(() => stagePrivateFile(other, TOKEN)).toThrow();
+    expect(fs.existsSync(other)).toBe(false);
+  });
+
+  it.runIf(process.platform === 'darwin')('refuses extended allow rules even with private mode bits', () => {
+    const dir = tmp('connect-acl-');
+    const file = path.join(dir, 'token');
+    stagePrivateFile(file, TOKEN);
+    execFileSync('/bin/chmod', ['+a', 'everyone allow read', file]);
+    expect(() => readPrivateFile(file)).toThrow(/ACL/);
+    execFileSync('/bin/chmod', ['+a', 'everyone allow add_file', dir]);
+    expect(() => stagePrivateFile(path.join(dir, 'another'), TOKEN)).toThrow(/ACL/);
+  });
+
+  it('follows the state file of a running gateway to its token file', { timeout: TIMEOUT_MS }, () => {
     const dir = tmp('connect-state-');
     const tokenFile = path.join(dir, 'gateway-token');
     fs.writeFileSync(tokenFile, `${TOKEN}\n`);
+    expect(restrictToOwner(tokenFile)).toBe(true);
     const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
     writeGatewayState({ url: 'http://127.0.0.1:4555/mcp', tokenFile, pid: process.pid, startedAt: 'now' }, env);
     expect(resolveGatewayConnection(env, dir)).toEqual({ url: 'http://127.0.0.1:4555/mcp', token: TOKEN, source: 'the running gateway' });
@@ -77,6 +218,7 @@ describe('resolveGatewayConnection', () => {
     const dir = tmp('connect-stale-');
     fs.mkdirSync(path.join(dir, '.d365'));
     fs.writeFileSync(path.join(dir, '.d365', 'gateway-token'), TOKEN);
+    expect(restrictToOwner(path.join(dir, '.d365', 'gateway-token'))).toBe(true);
     const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
     // A pid far above any real one.
     writeGatewayState({ url: 'http://127.0.0.1:4555/mcp', tokenFile: '/nowhere', pid: 2 ** 30, startedAt: 'then' }, env);
@@ -93,7 +235,7 @@ describe('resolveGatewayConnection', () => {
 });
 
 describe('gateway state file', () => {
-  it('is owner-only, and is removed only by the gateway it describes', () => {
+  it('is owner-only, and is removed only by the gateway it describes', { timeout: TIMEOUT_MS }, () => {
     const dir = tmp('connect-file-');
     const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'sub', 'gateway.json') };
     const { file, ownerOnly } = writeGatewayState(
@@ -110,7 +252,7 @@ describe('gateway state file', () => {
     expect(fs.existsSync(file)).toBe(false);
   });
 
-  it('is limited to its owner before the address is in it, and is still written when that fails', () => {
+  it('is limited to its owner before the address is in it, and is never published when that fails', () => {
     const dir = tmp('connect-limit-');
     const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
     const state = { url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1234, startedAt: 'now' };
@@ -118,16 +260,20 @@ describe('gateway state file', () => {
     fs.writeFileSync(`${env.D365_GATEWAY_STATE_FILE}.${process.pid}.tmp`, 'left behind');
     const seen: { sameFolder: boolean; content: string }[] = [];
     const restrict = (file: string) => {
-      seen.push({ sameFolder: path.dirname(file) === dir, content: fs.readFileSync(file, 'utf8') });
+      // The OS can expand an 8.3 name in the runner's temp path. Compare
+      // directory identities, including the volume, instead of their spellings.
+      const expected = fs.statSync(dir, { bigint: true });
+      const actual = fs.statSync(path.dirname(file), { bigint: true });
+      seen.push({ sameFolder: actual.dev === expected.dev && actual.ino === expected.ino, content: fs.readFileSync(file, 'utf8') });
       return false;
     };
-    expect(writeGatewayState(state, env, restrict)).toEqual({ file: env.D365_GATEWAY_STATE_FILE, ownerOnly: false });
+    expect(() => writeGatewayState(state, env, restrict)).toThrow(/protect gateway state/);
     expect(seen).toEqual([{ sameFolder: true, content: '' }]);
-    expect(readGatewayState(env)).toEqual(state);
-    expect(fs.readdirSync(dir)).toEqual(['gateway.json']);
+    expect(readGatewayState(env)).toBeNull();
+    expect(fs.existsSync(env.D365_GATEWAY_STATE_FILE)).toBe(false);
   });
 
-  it.runIf(process.platform === 'win32')('lists one account on Windows, even in a folder everyone can change', () => {
+  it.runIf(process.platform === 'win32')('refuses a Windows folder everyone can change', () => {
     const dir = tmp('connect-acl-');
     execFileSync('icacls', [dir, '/grant', '*S-1-5-32-545:(OI)(CI)M']);
     const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'gateway.json') };
@@ -135,13 +281,18 @@ describe('gateway state file', () => {
     const plain = path.join(dir, 'plain.txt');
     fs.writeFileSync(plain, 'x');
     expect(entries(plain).length).toBeGreaterThan(1);
-    // Twice: the second gateway replaces the first one's file.
-    for (const pid of [1, 2]) {
-      const { file, ownerOnly } = writeGatewayState({ url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid, startedAt: 'now' }, env);
-      expect(ownerOnly).toBe(true);
-      expect(entries(file)).toEqual([':(F)']);
-      expect(readGatewayState(env)?.pid).toBe(pid);
-    }
+    expect(() => writeGatewayState({ url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1, startedAt: 'now' }, env)).toThrow(/Windows directory permissions/);
+    expect(readGatewayState(env)).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects a replaceable ancestor of an otherwise private directory', () => {
+    const dir = tmp('connect-chain-');
+    const env = { D365_GATEWAY_STATE_FILE: path.join(dir, 'private', 'gateway.json') };
+    const state = { url: 'http://127.0.0.1:1/mcp', tokenFile: '/t', pid: 1234, startedAt: 'now' };
+    writeGatewayState(state, env);
+    fs.chmodSync(dir, 0o777);
+    expect(readGatewayState(env)).toBeNull();
+    expect(() => writeGatewayState(state, env)).toThrow(/directory/);
   });
 
   it('reads a malformed file as no state', () => {

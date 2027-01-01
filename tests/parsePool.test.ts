@@ -5,6 +5,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import fsp, { type FileHandle } from 'node:fs/promises';
+import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,4 +129,86 @@ describe('indexing with worker threads', () => {
       db.close();
     }
   });
+});
+
+it.each(['complete read', 'short reads', 'growth', 'truncation', 'changed after EOF', 'read failure'])(
+  'closes the metadata handle after %s and only parses complete input', async (scenario) => {
+    const job = { filePath: path.join(golden, 'GoldenApp', 'GoldenApp', 'AxTable', 'GoldCustTable.xml'),
+      type: 'Table', name: 'GoldCustTable', package: 'GoldenApp' };
+    const bytes = fs.readFileSync(job.filePath);
+    const size = bytes.length;
+    const actual = scenario === 'growth' ? Buffer.concat([bytes, Buffer.from('x')])
+      : scenario === 'truncation' ? bytes.subarray(0, size - 1) : bytes;
+    const close = vi.fn(async () => {});
+    let checks = 0;
+    const stat = async () => ({
+      isFile: () => true, size: ++checks > 1 && (scenario === 'changed after EOF' || scenario === 'growth') ? size + 1 : size,
+    });
+    const read = vi.fn(async (buffer: Buffer, offset: number, length: number, position: number) => {
+      if (scenario === 'read failure') throw new Error('interrupted read');
+      const bytesRead = actual.copy(buffer, offset, position, position + (scenario === 'short reads' ? Math.min(length, 97) : length));
+      return { bytesRead, buffer };
+    });
+    const open = vi.spyOn(fsp, 'open').mockResolvedValueOnce({ stat, read, close } as unknown as FileHandle);
+    try {
+      const result = await runParseJob(job, true);
+      expect(close).toHaveBeenCalledOnce();
+      if (scenario === 'short reads' || scenario === 'complete read') {
+        expect(read).toHaveBeenCalledTimes(scenario === 'short reads' ? Math.ceil(size / 97) : 1);
+        expect(checks).toBe(2);
+        expect(result).toMatchObject({ ok: true, content: bytes.toString('utf8') });
+      } else {
+        expect(result).toMatchObject({ ok: false, error: expect.stringContaining(
+          scenario === 'read failure' ? 'interrupted read' : 'changed during indexing'
+        ) });
+      }
+    } finally {
+      open.mockRestore();
+    }
+  }
+);
+
+it('reports oversized metadata as a file error with or without a worker', async () => {
+  const filePath = path.join(root, 'too-large.xml');
+  fs.writeFileSync(filePath, '');
+  fs.truncateSync(filePath, 16 * 1024 * 1024 + 1);
+  for (const workers of [0, 1]) {
+    const pool = createParsePool({ workers, startAfter: 0, storeRawXml: false });
+    try {
+      const result = await pool.parse({ filePath, name: 'Oversize', type: 'Class', package: 'Test' });
+      expect(result).toMatchObject({ ok: false, error: expect.stringContaining('oversized metadata') });
+    } finally {
+      await pool.close();
+    }
+  }
+});
+
+it('reserves at most 128 MiB across labels and XML and releases capacity on success and failure', async () => {
+  const sent: Array<{ worker: Worker; id: number }> = [];
+  const post = vi.spyOn(Worker.prototype, 'postMessage').mockImplementation(function (this: Worker, message: { id: number }) {
+    sent.push({ worker: this, id: message.id });
+  });
+  const pool = createParsePool({ workers: 2, startAfter: 0, storeRawXml: false });
+  try {
+    const jobs = ['Label', 'Label', 'Label', 'Table', 'Table', 'Label', 'Table', 'Table'].map((type, index) =>
+      pool.parse({ type, filePath: String(index), name: 'Test', package: 'Test' }));
+    const finish = (i: number, ok: boolean) =>
+      sent[i].worker.emit('message', { id: sent[i].id, outcome: ok ? { ok } : { ok, error: 'file error' } });
+    expect(sent).toHaveLength(5); // 3 * 32 + 2 * 16
+    finish(3, true);
+    expect(sent).toHaveLength(5); // next label requires two XML slots
+    finish(4, false);
+    expect(sent).toHaveLength(6);
+    const failed = sent[0].worker;
+    failed.emit('error', new Error('worker stopped'));
+    expect(sent).toHaveLength(8);
+    for (let i = 1; i < sent.length; i++) if (sent[i].worker !== failed && i !== 3 && i !== 4) finish(i, true);
+    const results = await Promise.all(jobs);
+    expect(results[0]).toMatchObject({ ok: false, error: expect.stringContaining('worker stopped') });
+    expect(results[4]).toMatchObject({ ok: false, error: 'file error' });
+    expect(results.slice(-2)).toEqual([{ ok: true }, { ok: true }]);
+  } finally {
+    post.mockRestore();
+    await pool.close();
+  }
 });

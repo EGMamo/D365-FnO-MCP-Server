@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { parseApiKeys } from '../server/apiKeys.js';
 import { canonicalRoot, errorMessage, isMissing, safeSegment } from '../workspace/safety.js';
-import { restrictToOwner } from '../utils/ownerOnly.js';
+import { PrivateFileError, readPrivateFile, stagePrivateFile } from '../utils/ownerOnly.js';
 import type { ForwardPolicy, GatewayConfig } from './types.js';
 import { TOOL_PROFILES, type ToolProfile } from '../tools/profiles.js';
 
@@ -433,10 +433,9 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
 
   const tokenFile = path.join(path.dirname(localIndexDbPath), TOKEN_FILE_NAME);
   try {
-    const stored = fs.readFileSync(tokenFile, 'utf8').trim();
+    const stored = readPrivateFile(tokenFile).trim();
     if (tokenProblems(stored).length === 0) {
-      // A file created by hand or by an older tool may be readable by others.
-      return { token: stored, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
+      return { token: stored, tokenFile, tokenFileOwnerOnly: true };
     }
   } catch {
     // Missing or unreadable: fall through and write a fresh token.
@@ -444,12 +443,14 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
 
   const token = randomBytes(32).toString('hex');
   // Written aside and renamed, so a second gateway starting at once never reads a half-written token.
-  const staging = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
+  let staging = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
+  let staged = false;
   try {
-    fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
-    fs.writeFileSync(staging, `${token}\n`, { flag: 'wx', mode: 0o600 });
+    staging = stagePrivateFile(staging, token + '\n');
+    staged = true;
     try {
-      fs.renameSync(staging, tokenFile);
+      fs.renameSync(staging, path.join(path.dirname(staging), TOKEN_FILE_NAME));
+      staged = false;
     } catch (renameError) {
       // On Windows a concurrent first start holds the name: adopt what it wrote instead of failing.
       const code = (renameError as NodeJS.ErrnoException).code;
@@ -458,22 +459,25 @@ function loadOrCreateToken(localIndexDbPath: string): { token: string; tokenFile
     // A concurrent first start may have won the race (or written after us); serving the file's
     // token keeps every printed client entry valid after a restart. The window that remains is
     // the instant between this read and a competing rename — far smaller than a whole startup.
-    const winner = fs.readFileSync(tokenFile, 'utf8').trim();
+    const winner = readPrivateFile(tokenFile).trim();
     if (winner.length > 0 && tokenProblems(winner).length === 0) {
-      return { token: winner, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
+      return { token: winner, tokenFile, tokenFileOwnerOnly: true };
     }
   } catch (err) {
-    try {
-      fs.rmSync(staging, { force: true });
-    } catch {
-      // Nothing was staged (for example the folder could not be created).
-    }
+    const reason = err instanceof PrivateFileError ? err.message : (err as NodeJS.ErrnoException).code ?? 'ownership or access check failed';
     throw new GatewayConfigError([
-      `D365_GATEWAY_TOKEN: cannot store the generated token in ${tokenFile} (${(err as NodeJS.ErrnoException).code ?? 'unknown error'}); ` +
-        'make that folder writable or set D365_GATEWAY_TOKEN',
+      `D365_GATEWAY_TOKEN: cannot store the generated token in ${tokenFile} (${reason}). ` +
+        'Choose a private index folder owned by your account. Check that other users cannot replace it or its contents. ' +
+        'Alternatively, set D365_GATEWAY_TOKEN directly.',
     ]);
+  } finally {
+    // A competing writer can leave an invalid token even when the read succeeds.
+    if (staged) {
+      try { fs.rmSync(staging, { force: true }); }
+      catch { throw new GatewayConfigError(['D365_GATEWAY_TOKEN: could not remove the private staging file']); }
+    }
   }
-  return { token, tokenFile, tokenFileOwnerOnly: restrictToOwner(tokenFile) };
+  throw new GatewayConfigError(['D365_GATEWAY_TOKEN: could not verify the stored gateway token']);
 }
 
 /**

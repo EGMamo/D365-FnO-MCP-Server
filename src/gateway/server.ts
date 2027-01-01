@@ -5,6 +5,7 @@ import net from 'node:net';
 import { startHttpServer, type RunningHttpServer, type SessionContext } from '../server/httpTransport.js';
 import { CLIENT_ENTRY_NAME, buildClientEntry, printClientEntry as printSharedClientEntry } from '../utils/clientEntry.js';
 import { logger } from '../utils/logger.js';
+import { PrivateFileError } from '../utils/ownerOnly.js';
 import {
   isSkillUri,
   loadShippedSkills,
@@ -672,6 +673,9 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
     // The gateway serves its own skills: they describe the tools it offers, and it has them in local mode too.
     if (isSkillUri(request.params.uri)) return readSkillResource(runtime.skills ?? null, request.params.uri);
     refusePrivatePayload(request.params.uri);
+    if (!/^d365kb:\/\/[a-zA-Z0-9_-]{1,128}(?:\/[a-zA-Z0-9_-]{1,128}){0,4}$/.test(request.params.uri)) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This resource has no approved hosted route.');
+    }
     return relay(() => upstream().readResource({ uri: request.params.uri }));
   });
 
@@ -681,6 +685,11 @@ export function createGatewayServer(runtime: GatewayRuntime, context?: SessionCo
   });
   server.setRequestHandler('prompts/get', async (request) => {
     refusePrivatePayload([request.params.name, request.params.arguments ?? {}]);
+    const slug = /^[a-zA-Z0-9_-]{1,128}$/;
+    if (!slug.test(request.params.name) || !Object.entries(request.params.arguments ?? {}).every(([key, value]) =>
+      ['slug', 'topic', 'task', 'entity', 'table', 'className', 'objectName', 'name'].includes(key) && typeof value === 'string' && slug.test(value))) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'This prompt needs a reviewed name and identifier arguments.');
+    }
     return relay(() => upstream().getPrompt({ name: request.params.name, arguments: request.params.arguments }));
   });
 
@@ -912,6 +921,7 @@ export async function launchGateway(config: GatewayConfig): Promise<RunningGatew
       host: config.host,
       apiKeys: [{ name: TOKEN_KEY_NAME, key: config.token }],
       version: VERSION,
+      gatewayQuota: true,
       rateLimitMaxRequests: RATE_LIMIT_MAX_REQUESTS,
       rateLimitWindowMs: RATE_LIMIT_WINDOW_MS,
       requestTimeoutMs: Math.max(MIN_REQUEST_TIMEOUT_MS, config.upstreamTimeoutMs * REQUEST_TIMEOUT_FACTOR),
@@ -1018,18 +1028,18 @@ function announceGateway(gateway: RunningGateway, env: NodeJS.ProcessEnv): () =>
   const tokenFile = gateway.config.tokenFile;
   if (!tokenFile) return () => {};
   try {
-    const { file, ownerOnly } = writeGatewayState(
+    const { file } = writeGatewayState(
       { url: gateway.url, tokenFile, pid: process.pid, startedAt: new Date().toISOString(), version: VERSION },
       env
     );
     logger.info('Gateway state written for d365-fno-mcp connect', { file });
-    if (!ownerOnly) {
-      logger.warn('The gateway state file could not be limited to your user: check who can change files in that folder', { file });
-    }
   } catch (error) {
-    logger.warn('Could not write the gateway state file; connect then needs D365_GATEWAY_URL', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger.warn(
+      'Could not publish gateway discovery. Check that D365_GATEWAY_STATE_FILE points to a file in a private folder ' +
+      'you own and can write to. For manual setup, configure connect with D365_GATEWAY_URL and the matching ' +
+      'D365_LOCAL_INDEX_DB_PATH or D365_GATEWAY_TOKEN.',
+      { reason: error instanceof PrivateFileError ? error.message : (error as NodeJS.ErrnoException)?.code ?? 'state write failed' }
+    );
     return () => {};
   }
   return () => removeGatewayState(process.pid, env);

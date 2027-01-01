@@ -35,8 +35,13 @@ describe('loadConfig', () => {
     expect(config.apiKeys.map((entry) => entry.name)).toEqual(['alice', 'bob', 'default']);
   });
 
-  it('defaults MAX_SESSIONS_PER_API_KEY to 0 and rejects negative values', () => {
-    expect(loadConfig({ ...store, MCP_API_KEY: key('a') }).maxSessionsPerApiKey).toBe(0);
+  it('defaults MAX_SESSIONS_PER_API_KEY to at most half the pool and rejects negative values', () => {
+    expect(loadConfig({ ...store, MCP_API_KEY: key('a') }).maxSessionsPerApiKey).toBe(10);
+    expect(loadConfig({ ...store, MCP_API_KEY: key('a'), MAX_CONCURRENT_SESSIONS: '6' }).maxSessionsPerApiKey).toBe(3);
+    for (const blank of ['', '  ', '\t']) {
+      expect(loadConfig({ ...store, MCP_API_KEY: key('a'), MAX_CONCURRENT_SESSIONS: '6', MAX_SESSIONS_PER_API_KEY: blank }).maxSessionsPerApiKey).toBe(3);
+    }
+    expect(loadConfig({ ...store, MCP_API_KEY: key('a'), MAX_SESSIONS_PER_API_KEY: '0' }).maxSessionsPerApiKey).toBe(0);
     expect(loadConfig({ ...store, MCP_API_KEY: key('a'), MAX_SESSIONS_PER_API_KEY: '5' }).maxSessionsPerApiKey).toBe(5);
     expect(issuesOf({ MCP_API_KEY: key('a'), MAX_SESSIONS_PER_API_KEY: '-1' })).toEqual([
       expect.stringMatching(/^MAX_SESSIONS_PER_API_KEY:/),

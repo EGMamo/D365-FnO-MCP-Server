@@ -90,6 +90,10 @@ export function createKeyAdminRouter(options: KeyAdminOptions): Router {
   const api = express.Router();
   api.use(express.json({ limit: '1kb' }));
   api.use((req: Request, res: Response, next: NextFunction) => {
+    if (!registry.isFresh()) {
+      res.status(503).json({ error: 'Key registry refresh unavailable. Retry when storage recovers.' });
+      return;
+    }
     const adminDigest = registry.adminDigest();
     if (adminDigest === null) {
       res.status(503).json({ error: NO_ADMIN_YET });
@@ -114,6 +118,7 @@ export function createKeyAdminRouter(options: KeyAdminOptions): Router {
       res.status(401).json({ error: ADMIN_KEY_REQUIRED });
       return;
     }
+    res.locals.adminDigest = digest;
     next();
   });
 
@@ -137,7 +142,7 @@ export function createKeyAdminRouter(options: KeyAdminOptions): Router {
       return;
     }
     try {
-      const key = await registry.createKey(name);
+      const key = await registry.createKey(name, res.locals.adminDigest as string);
       logger.info('Key administration', { action: 'create', name, ip: clientIp(req) });
       res.status(201).json({ name, key });
     } catch (error) {
@@ -153,7 +158,7 @@ export function createKeyAdminRouter(options: KeyAdminOptions): Router {
       return;
     }
     try {
-      if (!(await registry.revokeKey(name))) {
+      if (!(await registry.revokeKey(name, res.locals.adminDigest as string))) {
         res.status(404).json({ error: `There is no key named ${name}.` });
         return;
       }
