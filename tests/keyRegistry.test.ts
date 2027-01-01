@@ -210,6 +210,33 @@ describe('createKeyRegistry', () => {
     two.stop();
   });
 
+  it.each(['revocation', 'conflict'])('keeps a newer %s read when an unchanged poll finishes first', async (operation) => {
+    const store = memoryStore();
+    const remote = await createKeyRegistry(store, { pollMs: 0 });
+    await remote.createKey('alice');
+    const local = await createKeyRegistry(store, { pollMs: 0 });
+    const read = store.read.bind(store);
+    const pending: Array<() => void> = [];
+    store.read = () => {
+      const snapshot = read();
+      return new Promise(resolve => pending.push(() => resolve(snapshot)));
+    };
+    try {
+      const poll = local.checkNow();
+      await remote.revokeKey('alice');
+      const newer = operation === 'conflict' ? local.createKey('bob') : local.checkNow();
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      pending[0]!();
+      await poll;
+      pending[1]!();
+      await newer;
+      expect([...local.developerKeys().values()]).toEqual(operation === 'conflict' ? ['bob'] : []);
+    } finally {
+      local.stop();
+      remote.stop();
+    }
+  });
+
   it('retries a write that lost a race once, on the fresh document', async () => {
     const store = memoryStore();
     const one = await createKeyRegistry(store, { pollMs: 0 });

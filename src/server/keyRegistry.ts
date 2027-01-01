@@ -134,6 +134,8 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
   let expires = 0;
   let expiry: NodeJS.Timeout | undefined;
   let generation = 0;
+  let issuedRead = 0;
+  let appliedRead = 0;
   let stopped = false;
   const isFresh = () => now().getTime() < expires;
   const expire = () => {
@@ -146,13 +148,14 @@ export async function createKeyRegistry(store: RegistryStore, options: KeyRegist
 
   const load = async (): Promise<void> => {
     const started = now();
+    const ticket = ++issuedRead;
     const previous = generation;
     const read = await store.read();
     // Discard reads superseded by a newer snapshot or by a successful write.
-    if (previous !== generation || stopped) return;
+    if (previous !== generation || ticket < appliedRead || stopped) return;
     const remaining = started.getTime() + maxStaleMs - now().getTime();
     if (remaining <= 0) throw new KeyRegistryError('Key registry read took too long.');
-    generation++;
+    appliedRead = ticket;
     loadedAt = started.toISOString();
     expires = started.getTime() + maxStaleMs;
     clearTimeout(expiry);

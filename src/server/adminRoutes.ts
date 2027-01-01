@@ -90,6 +90,10 @@ export function createKeyAdminRouter(options: KeyAdminOptions): Router {
   const api = express.Router();
   api.use(express.json({ limit: '1kb' }));
   api.use((req: Request, res: Response, next: NextFunction) => {
+    if (!registry.isFresh()) {
+      res.status(503).json({ error: 'Key registry refresh unavailable. Retry when storage recovers.' });
+      return;
+    }
     const adminDigest = registry.adminDigest();
     if (adminDigest === null) {
       res.status(503).json({ error: NO_ADMIN_YET });
