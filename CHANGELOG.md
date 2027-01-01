@@ -301,6 +301,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Visual Studio defaults to user configuration, confirms solution writes and creates gateway files with owner-only access.
 
+- Limit concurrent HTTP body reads, separate gateway authentication traffic from the client quota, and reserve hosted session capacity for other keys by default.
+
 - Compiler cross-references are stored compactly: each name once (`ax_usage_names`) and each reference as a row of
   small integers (`ax_usage_edges`), with `ax_usage_refs` kept as a view of the old columns. The old table repeated
   both names as text on every row and could not hold a whole application's references in a usable size. A usage table
