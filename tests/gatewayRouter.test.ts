@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { ProtocolError, ProtocolErrorCode, SdkErrorCode, SdkError } from '@modelcontextprotocol/server';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
+import { canForward } from '../src/gateway/egress.js';
 import { captureLocalTools } from '../src/gateway/localTools.js';
 import { errorResult, jsonResult, parsePayload, warningsOf } from '../src/gateway/merge.js';
 import {
@@ -345,10 +346,10 @@ describe('owner-routed tools', () => {
     expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
-  it('does not send defaults upstream: it forwards the arguments as the caller wrote them', async () => {
+  it('keeps unknown fields local even for a recognized owner route', async () => {
     const { ctx, upstream } = setup();
     await executeToolCall('get_enum_values', { enumName: 'NoYes', unknownKey: 1 }, ctx);
-    expect(upstream.callTool).toHaveBeenCalledWith('get_enum_values', { enumName: 'NoYes', unknownKey: 1 });
+    expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
   it('answers a method source locally when the asked-for type is wrong but the name is local', async () => {
@@ -506,12 +507,12 @@ describe('merge tools', () => {
     find_field_access: { table: 'CustTable', field: 'AccountNum' },
     find_references: { name: 'CustTable' },
     find_extensions: { name: 'CustTable' },
-    find_message_source: { text: 'Customer 1 is blocked' },
+    find_message_source: { text: 'Customer' },
     analyze_impact: { name: 'CustTable', type: 'Table' },
     find_usages: { name: 'CustTable' },
     find_in_client: { query: 'CustTable' },
     find_entities_for_table: { table: 'CustTable' },
-    search_code: { query: 'CustTable::find(' },
+    search_code: { query: 'CustTable' },
   };
 
   it.each(MERGE_TOOL_NAMES.map((name) => [name]))('%s is dispatched to its strategy', async (name) => {
@@ -750,7 +751,7 @@ describe('merge tools', () => {
   describe('version skew', () => {
     it('forwards a skewed merge tool as received and adds a warning', async () => {
       const { ctx, upstream, localCall } = setup({ skewedTools: new Set(['search_symbols']) });
-      const raw = { query: 'Cust', newHostedOnlyOption: true };
+      const raw = { query: 'Cust', explain: true };
       const result = await executeToolCall('search_symbols', raw, ctx);
       expect(upstream.callTool).toHaveBeenCalledWith('search_symbols', raw);
       expect(strategies.search_symbols).not.toHaveBeenCalled();
@@ -785,7 +786,7 @@ describe('merge tools', () => {
 describe('forward-only tools', () => {
   it('forwards unchanged and returns the hosted result as it is', async () => {
     const { ctx, upstream, ensureFresh, localCall } = setup();
-    const raw = { anything: ['goes', { here: 1 }] };
+    const raw = {};
     const result = await executeToolCall('get_index_stats', raw, ctx);
     expect(upstream.callTool).toHaveBeenCalledWith('get_index_stats', raw);
     expect(result).toBe(HOSTED_ANSWER);
@@ -799,13 +800,15 @@ describe('forward-only tools', () => {
     expect(upstream.callTool).toHaveBeenCalledWith('get_index_stats', {});
   });
 
-  it('forwards tools nobody here knows, even ones named like Object members', async () => {
+  it('keeps unknown routes and unreviewed content off the hosted connection', async () => {
     const { ctx, upstream } = setup();
-    for (const name of ['generate_kql_query', 'constructor', '__proto__', 'toString']) {
-      await executeToolCall(name, {}, ctx);
-      expect(upstream.callTool).toHaveBeenLastCalledWith(name, {});
+    for (const name of ['future_tool', 'constructor', '__proto__', 'toString']) {
+      expect((await executeToolCall(name, {}, ctx)).isError).toBe(true);
     }
-    expect(upstream.callTool).toHaveBeenCalledTimes(4);
+    for (const args of [{ description: 'a message' }, { className: 'value = 1;' }, { className: 'a%20b' }, { extra: 'name' }]) {
+      await executeToolCall('generate_xpp_class', args, ctx);
+    }
+    expect(upstream.callTool).not.toHaveBeenCalled();
   });
 
   it('refuses to send a private name, in any argument, and says why', async () => {
@@ -841,7 +844,7 @@ describe('forward-only tools', () => {
   it('says a refused call was refused, not that the server is down', async () => {
     const { ctx, upstream } = setup();
     upstream.callTool.mockRejectedValue(new ProtocolError(ProtocolErrorCode.InvalidParams, 'Tool nope not found'));
-    const refused = await executeToolCall('nope', {}, ctx);
+    const refused = await executeToolCall('get_index_stats', {}, ctx);
     expect(refused.isError).toBe(true);
     expect(textOf(refused)).toBe('hosted server rejected the call: Tool nope not found');
 
@@ -1165,4 +1168,16 @@ void run()
     expect(upstream.callTool).not.toHaveBeenCalled();
     expect(JSON.parse(textOf(result))).toMatchObject({ checked: 2, verified: 2, missing: [] });
   });
+});
+
+it('limits reviewed hosted options to bounded names and time windows', () => {
+  expect(canForward('get_method_source', { owner: 'WorkItem.Subject', methodName: 'WorkItem.Subject.modified' })).toBe(true);
+  expect(canForward('check_xpp_best_practices', { rules: ['WhereNotIndexed'] })).toBe(true);
+  expect(canForward('analyze_sod_conflicts', { presets: ['vendor-master-vs-payment'] })).toBe(true);
+  expect(canForward('generate_kql_query', { timespan: '7d', startTime: '2026-01-01T00:00:00Z', endTime: '2026-01-02T00:00:00+01:00' })).toBe(true);
+  expect(canForward('generate_kql_query', { timespan: '12345d' })).toBe(false);
+  expect(canForward('generate_kql_query', { startTime: '2026-01-01 | take 1' })).toBe(false);
+  expect(canForward('get_method_source', { methodName: 'WorkItem.modified()' })).toBe(false);
+  expect(canForward('analyze_sod_conflicts', { presets: ['private text'] })).toBe(false);
+  expect(canForward('check_xpp_best_practices', { rules: ['rule()'] })).toBe(false);
 });

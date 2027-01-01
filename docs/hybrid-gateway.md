@@ -475,9 +475,8 @@ kept in place. When one side could not answer, a trailing item names the reason:
   the operator to update the hosted server) to restore merging.
 - The gateway also compares the hosted tool names with the ones it routes. A merged or owner-routed tool the
   hosted list lacks is reported as `missing`; a hosted tool the gateway does not know (a newer tool, or a renamed
-  one) as `unknown`. Both are logged once and shown under `surfaceSkew` in `local_index_status`. An unknown tool is
-  still forwarded, under the usual privacy checks, but its answer carries a `surface skew` warning saying the
-  custom models were not included, so a renamed merge tool is never answered silently without them. Tools a
+  one) as `unknown`. Both are logged once and shown under `surfaceSkew` in `local_index_status`. An unknown tool
+  needs an explicit route before it can be sent to the hosted server. Tools a
   `D365_TOOL_PROFILE=core` hosted server leaves out are not reported as missing.
 - `D365_APP_VERSION` is separate: it lets the hosted server tell the agent when its index describes
   another application version than yours. `doctor` makes the same comparison and shows the hosted
@@ -539,54 +538,31 @@ the hosted server for most tools, and those arguments can contain custom object 
 | `get_table_schema`, `get_class_hierarchy` | Only when the table or class is not in the custom index. |
 | `resolve_label`, `resolve_label_by_language` | Only when the label is not found locally. |
 | `list_objects` | Unless `package` names a package the custom index holds. |
-| `search_symbols`, `search_labels`, `search_labels_fts`, `find_references`, `find_usages`, `find_field_access`, `search_code`, `analyze_impact` | Always, even when the name is a custom object (a query with a private name or pasted X++ is not sent). |
+| `search_symbols`, `search_labels`, `search_labels_fts`, `find_references`, `find_usages`, `find_field_access`, `search_code`, `analyze_impact` | Only for reviewed fields and identifier queries that pass the name filters. |
 | `list_packages`, `list_models` | Always, with no arguments. |
 | `verify_xpp_names` | Never the source. Only names the custom index could not resolve, as bare identifiers (`Owner`, `member`, kind): a name is unresolved when its owner is not in the custom index. That is usually a standard object, but it can also be a custom name the draft uses and the index does not hold (a new or misspelt helper). Names with a private prefix (`D365_GATEWAY_PRIVATE_PREFIXES`) are never sent, and with a [standard index](#standard-index) nothing is sent at all. |
 | `local_index_status`, `get_visual_studio_workspace`, `check_xpp_best_practices` with `source`, `convert_security_customizations`, any call with custom content | Never. |
 
-- Resource reads (the `d365kb://` knowledge base) and prompt requests are relayed to the hosted
-  server with their URI and arguments, without the prefix check or the forward policy below (their
-  values are knowledge-base slugs, not object names). One that carries custom content is refused
-  instead.
+- Only reviewed tool names and fields can go upstream. Identifier queries work remotely.
+  Free-form text, source fragments, unrecognized fields and nested structures without an explicit
+  schema stay local or receive an error. Use a local standard index for full-text searches.
+- Resource reads require a `d365kb://` slug path. Prompt names and arguments are limited to slugs
+  in supported fields. New hosted tools need a gateway update before use.
 
 **Custom content never leaves the machine**
 
 Custom content that the gateway detects in a call (pasted or drafted XML, X++ source, large payloads)
 is never sent to the hosted server, whatever the private prefixes are, in every routing path.
-Detection is a heuristic over the argument text, not a classifier; see the limits below. A call
-counts as carrying custom content when:
+The gateway first screens every argument and key for markup, long strings, source patterns
+and deeply nested values. It then checks the route and each field against the reviewed list in
+[`egress.ts`](../src/gateway/egress.ts). New fields stay local. Most text fields accept a single
+identifier of up to 128 characters. Labels, language tags, tasks and slugs have separate formats.
+Method descriptions and references accept only the listed fields. An assignment, a method call,
+a full sentence or a percent-encoded search therefore cannot be used as an identifier query.
 
-- it is `convert_security_customizations` (its `xml` is a pasted export) or `check_xpp_best_practices`
-  with `source`, whatever the case of the argument name (`XML` counts too); or
-- any string in its arguments, at any depth and including object keys, is
-  - XML markup: `<?xml`, `<![CDATA[`, `<!--`, a closing tag (`</Name>`), a tag with an attribute
-    (`<Field Name="x">`), a self-closing tag (`<Methods />`) or an AOT element (`<AxTable`, `<AxClass`, ...).
-    A lone `<Name>` is not markup, so a .NET type such as `List<String>` still goes through. The same
-    markup counts when it is entity-escaped (`&lt;AxClass&gt;`, `&#60;`, `&#x3C;`) or percent-encoded
-    (`%3CAxClass%3E`), up to three levels deep (`&amp;lt;AxClass`, `%253CAxClass`), or when a base64
-    run of 16 or more characters (standard or URL-safe, UTF-8 or UTF-16) decodes to such markup.
-    Ordinary encoded text such as `Cust%20Table`, `Cust%2520Table` or `R&amp;D` still goes through, and
-    so does base64 that decodes to anything else;
-  - X++ source: a line break (including U+2028, U+2029 and NEL) together with `;`, `{` or `}`; or, on
-    one line, `ttsbegin;`, `ttscommit;` or `ttsabort;`, or a `select` or `while select` statement (at
-    the start of the text or after `;`, `{` or `}`) that ends in `;` or `{` and carries an X++ cue: a
-    select option such as `firstonly` or `forupdate`, `==`, `!=`, `::`, or member access after `where`
-    or `join` (`where custTable.AccountNum`). A one-line message with a semicolon, such as
-    `Please select the customer; then post.`, still goes through;
-  - longer than 4096 characters.
-
-A call whose arguments are nested deeper than 32 levels is not scanned to the end, so it is withheld
-in the same way; the warning or error then says it was the nesting depth, not custom content.
-
-Limits: a short value that matches none of these still goes upstream when the route forwards it. That
-covers other one-line X++ (an assignment such as `x = y + 1;`, a call such as `custTable.update();`,
-a bare `select custTable;` or `select count(RecId) from custTable;` without one of the cues, or a
-statement without its `;`), one-line X++ that does not start the text or follow `;`, `{` or `}`
-(`Explain: select firstonly custTable where ...;`), X++ that is percent- or base64-encoded (only
-encoded XML is decoded), XML escaped more than three levels deep or encoded in other ways (base64
-of escaped XML, shorter than 16 characters, compressed, or split across arguments), and prose that
-describes custom code. Keep such content out of free-text arguments of hosted tools, or combine this
-check with `D365_GATEWAY_PRIVATE_PREFIXES` or `D365_GATEWAY_FORWARD_POLICY=allowlist`.
+These checks control shape. An identifier can still be a customer-specific name, and some encoded
+strings can resemble identifiers. Configure `D365_GATEWAY_PRIVATE_PREFIXES` or use
+`D365_GATEWAY_FORWARD_POLICY=allowlist` to limit which names the hosted server receives.
 
 In the other direction, these count as custom content too, so a forwarded tool answers locally or
 refuses, and a merge tool returns only local results:
@@ -638,7 +614,7 @@ arguments, at any depth, is split into identifiers; if one starts with a listed 
   Hosted calls that a merge builds itself are checked too.
 
 The prefix list is a name filter, not a classifier. A custom name without a listed prefix still
-goes upstream, and the resource and prompt relays are not filtered. Without a naming convention
+can go upstream. Resource and prompt relays use separate slug checks. Without a naming convention
 there is no protection, so keep the list in line with your customer and ISV prefixes. When the
 gateway runs in hosted mode without `D365_GATEWAY_PRIVATE_PREFIXES`, every prefix check is a no-op
 and the startup log says so explicitly; set the variable before relying on the privacy promise.
@@ -797,7 +773,7 @@ and `workspace_build_project` builds the project and returns the compiler's erro
 | Few tools, descriptions start with `[hosted unavailable]` | The gateway has not reached the hosted server since it started. Fix the connection; the full list follows, and the client may need to refresh its tools. |
 | A custom object is missing from results | Check `local_index_status`: `objects` and `lastError`. The folder must be laid out as `<Package>/<Model>/Ax<Type>/*.xml`. A change appears at the next local call after the one-second quiet period; `watcher: "error"` means only the periodic re-check applies. |
 | A tool is listed in `skewedTools` | The hosted server's version of that tool takes different arguments or allows other values. It is forwarded without merging until the gateway and the hosted server match. |
-| `surface skew` warning, or `surfaceSkew` in `local_index_status` | The hosted server lists a tool this gateway does not know, or lacks one it merges: they run different versions, or a tool was renamed. The tool is forwarded without the custom models. Update both to the same version. |
+| `surface skew` warning, or `surfaceSkew` in `local_index_status` | The hosted server lists a tool this gateway does not know, or lacks one it merges: they run different versions, or a tool was renamed. Calls to unknown tools stay local or are refused. Update both to the same version. |
 | `hosted lookup skipped` warning | An argument contains a name that starts with one of the `D365_GATEWAY_PRIVATE_PREFIXES`, or (with `D365_GATEWAY_FORWARD_POLICY=allowlist`) a name the standard index does not know; nothing was sent upstream. |
 | Rows have no `source` | The tool is owner-routed or forwarded; its answer comes from one side untagged. |
 | Anything else | Run `npm run doctor`, call `local_index_status`, and start the gateway with `MCP_LOG_LEVEL=DEBUG`. |
