@@ -299,6 +299,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Visual Studio defaults to user configuration, confirms solution writes and creates gateway files with owner-only access.
+
 - Limit concurrent HTTP body reads, separate gateway authentication traffic from the client quota, and reserve hosted session capacity for other keys by default.
 
 - Compiler cross-references are stored compactly: each name once (`ax_usage_names`) and each reference as a row of
