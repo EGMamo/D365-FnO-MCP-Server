@@ -222,7 +222,11 @@ describe('gateway state file', () => {
     fs.writeFileSync(`${env.D365_GATEWAY_STATE_FILE}.${process.pid}.tmp`, 'left behind');
     const seen: { sameFolder: boolean; content: string }[] = [];
     const restrict = (file: string) => {
-      seen.push({ sameFolder: fs.realpathSync(path.dirname(file)) === fs.realpathSync(dir), content: fs.readFileSync(file, 'utf8') });
+      // The OS can expand an 8.3 name in the runner's temp path. Compare
+      // directory identities, including the volume, instead of their spellings.
+      const expected = fs.statSync(dir, { bigint: true });
+      const actual = fs.statSync(path.dirname(file), { bigint: true });
+      seen.push({ sameFolder: actual.dev === expected.dev && actual.ino === expected.ino, content: fs.readFileSync(file, 'utf8') });
       return false;
     };
     expect(() => writeGatewayState(state, env, restrict)).toThrow(/protect gateway state/);
