@@ -10,6 +10,7 @@ Two PowerShell 7 scripts deploy an environment into any tenant and subscription.
 a tenant, subscription or resource name: they take them from parameters or the Azure CLI context.
 
 ```powershell
+$env:D365_TRUSTED_PROXY_CIDRS = '<comma-separated App Service front-end IPs or CIDR ranges>'
 # Infrastructure: sign-in, providers, resource group, generated parameters, what-if, deploy.
 ./scripts/azure-deploy.ps1 -TenantId <tenant-id> -SubscriptionId <subscription-id> `
   -ResourceGroup <resource-group> -Location <region> -EnvironmentName <env> -AlertEmail <address>

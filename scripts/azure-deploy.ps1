@@ -38,6 +38,9 @@
     scripts/azure-refresh-bundle.ps1 in a container that exists only for the run, and the Deploy
     workflow replaces the image in production itself. See "Lowest cost" in infra/README.md.
 
+    For generated parameters, set D365_TRUSTED_PROXY_CIDRS to the comma-separated IPs or
+    CIDR ranges of the App Service front ends for this environment.
+
     With a worker VM, its local administrator password is read from D365_WORKER_ADMIN_PASSWORD
     when set, otherwise prompted without echo. It reaches the template only through that process
     environment variable, never a file or a command line.
@@ -213,6 +216,10 @@ $script:AzLogArgs = @(if ($script:LogRank -ge 4) { '--debug' } elseif ($script:L
 Write-Verbose "Log level $($script:LogLevelName); PowerShell $($PSVersionTable.PSVersion)."
 
 if ($RemoveExistingResources -and $WhatIfOnly) { throw '-RemoveExistingResources deletes resources, so it cannot be combined with -WhatIfOnly.' }
+
+if (-not $ParameterFile -and [string]::IsNullOrWhiteSpace($env:D365_TRUSTED_PROXY_CIDRS)) {
+    throw 'Set D365_TRUSTED_PROXY_CIDRS to the comma-separated App Service front-end IPs or CIDR ranges for this environment.'
+}
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 if ($PostDeploy -and -not $GitHubRepository) {
@@ -600,6 +607,7 @@ else {
         "param location = $(ConvertTo-BicepString $Location)",
         "param costProfile = $(ConvertTo-BicepString $CostProfile)",
         "param tags = {`n$tagLines`n}",
+        "param trustedProxyCidrs = readEnvironmentVariable('D365_TRUSTED_PROXY_CIDRS')",
         "param allowedIngressCidrs = $(ConvertTo-BicepArray $AllowedIngressCidrs)",
         "param alertEmailReceivers = $(ConvertTo-BicepArray $AlertEmail)"
     )
