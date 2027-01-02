@@ -39,7 +39,7 @@
     workflow replaces the image in production itself. See "Lowest cost" in infra/README.md.
 
     For generated parameters, set D365_TRUSTED_PROXY_CIDRS to the comma-separated IPs or
-    CIDR ranges of the App Service front ends for this environment.
+    CIDR ranges of the direct proxies as seen by the container socket. Exclude public app addresses.
 
     With a worker VM, its local administrator password is read from D365_WORKER_ADMIN_PASSWORD
     when set, otherwise prompted without echo. It reaches the template only through that process

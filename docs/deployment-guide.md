@@ -207,7 +207,7 @@ GitHub Actions  ──deploy.yml──► image → ACR → staging slot → smo
 | Alert email | goes to the action group |
 | Dataverse URL | the Power Platform environment linked to F&O, `https://<org>.crm.dynamics.com` |
 | Worker app registration | a dedicated Entra app; its client secret is stored in the worker vault; added as an **application user** with Basic User (not System Administrator) in that environment |
-| Trusted proxy addresses | Set `D365_TRUSTED_PROXY_CIDRS` to the comma-separated App Service front-end IPs or CIDR ranges before generating parameters. |
+| Trusted proxy addresses | Set `D365_TRUSTED_PROXY_CIDRS` to the comma-separated direct proxy IPs or CIDR ranges seen by the container socket before generating parameters. |
 | Worker VM admin password | prompted, or `D365_WORKER_ADMIN_PASSWORD`; never in a parameter file |
 | GitHub repository | the repository whose `production` environment will deploy |
 | Organization policies | check required tags, allowed regions/SKUs, public network rules — see [Organization policies](../infra/README.md#organization-policies) |

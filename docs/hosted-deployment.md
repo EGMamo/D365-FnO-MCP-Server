@@ -208,7 +208,7 @@ It answers while a replica is still starting. See [Transport](../README.md#trans
 2. It asks for the subscription, region, environment name, resource group, cost profile (`minimal` about $120 a
    month for dev only, `cheapest` about $290, `standard` about $470, the worker VM included), an alert email, the Dataverse URL of the environment linked
    to Finance and Operations, the worker app registration's application ID, the GitHub repository, and the name of
-   your own developer key. Enter the verified App Service front-end IPs or CIDRs when prompted. For unattended
+   your own developer key. Enter the verified direct proxy IPs or CIDRs seen by the container socket when prompted. For unattended
    deployment, pass `--trusted-proxy-cidrs` or set `D365_TRUSTED_PROXY_CIDRS`. Separate entries with commas.
 3. It shows all of it and deploys only after you confirm. Then it runs `scripts/azure-deploy.ps1` and
    `scripts/azure-post-deploy.ps1 -SmokeKeyOnly`; PowerShell asks for the worker VM password and the worker app

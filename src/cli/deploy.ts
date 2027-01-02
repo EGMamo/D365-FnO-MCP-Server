@@ -377,7 +377,7 @@ async function runDeployment(deps: DeployDependencies, answers: DeployAnswers): 
   // Exercise the HTTPS guard through the deployed front end before changing any keys.
   const admin = await deps.fetch(`${origin}/admin/`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
   if (admin.status !== 200) {
-    throw new DeployError(`Admin HTTPS check failed (HTTP ${admin.status}). Verify D365_TRUSTED_PROXY_CIDRS against the actual front-end peers and check TLS forwarding before retrying. No admin key was reset.`);
+    throw new DeployError(`Admin HTTPS check failed (HTTP ${admin.status}). Verify D365_TRUSTED_PROXY_CIDRS against the direct socket peer in the container logs and check TLS forwarding. Confirm proxy ownership independently before updating the allowlist and redeploying. No admin key was reset.`);
   }
 
   deps.log('\nStep 4 of 4, keys');
@@ -429,7 +429,7 @@ export function createDeployRunner(overrides: Partial<DeployDependencies> = {}):
       const workerApplicationId = await askField(prompt, "Worker app registration's application (client) ID", 'workerApplicationId');
       const repository = await askField(prompt, 'GitHub repository the worker and the Deploy workflow build from (owner/name)', 'repository', deps.defaultRepository ?? undefined);
       const developerName = await askField(prompt, 'Name of your own developer key', 'developerName', keyNameFrom(deps.userName()));
-      const trustedProxyCidrs = await askField(prompt, 'Trusted App Service front-end IPs or CIDRs (comma-separated)', 'trustedProxyCidrs', process.env.D365_TRUSTED_PROXY_CIDRS);
+      const trustedProxyCidrs = await askField(prompt, 'Verified direct proxy IPs or CIDRs seen by the container socket (comma-separated, exclude public app addresses)', 'trustedProxyCidrs', process.env.D365_TRUSTED_PROXY_CIDRS);
       const answers: DeployAnswers = {
         trustedProxyCidrs,
         subscriptionId: subscription.id,

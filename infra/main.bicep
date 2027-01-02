@@ -37,7 +37,7 @@ param apiInstanceCount int = 1
 @description('Image repository:tag in the registry. Pass the currently deployed tag on infrastructure-only redeploys.')
 param apiImage string = 'd365-fno-mcp-server:latest'
 
-@description('Comma-separated exact IP addresses or CIDR ranges for the App Service reverse proxies that may supply forwarding headers.')
+@description('Comma-separated exact IP addresses or CIDR ranges for the direct proxies seen by the container socket that may supply forwarding headers.')
 param trustedProxyCidrs string
 
 @description('Client CIDR ranges allowed to reach the API. Empty allows all addresses (API keys still apply).')

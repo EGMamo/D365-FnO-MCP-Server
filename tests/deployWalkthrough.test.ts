@@ -166,6 +166,7 @@ describe('deploy walkthrough', () => {
       '', '', 'Dev_Env', 'dev', '', '', 'not-an-email', '', 'contoso.crm.dynamics.com', 'https://contoso.crm.dynamics.com', 'nope', APP_ID, '', '', '::/0', '192.0.2.5', 'n',
     ]);
     expect(plan).toBeNull();
+    expect(out).toContain('direct proxy IPs or CIDRs seen by the container socket');
     expect(out).toContain('must not trust all addresses');
     expect(out).toContain('1) Projects (11111111-2222-3333-4444-555555555555) [current]');
     expect(out).toContain('Use 1 to 8 lowercase letters, digits or hyphens');

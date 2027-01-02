@@ -38,7 +38,7 @@ param artifactContainerName string
 @description('Container of the key registry (key-registry.json), in the same account as the artifacts.')
 param keyRegistryContainerName string
 
-@description('Comma-separated exact IP addresses or CIDR ranges for trusted App Service reverse proxies.')
+@description('Comma-separated exact IP addresses or CIDR ranges for trusted direct proxy peers seen by the container socket.')
 param trustedProxyCidrs string
 
 @description('Client CIDR ranges allowed to reach the API. Empty allows all addresses (API keys still apply).')

@@ -10,6 +10,12 @@ describe('createTrustedProxyMatcher', () => {
     expect(trusted('2001:db8::1')).toBe(true);
   });
 
+  it('trusts only the verified direct platform peer within a link-local network', () => {
+    const trusted = createTrustedProxyMatcher(['169.254.10.10']);
+    expect(trusted('::ffff:169.254.10.10')).toBe(true);
+    expect(trusted('169.254.10.11')).toBe(false);
+  });
+
   it('rejects every unlisted peer, including private and link-local addresses', () => {
     const trusted = createTrustedProxyMatcher(['10.20.30.5']);
     expect(trusted('10.20.30.6')).toBe(false);
