@@ -217,10 +217,6 @@ Write-Verbose "Log level $($script:LogLevelName); PowerShell $($PSVersionTable.P
 
 if ($RemoveExistingResources -and $WhatIfOnly) { throw '-RemoveExistingResources deletes resources, so it cannot be combined with -WhatIfOnly.' }
 
-if (-not $ParameterFile -and [string]::IsNullOrWhiteSpace($env:D365_TRUSTED_PROXY_CIDRS)) {
-    throw 'Set D365_TRUSTED_PROXY_CIDRS to the comma-separated App Service front-end IPs or CIDR ranges for this environment.'
-}
-
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 if ($PostDeploy -and -not $GitHubRepository) {
     $GitHubRepository = & (Join-Path $PSScriptRoot 'Get-GitHubRepository.ps1')
@@ -232,6 +228,7 @@ $PasswordVariable = 'D365_WORKER_ADMIN_PASSWORD'
 $PausedTags = @('d365mcp-paused-at', 'd365mcp-paused-api-image', 'd365mcp-paused-scheduler')
 $PausedImageTag = 'd365mcp-paused-api-image'
 . (Join-Path $PSScriptRoot 'azure-deploy-helpers.ps1')
+if (-not $ParameterFile) { Assert-TrustedProxyCidrs $env:D365_TRUSTED_PROXY_CIDRS }
 $Providers = @(
     'Microsoft.Authorization', 'Microsoft.Compute', 'Microsoft.ContainerRegistry', 'Microsoft.Insights',
     'Microsoft.KeyVault', 'Microsoft.Logic', 'Microsoft.ManagedIdentity', 'Microsoft.Network',

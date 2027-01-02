@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KEY_NAME_PATTERN } from '../server/apiKeys.js';
+import { trustedProxyRangeError } from '../server/clientAddress.js';
 import type { Prompt } from './prompt.js';
 import type { DeployPlan, DeployResult, DeployRunner } from './setup.js';
 
@@ -25,7 +26,7 @@ export interface CommandResult {
 /** How commands run: captured for `az` queries, on the terminal for the PowerShell scripts. */
 export interface CommandRunner {
   capture(command: string, args: string[]): Promise<CommandResult>;
-  interactive(command: string, args: string[], options: { cwd: string }): Promise<number>;
+  interactive(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv }): Promise<number>;
 }
 
 export interface DeployDependencies {
@@ -58,6 +59,7 @@ export interface DeployAnswers {
   workerApplicationId: string;
   repository: string;
   developerName: string;
+  trustedProxyCidrs: string;
 }
 
 const REGIONS = ['northeurope', 'westeurope', 'uksouth', 'swedencentral', 'eastus', 'eastus2', 'westus3', 'australiaeast'] as const;
@@ -141,6 +143,12 @@ function answerProblem(field: keyof DeployAnswers, value: string): string | unde
       return DATAVERSE_URL.test(value) ? undefined : 'Give the Dataverse URL, like https://contoso.crm.dynamics.com.';
     case 'repository':
       return REPOSITORY.test(value) ? undefined : 'Give the GitHub repository as owner/name.';
+    case 'trustedProxyCidrs':
+      for (const entry of value.split(',')) {
+        const problem = trustedProxyRangeError(entry.trim());
+        if (problem) return `Each App Service proxy entry ${problem}.`;
+      }
+      return undefined;
     case 'developerName':
       return KEY_NAME_PATTERN.test(value) ? undefined : "Use 1-64 letters, digits, '.', '_', '@' or '-'.";
   }
@@ -189,6 +197,7 @@ function summary(answers: DeployAnswers): string {
     `  subscription      ${answers.subscriptionId}`,
     `  region            ${answers.location}`,
     `  resource group    ${answers.resourceGroup}`,
+    `  trusted proxies   ${answers.trustedProxyCidrs}`,
     `  environment       ${answers.environmentName}`,
     `  cost profile      ${answers.costProfile} (${MONTHLY_COST[answers.costProfile]}, worker VM included)`,
     `  alert email       ${answers.alertEmail || '(none)'}`,
@@ -349,20 +358,27 @@ async function resetAdminWithRetry(deps: DeployDependencies, outputs: Deployment
 
 /** The steps after the confirmation; each failure names the step and how to resume. */
 async function runDeployment(deps: DeployDependencies, answers: DeployAnswers): Promise<DeployResult> {
-  const step = async (label: string, command: string, args: string[]): Promise<void> => {
+  const step = async (label: string, command: string, args: string[], env?: NodeJS.ProcessEnv): Promise<void> => {
     deps.log(`\n${label}: ${commandLine(command, args)}`);
-    const code = await deps.runner.interactive(command, args, { cwd: deps.repoRoot });
+    const code = await deps.runner.interactive(command, args, { cwd: deps.repoRoot, ...(env && { env }) });
     if (code !== 0) {
-      throw new DeployError(`${label} failed (exit ${code}). Fix what it reported, then resume from the repository folder with: ${commandLine(command, args)}`);
+      const reminder = env ? ' Set D365_TRUSTED_PROXY_CIDRS to the verified proxy list before retrying.' : '';
+      throw new DeployError(`${label} failed (exit ${code}).${reminder} Fix what it reported, then resume from the repository folder with: ${commandLine(command, args)}`);
     }
   };
-  await step('Step 1 of 4, infrastructure', 'pwsh', deployArgs(answers));
+  await step('Step 1 of 4, infrastructure', 'pwsh', deployArgs(answers), { ...process.env, D365_TRUSTED_PROXY_CIDRS: answers.trustedProxyCidrs });
   await step('Step 2 of 4, worker, first acquisition and the API image', 'pwsh', postDeployArgs(answers));
 
   deps.log('\nStep 3 of 4, waiting for the server');
   const outputs = await readOutputs(deps, answers);
   const origin = `https://${outputs.webAppHostName}`;
   await waitForHealth(deps, origin);
+
+  // Exercise the HTTPS guard through the deployed front end before changing any keys.
+  const admin = await deps.fetch(`${origin}/admin/`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  if (admin.status !== 200) {
+    throw new DeployError(`Admin HTTPS check failed (HTTP ${admin.status}). Verify D365_TRUSTED_PROXY_CIDRS against the actual front-end peers and check TLS forwarding before retrying. No admin key was reset.`);
+  }
 
   deps.log('\nStep 4 of 4, keys');
   await grantRegistryAccess(deps, answers, outputs);
@@ -391,6 +407,7 @@ const FLAG_FOR: Readonly<Record<keyof DeployAnswers, string>> = {
   workerApplicationId: 'worker-application-id',
   repository: 'repository',
   developerName: 'developer-name',
+  trustedProxyCidrs: 'trusted-proxy-cidrs',
 };
 
 export function createDeployRunner(overrides: Partial<DeployDependencies> = {}): DeployRunner {
@@ -412,7 +429,9 @@ export function createDeployRunner(overrides: Partial<DeployDependencies> = {}):
       const workerApplicationId = await askField(prompt, "Worker app registration's application (client) ID", 'workerApplicationId');
       const repository = await askField(prompt, 'GitHub repository the worker and the Deploy workflow build from (owner/name)', 'repository', deps.defaultRepository ?? undefined);
       const developerName = await askField(prompt, 'Name of your own developer key', 'developerName', keyNameFrom(deps.userName()));
+      const trustedProxyCidrs = await askField(prompt, 'Trusted App Service front-end IPs or CIDRs (comma-separated)', 'trustedProxyCidrs', process.env.D365_TRUSTED_PROXY_CIDRS);
       const answers: DeployAnswers = {
+        trustedProxyCidrs,
         subscriptionId: subscription.id,
         tenantId: subscription.tenantId || signedIn.tenantId,
         location,
@@ -447,6 +466,7 @@ export function createDeployRunner(overrides: Partial<DeployDependencies> = {}):
         tenantId: signedIn.tenantId,
         location: 'northeurope',
         alertEmail: '',
+        trustedProxyCidrs: process.env.D365_TRUSTED_PROXY_CIDRS?.trim() ?? '',
         repository: deps.defaultRepository ?? '',
         developerName: keyNameFrom(deps.userName()),
       };
@@ -502,7 +522,7 @@ const childRunner: CommandRunner = {
   interactive(command, args, options) {
     return new Promise((resolve) => {
       const useShell = process.platform === 'win32';
-      const child = spawn(command, shellSafeArgs(args, useShell), { stdio: 'inherit', cwd: options.cwd, shell: useShell });
+      const child = spawn(command, shellSafeArgs(args, useShell), { stdio: 'inherit', cwd: options.cwd, env: options.env, shell: useShell });
       child.on('error', () => resolve(127));
       child.on('close', (code) => resolve(code ?? 1));
     });

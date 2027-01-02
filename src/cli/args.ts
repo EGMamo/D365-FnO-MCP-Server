@@ -147,7 +147,8 @@ Commands:
       --hosted-api-key <key>        Your developer key (hosted; visible in the process list, so prefer the file)
       --deploy              Deploy a new hosted server on Azure first (hosted; run from a clone of the repository,
                             with the Azure CLI, PowerShell 7 and the GitHub CLI signed in). With --non-interactive
-                            it needs --yes, --environment-name, --dataverse-url and --worker-application-id, and
+                            it needs --yes, --environment-name, --dataverse-url, --worker-application-id and
+                            --trusted-proxy-cidrs (or D365_TRUSTED_PROXY_CIDRS). It also
                             takes --subscription-id, --location, --resource-group, --cost-profile, --alert-email,
                             --repository and --developer-name
       --force               Replace an existing .env

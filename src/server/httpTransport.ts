@@ -244,6 +244,15 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   app.disable('x-powered-by');
   if (trustProxyHops > 0) {
     app.set('trust proxy', (address: string, index: number) => index < trustProxyHops && isTrustedProxy(address));
+    let nextProxyWarning = 0;
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      const peer = req.socket.remoteAddress;
+      if ((req.headers['x-forwarded-for'] || req.headers['x-forwarded-proto']) && Date.now() >= nextProxyWarning && !isTrustedProxy(peer)) {
+        nextProxyWarning = Date.now() + 60_000;
+        logger.warn('Ignored forwarding headers from an unlisted peer', { peer });
+      }
+      next();
+    });
   }
 
   // ── Host allowlist ────────────────────────────────────────────────────────

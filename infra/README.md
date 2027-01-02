@@ -30,6 +30,14 @@ in with a device code (`az login --use-device-code`) instead of a browser, for e
 when the browser sign-in is blocked. Both scripts document their
 parameters in `Get-Help`.
 
+Verify the direct proxy peers for each environment with your network administrator. Only include
+dedicated proxy addresses. The server rejects IPv4 and IPv6 /0 ranges. After deployment and after
+front-end changes, check that an HTTPS HEAD request to `/admin/` returns 200 with key administration
+enabled. The guided deployment checks this before resetting the admin key. A 403 with a healthy
+`/health` endpoint can indicate that the proxy address or TLS forwarding changed. The server logs
+`Ignored forwarding headers from an unlisted peer` at most once per minute. Verify any logged peer
+independently before updating the list, then redeploy and repeat the check.
+
 The minimal profile defaults to a Spot worker. Set `-WorkerPriority Regular` on
 `azure-deploy.ps1` to choose Regular instead. If Azure reports an allocation/capacity failure for
 the Spot VM, the script explains how to retry with Regular rather than silently increasing cost.

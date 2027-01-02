@@ -21,10 +21,14 @@ describe('createTrustedProxyMatcher', () => {
     expect(trusted(undefined)).toBe(false);
   });
 
+  it.each(['0.0.0.0/0', '::/0', '192.0.2.1/00'])('rejects unrestricted %s', (entry) => {
+    expect(() => createTrustedProxyMatcher([entry])).toThrow('must not trust all addresses');
+  });
+
   it('reports malformed addresses and CIDR prefixes', () => {
     expect(trustedProxyRangeError('not-an-ip')).toContain('valid IPv4 or IPv6');
-    expect(trustedProxyRangeError('10.0.0.1/33')).toContain('between 0 and 32');
-    expect(trustedProxyRangeError('2001:db8::/129')).toContain('between 0 and 128');
+    expect(trustedProxyRangeError('10.0.0.1/33')).toContain('between 1 and 32');
+    expect(trustedProxyRangeError('2001:db8::/129')).toContain('between 1 and 128');
     expect(trustedProxyRangeError('10.0.0.1/24')).toBeUndefined();
   });
 });

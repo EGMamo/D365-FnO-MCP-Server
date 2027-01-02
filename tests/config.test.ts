@@ -48,6 +48,12 @@ describe('loadConfig', () => {
     ]);
   });
 
+  it.each(['0.0.0.0/0', '::/0'])('rejects a universal proxy range %s even alongside a valid peer', (range) => {
+    expect(issuesOf({ MCP_API_KEY: key('a'), TRUST_PROXY_HOPS: '1', TRUSTED_PROXY_CIDRS: `192.0.2.1,${range}` })).toEqual([
+      expect.stringMatching(/TRUSTED_PROXY_CIDRS: .*must not trust all addresses/),
+    ]);
+  });
+
   it('requires an explicit valid proxy allowlist when proxy hops are enabled', () => {
     expect(issuesOf({ MCP_API_KEY: key('a'), TRUST_PROXY_HOPS: '1' })).toEqual([
       expect.stringMatching(/^TRUSTED_PROXY_CIDRS: is required when TRUST_PROXY_HOPS is greater than 0/),

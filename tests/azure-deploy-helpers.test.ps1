@@ -14,6 +14,13 @@ function Assert-Equal {
     }
 }
 
+Assert-TrustedProxyCidrs '192.0.2.5, 2001:db8::/48'
+foreach ($bad in @('', 'invalid', '::/0', '192.0.2.5,0.0.0.0/00', '192.0.2.5/33', '::/129')) {
+    $rejected = $false
+    try { Assert-TrustedProxyCidrs $bad } catch { $rejected = $_.Exception.Message -match 'D365_TRUSTED_PROXY_CIDRS' }
+    Assert-Equal "Reject invalid proxy list '$bad'" $true $rejected
+}
+
 $deployScriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/azure-deploy.ps1'
 $tokens = $null
 $parseErrors = $null

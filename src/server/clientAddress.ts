@@ -26,7 +26,8 @@ function parsedProxyRange(entry: string):
   const maxPrefix = version === 4 ? 32 : 128;
   if (!/^\d+$/.test(prefixText)) return { error: 'must use a numeric CIDR prefix' };
   const prefix = Number(prefixText);
-  if (prefix > maxPrefix) return { error: `must use a CIDR prefix between 0 and ${maxPrefix}` };
+  if (prefix === 0) return { error: 'must not trust all addresses (/0)' };
+  if (prefix > maxPrefix) return { error: `must use a CIDR prefix between 1 and ${maxPrefix}` };
   return { address, family, prefix };
 }
 
