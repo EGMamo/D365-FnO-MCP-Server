@@ -31,7 +31,8 @@ one) receives security fixes.
 - Generate each key with `openssl rand -hex 32`, give each person or client its
   own named key, and remove a name from `MCP_API_KEYS` to revoke it.
 - Bind a local server to `127.0.0.1` (`MCP_HOST`) and put a shared one behind
-  TLS. Raise `TRUST_PROXY_HOPS` only for proxies you control.
+  TLS. Raise `TRUST_PROXY_HOPS` only for proxies you control and identify them
+  explicitly with `TRUSTED_PROXY_CIDRS`.
 - Give the XRef and Trace Parser importers a read-only SQL login.
 - Configure artifact storage with an HTTPS account URL without query parameters. The server and
   acquisition worker authenticate to Azure Blob Storage with managed identity credentials; do not

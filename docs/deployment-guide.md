@@ -163,7 +163,8 @@ Rules that matter in any container platform:
   the bundle (and a second copy if they are on different mounts), never on a network share.
 - Probe `/live` for liveness and `/health` for readiness; allow several minutes for a large bundle (the image's
   `HEALTHCHECK` uses a 300 s start period).
-- Terminate TLS in front of it and set `TRUST_PROXY_HOPS` to the real number of trusted proxies.
+- Terminate TLS in front of it, set `TRUST_PROXY_HOPS` to the real number of trusted proxies, and set
+  `TRUSTED_PROXY_CIDRS` to their exact IP addresses or CIDR ranges.
 - Keep `D365_ENABLE_WRITE_TOOLS=0` (the image default) on anything shared: with a mounted store it can be switched
   on, and then every API key can use the write tools. With `azure-blob` the server refuses to start with it.
 - For managed developer keys instead of fixed ones, set `MCP_KEY_REGISTRY` (see

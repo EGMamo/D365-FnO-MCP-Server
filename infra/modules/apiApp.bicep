@@ -38,6 +38,9 @@ param artifactContainerName string
 @description('Container of the key registry (key-registry.json), in the same account as the artifacts.')
 param keyRegistryContainerName string
 
+@description('Comma-separated exact IP addresses or CIDR ranges for trusted App Service reverse proxies.')
+param trustedProxyCidrs string
+
 @description('Client CIDR ranges allowed to reach the API. Empty allows all addresses (API keys still apply).')
 param allowedIngressCidrs array
 
@@ -65,6 +68,7 @@ var appSettings = [
   { name: 'MCP_TRANSPORT', value: 'http' }
   { name: 'MCP_PORT', value: '8080' }
   { name: 'TRUST_PROXY_HOPS', value: '1' }
+  { name: 'TRUSTED_PROXY_CIDRS', value: trustedProxyCidrs }
   // Fixed keys (the deploy smoke key). Developer keys live in the key registry below, managed with the admin key.
   { name: 'MCP_API_KEYS', value: '@Microsoft.KeyVault(VaultName=${apiKeyVaultName};SecretName=${apiKeysSecretName})' }
   { name: 'MCP_KEY_REGISTRY', value: 'azure-blob' }

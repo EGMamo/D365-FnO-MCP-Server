@@ -165,6 +165,7 @@ The hosted API needs:
 - `D365_INDEX_DB_PATH=<container-local path where the active database is placed>`
 - `D365_ENABLE_WRITE_TOOLS=0`
 - `TRUST_PROXY_HOPS=<actual trusted proxy hop count>`
+- `TRUSTED_PROXY_CIDRS=<comma-separated proxy IPs or CIDR ranges>`; required when the hop count is positive
 
 It does not accept `D365_INDEX_URL`, upload keys, publish SAS URLs or index packages from clients.
 Health becomes ready only after a valid active database is available.

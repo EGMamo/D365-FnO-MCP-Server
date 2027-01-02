@@ -10,6 +10,9 @@ param tags = {
   owner: 'd365-mcp'
 }
 
+// Resolve the App Service front-end addresses for this environment; do not use a blanket private range.
+param trustedProxyCidrs = readEnvironmentVariable('D365_TRUSTED_PROXY_CIDRS')
+
 // Restrict to known client ranges once they are stable; empty allows all (API keys still apply).
 param allowedIngressCidrs = []
 

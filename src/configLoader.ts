@@ -5,6 +5,7 @@ import { parseRequiredCapabilities } from './indexer/capabilityCoverage.js';
 import { VERSION } from './version.js';
 import { TOOL_PROFILES } from './tools/profiles.js';
 import { runtimeTuningSchema } from './runtimeTuning.js';
+import { trustedProxyRangeError } from './server/clientAddress.js';
 
 /**
  * Pure configuration loading: parses an environment object and either returns
@@ -67,6 +68,10 @@ const configSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   MCP_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
+  /** Explicit IP addresses or CIDR ranges whose forwarding headers may be trusted. */
+  TRUSTED_PROXY_CIDRS: z.string().default('').transform((value) =>
+    value.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0)
+  ),
   /**
    * Comma-separated Host header values the server answers. Empty: every Host is accepted (the
    * default; a rebinding page can still reach loopback deployments). Set it to the public
@@ -170,6 +175,13 @@ const configSchemaWithGuards = configSchema.superRefine((env, ctx) => {
   } catch (err) {
     issue('D365_ARTIFACT_REQUIRED_CAPABILITIES', err instanceof Error ? err.message : String(err));
   }
+  for (const entry of env.TRUSTED_PROXY_CIDRS) {
+    const error = trustedProxyRangeError(entry);
+    if (error) issue('TRUSTED_PROXY_CIDRS', `'${entry}' ${error}`);
+  }
+  if (env.TRUST_PROXY_HOPS > 0 && env.TRUSTED_PROXY_CIDRS.length === 0) {
+    issue('TRUSTED_PROXY_CIDRS', 'is required when TRUST_PROXY_HOPS is greater than 0');
+  }
   if (
     (env.D365_TARGET_PROJECT.trim().length > 0 || env.D365_TARGET_SOLUTION.trim().length > 0) &&
     env.D365_VISUAL_STUDIO_WORKSPACE_DIR.trim().length === 0
@@ -238,6 +250,7 @@ function buildConfig(env: ParsedEnv) {
     rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
     requestTimeoutMs: env.MCP_REQUEST_TIMEOUT_MS,
     trustProxyHops: env.TRUST_PROXY_HOPS,
+    trustedProxyCidrs: env.TRUSTED_PROXY_CIDRS,
     allowedHosts: env.D365_ALLOWED_HOSTS,
     maxConcurrentSessions: env.MAX_CONCURRENT_SESSIONS,
     maxSessionsPerApiKey: env.MAX_SESSIONS_PER_API_KEY ?? Math.max(1, Math.min(10, Math.floor(env.MAX_CONCURRENT_SESSIONS / 2))),

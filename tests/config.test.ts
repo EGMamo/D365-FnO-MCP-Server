@@ -48,6 +48,21 @@ describe('loadConfig', () => {
     ]);
   });
 
+  it('requires an explicit valid proxy allowlist when proxy hops are enabled', () => {
+    expect(issuesOf({ MCP_API_KEY: key('a'), TRUST_PROXY_HOPS: '1' })).toEqual([
+      expect.stringMatching(/^TRUSTED_PROXY_CIDRS: is required when TRUST_PROXY_HOPS is greater than 0/),
+    ]);
+    expect(issuesOf({ MCP_API_KEY: key('a'), TRUST_PROXY_HOPS: '1', TRUSTED_PROXY_CIDRS: '10.0.0.1/99' })).toEqual([
+      expect.stringMatching(/^TRUSTED_PROXY_CIDRS: '10\.0\.0\.1\/99'/),
+    ]);
+    expect(loadConfig({
+      ...store,
+      MCP_API_KEY: key('a'),
+      TRUST_PROXY_HOPS: '2',
+      TRUSTED_PROXY_CIDRS: ' 10.20.30.4, 2001:db8::/48 ',
+    }).trustedProxyCidrs).toEqual(['10.20.30.4', '2001:db8::/48']);
+  });
+
   it('reports malformed keys in either transport', () => {
     expect(issuesOf({ MCP_TRANSPORT: 'http', MCP_API_KEY: 'short' })).toEqual([
       expect.stringMatching(/MCP_API_KEYS: MCP_API_KEY: key for 'default' is 5 characters/),

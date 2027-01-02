@@ -49,6 +49,7 @@ To deploy by hand instead, run a what-if first and review it:
 
 ```bash
 export D365_WORKER_ADMIN_PASSWORD='<from your secret store>'
+export D365_TRUSTED_PROXY_CIDRS='<exact App Service front-end IPs or CIDR ranges>'
 az deployment group what-if -g <resource-group> -p infra/main.dev.bicepparam
 ```
 
@@ -376,6 +377,7 @@ The template sets:
 | `WEBSITES_CONTAINER_START_TIME_LIMIT` | `1800` seconds for download and validation |
 | `MCP_API_KEYS` | Key Vault reference to the `mcp-api-keys` secret |
 | `TRUST_PROXY_HOPS` | `1` (App Service front end) |
+| `TRUSTED_PROXY_CIDRS` | Explicit App Service front-end IP addresses or CIDR ranges; deployment must supply these before the API can become ready |
 
 These names match the startup materialization in the server configuration (`src/configLoader.ts`).
 
@@ -533,5 +535,5 @@ CI builds and lints the templates (`infra` job). Locally:
 ```bash
 bicep build infra/main.bicep --stdout > /dev/null
 bicep lint infra/main.bicep
-D365_WORKER_ADMIN_PASSWORD=placeholder bicep build-params infra/main.dev.bicepparam --stdout > /dev/null
+D365_WORKER_ADMIN_PASSWORD=placeholder D365_TRUSTED_PROXY_CIDRS=127.0.0.1 bicep build-params infra/main.dev.bicepparam --stdout > /dev/null
 ```

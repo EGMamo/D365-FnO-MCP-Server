@@ -211,7 +211,8 @@ opened it and is closed when that key is revoked.
 
 **Limits.** `RATE_LIMIT_MAX_REQUESTS` per `RATE_LIMIT_WINDOW_MS` per client IP; `MAX_CONCURRENT_SESSIONS` (503 when
 full); `MAX_SESSIONS_PER_API_KEY` (429); `MAX_OPEN_REQUESTS` (503) and `MAX_OPEN_REQUESTS_PER_API_KEY` (429) for sessionless 2026-era clients; `SESSION_IDLE_TIMEOUT_MS` (swept every 60 s); `MCP_REQUEST_TIMEOUT_MS`.
-Client IPs come from the socket unless `TRUST_PROXY_HOPS` > 0 *and* the direct peer is loopback or private.
+Client IPs come from the socket unless `TRUST_PROXY_HOPS` > 0 and the direct peer matches the required
+`TRUSTED_PROXY_CIDRS` allowlist. Express uses the same allowlist when interpreting forwarding headers.
 
 **Protocol eras.** 2025-era clients (`initialize`, then `Mcp-Session-Id`) get a session and the session limits
 above. A request carrying the 2026-07-28 per-request envelope is served without a session by the SDK's
