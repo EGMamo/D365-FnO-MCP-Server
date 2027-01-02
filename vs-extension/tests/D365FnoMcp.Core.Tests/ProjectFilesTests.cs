@@ -45,7 +45,7 @@ public sealed class ProjectFilesTests : IDisposable
             [saved, existing, tableExtension, otherModel, outside, Path.Combine(this.ModelDir, "AxClass", "Missing.xml"), "AxClass\\Relative.xml", Path.Combine(this.ModelDir, "Classes", "Z.xml")],
             this.CustomDir);
 
-        Assert.Equal(new ProjectFileCheck(saved, "AxClass\\MyClass", false, null), checks[0]);
+        Assert.Equal(new ProjectFileCheck(saved, "AxClass\\MyClass", false, null, ProjectFiles.ResolveFinalPath(saved)), checks[0]);
         Assert.True(checks[0].CanAdd);
         Assert.True(checks[1].AlreadyInProject);
         Assert.False(checks[1].CanAdd);
@@ -69,6 +69,117 @@ public sealed class ProjectFilesTests : IDisposable
     }
 
     [Fact]
+    public void RejectsAPathThatResolvesOutsideTheCustomFolder()
+    {
+        string linked = this.Save("AxClass", "LinkedClass");
+        string outside = Path.Combine(this.root, "Outside", "MyPackage", "My Model", "AxClass", "LinkedClass.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(outside)!);
+        File.WriteAllText(outside, "<AxClass />");
+
+        ProjectFileCheck check = ProjectFiles.Check(
+            this.ProjectPath,
+            [linked],
+            this.CustomDir,
+            path => Path.GetFullPath(path).Equals(Path.GetFullPath(linked), StringComparison.OrdinalIgnoreCase) ? outside : Path.GetFullPath(path)).Single();
+
+        Assert.False(check.CanAdd);
+        Assert.Contains("resolves outside", check.Issue);
+        Assert.Null(check.ResolvedPath);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ResolutionFailureSkipsOnlyTheAffectedFile(bool accessDenied)
+    {
+        string blocked = this.Save("AxClass", "Blocked");
+        string saved = this.Save("AxClass", "MyClass");
+        Exception error = accessDenied ? new UnauthorizedAccessException("Denied") : new IOException("Unavailable");
+
+        IReadOnlyList<ProjectFileCheck> checks = ProjectFiles.Check(
+            this.ProjectPath, [blocked, saved], this.CustomDir,
+            path => path == blocked ? throw error : path);
+
+        Assert.False(checks[0].CanAdd);
+        Assert.Null(checks[0].ResolvedPath);
+        Assert.Equal(error.Message, checks[0].Issue);
+        Assert.True(checks[1].CanAdd);
+        Assert.Equal(saved, checks[1].ResolvedPath);
+    }
+
+    [Theory]
+    [InlineData(0xA0000003u, true)] // Mount point
+    [InlineData(0xA000000Cu, true)] // Symbolic link
+    [InlineData(0x80000013u, false)] // Deduplication
+    [InlineData(0x80000017u, false)] // WOF
+    [InlineData(0u, true)]
+    public void OnlyRedirectingOrMissingTagsBlockPinning(uint tag, bool block)
+    {
+        Assert.Equal(block, ProjectFiles.RedirectsName(tag));
+    }
+
+    [Fact]
+    public void WindowsRejectsRealJunctionOutsideTheMetadataRoot()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string target = Path.Combine(this.root, "Outside");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "Linked.xml"), "<AxTable />");
+        string link = Path.Combine(this.ModelDir, "AxTable");
+        var start = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            Arguments = "/d /c mklink /J \"%TEST_LINK%\" \"%TEST_TARGET%\"",
+        };
+        start.Environment["TEST_LINK"] = link;
+        start.Environment["TEST_TARGET"] = target;
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+        try
+        {
+            var check = ProjectFiles.Check(this.ProjectPath, [Path.Combine(link, "Linked.xml")], this.CustomDir).Single();
+            Assert.Contains("resolves outside", check.Issue);
+            Assert.False(check.CanAdd);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
+    public async Task WindowsGatewayPinsFileAndParentUntilVisualStudioReturns()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string saved = this.Save("AxClass", "Pinned");
+        string parent = Path.GetDirectoryName(saved)!;
+        bool protectedDuringAdd = false;
+        var adder = new Adder(this.ProjectPath, writesProject: true)
+        {
+            DuringAdd = () =>
+            {
+                Assert.ThrowsAny<IOException>(() => File.Move(saved, saved + ".moved"));
+                Exception? failure = Record.Exception(() => Directory.Move(parent, parent + ".moved"));
+                Assert.True(failure is IOException or UnauthorizedAccessException);
+                protectedDuringAdd = true;
+            },
+        };
+        await this.CallAsync(adder, new JsonObject { ["paths"] = new JsonArray(saved) });
+        Assert.True(protectedDuringAdd);
+        File.Move(saved, saved + ".moved");
+        Directory.Move(parent, parent + ".moved");
+    }
+
+    [Fact]
     public async Task GatewayAddsSavedFilesAndReportsWhatTheProjectNowLists()
     {
         string saved = this.Save("AxClass", "MyClass");
@@ -80,7 +191,7 @@ public sealed class ProjectFilesTests : IDisposable
         JsonNode data = JsonNode.Parse((string)result["content"]![0]!["text"]!)!;
         Assert.Equal("MyProject", (string?)data["project"]);
         Assert.Equal(new[] { "added", "alreadyInProject", "skipped" }, data["files"]!.AsArray().Select(file => (string?)file!["status"]));
-        Assert.Equal(new[] { Path.GetFullPath(saved) }, adder.Added);
+        Assert.Equal(new[] { ProjectFiles.ResolveFinalPath(saved) }, adder.Added);
         Assert.Contains("AxClass\\MyClass", ProjectFiles.ReadProject(this.ProjectPath).Items);
     }
 
@@ -184,6 +295,8 @@ public sealed class ProjectFilesTests : IDisposable
     /// <summary>Stands in for Visual Studio's project system; it either records the item in the .rnrproj or ignores it.</summary>
     private sealed class Adder(string projectPath, bool writesProject) : IVisualStudioProjects
     {
+        public Action? DuringAdd { get; init; }
+
         public List<string> Added { get; } = [];
 
         public string? FindError { get; init; }
@@ -193,6 +306,7 @@ public sealed class ProjectFilesTests : IDisposable
 
         public Task AddFilesAsync(string project, IReadOnlyList<string> paths, CancellationToken cancellationToken)
         {
+            this.DuringAdd?.Invoke();
             this.Added.AddRange(paths);
             if (writesProject)
             {

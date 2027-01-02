@@ -419,17 +419,33 @@ public sealed class McpGateway : IAsyncDisposable
         string[] paths = pathArray.Select(item => (string)item!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         string projectPath;
         IReadOnlyList<ProjectFileCheck> checks;
+        using var pins = new ProjectFiles.PathPins();
         try
         {
             projectPath = await this.projects!.FindProjectAsync((string?)projectArgument, cancellationToken);
-            checks = ProjectFiles.Check(projectPath, paths, this.CustomMetadataDirectory);
+            string? root = string.IsNullOrWhiteSpace(this.CustomMetadataDirectory)
+                ? null
+                : Path.TrimEndingDirectorySeparator(Path.GetFullPath(this.CustomMetadataDirectory));
+            string? resolvedRoot = root is null ? null : ProjectFiles.ResolveFinalPath(root);
+            string ResolveForRequest(string path) => path == root ? resolvedRoot! : ProjectFiles.ResolveFinalPath(path);
+
+            checks = ProjectFiles.Check(projectPath, paths, root, ResolveForRequest);
+            if (checks.Any(check => check.CanAdd))
+            {
+                // Recheck against the same root, then pin the final paths through AddFilesAsync.
+                checks = ProjectFiles.Check(projectPath, paths, root, ResolveForRequest);
+                if (root is not null)
+                {
+                    checks = checks.Select(pins.Protect).ToArray();
+                }
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {
             return ToolError(ex.Message);
         }
 
-        string[] toAdd = checks.Where(check => check.CanAdd).Select(check => Path.GetFullPath(check.Path)).ToArray();
+        string[] toAdd = checks.Where(check => check.CanAdd).Select(check => check.ResolvedPath!).ToArray();
         string? addError = null;
         if (toAdd.Length > 0)
         {
