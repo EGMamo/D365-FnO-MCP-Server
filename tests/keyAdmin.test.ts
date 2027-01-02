@@ -35,7 +35,7 @@ interface Harness {
   file: string;
 }
 
-async function start(options: { allowLoopback?: boolean; trustProxyHops?: number; maxSessionsPerApiKey?: number; maxConcurrentSessions?: number; rateLimit?: { max: number; windowMs: number } } = {}): Promise<Harness> {
+async function start(options: { allowLoopback?: boolean; trustProxyHops?: number; trustedProxyCidrs?: string[]; maxSessionsPerApiKey?: number; maxConcurrentSessions?: number; rateLimit?: { max: number; windowMs: number } } = {}): Promise<Harness> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'key-admin-'));
   const file = path.join(root, 'key-registry.json');
   const registry = await createKeyRegistry(createFileRegistryStore(file), { pollMs: 0 });
@@ -50,6 +50,7 @@ async function start(options: { allowLoopback?: boolean; trustProxyHops?: number
         registry,
         staticKeys,
         trustProxyHops: options.trustProxyHops ?? 0,
+        trustedProxyCidrs: options.trustedProxyCidrs,
         allowLoopback: options.allowLoopback,
         rateLimit: options.rateLimit,
       }),
@@ -59,6 +60,7 @@ async function start(options: { allowLoopback?: boolean; trustProxyHops?: number
     rateLimitWindowMs: 60_000,
     requestTimeoutMs: 5_000,
     trustProxyHops: options.trustProxyHops ?? 0,
+    trustedProxyCidrs: options.trustedProxyCidrs,
     maxConcurrentSessions: options.maxConcurrentSessions ?? 100,
     maxSessionsPerApiKey: options.maxSessionsPerApiKey ?? 0,
     sessionIdleTimeoutMs: 30 * 60_000,
@@ -229,13 +231,20 @@ describe('key administration rules', () => {
     const res = await fetch(`${h.url}/admin/api/keys`, { headers: { 'X-Admin-Key': h.admin } });
     expect(res.status).toBe(403);
     expect(await json(res)).toEqual({ error: 'Key management is served over HTTPS only.' });
+    // Enabling proxy hops alone does not let an unlisted private peer forge HTTPS.
+    const unlisted = await start({ allowLoopback: false, trustProxyHops: 1 });
+    const forged = await fetch(`${unlisted.url}/admin/api/keys`, {
+      headers: { 'X-Admin-Key': unlisted.admin, 'X-Forwarded-Proto': 'https' },
+    });
+    expect(forged.status).toBe(403);
     // Behind a trusted proxy that says the client used HTTPS, it answers.
-    const proxied = await start({ allowLoopback: false, trustProxyHops: 1 });
+    const proxied = await start({ allowLoopback: false, trustProxyHops: 1, trustedProxyCidrs: ['127.0.0.1'] });
     const ok = await fetch(`${proxied.url}/admin/api/keys`, { headers: { 'X-Admin-Key': proxied.admin, 'X-Forwarded-Proto': 'https' } });
     expect(ok.status).toBe(200);
     const plain = await fetch(`${proxied.url}/admin/api/keys`, { headers: { 'X-Admin-Key': proxied.admin, 'X-Forwarded-Proto': 'http' } });
     expect(plain.status).toBe(403);
     h.registry.stop();
+    unlisted.registry.stop();
     proxied.registry.stop();
   });
 

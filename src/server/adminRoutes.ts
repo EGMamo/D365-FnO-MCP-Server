@@ -5,7 +5,7 @@ import { logger } from '../utils/logger.js';
 import { renderAdminPage } from './adminPage.js';
 import { KEY_NAME_PATTERN, digestKey, type ApiKeyEntry } from './apiKeys.js';
 import { KeyRegistryError, type KeyRegistry } from './keyRegistry.js';
-import { effectiveClientIp, isLocalPeer, LOOPBACK_ADDRESSES } from './clientAddress.js';
+import { createTrustedProxyMatcher, effectiveClientIp, LOOPBACK_ADDRESSES } from './clientAddress.js';
 
 /**
  * Key administration over HTTP, mounted at `/admin` ahead of API-key auth: the page, and `GET/POST /admin/api/keys`
@@ -19,6 +19,8 @@ export interface KeyAdminOptions {
   staticKeys: readonly ApiKeyEntry[];
   /** As the transport's TRUST_PROXY_HOPS: decides whether X-Forwarded-For and -Proto are believed. */
   trustProxyHops: number;
+  /** The same explicit trusted-proxy allowlist used by the HTTP transport. */
+  trustedProxyCidrs?: readonly string[];
   /** Admin requests per window and address (default 20 a minute). */
   rateLimit?: { max: number; windowMs: number };
   /** Accept plain HTTP from this machine itself (default true); tests turn it off to see the HTTPS rule. */
@@ -41,8 +43,9 @@ export function createKeyAdminRouter(options: KeyAdminOptions): Router {
   const router = express.Router();
   const staticDigests = new Set(staticKeys.map((entry) => digestKey(entry.key)));
   const staticNames = new Set(staticKeys.map((entry) => entry.name));
+  const isTrustedProxy = createTrustedProxyMatcher(options.trustedProxyCidrs ?? []);
   const clientIp = (req: Request): string =>
-    effectiveClientIp(options.trustProxyHops, req.socket.remoteAddress, req.ip);
+    effectiveClientIp(options.trustProxyHops, isTrustedProxy, req.socket.remoteAddress, req.ip);
 
   router.use((_req: Request, res: Response, next: NextFunction) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
@@ -64,12 +67,10 @@ export function createKeyAdminRouter(options: KeyAdminOptions): Router {
   );
 
   // The admin key travels in this request, so the transport must be encrypted on the app's own
-  // socket, or reported `https` by a trusted proxy that is genuinely the direct peer (loopback or
-  // a private address), or the caller must be on this machine. A remote client that connects
-  // directly — no proxy in between — is itself the "trusted" hop when TRUST_PROXY_HOPS is set and
-  // could claim `https` while the admin key travels in cleartext, so its X-Forwarded-Proto is ignored.
+  // socket, or reported `https` by an explicitly allowlisted proxy that is the direct peer, or the
+  // caller must be on this machine. Every other peer's X-Forwarded-Proto is ignored.
   router.use((req: Request, res: Response, next: NextFunction) => {
-    const proxied = options.trustProxyHops > 0 && req.protocol === 'https' && isLocalPeer(req.socket.remoteAddress);
+    const proxied = options.trustProxyHops > 0 && req.protocol === 'https' && isTrustedProxy(req.socket.remoteAddress);
     const secure = (req.socket as { encrypted?: boolean }).encrypted === true || proxied;
     if (secure || ((options.allowLoopback ?? true) && LOOPBACK.has(req.socket.remoteAddress ?? ''))) return next();
     res.status(403).json({ error: HTTPS_ONLY });

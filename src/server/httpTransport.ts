@@ -7,7 +7,7 @@ import { createServer, type Server } from 'http';
 import { logger } from '../utils/logger.js';
 import { INDEX_VERSION_HEADER, readDeclaredClientVersion } from '../indexer/appVersion.js';
 import { digestKey, type ApiKeyEntry, type RegistryKeys } from './apiKeys.js';
-import { effectiveClientIp } from './clientAddress.js';
+import { createTrustedProxyMatcher, effectiveClientIp } from './clientAddress.js';
 import type { StatusProvider } from './serverStatus.js';
 
 /** `McpServer` (the hosted server) or the SDK's low-level `Server` (the gateway); both serve either protocol era. */
@@ -53,6 +53,8 @@ export interface HttpTransportOptions {
   requestTimeoutMs: number;
   /** Number of trusted reverse-proxy hops. 0 = do not trust X-Forwarded-For. */
   trustProxyHops?: number;
+  /** Explicit direct/intermediate proxy IP addresses or CIDR ranges. Required when proxy trust is enabled. */
+  trustedProxyCidrs?: readonly string[];
   maxConcurrentSessions?: number;
   /**
    * Most sessions one API key may hold at once, so a single client cannot take
@@ -217,6 +219,7 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
   const app = express();
   const sessions = new Map<string, SessionEntry>();
   const trustProxyHops = options.trustProxyHops ?? 0;
+  const isTrustedProxy = createTrustedProxyMatcher(options.trustedProxyCidrs ?? []);
   const maxConcurrentSessions = options.maxConcurrentSessions ?? 100;
   const maxSessionsPerApiKey = options.maxSessionsPerApiKey ?? 0;
   const sessionIdleTimeoutMs = options.sessionIdleTimeoutMs ?? 30 * 60 * 1000;
@@ -232,16 +235,24 @@ export function createHttpApp(createMcpServer: ServerFactory, options: HttpTrans
    * Resolve the client IP. `req.ip` is only trustworthy when a known number of
    * reverse proxies sit in front of us; otherwise a client can forge
    * `X-Forwarded-For` and rotate its rate-limit key at will. Even with trusted
-   * hops configured, the direct socket peer must itself be local (where a proxy
-   * could actually sit): a remote client connecting directly is never the
-   * proxy and must be keyed on its socket address.
+   * hops configured, the direct socket peer must match the operator's explicit
+   * proxy allowlist; every other client is keyed on its socket address.
    */
   const clientIp = (req: Request): string =>
-    effectiveClientIp(trustProxyHops, req.socket.remoteAddress, req.ip);
+    effectiveClientIp(trustProxyHops, isTrustedProxy, req.socket.remoteAddress, req.ip);
 
   app.disable('x-powered-by');
   if (trustProxyHops > 0) {
-    app.set('trust proxy', trustProxyHops);
+    app.set('trust proxy', (address: string, index: number) => index < trustProxyHops && isTrustedProxy(address));
+    let nextProxyWarning = 0;
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      const peer = req.socket.remoteAddress;
+      if ((req.headers['x-forwarded-for'] || req.headers['x-forwarded-proto']) && Date.now() >= nextProxyWarning && !isTrustedProxy(peer)) {
+        nextProxyWarning = Date.now() + 60_000;
+        logger.warn('Ignored forwarding headers from an unlisted peer', { peer });
+      }
+      next();
+    });
   }
 
   // ── Host allowlist ────────────────────────────────────────────────────────

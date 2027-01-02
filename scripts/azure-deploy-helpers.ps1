@@ -1,3 +1,20 @@
+function Assert-TrustedProxyCidrs {
+    param([string]$Cidrs)
+
+    foreach ($entry in $Cidrs.Split(',')) {
+        $parts = $entry.Trim().Split('/')
+        $ip = $null
+        if ($parts.Count -gt 2 -or -not [IPAddress]::TryParse($parts[0], [ref]$ip) -or
+            ($ip.AddressFamily -eq 'InterNetwork' -and $ip.ToString() -ne $parts[0])) {
+            throw 'Set D365_TRUSTED_PROXY_CIDRS to the comma-separated direct proxy IPs or CIDR ranges seen by the container socket for this environment.'
+        }
+        $max = if ($ip.AddressFamily -eq 'InterNetwork' -or $ip.IsIPv4MappedToIPv6) { 32 } else { 128 }
+        if ($parts.Count -eq 2 -and ($parts[1] -notmatch '^[0-9]+$' -or [double]$parts[1] -lt 1 -or [double]$parts[1] -gt $max)) {
+            throw "D365_TRUSTED_PROXY_CIDRS requires a prefix between 1 and $max for this address."
+        }
+    }
+}
+
 function Get-AzureCreateFailureRecords {
     param([string]$CreateFailure)
 

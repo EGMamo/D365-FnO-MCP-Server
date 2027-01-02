@@ -1193,7 +1193,7 @@ describe('rate limiting', () => {
   });
 
   it('accounts for clients sharing a proxy address separately from those sharing a gateway token', async () => {
-    const options = { rateLimitMaxRequests: 1, trustProxyHops: 1 };
+    const options = { rateLimitMaxRequests: 1, trustProxyHops: 1, trustedProxyCidrs: ['127.0.0.1'] };
     const hosted = await listen(makeApp(undefined, options).app);
     const gateway = await listen(makeApp(undefined, { ...options, gatewayQuota: true }).app);
     const send = (url: string, ip: string, key: string) => post(url, '{}', { 'X-Forwarded-For': ip, 'X-API-Key': key });
@@ -1242,6 +1242,18 @@ describe('rate limiting', () => {
     expect((await post(url, body, { 'X-API-Key': API_KEY })).status).toBe(429);
   });
 
+  it('limits warnings about unlisted forwarding peers and logs only the socket peer', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const url = await listen(makeApp(undefined, { trustProxyHops: 1, trustedProxyCidrs: ['192.0.2.1'] }).app);
+      for (let i = 0; i < 2; i++) await fetch(`${url}/health`, { headers: { 'X-Forwarded-Proto': 'https' } });
+      const warnings = warn.mock.calls.filter(([message]) => message === 'Ignored forwarding headers from an unlisted peer');
+      expect(warnings).toEqual([['Ignored forwarding headers from an unlisted peer', { peer: expect.stringContaining('127.0.0.1') }]]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('ignores X-Forwarded-For unless proxy hops are trusted', async () => {
     const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
 
@@ -1250,7 +1262,19 @@ describe('rate limiting', () => {
     // A forged header does not buy a fresh bucket.
     expect((await post(untrusted, body, { 'X-Forwarded-For': '203.0.113.2' })).status).toBe(429);
 
-    const behindProxy = await listen(makeApp(undefined, { rateLimitMaxRequests: 1, trustProxyHops: 1 }).app);
+    const unlistedPrivate = await listen(makeApp(undefined, {
+      rateLimitMaxRequests: 1,
+      trustProxyHops: 1,
+    }).app);
+    expect((await post(unlistedPrivate, body, { 'X-Forwarded-For': '203.0.113.1' })).status).toBe(400);
+    // Proxy hops alone do not let the private direct peer rotate its bucket.
+    expect((await post(unlistedPrivate, body, { 'X-Forwarded-For': '203.0.113.2' })).status).toBe(429);
+
+    const behindProxy = await listen(makeApp(undefined, {
+      rateLimitMaxRequests: 1,
+      trustProxyHops: 1,
+      trustedProxyCidrs: ['127.0.0.1'],
+    }).app);
     expect((await post(behindProxy, body, { 'X-Forwarded-For': '203.0.113.1' })).status).toBe(400);
     // The proxy's view of the client decides the bucket.
     expect((await post(behindProxy, body, { 'X-Forwarded-For': '203.0.113.2' })).status).toBe(400);

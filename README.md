@@ -156,7 +156,8 @@ Configuration comes from environment variables (a `.env` file in the working dir
 | `RATE_LIMIT_MAX_REQUESTS` | `500` | Max requests per client IP per rate-limit window. |
 | `RATE_LIMIT_WINDOW_MS` | `900000` | Rate-limit window in milliseconds (15 minutes). |
 | `MCP_REQUEST_TIMEOUT_MS` | `120000` | Per-request timeout in milliseconds. |
-| `TRUST_PROXY_HOPS` | `0` | Number of trusted reverse-proxy hops. `0` ignores `X-Forwarded-For`; set this to the real hop count **only** when behind a trusted proxy. Even with hops set, the forwarded headers are believed only when the direct socket peer is loopback or a private address (where a proxy can actually sit). |
+| `TRUST_PROXY_HOPS` | `0` | Number of trusted reverse-proxy hops. `0` ignores forwarding headers. A positive value requires `TRUSTED_PROXY_CIDRS`. |
+| `TRUSTED_PROXY_CIDRS` | _(empty)_ | Comma-separated exact IP addresses or CIDR ranges for every trusted reverse proxy. Required when `TRUST_PROXY_HOPS` is positive; other private-network peers remain untrusted. |
 | `D365_ALLOWED_HOSTS` | _(empty)_ | Comma-separated Host header values the server answers. Empty answers any Host; set it to the public hostname(s) the server sits behind to refuse DNS-rebinding requests. |
 | `MAX_CONCURRENT_SESSIONS` | `100` | Max simultaneous MCP sessions; further sessions receive HTTP `503`. |
 | `MAX_OPEN_REQUESTS` | `200` | Max requests of 2026-era (sessionless) MCP clients open at once, event streams included; further requests receive HTTP `503`. The session limits do not count these clients. |
@@ -323,7 +324,8 @@ Commands:
       --hosted-api-key <key>        Your developer key (hosted; visible in the process list, so prefer the file)
       --deploy              Deploy a new hosted server on Azure first (hosted; run from a clone of the repository,
                             with the Azure CLI, PowerShell 7 and the GitHub CLI signed in). With --non-interactive
-                            it needs --yes, --environment-name, --dataverse-url and --worker-application-id, and
+                            it needs --yes, --environment-name, --dataverse-url, --worker-application-id and
+                            --trusted-proxy-cidrs (or D365_TRUSTED_PROXY_CIDRS). It also
                             takes --subscription-id, --location, --resource-group, --cost-profile, --alert-email,
                             --repository and --developer-name
       --force               Replace an existing .env
@@ -1024,7 +1026,7 @@ database. Set `D365_RUN_SQL_INTEGRATION=1` and `D365_XREF_CONNECTION_STRING`, th
 - **API keys** — every key must be at least 32 characters; generate one per person with `openssl rand -hex 32` and list them in `MCP_API_KEYS`. Each request is checked against every key in constant time, only the key's name is logged, and a session is bound to the SHA-256 digest of the key that opened it (never the name, which can collide across the fixed list and the registry). The `/health` and `/live` endpoints are the only unauthenticated routes.
 - **Hosted rate limiting** — `serve` counts requests per client IP (`RATE_LIMIT_MAX_REQUESTS` per `RATE_LIMIT_WINDOW_MS`). Clients that share an outbound IP share this budget even with separate keys.
 - **Local gateway rate limiting** — the gateway allows 1,000 requests per minute per authenticated token. A separate limit of 10,000 requests per minute per client IP applies before authentication. Clients using the same local token share the first limit.
-- **Trust proxy** — `TRUST_PROXY_HOPS` defaults to `0`, meaning `X-Forwarded-For` is ignored and the socket address is used. Only raise it when the server genuinely sits behind that many trusted proxies; otherwise clients can spoof their IP and evade rate limiting. Even with hops set, the forwarded headers are believed only when the direct socket peer is loopback or a private address, and the key-administration HTTPS guard never accepts a forged `X-Forwarded-Proto` from a remote client that connects directly.
+- **Trust proxy** — `TRUST_PROXY_HOPS` defaults to `0`, meaning forwarding headers are ignored and the socket address is used. A positive value requires `TRUSTED_PROXY_CIDRS` to list the exact proxy IPs or CIDR ranges. Express, rate limiting and the key-administration HTTPS guard share that allowlist; forwarding headers from every other peer, including private-network peers, remain untrusted.
 - **Host allowlist** — set `D365_ALLOWED_HOSTS` to the public hostname(s) the server sits behind to refuse requests with any other `Host` header (DNS-rebinding protection) before rate limiting and auth.
 - **Before rollout** — in staging, use the same proxy chain and client mix as production. Compare peak concurrent uploads, open streams and sessions per key with the limits below. Check whether clients behind one address share a rate budget as expected. Track HTTP 408, 429 and 503 responses and request latency against your existing baseline before expanding the rollout.
 - **JSON uploads** — up to eight bodies can be read at once, two per key, for at most 30 seconds or the configured request timeout if shorter. Retry HTTP 429 or 503 after the advertised delay.

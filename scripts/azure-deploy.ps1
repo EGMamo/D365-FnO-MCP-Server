@@ -38,6 +38,9 @@
     scripts/azure-refresh-bundle.ps1 in a container that exists only for the run, and the Deploy
     workflow replaces the image in production itself. See "Lowest cost" in infra/README.md.
 
+    For generated parameters, set D365_TRUSTED_PROXY_CIDRS to the comma-separated IPs or
+    CIDR ranges of the direct proxies as seen by the container socket. Exclude public app addresses.
+
     With a worker VM, its local administrator password is read from D365_WORKER_ADMIN_PASSWORD
     when set, otherwise prompted without echo. It reaches the template only through that process
     environment variable, never a file or a command line.
@@ -225,6 +228,7 @@ $PasswordVariable = 'D365_WORKER_ADMIN_PASSWORD'
 $PausedTags = @('d365mcp-paused-at', 'd365mcp-paused-api-image', 'd365mcp-paused-scheduler')
 $PausedImageTag = 'd365mcp-paused-api-image'
 . (Join-Path $PSScriptRoot 'azure-deploy-helpers.ps1')
+if (-not $ParameterFile) { Assert-TrustedProxyCidrs $env:D365_TRUSTED_PROXY_CIDRS }
 $Providers = @(
     'Microsoft.Authorization', 'Microsoft.Compute', 'Microsoft.ContainerRegistry', 'Microsoft.Insights',
     'Microsoft.KeyVault', 'Microsoft.Logic', 'Microsoft.ManagedIdentity', 'Microsoft.Network',
@@ -600,6 +604,7 @@ else {
         "param location = $(ConvertTo-BicepString $Location)",
         "param costProfile = $(ConvertTo-BicepString $CostProfile)",
         "param tags = {`n$tagLines`n}",
+        "param trustedProxyCidrs = readEnvironmentVariable('D365_TRUSTED_PROXY_CIDRS')",
         "param allowedIngressCidrs = $(ConvertTo-BicepArray $AllowedIngressCidrs)",
         "param alertEmailReceivers = $(ConvertTo-BicepArray $AlertEmail)"
     )

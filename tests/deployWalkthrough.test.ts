@@ -22,7 +22,7 @@ interface Fake {
   resetCalls: number;
 }
 
-function fake(root: string, options: { missing?: string[]; signedOut?: boolean; failStep?: number; healthAlways503?: boolean; forbiddenResets?: number } = {}): Fake {
+function fake(root: string, options: { missing?: string[]; signedOut?: boolean; failStep?: number; adminStatus?: number; healthAlways503?: boolean; forbiddenResets?: number } = {}): Fake {
   const captured: string[][] = [];
   const interactive: string[][] = [];
   const logs: string[] = [];
@@ -54,7 +54,8 @@ function fake(root: string, options: { missing?: string[]; signedOut?: boolean; 
       if (command === 'az' && args[0] === 'role') return ok();
       return ok();
     },
-    async interactive(command, args) {
+    async interactive(command, args, opts) {
+      if (args.includes('scripts/azure-deploy.ps1')) expect(opts.env?.D365_TRUSTED_PROXY_CIDRS).toBe('192.0.2.5');
       interactive.push([command, ...args]);
       return options.failStep === interactive.length ? 1 : 0;
     },
@@ -67,7 +68,11 @@ function fake(root: string, options: { missing?: string[]; signedOut?: boolean; 
       state.clock += ms;
     },
     now: () => state.clock,
-    fetch: (async (url: string) => {
+    fetch: (async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/admin/')) {
+        expect(init?.method).toBe('HEAD');
+        return new Response(null, { status: options.adminStatus ?? 200 });
+      }
       const status = options.healthAlways503 ? 503 : health.length === 0 ? 503 : 200;
       health.push(status);
       expect(url).toBe('https://app-d365mcp-dev.azurewebsites.net/health');
@@ -129,6 +134,7 @@ describe('deploy walkthrough', () => {
   });
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -157,9 +163,11 @@ describe('deploy walkthrough', () => {
     clone(root);
     const f = fake(root);
     const { plan, out } = await askWith(createDeployRunner(f.deps), [
-      '', '', 'Dev_Env', 'dev', '', '', 'not-an-email', '', 'contoso.crm.dynamics.com', 'https://contoso.crm.dynamics.com', 'nope', APP_ID, '', '', 'n',
+      '', '', 'Dev_Env', 'dev', '', '', 'not-an-email', '', 'contoso.crm.dynamics.com', 'https://contoso.crm.dynamics.com', 'nope', APP_ID, '', '', '::/0', '192.0.2.5', 'n',
     ]);
     expect(plan).toBeNull();
+    expect(out).toContain('direct proxy IPs or CIDRs seen by the container socket');
+    expect(out).toContain('must not trust all addresses');
     expect(out).toContain('1) Projects (11111111-2222-3333-4444-555555555555) [current]');
     expect(out).toContain('Use 1 to 8 lowercase letters, digits or hyphens');
     expect(out).toContain('That is not an email address.');
@@ -175,7 +183,7 @@ describe('deploy walkthrough', () => {
   it('runs the scripts with exactly these arguments, waits for health, makes the keys and returns the URL and key', async () => {
     clone(root);
     const f = fake(root, { forbiddenResets: 2 });
-    const { plan } = await askWith(createDeployRunner(f.deps), ['', '', '', '', '', 'ops@contoso.com', 'https://contoso.crm.dynamics.com', APP_ID, '', '', 'y']);
+    const { plan } = await askWith(createDeployRunner(f.deps), ['', '', '', '', '', 'ops@contoso.com', 'https://contoso.crm.dynamics.com', APP_ID, '', '', '192.0.2.5', 'y']);
     expect(f.interactive).toEqual([]);
     const result = await plan!.run();
 
@@ -203,7 +211,7 @@ describe('deploy walkthrough', () => {
   it('stops at a failed step and prints the command to resume from it', async () => {
     clone(root);
     const f = fake(root, { failStep: 2 });
-    const { plan } = await askWith(createDeployRunner(f.deps), ['', '', '', '', '', '', 'https://contoso.crm.dynamics.com', APP_ID, '', '', 'y']);
+    const { plan } = await askWith(createDeployRunner(f.deps), ['', '', '', '', '', '', 'https://contoso.crm.dynamics.com', APP_ID, '', '', '192.0.2.5', 'y']);
     const error = await plan!.run().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(DeployError);
     expect((error as Error).message).toMatch(/^Step 2 of 4, worker, first acquisition and the API image failed \(exit 1\)\. .*resume .*pwsh -NoProfile -File scripts\/azure-post-deploy\.ps1/);
@@ -211,10 +219,18 @@ describe('deploy walkthrough', () => {
     expect(f.health).toEqual([]);
   });
 
+  it('stops before key rotation when the deployed HTTPS guard rejects the front end', async () => {
+    clone(root);
+    const f = fake(root, { adminStatus: 403 });
+    const { plan } = await askWith(createDeployRunner(f.deps), ['', '', '', '', '', '', 'https://contoso.crm.dynamics.com', APP_ID, '', '', '192.0.2.5', 'y']);
+    await expect(plan!.run()).rejects.toThrow('D365_TRUSTED_PROXY_CIDRS');
+    expect(f.resetCalls).toBe(0);
+  });
+
   it('gives up on health after 30 minutes', async () => {
     clone(root);
     const f = fake(root, { healthAlways503: true });
-    const { plan } = await askWith(createDeployRunner(f.deps), ['', '', '', '', '', '', 'https://contoso.crm.dynamics.com', APP_ID, '', '', 'y']);
+    const { plan } = await askWith(createDeployRunner(f.deps), ['', '', '', '', '', '', 'https://contoso.crm.dynamics.com', APP_ID, '', '', '192.0.2.5', 'y']);
     await expect(plan!.run()).rejects.toThrow('did not report ready within 30 minutes');
   });
 
@@ -227,6 +243,11 @@ describe('deploy walkthrough', () => {
     await expect(runner.fromFlags({ yes: true, 'environment-name': 'dev', 'dataverse-url': 'https://contoso.crm.dynamics.com', 'worker-application-id': 'x' })).rejects.toThrow(
       '--worker-application-id: That is not a GUID'
     );
+    vi.stubEnv('D365_TRUSTED_PROXY_CIDRS', undefined);
+    const flags = { yes: true, 'environment-name': 'prod', 'dataverse-url': 'https://contoso.crm.dynamics.com', 'worker-application-id': APP_ID };
+    await expect(runner.fromFlags(flags)).rejects.toThrow('--trusted-proxy-cidrs: is required');
+    await expect(runner.fromFlags({ ...flags, 'trusted-proxy-cidrs': '0.0.0.0/0' })).rejects.toThrow('must not trust all addresses');
+    vi.stubEnv('D365_TRUSTED_PROXY_CIDRS', '192.0.2.5');
     const plan = await runner.fromFlags({ yes: true, 'environment-name': 'prod', 'dataverse-url': 'https://contoso.crm.dynamics.com', 'worker-application-id': APP_ID, location: 'westeurope' });
     expect(f.logs.join('\n')).toContain('cost profile      standard');
     expect(f.interactive).toEqual([]);
@@ -242,7 +263,7 @@ describe('deploy walkthrough', () => {
     await expect(
       runner.fromFlags({ yes: true, 'environment-name': 'dev', 'cost-profile': 'cheap', 'dataverse-url': 'https://contoso.crm.dynamics.com', 'worker-application-id': APP_ID })
     ).rejects.toThrow('Answer minimal, cheapest or standard.');
-    const plan = await runner.fromFlags({ yes: true, 'environment-name': 'dev', 'cost-profile': 'minimal', 'dataverse-url': 'https://contoso.crm.dynamics.com', 'worker-application-id': APP_ID });
+    const plan = await runner.fromFlags({ yes: true, 'trusted-proxy-cidrs': '192.0.2.5', 'environment-name': 'dev', 'cost-profile': 'minimal', 'dataverse-url': 'https://contoso.crm.dynamics.com', 'worker-application-id': APP_ID });
     expect(f.logs.join('\n')).toContain('cost profile      minimal (about $120 a month, worker VM included)');
     await plan.run();
     expect(f.interactive[0]).toEqual(expect.arrayContaining(['-CostProfile', 'minimal']));

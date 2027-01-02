@@ -278,7 +278,7 @@ export async function startServer(): Promise<void> {
     ...(keyRegistry
       ? {
           registryKeys: keyRegistry,
-          admin: { router: createKeyAdminRouter({ registry: keyRegistry, staticKeys: config.apiKeys, trustProxyHops: config.trustProxyHops }) },
+          admin: { router: createKeyAdminRouter({ registry: keyRegistry, staticKeys: config.apiKeys, trustProxyHops: config.trustProxyHops, trustedProxyCidrs: config.trustedProxyCidrs }) },
         }
       : {}),
     version: VERSION,
@@ -286,6 +286,7 @@ export async function startServer(): Promise<void> {
     rateLimitWindowMs: config.rateLimitWindowMs,
     requestTimeoutMs: config.requestTimeoutMs,
     trustProxyHops: config.trustProxyHops,
+    trustedProxyCidrs: config.trustedProxyCidrs,
     allowedHosts: config.allowedHosts.length > 0 ? config.allowedHosts : undefined,
     maxConcurrentSessions: config.maxConcurrentSessions,
     maxSessionsPerApiKey: config.maxSessionsPerApiKey,

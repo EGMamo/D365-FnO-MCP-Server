@@ -10,6 +10,7 @@ Two PowerShell 7 scripts deploy an environment into any tenant and subscription.
 a tenant, subscription or resource name: they take them from parameters or the Azure CLI context.
 
 ```powershell
+$env:D365_TRUSTED_PROXY_CIDRS = '<comma-separated direct proxy IPs or CIDR ranges seen by the container socket>'
 # Infrastructure: sign-in, providers, resource group, generated parameters, what-if, deploy.
 ./scripts/azure-deploy.ps1 -TenantId <tenant-id> -SubscriptionId <subscription-id> `
   -ResourceGroup <resource-group> -Location <region> -EnvironmentName <env> -AlertEmail <address>
@@ -28,6 +29,17 @@ what-if; `-PostDeploy` continues straight into `azure-post-deploy.ps1`. Add `-Us
 in with a device code (`az login --use-device-code`) instead of a browser, for example over SSH or
 when the browser sign-in is blocked. Both scripts document their
 parameters in `Get-Help`.
+
+Verify the direct proxy peers for each environment with your network administrator. Use the
+container’s socket peer (`req.socket.remoteAddress`). The public app address, DNS records,
+outbound IPs and forwarded headers do not identify that peer. If a platform proxy uses a
+link-local address, confirm its identity and scope independently. Never trust the whole
+link-local range. Include only dedicated proxy addresses. The server rejects IPv4 and IPv6 /0 ranges. After deployment and after
+front-end changes, check that an HTTPS HEAD request to `/admin/` returns 200 with key administration
+enabled. The guided deployment checks this before resetting the admin key. A 403 with a healthy
+`/health` endpoint can indicate that the proxy address or TLS forwarding changed. The server logs
+`Ignored forwarding headers from an unlisted peer` at most once per minute. Verify any logged peer
+independently before updating the list, then redeploy and repeat the check.
 
 The minimal profile defaults to a Spot worker. Set `-WorkerPriority Regular` on
 `azure-deploy.ps1` to choose Regular instead. If Azure reports an allocation/capacity failure for
@@ -49,6 +61,7 @@ To deploy by hand instead, run a what-if first and review it:
 
 ```bash
 export D365_WORKER_ADMIN_PASSWORD='<from your secret store>'
+export D365_TRUSTED_PROXY_CIDRS='<exact direct proxy IPs or CIDR ranges seen by the container socket>'
 az deployment group what-if -g <resource-group> -p infra/main.dev.bicepparam
 ```
 
@@ -375,7 +388,8 @@ The template sets:
 | `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `false`, so nothing lands on the `/home` network share |
 | `WEBSITES_CONTAINER_START_TIME_LIMIT` | `1800` seconds for download and validation |
 | `MCP_API_KEYS` | Key Vault reference to the `mcp-api-keys` secret |
-| `TRUST_PROXY_HOPS` | `1` (App Service front end) |
+| `TRUST_PROXY_HOPS` | `1` (direct App Service proxy) |
+| `TRUSTED_PROXY_CIDRS` | Explicit direct proxy IPs or CIDRs seen by the container socket; deployment must supply these before the API can become ready |
 
 These names match the startup materialization in the server configuration (`src/configLoader.ts`).
 
@@ -533,5 +547,5 @@ CI builds and lints the templates (`infra` job). Locally:
 ```bash
 bicep build infra/main.bicep --stdout > /dev/null
 bicep lint infra/main.bicep
-D365_WORKER_ADMIN_PASSWORD=placeholder bicep build-params infra/main.dev.bicepparam --stdout > /dev/null
+D365_WORKER_ADMIN_PASSWORD=placeholder D365_TRUSTED_PROXY_CIDRS=127.0.0.1 bicep build-params infra/main.dev.bicepparam --stdout > /dev/null
 ```
