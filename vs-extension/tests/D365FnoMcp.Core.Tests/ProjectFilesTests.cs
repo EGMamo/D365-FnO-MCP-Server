@@ -45,7 +45,7 @@ public sealed class ProjectFilesTests : IDisposable
             [saved, existing, tableExtension, otherModel, outside, Path.Combine(this.ModelDir, "AxClass", "Missing.xml"), "AxClass\\Relative.xml", Path.Combine(this.ModelDir, "Classes", "Z.xml")],
             this.CustomDir);
 
-        Assert.Equal(new ProjectFileCheck(saved, "AxClass\\MyClass", false, null), checks[0]);
+        Assert.Equal(new ProjectFileCheck(saved, "AxClass\\MyClass", false, null, Path.GetFullPath(saved)), checks[0]);
         Assert.True(checks[0].CanAdd);
         Assert.True(checks[1].AlreadyInProject);
         Assert.False(checks[1].CanAdd);
@@ -66,6 +66,25 @@ public sealed class ProjectFilesTests : IDisposable
         File.WriteAllText(elsewhere, "<AxClass />");
 
         Assert.True(ProjectFiles.Check(this.ProjectPath, [elsewhere], customMetadataDirectory: null).Single().CanAdd);
+    }
+
+    [Fact]
+    public void RejectsAPathThatResolvesOutsideTheCustomFolder()
+    {
+        string linked = this.Save("AxClass", "LinkedClass");
+        string outside = Path.Combine(this.root, "Outside", "MyPackage", "My Model", "AxClass", "LinkedClass.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(outside)!);
+        File.WriteAllText(outside, "<AxClass />");
+
+        ProjectFileCheck check = ProjectFiles.Check(
+            this.ProjectPath,
+            [linked],
+            this.CustomDir,
+            path => Path.GetFullPath(path).Equals(Path.GetFullPath(linked), StringComparison.OrdinalIgnoreCase) ? outside : Path.GetFullPath(path)).Single();
+
+        Assert.False(check.CanAdd);
+        Assert.Contains("resolves outside", check.Issue);
+        Assert.Null(check.ResolvedPath);
     }
 
     [Fact]

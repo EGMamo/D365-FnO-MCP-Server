@@ -1,5 +1,9 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Microsoft.Win32.SafeHandles;
 
 namespace D365FnoMcp.Core;
 
@@ -8,9 +12,10 @@ namespace D365FnoMcp.Core;
 /// <param name="ProjectItem">The project's Content item, e.g. AxClass\MyClass; null when the path is not an AOT file.</param>
 /// <param name="AlreadyInProject">True when the project file already lists the item.</param>
 /// <param name="Issue">Why the file cannot be added; null when it can.</param>
-public sealed record ProjectFileCheck(string Path, string? ProjectItem, bool AlreadyInProject, string? Issue)
+/// <param name="ResolvedPath">The final path with Windows reparse points resolved; null when path validation fails.</param>
+public sealed record ProjectFileCheck(string Path, string? ProjectItem, bool AlreadyInProject, string? Issue, string? ResolvedPath = null)
 {
-    public bool CanAdd => this.Issue is null && !this.AlreadyInProject;
+    public bool CanAdd => this.Issue is null && this.ResolvedPath is not null && !this.AlreadyInProject;
 }
 
 /// <summary>
@@ -45,15 +50,31 @@ public static partial class ProjectFiles
     /// inside <paramref name="customMetadataDirectory"/> when one is set.
     /// </summary>
     public static IReadOnlyList<ProjectFileCheck> Check(string projectPath, IEnumerable<string> paths, string? customMetadataDirectory)
+        => Check(projectPath, paths, customMetadataDirectory, ResolveFinalPath);
+
+    internal static IReadOnlyList<ProjectFileCheck> Check(
+        string projectPath,
+        IEnumerable<string> paths,
+        string? customMetadataDirectory,
+        Func<string, string> resolveFinalPath)
     {
         (string? model, IReadOnlySet<string> items) = ReadProject(projectPath);
-        string? root = string.IsNullOrWhiteSpace(customMetadataDirectory)
+        string? lexicalRoot = string.IsNullOrWhiteSpace(customMetadataDirectory)
             ? null
             : Path.TrimEndingDirectorySeparator(Path.GetFullPath(customMetadataDirectory));
-        return paths.Select(path => CheckOne(path, model, items, root)).ToList();
+        string? resolvedRoot = lexicalRoot is null
+            ? null
+            : Path.TrimEndingDirectorySeparator(resolveFinalPath(lexicalRoot));
+        return paths.Select(path => CheckOne(path, model, items, lexicalRoot, resolvedRoot, resolveFinalPath)).ToList();
     }
 
-    private static ProjectFileCheck CheckOne(string path, string? model, IReadOnlySet<string> items, string? root)
+    private static ProjectFileCheck CheckOne(
+        string path,
+        string? model,
+        IReadOnlySet<string> items,
+        string? lexicalRoot,
+        string? resolvedRoot,
+        Func<string, string> resolveFinalPath)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
         {
@@ -71,7 +92,7 @@ public static partial class ProjectFiles
         }
 
         string projectItem = $"{aotType}\\{name}";
-        if (root is not null && !full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (lexicalRoot is not null && !IsDescendant(full, lexicalRoot))
         {
             return new(path, projectItem, false, "The file is outside the custom models folder set in the extension.");
         }
@@ -91,8 +112,103 @@ public static partial class ProjectFiles
             return new(path, projectItem, false, "The file does not exist; save it first.");
         }
 
-        return new(path, projectItem, items.Contains(projectItem), null);
+        string resolved = resolvedRoot is null ? full : resolveFinalPath(full);
+        if (resolvedRoot is not null && !IsDescendant(resolved, resolvedRoot))
+        {
+            return new(path, projectItem, false, "The file resolves outside the custom models folder set in the extension.");
+        }
+
+        string resolvedName = Path.GetFileNameWithoutExtension(resolved);
+        string? resolvedFolder = Path.GetDirectoryName(resolved);
+        string resolvedAotType = resolvedFolder is null ? string.Empty : Path.GetFileName(resolvedFolder);
+        string? resolvedModelFolder = resolvedFolder is null ? null : Path.GetDirectoryName(resolvedFolder);
+        if (!Path.GetExtension(resolved).Equals(".xml", StringComparison.OrdinalIgnoreCase) ||
+            !AotType().IsMatch(resolvedAotType) ||
+            !ElementName().IsMatch(resolvedName))
+        {
+            return new(path, null, false, "The resolved file is not an AOT metadata file.");
+        }
+
+        if (resolvedModelFolder is null || !Path.GetFileName(resolvedModelFolder).Equals(model, StringComparison.OrdinalIgnoreCase))
+        {
+            return new(path, $"{resolvedAotType}\\{resolvedName}", false, $"The resolved file is not in the folder of the project's model '{model}'.");
+        }
+
+        string resolvedProjectItem = $"{resolvedAotType}\\{resolvedName}";
+        return new(path, resolvedProjectItem, items.Contains(resolvedProjectItem), null, resolved);
     }
+
+    private static bool IsDescendant(string path, string root) =>
+        path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    private static string ResolveFinalPath(string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (!OperatingSystem.IsWindows())
+        {
+            return full;
+        }
+
+        const uint shareReadWriteDelete = 0x00000001 | 0x00000002 | 0x00000004;
+        const uint openExisting = 3;
+        const uint backupSemantics = 0x02000000;
+        using SafeFileHandle handle = CreateFile(
+            full,
+            0,
+            shareReadWriteDelete,
+            IntPtr.Zero,
+            openExisting,
+            backupSemantics,
+            IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            throw FinalPathError(full);
+        }
+
+        var finalPath = new StringBuilder(512);
+        uint length = GetFinalPathNameByHandle(handle, finalPath, (uint)finalPath.Capacity, 0);
+        if (length >= (uint)finalPath.Capacity)
+        {
+            finalPath.EnsureCapacity(checked((int)length + 1));
+            length = GetFinalPathNameByHandle(handle, finalPath, (uint)finalPath.Capacity, 0);
+        }
+
+        if (length == 0 || length >= (uint)finalPath.Capacity)
+        {
+            throw FinalPathError(full);
+        }
+
+        const string extendedUncPrefix = @"\\?\UNC\";
+        const string extendedPrefix = @"\\?\";
+        string resolved = finalPath.ToString();
+        if (resolved.StartsWith(extendedUncPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return @"\\" + resolved[extendedUncPrefix.Length..];
+        }
+
+        return resolved.StartsWith(extendedPrefix, StringComparison.Ordinal)
+            ? resolved[extendedPrefix.Length..]
+            : resolved;
+    }
+
+    private static IOException FinalPathError(string path)
+    {
+        int error = Marshal.GetLastWin32Error();
+        return new IOException($"Could not resolve the final path of '{path}'.", new Win32Exception(error));
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(
+        string fileName,
+        uint desiredAccess,
+        uint shareMode,
+        IntPtr securityAttributes,
+        uint creationDisposition,
+        uint flagsAndAttributes,
+        IntPtr templateFile);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder filePath, uint filePathLength, uint flags);
 
     [GeneratedRegex("^Ax[A-Za-z]+$", RegexOptions.CultureInvariant)]
     private static partial Regex AotType();
