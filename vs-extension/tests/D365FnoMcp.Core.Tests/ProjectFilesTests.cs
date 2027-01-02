@@ -45,7 +45,7 @@ public sealed class ProjectFilesTests : IDisposable
             [saved, existing, tableExtension, otherModel, outside, Path.Combine(this.ModelDir, "AxClass", "Missing.xml"), "AxClass\\Relative.xml", Path.Combine(this.ModelDir, "Classes", "Z.xml")],
             this.CustomDir);
 
-        Assert.Equal(new ProjectFileCheck(saved, "AxClass\\MyClass", false, null, Path.GetFullPath(saved)), checks[0]);
+        Assert.Equal(new ProjectFileCheck(saved, "AxClass\\MyClass", false, null, ProjectFiles.ResolveFinalPath(saved)), checks[0]);
         Assert.True(checks[0].CanAdd);
         Assert.True(checks[1].AlreadyInProject);
         Assert.False(checks[1].CanAdd);
@@ -87,6 +87,26 @@ public sealed class ProjectFilesTests : IDisposable
         Assert.Null(check.ResolvedPath);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ResolutionFailureSkipsOnlyTheAffectedFile(bool accessDenied)
+    {
+        string blocked = this.Save("AxClass", "Blocked");
+        string saved = this.Save("AxClass", "MyClass");
+        Exception error = accessDenied ? new UnauthorizedAccessException("Denied") : new IOException("Unavailable");
+
+        IReadOnlyList<ProjectFileCheck> checks = ProjectFiles.Check(
+            this.ProjectPath, [blocked, saved], this.CustomDir,
+            path => path == blocked ? throw error : path);
+
+        Assert.False(checks[0].CanAdd);
+        Assert.Null(checks[0].ResolvedPath);
+        Assert.Equal(error.Message, checks[0].Issue);
+        Assert.True(checks[1].CanAdd);
+        Assert.Equal(saved, checks[1].ResolvedPath);
+    }
+
     [Fact]
     public async Task GatewayAddsSavedFilesAndReportsWhatTheProjectNowLists()
     {
@@ -99,7 +119,7 @@ public sealed class ProjectFilesTests : IDisposable
         JsonNode data = JsonNode.Parse((string)result["content"]![0]!["text"]!)!;
         Assert.Equal("MyProject", (string?)data["project"]);
         Assert.Equal(new[] { "added", "alreadyInProject", "skipped" }, data["files"]!.AsArray().Select(file => (string?)file!["status"]));
-        Assert.Equal(new[] { Path.GetFullPath(saved) }, adder.Added);
+        Assert.Equal(new[] { ProjectFiles.ResolveFinalPath(saved) }, adder.Added);
         Assert.Contains("AxClass\\MyClass", ProjectFiles.ReadProject(this.ProjectPath).Items);
     }
 

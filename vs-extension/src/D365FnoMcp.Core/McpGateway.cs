@@ -423,24 +423,16 @@ public sealed class McpGateway : IAsyncDisposable
         {
             projectPath = await this.projects!.FindProjectAsync((string?)projectArgument, cancellationToken);
             checks = ProjectFiles.Check(projectPath, paths, this.CustomMetadataDirectory);
+
+            // Recheck at the project-system boundary and pass only final paths to Visual Studio.
+            if (checks.Any(check => check.CanAdd))
+            {
+                checks = ProjectFiles.Check(projectPath, paths, this.CustomMetadataDirectory);
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {
             return ToolError(ex.Message);
-        }
-
-        // Resolve and validate again at the project-system boundary. AddFiles receives the final paths,
-        // so replacing a checked junction cannot redirect the paths that Visual Studio opens.
-        if (checks.Any(check => check.CanAdd))
-        {
-            try
-            {
-                checks = ProjectFiles.Check(projectPath, paths, this.CustomMetadataDirectory);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return ToolError(ex.Message);
-            }
         }
 
         string[] toAdd = checks.Where(check => check.CanAdd).Select(check => check.ResolvedPath!).ToArray();

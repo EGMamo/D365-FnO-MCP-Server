@@ -112,7 +112,16 @@ public static partial class ProjectFiles
             return new(path, projectItem, false, "The file does not exist; save it first.");
         }
 
-        string resolved = resolvedRoot is null ? full : resolveFinalPath(full);
+        string resolved;
+        try
+        {
+            resolved = resolvedRoot is null ? full : resolveFinalPath(full);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new(path, projectItem, false, ex.Message);
+        }
+
         if (resolvedRoot is not null && !IsDescendant(resolved, resolvedRoot))
         {
             return new(path, projectItem, false, "The file resolves outside the custom models folder set in the extension.");
@@ -141,7 +150,7 @@ public static partial class ProjectFiles
     private static bool IsDescendant(string path, string root) =>
         path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    private static string ResolveFinalPath(string path)
+    internal static string ResolveFinalPath(string path)
     {
         string full = Path.GetFullPath(path);
         if (!OperatingSystem.IsWindows())
