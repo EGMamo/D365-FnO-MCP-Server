@@ -108,6 +108,67 @@ public sealed class ProjectFilesTests : IDisposable
     }
 
     [Fact]
+    public void WindowsRejectsRealJunctionOutsideTheMetadataRoot()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string target = Path.Combine(this.root, "Outside");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "Linked.xml"), "<AxTable />");
+        string link = Path.Combine(this.ModelDir, "AxTable");
+        var start = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            Arguments = "/d /c mklink /J \"%TEST_LINK%\" \"%TEST_TARGET%\"",
+        };
+        start.Environment["TEST_LINK"] = link;
+        start.Environment["TEST_TARGET"] = target;
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+        try
+        {
+            var check = ProjectFiles.Check(this.ProjectPath, [Path.Combine(link, "Linked.xml")], this.CustomDir).Single();
+            Assert.Contains("resolves outside", check.Issue);
+            Assert.False(check.CanAdd);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
+    public async Task WindowsGatewayPinsFileAndParentUntilVisualStudioReturns()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string saved = this.Save("AxClass", "Pinned");
+        string parent = Path.GetDirectoryName(saved)!;
+        bool protectedDuringAdd = false;
+        var adder = new Adder(this.ProjectPath, writesProject: true)
+        {
+            DuringAdd = () =>
+            {
+                Assert.ThrowsAny<IOException>(() => File.Move(saved, saved + ".moved"));
+                Exception? failure = Record.Exception(() => Directory.Move(parent, parent + ".moved"));
+                Assert.True(failure is IOException or UnauthorizedAccessException);
+                protectedDuringAdd = true;
+            },
+        };
+        await this.CallAsync(adder, new JsonObject { ["paths"] = new JsonArray(saved) });
+        Assert.True(protectedDuringAdd);
+        File.Move(saved, saved + ".moved");
+        Directory.Move(parent, parent + ".moved");
+    }
+
+    [Fact]
     public async Task GatewayAddsSavedFilesAndReportsWhatTheProjectNowLists()
     {
         string saved = this.Save("AxClass", "MyClass");
@@ -223,6 +284,8 @@ public sealed class ProjectFilesTests : IDisposable
     /// <summary>Stands in for Visual Studio's project system; it either records the item in the .rnrproj or ignores it.</summary>
     private sealed class Adder(string projectPath, bool writesProject) : IVisualStudioProjects
     {
+        public Action? DuringAdd { get; init; }
+
         public List<string> Added { get; } = [];
 
         public string? FindError { get; init; }
@@ -232,6 +295,7 @@ public sealed class ProjectFilesTests : IDisposable
 
         public Task AddFilesAsync(string project, IReadOnlyList<string> paths, CancellationToken cancellationToken)
         {
+            this.DuringAdd?.Invoke();
             this.Added.AddRange(paths);
             if (writesProject)
             {

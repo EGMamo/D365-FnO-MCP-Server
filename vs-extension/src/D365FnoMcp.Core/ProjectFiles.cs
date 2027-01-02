@@ -174,6 +174,11 @@ public static partial class ProjectFiles
             throw FinalPathError(full);
         }
 
+        return FinalPath(handle, full);
+    }
+
+    private static string FinalPath(SafeFileHandle handle, string full)
+    {
         var finalPath = new StringBuilder(512);
         uint length = GetFinalPathNameByHandle(handle, finalPath, (uint)finalPath.Capacity, 0);
         if (length >= (uint)finalPath.Capacity)
@@ -198,6 +203,80 @@ public static partial class ProjectFiles
         return resolved.StartsWith(extendedPrefix, StringComparison.Ordinal)
             ? resolved[extendedPrefix.Length..]
             : resolved;
+    }
+
+    // Visual Studio accepts paths, not handles. Pin each component of the resolved path
+    // from the volume down, without following new reparse points, until AddFilesAsync returns.
+    internal sealed class PathPins : IDisposable
+    {
+        private readonly Dictionary<string, SafeFileHandle> handles = new(StringComparer.Ordinal);
+
+        public ProjectFileCheck Protect(ProjectFileCheck check)
+        {
+            if (!OperatingSystem.IsWindows() || !check.CanAdd)
+            {
+                return check;
+            }
+
+            try
+            {
+                string path = check.ResolvedPath!;
+                string current = Path.GetPathRoot(path)!;
+                foreach (string part in path[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    current = Path.Combine(current, part);
+                    if (!this.handles.ContainsKey(current))
+                    {
+                        this.Pin(current);
+                    }
+                }
+
+                return check;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return check with { Issue = ex.Message, ResolvedPath = null };
+            }
+        }
+
+        private void Pin(string path)
+        {
+            const uint readDataOrListDirectory = 1;
+            const uint shareRead = 1;
+            const uint openExisting = 3;
+            const uint backupSemantics = 0x02000000;
+            const uint openReparsePoint = 0x00200000;
+            SafeFileHandle handle = CreateFile(path, readDataOrListDirectory, shareRead, IntPtr.Zero,
+                openExisting, backupSemantics | openReparsePoint, IntPtr.Zero);
+            try
+            {
+                if (handle.IsInvalid)
+                {
+                    throw FinalPathError(path);
+                }
+
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                    !FinalPath(handle, path).Equals(path, StringComparison.Ordinal))
+                {
+                    throw new IOException($"The resolved path changed before it could be added: '{path}'.");
+                }
+
+                this.handles.Add(path, handle);
+            }
+            catch
+            {
+                handle.Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (SafeFileHandle handle in this.handles.Values)
+            {
+                handle.Dispose();
+            }
+        }
     }
 
     private static IOException FinalPathError(string path)
