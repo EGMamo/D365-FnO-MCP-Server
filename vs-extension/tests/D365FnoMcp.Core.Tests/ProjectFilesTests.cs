@@ -107,6 +107,17 @@ public sealed class ProjectFilesTests : IDisposable
         Assert.Equal(saved, checks[1].ResolvedPath);
     }
 
+    [Theory]
+    [InlineData(0xA0000003u, true)] // Mount point
+    [InlineData(0xA000000Cu, true)] // Symbolic link
+    [InlineData(0x80000013u, false)] // Deduplication
+    [InlineData(0x80000017u, false)] // WOF
+    [InlineData(0u, true)]
+    public void OnlyRedirectingOrMissingTagsBlockPinning(uint tag, bool block)
+    {
+        Assert.Equal(block, ProjectFiles.RedirectsName(tag));
+    }
+
     [Fact]
     public void WindowsRejectsRealJunctionOutsideTheMetadataRoot()
     {

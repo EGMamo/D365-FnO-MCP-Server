@@ -242,11 +242,12 @@ public static partial class ProjectFiles
         private void Pin(string path)
         {
             const uint readDataOrListDirectory = 1;
+            const uint readAttributes = 0x80;
             const uint shareRead = 1;
             const uint openExisting = 3;
             const uint backupSemantics = 0x02000000;
             const uint openReparsePoint = 0x00200000;
-            SafeFileHandle handle = CreateFile(path, readDataOrListDirectory, shareRead, IntPtr.Zero,
+            SafeFileHandle handle = CreateFile(path, readDataOrListDirectory | readAttributes, shareRead, IntPtr.Zero,
                 openExisting, backupSemantics | openReparsePoint, IntPtr.Zero);
             try
             {
@@ -255,7 +256,14 @@ public static partial class ProjectFiles
                     throw FinalPathError(path);
                 }
 
-                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                const int fileAttributeTagInfo = 9;
+                if (!GetFileInformationByHandleEx(handle, fileAttributeTagInfo, out AttributeTagInfo info, Marshal.SizeOf<AttributeTagInfo>()))
+                {
+                    throw FinalPathError(path);
+                }
+
+                bool reparse = (info.Attributes & FileAttributes.ReparsePoint) != 0;
+                if ((reparse && (RedirectsName(info.Tag) || !ResolveFinalPath(path).Equals(path, StringComparison.Ordinal))) ||
                     !FinalPath(handle, path).Equals(path, StringComparison.Ordinal))
                 {
                     throw new IOException($"The resolved path changed before it could be added: '{path}'.");
@@ -278,6 +286,21 @@ public static partial class ProjectFiles
             }
         }
     }
+
+    // Win32 IsReparseTagNameSurrogate distinguishes junctions and symbolic links from
+    // storage tags such as deduplication or WOF compression. Fail closed on a missing tag.
+    internal static bool RedirectsName(uint tag) => tag == 0 || (tag & 0x20000000) != 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AttributeTagInfo
+    {
+        public FileAttributes Attributes;
+        public uint Tag;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(
+        SafeFileHandle handle, int informationClass, out AttributeTagInfo information, int bufferSize);
 
     private static IOException FinalPathError(string path)
     {
